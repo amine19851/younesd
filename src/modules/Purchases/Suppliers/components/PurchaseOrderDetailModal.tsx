@@ -2,6 +2,7 @@ import React from 'react';
 import { Package, Printer, CheckCircle2, Clock, FileText } from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { formatDZD } from '../../../../shared/utils/format';
+import { EntityAttachmentsSection } from '../../../../shared/components/ocr/EntityAttachmentsSection';
 import type {
   PurchaseOrder,
   PurchaseOrderItem,
@@ -30,6 +31,10 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
   if (!order) return null;
 
   const isReceived = order.status === 'مستلم';
+  const attachmentTargets = [
+    ...(invoice?.id ? [{ entityType: 'supplier_invoice', entityId: invoice.id }] : []),
+    { entityType: 'purchase_order', entityId: order.id },
+  ];
 
   return (
     <Modal
@@ -210,6 +215,8 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
               </span>
             </div>
           </div>
+
+          <EntityAttachmentsSection targets={attachmentTargets} isActive={isOpen} />
         </div>
 
         {/* أزرار الإجراءات في التذييل */}

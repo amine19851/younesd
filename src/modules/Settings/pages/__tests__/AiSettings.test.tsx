@@ -33,7 +33,7 @@ describe('AiSettings Component', () => {
       currentUser: null as never,
       settings: {
         ...DEFAULT_SETTINGS,
-        geminiModel: 'gemini-3.8-flash',
+        geminiModel: 'gemini-4-hydrogen',
         _secrets: { geminiApiKey_set: true },
       },
       saveSettings: vi.fn().mockResolvedValue({ success: true }),
@@ -44,7 +44,7 @@ describe('AiSettings Component', () => {
         return { success: true, count: 42, limit: 1500 };
       }
       if (url === '/api/settings/test-gemini') {
-        return { success: true, message: 'تم الاتصال بنجاح! النموذج المستخدم: gemini-3.8-flash' };
+        return { success: true, message: 'تم الاتصال بنجاح! النموذج المستخدم: gemini-4-hydrogen' };
       }
       return { success: true };
     });
@@ -66,7 +66,7 @@ describe('AiSettings Component', () => {
 
     expect(screen.getByText(/محرك الذكاء الاصطناعي والمسح الضوئي/i)).toBeInTheDocument();
     expect(screen.getByText(/المفتاح مثبت ونشط في الخادم/i)).toBeInTheDocument();
-    expect(screen.getByText(/Gemini 3.8 Flash/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 4 Hydrogen/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 3.5 Flash-Lite/i)).toBeInTheDocument();
   });
 
@@ -184,5 +184,64 @@ describe('AiSettings Component', () => {
     expect(screen.getByTestId('test-gemini-btn')).toBeDisabled();
     expect(screen.getByTestId('save-ai-settings-btn')).toBeDisabled();
     expect(screen.queryByTestId('clear-gemini-key-btn')).not.toBeInTheDocument();
+  });
+
+  it('renders and deletes OCR item and supplier aliases', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/api/settings/ai-usage') {
+        return { success: true, count: 42, limit: 1500 };
+      }
+      if (url.startsWith('/api/ocr/aliases') && opts?.method === 'DELETE') {
+        return { success: true, deletedId: 11 };
+      }
+      if (url.startsWith('/api/ocr/aliases')) {
+        return {
+          success: true,
+          aliases: [
+            {
+              id: 11,
+              supplier_item_name: 'LAIT CANDIA 1L',
+              supplier_id: '',
+              internal_product_id: 5,
+              product_name: 'حليب كانديا 1 لتر',
+            },
+          ],
+        };
+      }
+      if (url.startsWith('/api/ocr/supplier-aliases') && opts?.method === 'DELETE') {
+        return { success: true, deletedId: 22 };
+      }
+      if (url.startsWith('/api/ocr/supplier-aliases')) {
+        return {
+          success: true,
+          aliases: [
+            {
+              id: 22,
+              raw_supplier_name: 'SARL CEVITAL',
+              internal_supplier_id: '3',
+              supplier_name: 'مؤسسة سيفيتال',
+            },
+          ],
+        };
+      }
+      return { success: true };
+    });
+
+    await renderComponent();
+
+    expect(await screen.findByText(/LAIT CANDIA 1L/)).toBeInTheDocument();
+    const deleteItemBtn = screen.getByLabelText('حذف البديل LAIT CANDIA 1L');
+    await act(async () => {
+      fireEvent.click(deleteItemBtn);
+    });
+    expect(apiFetch).toHaveBeenCalledWith('/api/ocr/aliases/11', { method: 'DELETE' });
+
+    fireEvent.click(screen.getByRole('button', { name: /الموردون/i }));
+    expect(await screen.findByText(/SARL CEVITAL/)).toBeInTheDocument();
+    const deleteSupBtn = screen.getByLabelText('حذف بديل المورد SARL CEVITAL');
+    await act(async () => {
+      fireEvent.click(deleteSupBtn);
+    });
+    expect(apiFetch).toHaveBeenCalledWith('/api/ocr/supplier-aliases/22', { method: 'DELETE' });
   });
 });

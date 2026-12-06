@@ -4,28 +4,31 @@ import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle, Camera } fro
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
-import type { Product } from '../../../shared/types';
+import type { Product, ProductPackTier } from '../../../shared/types';
 import { ProductsAPI, AiAPI } from '../../../api/client';
 import { UnifiedCameraCapture } from '../../../shared/components/ocr/UnifiedCameraCapture';
-import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
+import { optimizeOcrImage } from '../../../shared/utils/imageOptimizer';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import {
+  getAdditionalBarcodes as getProductAdditionalBarcodes,
+  getPackTiers as getProductPackTiers,
+  getAllProductBarcodes,
+  toProductMetadata,
+} from '../../../shared/utils/scaleBarcode';
 import {
   compressImageFile,
   getBase64SizeInBytes,
   formatBytesArabic,
 } from '../../../utils/imageCompression';
 
-type ProductMetadata = Record<string, unknown> & {
-  additionalBarcodes?: string[];
-  isComposite?: boolean;
-  components?: Array<{ productId: string | number; quantity: number }>;
-};
 type ProductFormData = {
   name: string;
   barcode: string;
   additionalBarcodes: string[];
+  packTiers: ProductPackTier[];
+  taxRatePct: string;
   category: string;
   unitType: string;
   unitsPerPack: number;
@@ -44,20 +47,6 @@ type ProductFormData = {
   imageUrl: string;
   isComposite: boolean;
   components: Array<{ productId: string | number; quantity: number }>;
-};
-
-const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as ProductMetadata;
-  }
-  return {};
-};
-
-const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
-  const additionalBarcodes = toProductMetadata(metadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
-    : [];
 };
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
@@ -189,6 +178,8 @@ export function ProductForm({
     name: '',
     barcode: '',
     additionalBarcodes: [] as string[],
+    packTiers: [] as ProductPackTier[],
+    taxRatePct: '',
     category: 'مواد أساسية',
     unitType: 'piece',
     unitsPerPack: 1,
@@ -228,6 +219,12 @@ export function ProductForm({
   }, [isOpen]);
 
   const [newBarcode, setNewBarcode] = useState('');
+  const [newPackTier, setNewPackTier] = useState<{
+    label: string;
+    units: string;
+    barcode: string;
+    unitPrice: string;
+  }>({ label: '', units: '6', barcode: '', unitPrice: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [isCompressingImage, setIsCompressingImage] = useState(false);
@@ -238,6 +235,7 @@ export function ProductForm({
   } | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [showOcrCapture, setShowOcrCapture] = useState(false);
+  const [ocrCaptureMode, setOcrCaptureMode] = useState<'label' | 'expiry'>('label');
   const [isScanningOcr, setIsScanningOcr] = useState(false);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -308,11 +306,53 @@ export function ProductForm({
     const clean = barcodeToCheck.trim();
     return products.find(p => {
       if (currentId && String(p.id) === String(currentId)) return false;
-      if (p.barcode && p.barcode.trim() === clean) return true;
-      if (p.wholesaleBarcode && p.wholesaleBarcode.trim() === clean) return true;
-      const addl = getAdditionalBarcodes(p.metadata);
-      return addl.some(b => b.trim() === clean);
+      return getAllProductBarcodes(p).includes(clean);
     });
+  };
+
+  const addPackTier = () => {
+    const cleanBc = newPackTier.barcode.trim();
+    const units = Math.round(Number(newPackTier.units));
+    const unitPriceNum = newPackTier.unitPrice.trim() ? Number(newPackTier.unitPrice) : undefined;
+    if (!cleanBc) {
+      notify.warning('يرجى إدخال باركود الوحدة/العبوة');
+      return;
+    }
+    if (!Number.isFinite(units) || units <= 1) {
+      notify.warning('عدد الوحدات في العبوة يجب أن يكون أكبر من 1');
+      return;
+    }
+    if (
+      cleanBc === formData.barcode.trim() ||
+      cleanBc === formData.wholesaleBarcode.trim() ||
+      formData.additionalBarcodes.includes(cleanBc) ||
+      formData.packTiers.some(t => t.barcode === cleanBc)
+    ) {
+      notify.warning('هذا الباركود مستخدم بالفعل ضمن نفس المنتج.');
+      return;
+    }
+    const conflict = findConflictingProduct(cleanBc, productId);
+    if (conflict) {
+      notify.error(`باركود العبوة "${cleanBc}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
+    const tier: ProductPackTier = {
+      barcode: cleanBc,
+      label: newPackTier.label.trim() || `عبوة ×${units}`,
+      units,
+      ...(unitPriceNum !== undefined && Number.isFinite(unitPriceNum) && unitPriceNum > 0
+        ? { unitPrice: unitPriceNum, unitPriceCents: toCents(unitPriceNum) }
+        : {}),
+    };
+    setFormData(prev => ({ ...prev, packTiers: [...prev.packTiers, tier] }));
+    setNewPackTier({ label: '', units: '6', barcode: '', unitPrice: '' });
+  };
+
+  const removePackTier = (bc: string) => {
+    setFormData(prev => ({
+      ...prev,
+      packTiers: prev.packTiers.filter(t => t.barcode !== bc),
+    }));
   };
 
   const addBarcode = () => {
@@ -393,7 +433,13 @@ export function ProductForm({
         loadedInitialData = {
           name: p.name,
           barcode: p.barcode || '',
-          additionalBarcodes: getAdditionalBarcodes(p.metadata),
+          additionalBarcodes: getProductAdditionalBarcodes(p),
+          packTiers: getProductPackTiers(p),
+          taxRatePct:
+            toProductMetadata(p.metadata).taxRatePct !== undefined &&
+            toProductMetadata(p.metadata).taxRatePct !== null
+              ? String(toProductMetadata(p.metadata).taxRatePct)
+              : '',
           isComposite: toProductMetadata(p.metadata).isComposite || false,
           components: toProductMetadata(p.metadata).components || [],
           category: p.category,
@@ -420,6 +466,8 @@ export function ProductForm({
           name: '',
           barcode: '',
           additionalBarcodes: [],
+          packTiers: [],
+          taxRatePct: '',
           isComposite: false,
           components: [],
           category: 'مواد أساسية',
@@ -445,6 +493,8 @@ export function ProductForm({
         name: '',
         barcode: '',
         additionalBarcodes: [],
+        packTiers: [],
+        taxRatePct: '',
         isComposite: false,
         components: [],
         category: 'مواد أساسية',
@@ -569,18 +619,48 @@ export function ProductForm({
   };
 
   const handleOcrProductCapture = async (dataUrl: string) => {
+    const mode = ocrCaptureMode;
     setShowOcrCapture(false);
     setIsScanningOcr(true);
     try {
-      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
-      const response = await AiAPI.scanProductLabel(base64Data, mimeType);
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'label' });
+      if (mode === 'expiry') {
+        if (typeof AiAPI.extractDate !== 'function') {
+          notify.error('خدمة استخراج تاريخ الصلاحية غير متاحة حالياً.');
+          return;
+        }
+        const expRes = await AiAPI.extractDate(optimized.base64Data, optimized.mimeType);
+        if (expRes && expRes.success && expRes.data) {
+          const { expiryDate, batchNumber } = expRes.data;
+          setFormData(prev => ({
+            ...prev,
+            expiryDate: expiryDate || prev.expiryDate,
+            batchNo: batchNumber || prev.batchNo,
+          }));
+          if (expiryDate || batchNumber) {
+            notify.success('تم استخراج تاريخ الصلاحية ورقم الدفعة بنجاح عبر OCR');
+          } else {
+            notify.warning('لم يتم العثور على تاريخ صلاحية واضح في الصورة');
+          }
+        } else {
+          notify.error(expRes?.error || 'تعذر قراءة تاريخ الصلاحية، يرجى المحاولة بصورة أوضح');
+        }
+        return;
+      }
+
+      const response = await AiAPI.scanProductLabel(optimized.base64Data, optimized.mimeType);
 
       if (response && response.success && response.data) {
         const data = response.data;
         setFormData(prev => {
           const next = { ...prev };
           if (data.productName) {
-            next.name = data.productName;
+            const cleanName = data.productName.trim();
+            const weight = data.netWeightOrVolume ? String(data.netWeightOrVolume).trim() : '';
+            next.name =
+              weight && !cleanName.toLowerCase().includes(weight.toLowerCase())
+                ? `${cleanName} ${weight}`
+                : cleanName;
           }
           if (data.barcode && !next.barcode) {
             next.barcode = data.barcode;
@@ -596,15 +676,27 @@ export function ProductForm({
             next.batchNo = data.batchNumber;
           }
           if (data.suggestedCategory) {
-            const match = CATEGORIES.find(
-              c => c.label.toLowerCase() === data.suggestedCategory?.toLowerCase()
-            );
+            const catRaw = data.suggestedCategory.trim().toLowerCase();
+            const match =
+              CATEGORIES.find(c => c.label.toLowerCase() === catRaw) ||
+              CATEGORIES.find(
+                c =>
+                  (catRaw.includes('غذائ') && c.label === 'مواد أساسية') ||
+                  (catRaw.includes('تنظيف') && c.label === 'منظفات') ||
+                  c.label.toLowerCase().includes(catRaw) ||
+                  catRaw.includes(c.label.toLowerCase())
+              );
             if (match) {
               next.category = match.label;
             }
           }
-          if (!next.imageUrl) {
-            next.imageUrl = dataUrl;
+          if (
+            !next.imageUrl &&
+            optimized.dataUrl &&
+            optimized.mimeType.startsWith('image/') &&
+            optimized.dataUrl.startsWith('data:image/')
+          ) {
+            next.imageUrl = optimized.dataUrl;
           }
           return next;
         });
@@ -679,6 +771,15 @@ export function ProductForm({
       }
     }
 
+    for (const tier of formData.packTiers) {
+      const conflict = findConflictingProduct(tier.barcode, productId);
+      if (conflict) {
+        notify.error(`باركود العبوة "${tier.barcode}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     // The frontend block for selling below buy price was removed
     const cPrice = Number(formData.creditPrice || 0);
 
@@ -707,19 +808,37 @@ export function ProductForm({
         return;
       }
 
+      const existingBatches = Array.isArray(existing.expiryBatches) ? existing.expiryBatches : [];
+      const firstBatchLoc =
+        existingBatches[0]?.location ||
+        (Number(formData.warehouseStock) > 0 && Number(formData.shopStock) === 0
+          ? 'warehouse'
+          : 'shop');
       const updatedExpiryBatches = normalizedFormData.expiryDate
-        ? [
-            {
-              batchNo:
-                normalizedFormData.batchNo ||
-                existing.expiryBatches?.[0]?.batchNo ||
-                `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
-              qty: totalStock,
-              expiryDate: normalizedFormData.expiryDate,
-            },
-            ...(existing.expiryBatches?.slice(1) || []),
-          ]
-        : existing.expiryBatches || [];
+        ? existingBatches.length > 1
+          ? [
+              {
+                ...existingBatches[0],
+                batchNo:
+                  normalizedFormData.batchNo ||
+                  existingBatches[0]?.batchNo ||
+                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                expiryDate: normalizedFormData.expiryDate,
+              },
+              ...existingBatches.slice(1),
+            ]
+          : [
+              {
+                batchNo:
+                  normalizedFormData.batchNo ||
+                  existingBatches[0]?.batchNo ||
+                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                qty: totalStock,
+                expiryDate: normalizedFormData.expiryDate,
+                location: firstBatchLoc,
+              },
+            ]
+        : existingBatches;
 
       const updated = {
         ...existing,
@@ -730,6 +849,11 @@ export function ProductForm({
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          packTiers: normalizedFormData.packTiers,
+          taxRatePct:
+            normalizedFormData.taxRatePct.trim() !== ''
+              ? Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0))
+              : undefined,
           isComposite: normalizedFormData.isComposite,
           components: normalizedFormData.components,
         },
@@ -823,6 +947,12 @@ export function ProductForm({
         imageUrl: normalizedFormData.imageUrl || '',
         metadata: {
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          packTiers: normalizedFormData.packTiers,
+          ...(normalizedFormData.taxRatePct.trim() !== ''
+            ? {
+                taxRatePct: Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0)),
+              }
+            : {}),
           isComposite: normalizedFormData.isComposite,
           components: normalizedFormData.components,
         },
@@ -943,7 +1073,10 @@ export function ProductForm({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowOcrCapture(true)}
+                      onClick={() => {
+                        setOcrCaptureMode('label');
+                        setShowOcrCapture(true);
+                      }}
                       disabled={isScanningOcr}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-bold text-xs shadow-sm transition-all active:scale-95 disabled:opacity-50"
                       title="مسح وتصوير عبوة المنتج بالذكاء الاصطناعي لاستخراج الاسم والباركود وتاريخ الصلاحية"
@@ -1109,6 +1242,80 @@ export function ProductForm({
                       </div>
                     )}
                   </div>
+
+                  {/* تعدد وحدات القياس والعبوات الإضافية (Multi-UoM) */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <FieldLabel optional>وحدات التعبئة الإضافية (حزمة / علبة / كرتون)</FieldLabel>
+                    <div className="grid grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={newPackTier.label}
+                        onChange={e => setNewPackTier(p => ({ ...p, label: e.target.value }))}
+                        placeholder="التسمية (مثال: ربطة 6)"
+                        className="col-span-3 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="number"
+                        min="2"
+                        value={newPackTier.units}
+                        onChange={e => setNewPackTier(p => ({ ...p, units: e.target.value }))}
+                        placeholder="الوحدات"
+                        title="عدد الحبات داخل هذه العبوة"
+                        className="col-span-2 px-2.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-center font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="text"
+                        value={newPackTier.barcode}
+                        onChange={e => setNewPackTier(p => ({ ...p, barcode: e.target.value }))}
+                        placeholder="باركود العبوة..."
+                        className="col-span-4 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={newPackTier.unitPrice}
+                        onChange={e => setNewPackTier(p => ({ ...p, unitPrice: e.target.value }))}
+                        placeholder="سعر الحبة (دج)"
+                        title="سعر الحبة داخل هذه العبوة (اختياري)"
+                        className="col-span-2 px-2 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={addPackTier}
+                        title="إضافة وحدة تعبئة"
+                        className="col-span-1 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 flex items-center justify-center transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {formData.packTiers.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {formData.packTiers.map(tier => (
+                          <div
+                            key={tier.barcode}
+                            className="flex items-center gap-2 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 rounded-lg text-xs"
+                          >
+                            <span className="font-bold">📦 {tier.label}</span>
+                            <span className="font-mono text-[11px] opacity-80">×{tier.units}</span>
+                            <span className="font-mono text-[11px]">{tier.barcode}</span>
+                            {tier.unitPrice ? (
+                              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                ({tier.unitPrice} دج/وحدة)
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => removePackTier(tier.barcode)}
+                              className="text-amber-500 hover:text-red-500 transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* ── Section: المنتج المركب ── */}
@@ -1261,20 +1468,35 @@ export function ProductForm({
 
                 {/* ── Section: تواريخ وصلاحية ── */}
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
-                    <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center text-sm font-black">
-                      📅
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center text-sm font-black">
+                        📅
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                          تواريخ وصلاحية
+                        </h3>
+                        {productId && (
+                          <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+                            تعديل تاريخ الانتهاء ورقم الدفعة
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="font-bold text-slate-800 dark:text-slate-100">
-                        تواريخ وصلاحية
-                      </h3>
-                      {productId && (
-                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
-                          تعديل تاريخ الانتهاء ورقم الدفعة
-                        </p>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOcrCaptureMode('expiry');
+                        setShowOcrCapture(true);
+                      }}
+                      disabled={isScanningOcr}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-bold text-xs transition-all active:scale-95 disabled:opacity-50"
+                      title="تصوير تاريخ الصلاحية فقط"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>مسح الصلاحية</span>
+                    </button>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -1472,6 +1694,20 @@ export function ProductForm({
                         onMouseUp={keepNumericSelectionOnMouseUp}
                       />
                     </div>
+                  </div>
+                  <div>
+                    <FieldLabel optional>نسبة الضريبة المخصصة للمنتج (% TVA)</FieldLabel>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      placeholder="افتراضي (إعدادات المتجر)"
+                      value={formData.taxRatePct}
+                      onChange={e => setFormData({ ...formData, taxRatePct: e.target.value })}
+                      className="w-full max-w-xs px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-800 dark:text-slate-100"
+                      dir="ltr"
+                    />
                   </div>
                 </div>
 
@@ -1728,7 +1964,9 @@ export function ProductForm({
             <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                 <h3 className="font-black text-slate-800 dark:text-slate-100 text-base">
-                  مسح عبوة المنتج بالذكاء الاصطناعي (OCR)
+                  {ocrCaptureMode === 'expiry'
+                    ? 'مسح تاريخ الصلاحية ورقم الدفعة (OCR)'
+                    : 'مسح عبوة المنتج بالذكاء الاصطناعي (OCR)'}
                 </h3>
                 <button
                   type="button"
@@ -1741,8 +1979,16 @@ export function ProductForm({
               <UnifiedCameraCapture
                 onCapture={handleOcrProductCapture}
                 onCancel={() => setShowOcrCapture(false)}
-                title="تصوير عبوة المنتج أو ملصق الباركود"
-                description="وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً"
+                title={
+                  ocrCaptureMode === 'expiry'
+                    ? 'تصوير تاريخ الانتهاء (EXP / DLUO)'
+                    : 'تصوير عبوة المنتج أو ملصق الباركود'
+                }
+                description={
+                  ocrCaptureMode === 'expiry'
+                    ? 'وجه الكاميرا نحو منطقة تاريخ انتهاء الصلاحية ورقم الدفعة فقط'
+                    : 'وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً'
+                }
                 acceptPdf={false}
               />
             </div>

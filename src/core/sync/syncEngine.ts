@@ -342,15 +342,28 @@ class SyncEngine {
 
   async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
     if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
+    const rawDoc = authoritativeDoc as { clientDocId?: string };
+    const clientDocId = typeof rawDoc.clientDocId === 'string' ? rawDoc.clientDocId : undefined;
     const doc = parseDocument(authoritativeDoc);
-    await db.documents.put(doc as never);
+    if (
+      clientDocId &&
+      clientDocId !== doc.id &&
+      db.documents &&
+      typeof db.documents.delete === 'function'
+    ) {
+      await db.documents.delete(clientDocId as never);
+    }
+    await db.documents.put({ ...doc, pendingSync: false } as never);
     const state = useStore.getState();
     await state.setDocuments((prev: ErpDocument[]) => {
-      const idx = prev.findIndex(d => String(d.id) === String(doc.id));
-      if (idx === -1) return [doc, ...prev];
-      const next = [...prev];
-      next[idx] = doc;
-      return next;
+      const next = prev.filter(
+        d => !(clientDocId && clientDocId !== doc.id && String(d.id) === String(clientDocId))
+      );
+      const idx = next.findIndex(d => String(d.id) === String(doc.id));
+      if (idx === -1) return [{ ...doc, pendingSync: false }, ...next];
+      const updated = [...next];
+      updated[idx] = { ...doc, pendingSync: false };
+      return updated;
     });
   }
 
@@ -410,14 +423,76 @@ class SyncEngine {
 
   async rollbackOutboxItem(item: { rollback?: unknown }): Promise<void> {
     const rollback = item.rollback as
-      { type?: string; invoiceId?: string; previousDocument?: unknown } | undefined;
-    if (!rollback || rollback.type !== 'cancel_invoice' || !rollback.previousDocument) return;
+      | {
+          type?: string;
+          invoiceId?: string;
+          previousDocument?: unknown;
+          clientDocId?: string;
+          previousCustomer?: Customer | null;
+          productRollbacks?: Array<{ id: string | number; previousShopStock: number }>;
+        }
+      | undefined;
+    if (!rollback) return;
 
-    const previous = parseDocument(rollback.previousDocument);
-    await db.documents.put(previous as never);
-    await useStore.getState().setDocuments((prev: ErpDocument[]) => {
-      return prev.map(d => (String(d.id) === String(previous.id) ? previous : d));
-    });
+    if (rollback.type === 'cancel_invoice' && rollback.previousDocument) {
+      const previous = parseDocument(rollback.previousDocument);
+      await db.documents.put(previous as never);
+      await useStore.getState().setDocuments((prev: ErpDocument[]) => {
+        return prev.map(d => (String(d.id) === String(previous.id) ? previous : d));
+      });
+      return;
+    }
+
+    if (rollback.type === 'checkout_optimistic') {
+      const { clientDocId, previousCustomer, productRollbacks } = rollback;
+      if (clientDocId) {
+        if (db.documents && typeof db.documents.delete === 'function') {
+          await db.documents.delete(clientDocId as never);
+        }
+        if (db.ledger && typeof db.ledger.where === 'function') {
+          await db.ledger
+            .where('documentRef')
+            .equals(clientDocId)
+            .delete()
+            .catch(() => {});
+        }
+      }
+
+      const state = useStore.getState();
+      if (clientDocId && typeof state.setDocuments === 'function') {
+        await state.setDocuments((prev: ErpDocument[]) =>
+          prev.filter(d => String(d.id) !== String(clientDocId))
+        );
+      }
+      if (clientDocId && typeof state.setLedger === 'function') {
+        await state.setLedger(prev =>
+          prev.filter(entry => String(entry.documentRef) !== String(clientDocId))
+        );
+      }
+      if (previousCustomer && previousCustomer.id) {
+        const restoredCustomer = parseCustomer(previousCustomer);
+        if (db.customers && typeof db.customers.put === 'function') {
+          await db.customers.put(restoredCustomer as never);
+        }
+        if (typeof state.setCustomers === 'function') {
+          await state.setCustomers((prev: Customer[]) =>
+            prev.map(c => (String(c.id) === String(restoredCustomer.id) ? restoredCustomer : c))
+          );
+        }
+      }
+      if (Array.isArray(productRollbacks) && productRollbacks.length > 0) {
+        if (typeof state.updateProductsDelta === 'function') {
+          await state
+            .updateProductsDelta(
+              productRollbacks.map(r => ({
+                id: resolveEntityId(r.id),
+                shopStock: r.previousShopStock,
+              })) as Partial<Product>[]
+            )
+            .catch(() => {});
+        }
+      }
+    }
   }
 }
 

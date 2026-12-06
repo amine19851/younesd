@@ -36,6 +36,15 @@ export interface AppSettings {
   // Backup & Sync
   autoBackupLocal: boolean;
   autoSyncCloud: boolean;
+  offsiteBackupDir: string;
+  offsiteEncryptionEnabled: boolean;
+  offsiteEncryptionPassword: string;
+  cloudBackupProvider: 'none' | 's3' | string;
+  cloudBackupEndpoint: string;
+  cloudBackupBucket: string;
+  cloudBackupRegion: string;
+  cloudBackupAccessKey: string;
+  cloudBackupSecretKey: string;
 
   // Shifts, RBAC & Stock
   requirePinForVoid: boolean;
@@ -43,10 +52,20 @@ export interface AppSettings {
   enforceOpenShift: boolean;
   allowNegativeStock: boolean;
   lockDate: string;
+  returnWindowHours: number;
+  quickReturnMaxCashDzd: number;
 
   // Pricing & Taxes
   taxPercent: number;
+  tvaEnabled: boolean;
+  tvaMode: 'inclusive' | 'exclusive';
   creditMarkupPct: number;
+
+  // Loyalty Program
+  loyaltyEnabled: boolean;
+  loyaltyEarnDzdPerPoint: number;
+  loyaltyRedeemDzdPerPoint: number;
+  loyaltyMinRedeemPoints: number;
 
   // AI & OCR
   geminiApiKey: string;
@@ -62,10 +81,10 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  storeName: 'سوبرماركت يونس (YOUNES SUPERMARKET)',
-  storeAddress: 'حي 5 جويلية، باب الزوار، الجزائر',
-  storePhone: '0550112233',
-  storeFooter: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.',
+  storeName: '',
+  storeAddress: '',
+  storePhone: '',
+  storeFooter: 'شكراً لزيارتكم!',
   invoiceFooter: '',
   taxId: '',
   currency: 'د.ج',
@@ -78,18 +97,35 @@ export const DEFAULT_SETTINGS: AppSettings = {
   arabicRasterMode: false,
   autoBackupLocal: true,
   autoSyncCloud: false,
+  offsiteBackupDir: '',
+  offsiteEncryptionEnabled: false,
+  offsiteEncryptionPassword: '',
+  cloudBackupProvider: 'none',
+  cloudBackupEndpoint: '',
+  cloudBackupBucket: '',
+  cloudBackupRegion: 'auto',
+  cloudBackupAccessKey: '',
+  cloudBackupSecretKey: '',
   requirePinForVoid: false,
   enforceShiftBalance: false,
   enforceOpenShift: false,
   allowNegativeStock: true, // matches initial Zustand state
   lockDate: '',
+  returnWindowHours: 24,
+  quickReturnMaxCashDzd: 0,
   taxPercent: 0,
+  tvaEnabled: false,
+  tvaMode: 'inclusive',
   creditMarkupPct: 5,
+  loyaltyEnabled: true,
+  loyaltyEarnDzdPerPoint: 100,
+  loyaltyRedeemDzdPerPoint: 1,
+  loyaltyMinRedeemPoints: 10,
   defaultMinStock: 5,
   barcodeSound: true,
   showLogoOnInvoice: false,
   geminiApiKey: '',
-  geminiModel: 'gemini-3.8-flash',
+  geminiModel: 'gemini-4-hydrogen',
   geminiTemperature: 0.2,
   scaleWeightPrefixes: '20,21,24,25,26,27,28,29',
   scalePricePrefixes: '22,23',
@@ -136,6 +172,11 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'geminiModel',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
+  'offsiteBackupDir',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
 ];
 
 export const ALLOWLISTED_KEYS = new Set([
@@ -168,12 +209,31 @@ export const ALLOWLISTED_KEYS = new Set([
   'storeFooter',
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteBackupDir',
+  'offsiteEncryptionEnabled',
+  'offsiteEncryptionPassword',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
+  'cloudBackupAccessKey',
+  'cloudBackupSecretKey',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
   'geminiApiKey',
   'geminiModel',
   'geminiTemperature',
+  'tvaEnabled',
+  'tvaMode',
+  'loyaltyEnabled',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -185,12 +245,17 @@ const BOOLEAN_KEYS = new Set([
   'importRoundTo5',
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteEncryptionEnabled',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
   'allowNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',
+  'loyaltyEnabled',
+  'tvaEnabled',
 ]);
 
 const NUMBER_KEYS = new Set([
@@ -199,6 +264,11 @@ const NUMBER_KEYS = new Set([
   'printerPort',
   'defaultMinStock',
   'geminiTemperature',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
@@ -223,6 +293,9 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   }
   // Never retain secret API keys inside browser client state
   result.geminiApiKey = '';
+  result.offsiteEncryptionPassword = '';
+  result.cloudBackupAccessKey = '';
+  result.cloudBackupSecretKey = '';
   for (const key of NUMBER_KEYS) {
     result[key] = parseNumber(raw[key], DEFAULT_SETTINGS[key] as number);
   }
@@ -239,6 +312,13 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   result.printMode = VALID_PRINT_MODES.has(rawPrintMode)
     ? (rawPrintMode as AppSettings['printMode'])
     : DEFAULT_SETTINGS.printMode;
+
+  result.tvaMode =
+    String(raw.tvaMode || '')
+      .trim()
+      .toLowerCase() === 'exclusive'
+      ? 'exclusive'
+      : 'inclusive';
 
   return result;
 }

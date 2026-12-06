@@ -2,10 +2,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { render, act } from '@testing-library/react';
+import toast from 'react-hot-toast';
 import App from '../App';
 import * as apiClient from '../api/client';
 import { useStore } from '../store/useStore';
 import { io } from 'socket.io-client';
+
+vi.mock('react-hot-toast', async () => {
+  const actual = await vi.importActual<typeof import('react-hot-toast')>('react-hot-toast');
+  const mockToast = vi.fn();
+  Object.assign(mockToast, actual.default);
+  return {
+    ...actual,
+    default: mockToast,
+  };
+});
 
 // Mock dependencies
 vi.mock('../api/client', async () => {
@@ -76,5 +87,48 @@ describe('App Boot Auth Gate', () => {
 
     // Also assert that socket.io wasn't initialized
     expect(io).not.toHaveBeenCalled();
+  });
+
+  it('displays toast warning when superpos:printer-warning event is dispatched', async () => {
+    render(<App />);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('superpos:printer-warning', {
+          detail: {
+            code: 'ARABIC_RASTER_RECOMMENDED',
+            message: 'يرجى تفعيل وضع النقطية العربية للطباعة الحرارية',
+          },
+        })
+      );
+    });
+
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(
+      'يرجى تفعيل وضع النقطية العربية للطباعة الحرارية',
+      expect.objectContaining({
+        id: 'ARABIC_RASTER_RECOMMENDED',
+      })
+    );
+  });
+
+  it('[CICD-01] does not fetch /imported_suppliers.json during admin factory reset boot', async () => {
+    localStorage.setItem('admin_reset_approved', 'true');
+    localStorage.removeItem('system_sanitized_v1');
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+
+    try {
+      render(<App />);
+      await act(async () => {
+        await new Promise(r => setTimeout(r, 100));
+      });
+
+      const fetchedUrls = fetchSpy.mock.calls.map(call => String(call[0]));
+      expect(fetchedUrls.some(url => url.includes('imported_suppliers.json'))).toBe(false);
+    } finally {
+      localStorage.removeItem('admin_reset_approved');
+      localStorage.removeItem('system_sanitized_v1');
+    }
   });
 });

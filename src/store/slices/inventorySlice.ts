@@ -1,5 +1,6 @@
 import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater, OcrInvoiceProduct } from '../storeTypes';
+import { AppState, ArrayUpdater, OcrInvoiceProduct, OcrIngestOptions } from '../storeTypes';
+import { calculateInvoiceDueDate } from '../../modules/Purchases/Suppliers/utils/supplierInvoiceUtils';
 import { Product, ErpDocument } from '../../shared/types';
 import {
   Supplier,
@@ -14,6 +15,7 @@ import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { warehouseEnabled } from '../../shared/config/features';
 import { toCents, fromCents, addCents, mulCents } from '../../core/financial/money';
+import { getAllProductBarcodes } from '../../shared/utils/scaleBarcode';
 
 export const createInventorySlice: StateCreator<
   AppState,
@@ -115,11 +117,25 @@ export const createInventorySlice: StateCreator<
   },
 
   mergeDocumentsDelta: async (changedDocs: Partial<ErpDocument>[]) => {
-    const parsed = changedDocs.filter(Boolean).map(d => parseDocument(d));
+    const parsed = changedDocs.filter(Boolean).map(d => {
+      const rawClientDocId =
+        typeof (d as { clientDocId?: unknown }).clientDocId === 'string'
+          ? String((d as { clientDocId?: unknown }).clientDocId)
+          : undefined;
+      return { doc: { ...parseDocument(d), pendingSync: false }, clientDocId: rawClientDocId };
+    });
     if (parsed.length === 0) return;
+
+    const obsoleteClientIds = new Set<string>();
+    parsed.forEach(({ doc, clientDocId }) => {
+      if (clientDocId && clientDocId !== String(doc.id)) {
+        obsoleteClientIds.add(clientDocId);
+      }
+    });
+
     set((state: AppState) => {
-      const next = [...state.documents];
-      for (const doc of parsed) {
+      const next = state.documents.filter(d => !obsoleteClientIds.has(String(d.id)));
+      for (const { doc } of parsed) {
         const idx = next.findIndex(d => String(d.id) === String(doc.id));
         if (idx !== -1) next[idx] = doc;
         else next.unshift(doc);
@@ -128,7 +144,16 @@ export const createInventorySlice: StateCreator<
       next.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
       return { documents: next.length > 2000 ? next.slice(0, 2000) : next };
     });
-    await safeBulkPut(db.documents, parsed, 'merging documents delta to Dexie');
+    if (obsoleteClientIds.size > 0 && db.documents && typeof db.documents.delete === 'function') {
+      await Promise.all(
+        Array.from(obsoleteClientIds).map(cid => db.documents.delete(cid as never))
+      );
+    }
+    await safeBulkPut(
+      db.documents,
+      parsed.map(p => p.doc),
+      'merging documents delta to Dexie'
+    );
   },
 
   setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {
@@ -145,25 +170,34 @@ export const createInventorySlice: StateCreator<
     ocrProducts: OcrInvoiceProduct[],
     supplierId: string | number,
     totalAmount: number,
-    invoiceNumber?: string
+    invoiceNumber?: string,
+    options?: OcrIngestOptions
   ) => {
     const state = get();
 
     if (!supplierId || supplierId === '') {
       throw new Error('Cannot ingest OCR invoice: supplierId is missing.');
     }
-    const supplierExists = state.suppliers.some((s: Supplier) => s.id === supplierId);
-    if (!supplierExists) {
+    const supplierObj = state.suppliers.find((s: Supplier) => s.id === supplierId);
+    if (!supplierObj) {
       throw new Error(
         `Cannot ingest OCR invoice: Supplier with id ${supplierId} does not exist in local state.`
       );
     }
 
-    const newPoId = `PO-tmp_${uuid()}`;
-    const invoiceDate = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
+    const newPoId = `PO-${uuid()}`;
+    const newInvoiceId = `INV-${newPoId}`;
+    const rawDate = options?.invoiceDate ? String(options.invoiceDate).trim() : '';
+    const invoiceDate = /^\d{4}-\d{2}-\d{2}/.test(rawDate)
+      ? rawDate.slice(0, 10)
+      : (new Date().toISOString().split('T')[0] ?? new Date().toISOString());
+    const dueDate = calculateInvoiceDueDate(invoiceDate, supplierObj.paymentTerms);
+    const discountAmount = Math.max(0, Number(options?.discountAmount) || 0);
+    const taxAmount = Math.max(0, Number(options?.taxAmount) || 0);
+    const stampDuty = Math.max(0, Number(options?.stampDuty) || 0);
 
     const poItems: PurchaseOrderItem[] = [];
-    const productsToUpdate: Product[] = [];
+    const updatedProductsMap = new Map<string, Product>();
     const newProductsToCreate: Product[] = [];
     const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
     const purchaseProductsPayload: Array<{
@@ -175,35 +209,50 @@ export const createInventorySlice: StateCreator<
       expiryDate?: string;
     }> = [];
 
-    ocrProducts.forEach((p: OcrInvoiceProduct) => {
-      let finalBarcode = p.barcode;
-      const qty = p.convertedQty ?? p.qty;
-      let existingProduct = state.products.find((sp: Product) => sp.barcode === finalBarcode);
+    const isActiveProduct = (sp: Product) => sp.status !== 'deleted' && sp.status !== 'archived';
+    const matchesBarcode = (sp: Product, code: string) => getAllProductBarcodes(sp).includes(code);
 
-      if (!finalBarcode) {
-        finalBarcode = '';
+    ocrProducts.forEach((p: OcrInvoiceProduct) => {
+      const finalBarcode = p.barcode ? String(p.barcode).trim() : '';
+      const qty = p.convertedQty ?? p.qty;
+
+      let existingProduct: Product | undefined;
+      if (p.productId !== undefined && p.productId !== null && String(p.productId).trim() !== '') {
+        existingProduct =
+          updatedProductsMap.get(String(p.productId)) ||
+          state.products.find((sp: Product) => String(sp.id) === String(p.productId));
+      }
+
+      if (!existingProduct && finalBarcode) {
+        existingProduct =
+          Array.from(updatedProductsMap.values()).find(sp => matchesBarcode(sp, finalBarcode)) ||
+          state.products.find(
+            (sp: Product) => isActiveProduct(sp) && matchesBarcode(sp, finalBarcode)
+          );
       }
 
       if (!existingProduct && p.isNew === false) {
-        existingProduct = state.products.find((sp: Product) => sp.name === p.name);
+        existingProduct =
+          Array.from(updatedProductsMap.values()).find(sp => sp.name === p.name) ||
+          state.products.find((sp: Product) => isActiveProduct(sp) && sp.name === p.name);
       }
 
       let assignedBatchNo: string | undefined;
 
       if (existingProduct) {
-        const oldQty = warehouseEnabled
-          ? existingProduct.warehouseStock || 0
-          : existingProduct.shopStock || 0;
+        const oldShop = existingProduct.shopStock || 0;
+        const oldWarehouse = existingProduct.warehouseStock || 0;
+        const totalOldQty = oldShop + oldWarehouse;
         const oldPrice = existingProduct.buyPrice;
         let newBuyPrice = p.buyPrice;
 
-        if (oldQty > 0 && oldPrice > 0) {
+        if (totalOldQty > 0 && oldPrice > 0) {
           const totalValueCents = addCents(
-            mulCents(toCents(oldPrice), oldQty),
+            mulCents(toCents(oldPrice), totalOldQty),
             mulCents(toCents(p.buyPrice), qty)
           );
-          const newQty = oldQty + qty;
-          newBuyPrice = fromCents(Math.round(totalValueCents / newQty));
+          const newTotalQty = totalOldQty + qty;
+          newBuyPrice = fromCents(Math.round(totalValueCents / newTotalQty));
         }
 
         const newBatches = [...(existingProduct.expiryBatches || [])];
@@ -223,10 +272,12 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(newBuyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          ...(warehouseEnabled ? { warehouseStock: oldQty + qty } : { shopStock: oldQty + qty }),
+          ...(warehouseEnabled
+            ? { warehouseStock: oldWarehouse + qty }
+            : { shopStock: oldShop + qty }),
           expiryBatches: newBatches,
         };
-        productsToUpdate.push(updatedProduct);
+        updatedProductsMap.set(String(updatedProduct.id), updatedProduct);
       } else {
         const newBatches: NonNullable<Product['expiryBatches']> = [];
         if (p.expiryDate) {
@@ -256,12 +307,12 @@ export const createInventorySlice: StateCreator<
           expiryBatches: newBatches,
           salesHistory: [],
         };
-        productsToUpdate.push(newProduct);
+        updatedProductsMap.set(String(newProduct.id), newProduct);
         newProductsToCreate.push(newProduct);
       }
 
-      const latestProduct = productsToUpdate[productsToUpdate.length - 1];
-      const resolvedProductId = existingProduct?.id || latestProduct?.id;
+      const resolvedProductId =
+        existingProduct?.id || newProductsToCreate[newProductsToCreate.length - 1]?.id;
 
       poItems.push({
         id: `tmp_${uuid()}`,
@@ -289,6 +340,13 @@ export const createInventorySlice: StateCreator<
       }
     });
 
+    const productsToUpdate = Array.from(updatedProductsMap.values());
+
+    const subtotalAmount =
+      options?.subtotalAmount !== undefined
+        ? Number(options.subtotalAmount) || 0
+        : fromCents(poItems.reduce((sumCents, it) => sumCents + toCents(Number(it.total) || 0), 0));
+
     const newPO: PurchaseOrder = {
       id: newPoId,
       supplierId,
@@ -298,11 +356,12 @@ export const createInventorySlice: StateCreator<
       items: poItems,
     };
     const newInvoice: SupplierInvoice = {
-      id: 'INV-' + newPoId,
+      id: newInvoiceId,
       invoiceNumber: invoiceNumber || '',
       supplierId,
       poId: newPoId,
       date: invoiceDate,
+      dueDate,
       totalAmount,
       paidAmount: 0,
       status: 'غير مدفوعة',
@@ -314,6 +373,19 @@ export const createInventorySlice: StateCreator<
     if (productsToUpdate.length > 0) {
       await state.updateProductsDelta(productsToUpdate);
     }
+
+    // Queue Purchase Order FIRST so supplier_invoices can link purchaseOrderId and PO survives reload
+    await enqueue({
+      endpoint: '/api/purchase-orders',
+      method: 'POST',
+      payload: {
+        ...newPO,
+        orderNumber: invoiceNumber || newPoId,
+        supplierName: supplierObj.name,
+        idempotencyKey: `PO-CREATE-${newPoId}`,
+      },
+      idempotencyKey: `PO-CREATE-${newPoId}`,
+    });
 
     // Queue brand-new products BEFORE /api/purchase so reconcileIds maps tmp_ -> real ID
     // Keep server initial stocks at 0 so the subsequent /api/purchase adds warehouseStock once without 2x duplication
@@ -340,7 +412,12 @@ export const createInventorySlice: StateCreator<
       payload: {
         idempotencyKey,
         supplierId,
+        poId: newPoId,
+        supplierInvoiceId: newInvoice.id,
         location: targetLocation,
+        discountAmount,
+        taxAmount,
+        stampDuty,
         products: purchaseProductsPayload,
       },
       idempotencyKey,
@@ -349,9 +426,36 @@ export const createInventorySlice: StateCreator<
     await enqueue({
       endpoint: '/api/supplier-invoices',
       method: 'POST',
-      payload: newInvoice,
+      payload: {
+        ...newInvoice,
+        subtotalAmount,
+        discountAmount,
+        taxAmount,
+        stampDuty,
+      },
       idempotencyKey: `SUP-INV-${newInvoice.id}`,
     });
+
+    const invoiceAmountCents = toCents(totalAmount);
+    if (invoiceAmountCents > 0) {
+      await state.setSuppliers((prevSuppliers: Supplier[]) =>
+        prevSuppliers.map((sup: Supplier) => {
+          if (String(sup.id) !== String(supplierId)) return sup;
+          const prevCents =
+            typeof sup.balanceCents === 'number'
+              ? sup.balanceCents
+              : toCents(sup.debt ?? sup.outstandingBalance ?? 0);
+          const nextCents = prevCents + invoiceAmountCents;
+          const nextBalance = fromCents(nextCents);
+          return {
+            ...sup,
+            debt: nextBalance,
+            outstandingBalance: nextBalance,
+            balanceCents: nextCents,
+          };
+        })
+      );
+    }
 
     await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
     await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);

@@ -6,6 +6,7 @@ import {
   TabTriggerSlotProps,
   TabListProps,
 } from 'expo-router/ui';
+import type { Href } from 'expo-router';
 import { Pressable, View, StyleSheet } from 'react-native';
 
 import { ThemedText } from './themed-text';
@@ -24,6 +25,9 @@ export default function AppTabs() {
           </TabTrigger>
           <TabTrigger name="review" href="/review" asChild>
             <TabButton>المراجعة</TabButton>
+          </TabTrigger>
+          <TabTrigger name="ocr" href={'/ocr' as Href} asChild>
+            <TabButton>فاتورة OCR</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
             <TabButton>الإعدادات</TabButton>

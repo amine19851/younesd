@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Database from 'better-sqlite3';
@@ -8,14 +9,11 @@ import {
   verifyBackupFile,
   restoreBackup,
 } from '../services/backupService.js';
-import { fileURLToPath } from 'url';
-
-const currentDir =
-  typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
 describe('Backup and Restore (Server)', () => {
-  const backupDest = path.join(currentDir, 'test_backup.db');
-  const tempRestoreDbPath = path.join(currentDir, 'test_restored.sqlite');
+  const tempWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-backup-test-'));
+  const backupDest = path.join(tempWorkDir, 'test_backup.db');
+  const tempRestoreDbPath = path.join(tempWorkDir, 'test_restored.sqlite');
   let db;
 
   beforeAll(() => {
@@ -26,28 +24,7 @@ describe('Backup and Restore (Server)', () => {
 
   afterAll(() => {
     try {
-      if (fs.existsSync(backupDest)) fs.unlinkSync(backupDest);
-    } catch {
-      /* ignore */
-    }
-    try {
-      if (fs.existsSync(backupDest + '.manifest.json'))
-        fs.unlinkSync(backupDest + '.manifest.json');
-    } catch {
-      /* ignore */
-    }
-    try {
-      if (fs.existsSync(tempRestoreDbPath)) fs.unlinkSync(tempRestoreDbPath);
-    } catch {
-      /* ignore */
-    }
-    try {
-      const rollbacks = fs
-        .readdirSync(currentDir)
-        .filter(f => f.startsWith('test_restored.sqlite.rollback-'));
-      for (const f of rollbacks) {
-        fs.unlinkSync(path.join(currentDir, f));
-      }
+      fs.rmSync(tempWorkDir, { recursive: true, force: true });
     } catch {
       /* ignore */
     }
@@ -91,7 +68,7 @@ describe('Backup and Restore (Server)', () => {
   });
 
   it('T2: Reject too-small backup via verifyBackupFile', () => {
-    const tinyPath = path.join(currentDir, 'tiny_backup.db');
+    const tinyPath = path.join(tempWorkDir, 'tiny_backup.db');
     fs.writeFileSync(tinyPath, 'tiny');
 
     expect(() => {
@@ -106,7 +83,7 @@ describe('Backup and Restore (Server)', () => {
   });
 
   it('T3: Corrupt byte throws in verify', async () => {
-    const corruptPath = path.join(currentDir, 'corrupt_backup.db');
+    const corruptPath = path.join(tempWorkDir, 'corrupt_backup.db');
     fs.copyFileSync(backupDest, corruptPath);
 
     const tempDb = new Database(corruptPath, { readonly: true });

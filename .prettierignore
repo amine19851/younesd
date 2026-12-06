@@ -33,9 +33,6 @@ refactor_suppliers.cjs
 refactor_suppliers2.cjs
 replace_any.cjs
 
-# ملفات بيانات
-public/imported_suppliers.json
-
 # ملفات القفل
 package-lock.json
 server/package-lock.json

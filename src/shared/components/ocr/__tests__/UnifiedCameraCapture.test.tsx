@@ -125,4 +125,66 @@ describe('UnifiedCameraCapture Component', () => {
 
     window.FileReader = originalFileReader;
   });
+
+  it('يرفض PDF افتراضياً وحجم الملفات فوق 10 ميغابايت، ويدعم المسح متعدد الصفحات عند التفعيل', async () => {
+    const { rerender } = render(<UnifiedCameraCapture onCapture={mockOnCapture} />);
+    const inputDefault = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(inputDefault.accept).toBe('image/*');
+
+    const pdfFile = new File(['%PDF-1.7'], 'doc.pdf', { type: 'application/pdf' });
+    fireEvent.change(inputDefault, { target: { files: [pdfFile] } });
+    expect(mockOnCapture).not.toHaveBeenCalled();
+
+    const oversized = new File(['x'], 'huge.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(oversized, 'size', { value: 11 * 1024 * 1024 });
+    fireEvent.change(inputDefault, { target: { files: [oversized] } });
+
+    const onMultiMock = vi.fn();
+    rerender(
+      <UnifiedCameraCapture
+        onCapture={mockOnCapture}
+        onCaptureMultiple={onMultiMock}
+        acceptPdf={true}
+        allowMultiPage={true}
+        maxPages={5}
+      />
+    );
+    const inputMulti = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(inputMulti.accept).toBe('image/*,application/pdf');
+
+    let readCount = 0;
+    const originalFileReader = window.FileReader;
+    class MultiMockReader {
+      result = '';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        readCount += 1;
+        this.result = `data:image/jpeg;base64,page${readCount}`;
+        this.onload?.();
+      }
+    }
+    window.FileReader = MultiMockReader as unknown as typeof FileReader;
+
+    fireEvent.change(inputMulti, {
+      target: { files: [new File(['p1'], 'p1.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(await screen.findByText('إضافة صفحة (1/5)'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/تم تجهيز 1 صفحة/)).toBeInTheDocument();
+    });
+
+    const inputPage2 = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(inputPage2, {
+      target: { files: [new File(['p2'], 'p2.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(await screen.findByText('تأكيد ومسح (2 صفحات)'));
+
+    expect(onMultiMock).toHaveBeenCalledWith([
+      'data:image/jpeg;base64,page1',
+      'data:image/jpeg;base64,page2',
+    ]);
+
+    window.FileReader = originalFileReader;
+  });
 });

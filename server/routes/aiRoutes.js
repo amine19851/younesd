@@ -3,19 +3,19 @@ const { requireRole } = require('../middleware/auth');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
-const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { db } = require('../db');
 const {
-  getGenAI,
   getGeminiModelName,
   getGeminiApiKey,
-  getGeminiTemperature,
-  enforceAndTrackAiUsage,
   safeParseAiJson,
+  runAiWithFallback,
 } = require('../services/aiService');
 const { uploadsDir } = require('../config/paths');
+const { getAlgiersDate } = require('../services/profitService');
 const ocrService = require('../services/ocrService');
+const { sendInternalError } = require('../utils/sendInternalError');
+const { logAudit } = require('../services/auditService');
 const {
   createAiImageRouter,
   isSafeExternalUrl,
@@ -50,83 +50,160 @@ router.use(createAiImageRouter({ db, requireRole, io }));
 // Route Handlers
 // ==========================================
 
+function createRequestAbortController(req, res) {
+  const controller = new AbortController();
+  const abortIfClosed = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', abortIfClosed);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off('close', abortIfClosed),
+  };
+}
+
 // 🔒 مسار توليد نصي عام للمساعد الذكي — يستخدم مفتاح الخادم فقط (لا مفتاح في العميل).
 router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
     const { prompt } = req.body;
     if (!prompt) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
-    const apiKey = getGeminiApiKey();
-    if (!apiKey)
-      return res.status(401).json({ success: false, error: 'مفتاح Gemini مفقود في الخادم.' });
-    enforceAndTrackAiUsage();
-    const model = getGenAI().getGenerativeModel({
-      model: getGeminiModelName(),
-      generationConfig: { temperature: getGeminiTemperature() },
+
+    const result = await runAiWithFallback({
+      prompt: String(prompt),
+      preferredModel: getGeminiModelName(),
+      signal,
+      trackQuota: true,
+      failureMessage: 'فشل مساعد الذكاء الاصطناعي.',
     });
-    const result = await model.generateContent(prompt);
-    res.json({ success: true, text: result.response.text().trim() });
+    res.json({ success: true, text: result.text.trim(), usedModel: result.usedModel });
   } catch (e) {
-    if (process.env.NODE_ENV !== 'test') console.error('AI generate error:', e);
-    res
-      .status(e.status || 500)
-      .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
+    if (e?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
+    if (e?.status && e.status >= 400 && e.status < 500) {
+      return res
+        .status(e.status)
+        .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
+    }
+    if (e?.status === 504 || e?.status === 502) {
+      return res
+        .status(e.status)
+        .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
+    }
+    return sendInternalError(res, e, 'POST /ai/generate', { includeSuccessFalse: true });
+  } finally {
+    cleanup();
   }
 });
 
 // ==========================================
 // 3. الذكاء الاصطناعي (Smart OCR) - Delegated to ocrService
 // ==========================================
-router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, res) => {
-  try {
-    const { image, mimeType } = req.body;
-    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+function handleOcrRouteError(res, error, fallbackMessage) {
+  if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) {
+    return;
+  }
+  if (process.env.NODE_ENV !== 'test') console.error('OCR Route Error:', error);
 
-    const result = await ocrService.scanSupplierInvoice({ image, mimeType });
+  const msg = String(error?.message || '');
+  const lowerMsg = msg.toLowerCase();
+  const status = Number(error?.status || error?.statusCode || 0);
+
+  if (
+    status === 401 ||
+    lowerMsg.includes('api key not valid') ||
+    lowerMsg.includes('api_key_invalid')
+  ) {
+    return res.status(401).json({
+      success: false,
+      code: error?.code || 'AI_AUTH_ERROR',
+      error:
+        lowerMsg.includes('api key not valid') || lowerMsg.includes('api_key_invalid')
+          ? 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.'
+          : msg || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
+    });
+  }
+
+  if (
+    status === 429 ||
+    msg.includes('429') ||
+    msg.includes('Rate Limit') ||
+    msg.includes('Quota') ||
+    error?.code === 'AI_QUOTA_EXCEEDED'
+  ) {
+    return res.status(429).json({
+      success: false,
+      error:
+        error?.code === 'AI_QUOTA_EXCEEDED'
+          ? msg
+          : 'تم تجاوز الحد المسموح للاستخدام المجاني (Rate Limit). يرجى المحاولة بعد قليل.',
+      code: error?.code === 'AI_QUOTA_EXCEEDED' ? 'AI_QUOTA_EXCEEDED' : 'RATE_LIMIT',
+    });
+  }
+
+  if (status === 504 || error?.code === 'AI_TIMEOUT' || error?.name === 'RequestTimeoutError') {
+    return res.status(504).json({
+      success: false,
+      code: 'AI_TIMEOUT',
+      error:
+        'انتهت مهلة تحليل المستند بالذكاء الاصطناعي. يرجى المحاولة مجدداً أو التقاط صورة أوضح.',
+    });
+  }
+
+  if (status >= 400 && status < 500) {
+    return res.status(status).json({
+      success: false,
+      code: error?.code || 'OCR_BAD_REQUEST',
+      error: msg || fallbackMessage,
+    });
+  }
+
+  if (status === 502 || error?.code === 'AI_INVALID_JSON') {
+    return res.status(502).json({
+      success: false,
+      code: error?.code || 'AI_UPSTREAM_ERROR',
+      error: msg || fallbackMessage,
+    });
+  }
+
+  return sendInternalError(res, error, 'OCR Route Error', {
+    includeSuccessFalse: true,
+    publicMessage: fallbackMessage,
+  });
+}
+
+router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
+  try {
+    const { image, images, mimeType } = req.body;
+    if (!image && (!Array.isArray(images) || images.length === 0)) {
+      return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    }
+
+    const result = await ocrService.scanSupplierInvoice({ image, images, mimeType, signal });
     return res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('OCR Error:', error);
-
-    if (error.status === 401) {
-      return res.status(401).json({
-        success: false,
-        error: error.message || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
-      });
-    }
-
-    let errorMessage = 'فشل الذكاء الاصطناعي في تحليل الفاتورة.';
-    if (
-      error.status === 429 ||
-      (error.message && error.message.includes('429')) ||
-      (error.message && error.message.includes('Rate Limit')) ||
-      (error.message && error.message.includes('Quota'))
-    ) {
-      errorMessage =
-        'تم تجاوز الحد المسموح للاستخدام المجاني (Rate Limit). سيتم الانتقال للبديل المحلي.';
-      return res.status(429).json({ success: false, error: errorMessage, code: 'RATE_LIMIT' });
-    } else if (error.message && error.message.includes('API key not valid')) {
-      errorMessage = 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.';
-    }
-
-    res.status(error.status || 500).json({
-      success: false,
-      error: errorMessage,
-      details: error.details || error.message,
-    });
+    return handleOcrRouteError(res, error, 'فشل الذكاء الاصطناعي في تحليل الفاتورة.');
+  } finally {
+    cleanup();
   }
 });
 
 router.post('/ocr/save-alias', requireRole('admin', 'manager'), (req, res) => {
-  const { supplierItemName, internalProductId } = req.body;
+  const { supplierItemName, internalProductId, supplierId } = req.body;
   if (!supplierItemName || !internalProductId) {
     return res.status(400).json({ success: false, error: 'Missing parameters' });
   }
 
   try {
-    const result = ocrService.saveItemAlias(supplierItemName, internalProductId);
+    const result = ocrService.saveItemAlias(supplierItemName, internalProductId, supplierId);
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Save Alias Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (err.status && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    sendInternalError(res, err, 'Save Alias Error', { includeSuccessFalse: true });
   }
 });
 
@@ -140,59 +217,71 @@ router.post('/ocr/save-supplier-alias', requireRole('admin', 'manager'), (req, r
     const result = ocrService.saveSupplierAlias(rawSupplierName, internalSupplierId);
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Save Supplier Alias Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (err.status && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    sendInternalError(res, err, 'Save Supplier Alias Error', { includeSuccessFalse: true });
+  }
+});
+
+router.get('/ocr/check-duplicate-invoice', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const { supplierId, invoiceNumber } = req.query;
+    const duplicate = ocrService.checkDuplicateSupplierInvoice(supplierId, invoiceNumber);
+    res.json({ success: true, duplicate });
+  } catch (err) {
+    sendInternalError(res, err, 'Duplicate Invoice Check Error', { includeSuccessFalse: true });
   }
 });
 
 router.post('/ocr/scan-expense', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { image, mimeType } = req.body;
-    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    const { image, images, mimeType } = req.body;
+    if (!image && (!Array.isArray(images) || images.length === 0)) {
+      return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    }
 
-    const result = await ocrService.scanExpenseReceipt({ image, mimeType });
+    const result = await ocrService.scanExpenseReceipt({ image, images, mimeType, signal });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Expense Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح إيصال المصروف.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح إيصال المصروف.');
+  } finally {
+    cleanup();
   }
 });
 
 router.post('/ocr/scan-product-label', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { image, mimeType } = req.body;
-    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    const { image, images, mimeType } = req.body;
+    if (!image && (!Array.isArray(images) || images.length === 0)) {
+      return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    }
 
-    const result = await ocrService.scanProductLabel({ image, mimeType });
+    const result = await ocrService.scanProductLabel({ image, images, mimeType, signal });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Product Label Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح ملصق المنتج.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح ملصق المنتج.');
+  } finally {
+    cleanup();
   }
 });
 
 router.post('/ocr/scan-payment-slip', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { image, mimeType } = req.body;
-    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    const { image, images, mimeType } = req.body;
+    if (!image && (!Array.isArray(images) || images.length === 0)) {
+      return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    }
 
-    const result = await ocrService.scanPaymentSlip({ image, mimeType });
+    const result = await ocrService.scanPaymentSlip({ image, images, mimeType, signal });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Payment Slip Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح سند التحصيل.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح سند التحصيل.');
+  } finally {
+    cleanup();
   }
 });
 
@@ -211,10 +300,27 @@ router.post('/ocr/attach-document', requireRole('admin', 'manager'), (req, res) 
       mimeType,
     });
 
+    logAudit(
+      req.user?.username || req.user?.fullName || 'system',
+      'OCR_ATTACHMENT_SAVED',
+      entityType,
+      String(entityId),
+      {
+        attachmentId: attachment.id,
+        fileHash: attachment.fileHash,
+        mimeType: attachment.mimeType,
+        fileSize: attachment.fileSize,
+        deduplicated: Boolean(attachment.deduplicated),
+      },
+      req.ip
+    );
+
     res.json({ success: true, attachment });
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Attach Document Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (err.status && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    return sendInternalError(res, err, 'Attach Document Error', { includeSuccessFalse: true });
   }
 });
 
@@ -248,8 +354,7 @@ router.get('/ocr/attachments/:id/file', requireRole('admin', 'manager'), (req, r
     );
     fs.createReadStream(safePath).pipe(res);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Get Attachment File Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Get Attachment File Error', { includeSuccessFalse: true });
   }
 });
 
@@ -262,8 +367,7 @@ router.get(
       const attachments = ocrService.getDocumentAttachments(entityType, entityId);
       res.json({ success: true, attachments });
     } catch (err) {
-      if (process.env.NODE_ENV !== 'test') console.error('Get Attachments Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      sendInternalError(res, err, 'Get Attachments Error', { includeSuccessFalse: true });
     }
   }
 );
@@ -271,10 +375,93 @@ router.get(
 router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const result = ocrService.deleteDocumentAttachment(req.params.id);
+    if (!result.success && result.notFound) {
+      return res.status(404).json(result);
+    }
+    logAudit(
+      req.user?.username || req.user?.fullName || 'system',
+      'OCR_ATTACHMENT_DELETED',
+      'document_attachment',
+      String(req.params.id),
+      { filePath: result.filePath },
+      req.ip
+    );
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Delete Attachment Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Delete Attachment Error', { includeSuccessFalse: true });
+  }
+});
+
+// ==========================================
+// 3.1 OCR Auto-Learned Aliases Management
+// ==========================================
+router.get('/ocr/aliases', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const search = typeof req.query?.search === 'string' ? req.query.search : '';
+    const limit = Number(req.query?.limit) || 100;
+    const aliases = ocrService.listItemAliases({ search, limit });
+    res.json({ success: true, aliases });
+  } catch (err) {
+    sendInternalError(res, err, 'List Item Aliases Error', { includeSuccessFalse: true });
+  }
+});
+
+router.delete('/ocr/aliases/:id', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const aliasId = Number(req.params.id);
+    if (!Number.isInteger(aliasId) || aliasId <= 0) {
+      return res.status(400).json({ success: false, error: 'معرف الاسم البديل غير صالح' });
+    }
+    const result = ocrService.deleteItemAlias(aliasId);
+    if (result.notFound) {
+      return res.status(404).json({ success: false, error: 'الاسم البديل غير موجود' });
+    }
+    logAudit(
+      req.user?.username || req.user?.fullName || 'system',
+      'OCR_ITEM_ALIAS_DELETED',
+      'item_alias',
+      String(aliasId),
+      result.alias,
+      req.ip
+    );
+    res.json({ success: true, deletedId: aliasId });
+  } catch (err) {
+    sendInternalError(res, err, 'Delete Item Alias Error', { includeSuccessFalse: true });
+  }
+});
+
+router.get('/ocr/supplier-aliases', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const search = typeof req.query?.search === 'string' ? req.query.search : '';
+    const limit = Number(req.query?.limit) || 100;
+    const aliases = ocrService.listSupplierAliases({ search, limit });
+    res.json({ success: true, aliases });
+  } catch (err) {
+    sendInternalError(res, err, 'List Supplier Aliases Error', { includeSuccessFalse: true });
+  }
+});
+
+router.delete('/ocr/supplier-aliases/:id', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const aliasId = Number(req.params.id);
+    if (!Number.isInteger(aliasId) || aliasId <= 0) {
+      return res.status(400).json({ success: false, error: 'معرف المورد البديل غير صالح' });
+    }
+    const result = ocrService.deleteSupplierAlias(aliasId);
+    if (result.notFound) {
+      return res.status(404).json({ success: false, error: 'الاسم البديل للمورد غير موجود' });
+    }
+    logAudit(
+      req.user?.username || req.user?.fullName || 'system',
+      'OCR_SUPPLIER_ALIAS_DELETED',
+      'supplier_alias',
+      String(aliasId),
+      result.alias,
+      req.ip
+    );
+    res.json({ success: true, deletedId: aliasId });
+  } catch (err) {
+    sendInternalError(res, err, 'Delete Supplier Alias Error', { includeSuccessFalse: true });
   }
 });
 
@@ -300,31 +487,27 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
       };
     });
 
-    const geminiModelName = getGeminiModelName();
-    const model = getGenAI().getGenerativeModel({
-      model: geminiModelName,
-      generationConfig: {
-        temperature: getGeminiTemperature(),
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              productName: { type: 'string' },
-              recommendedQty: { type: 'number' },
-              reason: { type: 'string' },
-            },
-            required: ['productName', 'recommendedQty', 'reason'],
-          },
-        },
-      },
-    });
-    enforceAndTrackAiUsage();
     const prompt = `Analyze this supermarket inventory data. 'n' is name, 's' is current stock, 'h' is an array of daily sales for the last 7 days. Generate a Smart Purchase Order JSON array: [{"productName": "...", "recommendedQty": 100, "reason": "High sales velocity, low stock"}]. Only include items that urgently need restocking. Data: ${JSON.stringify(data)}`;
 
-    const result = await model.generateContent(prompt);
-    res.json({ success: true, recommendations: safeParseAiJson(result.response.text()) });
+    const aiRes = await runAiWithFallback({
+      prompt,
+      preferredModel: getGeminiModelName(),
+      responseSchema: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            productName: { type: 'string' },
+            recommendedQty: { type: 'number' },
+            reason: { type: 'string' },
+          },
+          required: ['productName', 'recommendedQty', 'reason'],
+        },
+      },
+      trackQuota: true,
+      failureMessage: 'فشل توليد توصيات إعادة التزويد.',
+    });
+    res.json({ success: true, recommendations: safeParseAiJson(aiRes.text) });
   } catch (err) {
     if (err.status === 429) {
       return res.status(429).json({ success: false, code: err.code, error: err.message });
@@ -334,11 +517,17 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
     try {
       const allProducts = db
         .prepare(
-          "SELECT name, warehouseStock, shopStock, minStock, salesHistory FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+          `SELECT name, warehouseStock, shopStock, minStock, salesHistory
+           FROM products
+           WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+             AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
         )
         .all();
       const fallback = allProducts
-        .filter(p => p.shopStock + p.warehouseStock <= (p.minStock || 0))
+        .filter(p => {
+          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
+          return (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) <= threshold;
+        })
         .map(p => {
           let h = [];
           try {
@@ -346,9 +535,10 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
           } catch {
             /* ignore */
           }
-          const totalStock = p.shopStock + p.warehouseStock;
+          const totalStock = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
           const avgD = h.length > 0 ? h.reduce((a, b) => a + (b.qty || 0), 0) / h.length : 1;
-          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + (p.minStock || 0)));
+          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + threshold));
           return {
             productName: p.name,
             recommendedQty: recQty,
@@ -356,23 +546,29 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
           };
         });
       res.json({ success: true, recommendations: fallback });
-    } catch {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      sendInternalError(res, err, 'Predictive Restock Fallback Error', {
+        includeSuccessFalse: true,
+      });
     }
   }
 });
 
 // Phase 2.4: Anti-Scrap Engine (Expiry Tracking) - Delegated to ocrService
 router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { image, mimeType } = req.body;
-    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    const { image, images, mimeType } = req.body;
+    if (!image && (!Array.isArray(images) || images.length === 0)) {
+      return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+    }
 
-    const data = await ocrService.extractExpiryDate({ image, mimeType });
+    const data = await ocrService.extractExpiryDate({ image, images, mimeType, signal });
     res.json({ success: true, data });
   } catch (e) {
-    if (process.env.NODE_ENV !== 'test') console.error('Extract Date Error:', e);
-    res.status(e.status || 500).json({ success: false, error: e.message });
+    return handleOcrRouteError(res, e, 'فشل استخراج تاريخ الصلاحية من الصورة.');
+  } finally {
+    cleanup();
   }
 });
 
@@ -380,38 +576,10 @@ router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, re
 // 🚀 Feature 1: Voice-Activated POS (AI Cashier)
 // ==========================================
 router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
-
-    enforceAndTrackAiUsage();
-    const model = getGenAI().getGenerativeModel({
-      model: getGeminiModelName(),
-      generationConfig: {
-        temperature: getGeminiTemperature(),
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'object',
-          properties: {
-            action: { type: 'string', enum: ['add_to_cart', 'checkout', 'set_customer'] },
-            items: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  qty: { type: 'number' },
-                },
-                required: ['name', 'qty'],
-              },
-            },
-            customerName: { type: 'string' },
-            paymentMethod: { type: 'string', enum: ['cash', 'credit'] },
-          },
-          required: ['action'],
-        },
-      },
-    });
 
     const prompt = `أنت مساعد كاشير ذكي في سوبر ماركت جزائري. قم بتحويل هذا الأمر الصوتي إلى كائن JSON فقط.
     الأوامر الممكنة (action): 'add_to_cart', 'checkout', 'set_customer'.
@@ -429,15 +597,46 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
     
     الأمر الصوتي: "${text}"`;
 
-    const result = await model.generateContent(prompt);
-    const parsedCommand = safeParseAiJson(result.response.text());
+    const aiRes = await runAiWithFallback({
+      prompt,
+      preferredModel: getGeminiModelName(),
+      signal,
+      trackQuota: true,
+      responseSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['add_to_cart', 'checkout', 'set_customer'] },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                qty: { type: 'number' },
+              },
+              required: ['name', 'qty'],
+            },
+          },
+          customerName: { type: 'string' },
+          paymentMethod: { type: 'string', enum: ['cash', 'credit'] },
+        },
+        required: ['action'],
+      },
+      failureMessage: 'فشل تحليل الصوت.',
+    });
+    const parsedCommand = safeParseAiJson(aiRes.text);
 
     res.json({ success: true, command: parsedCommand });
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Voice Command Error:', error);
-    res
-      .status(error.status || 500)
-      .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
+    if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
+    if (error.status && error.status < 500) {
+      return res
+        .status(error.status)
+        .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
+    }
+    return sendInternalError(res, error, 'Voice Command Error', { includeSuccessFalse: true });
+  } finally {
+    cleanup();
   }
 });
 
@@ -516,7 +715,6 @@ ${JSON.stringify(chunk)}
 مهم جداً: لا تكتب أي نص آخر خارج الـ JSON.`;
 
           try {
-            // 🛠️ Fetch Gemini settings from DB cleanly via centralized service
             const geminiApiKey = getGeminiApiKey();
             const geminiModelName = getGeminiModelName();
 
@@ -524,28 +722,25 @@ ${JSON.stringify(chunk)}
               throw new Error('API Key is missing. Please configure it in settings.');
             }
 
-            enforceAndTrackAiUsage();
-            const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
-            const model = dynamicGenAI.getGenerativeModel({
-              model: geminiModelName,
-              generationConfig: {
-                temperature: getGeminiTemperature(),
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      id: { type: 'number' },
-                      category: { type: 'string' },
-                    },
-                    required: ['id', 'category'],
+            const aiRes = await runAiWithFallback({
+              prompt,
+              customApiKey: geminiApiKey,
+              preferredModel: geminiModelName,
+              trackQuota: true,
+              responseSchema: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'number' },
+                    category: { type: 'string' },
                   },
+                  required: ['id', 'category'],
                 },
               },
+              failureMessage: 'فشل التصنيف الذكي بالذكاء الاصطناعي.',
             });
-            const result = await model.generateContent(prompt);
-            const categorizedData = safeParseAiJson(result.response.text());
+            const categorizedData = safeParseAiJson(aiRes.text);
 
             const updateStmt = db.prepare('UPDATE products SET category = ? WHERE id = ?');
 
@@ -621,9 +816,8 @@ ${JSON.stringify(chunk)}
       }
     })();
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Categorize Error:', error);
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'Bulk Auto Categorize Error');
     }
   }
 });
@@ -653,19 +847,19 @@ function summarizeRecentStockActivity(ledgerRows) {
 
 // --- AI FINANCIAL INSIGHTS ---
 router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
   try {
     const geminiApiKey = getGeminiApiKey();
     if (!geminiApiKey) {
       return res.status(400).json({ success: false, message: 'Gemini API key not configured' });
     }
 
-    const { GoogleGenerativeAI } = require('@google/generative-ai');
-    const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
     const geminiModelName = getGeminiModelName();
 
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyStr = thirtyDaysAgo.toISOString().substring(0, 10);
+    const thirtyStr =
+      getAlgiersDate(thirtyDaysAgo.toISOString()) || thirtyDaysAgo.toISOString().substring(0, 10);
 
     const ledger = db
       .prepare('SELECT voucher_type, voucher_ref FROM stock_ledger WHERE posting_date >= ?')
@@ -679,7 +873,15 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       .all();
     const lowStock = db
       .prepare(
-        "SELECT name, shopStock, minStock FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND shopStock <= minStock AND minStock > 0 LIMIT 5"
+        `SELECT name, shopStock, warehouseStock, minStock
+         FROM products
+         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')
+           AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
+             WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
+             ELSE 10
+           END
+         LIMIT 5`
       )
       .all();
 
@@ -687,6 +889,9 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       db
         .prepare('SELECT SUM(currentDebtCents) as d FROM customers WHERE currentDebtCents > 0')
         .get()?.d || 0;
+    const suppliersDebt =
+      db.prepare('SELECT SUM(balanceCents) as d FROM suppliers WHERE balanceCents > 0').get()?.d ||
+      0;
     const suppliersCredit =
       db.prepare('SELECT SUM(balanceCents) as c FROM suppliers WHERE balanceCents < 0').get()?.c ||
       0;
@@ -698,29 +903,10 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       lowStockItems: lowStock,
       financials: {
         customersDebtDZD: customersDebt / 100,
+        suppliersDebtDZD: suppliersDebt / 100,
         suppliersCreditDZD: Math.abs(suppliersCredit / 100),
       },
     };
-
-    const model = dynamicGenAI.getGenerativeModel({
-      model: geminiModelName,
-      generationConfig: {
-        temperature: getGeminiTemperature(),
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'object',
-          properties: {
-            executiveSummary: { type: 'string' },
-            strengths: { type: 'array', items: { type: 'string' } },
-            warnings: { type: 'array', items: { type: 'string' } },
-            recommendations: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['executiveSummary', 'strengths', 'warnings', 'recommendations'],
-        },
-      },
-    });
-
-    enforceAndTrackAiUsage();
 
     const prompt = `أنت خبير مالي لمحل تجاري (SuperPOS ERP).
     حلل البيانات التالية لآخر 30 يوم وأعطني تقرير JSON يحتوي على:
@@ -731,15 +917,37 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     
     البيانات: ${JSON.stringify(dataPayload)}`;
 
-    const result = await model.generateContent(prompt);
-    const insights = safeParseAiJson(result.response.text());
+    const aiRes = await runAiWithFallback({
+      prompt,
+      customApiKey: geminiApiKey,
+      preferredModel: geminiModelName,
+      signal,
+      trackQuota: true,
+      responseSchema: {
+        type: 'object',
+        properties: {
+          executiveSummary: { type: 'string' },
+          strengths: { type: 'array', items: { type: 'string' } },
+          warnings: { type: 'array', items: { type: 'string' } },
+          recommendations: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['executiveSummary', 'strengths', 'warnings', 'recommendations'],
+      },
+      failureMessage: 'فشل توليد الرؤى المالية.',
+    });
+    const insights = safeParseAiJson(aiRes.text);
 
     res.json({ success: true, insights });
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Financial Insights Error:', error);
-    res
-      .status(error.status || 500)
-      .json({ success: false, code: error.code, error: error.message });
+    if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
+    if (error.status && error.status < 500) {
+      return res
+        .status(error.status)
+        .json({ success: false, code: error.code, error: error.message });
+    }
+    return sendInternalError(res, error, 'Financial Insights Error', { includeSuccessFalse: true });
+  } finally {
+    cleanup();
   }
 });
 

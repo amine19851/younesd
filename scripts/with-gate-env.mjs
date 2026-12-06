@@ -7,6 +7,15 @@ import crypto from 'node:crypto';
 
 let env = { ...process.env };
 
+const loopbackBypass = ['localhost', '127.0.0.1', '::1'];
+const existingNoProxy = String(env.NO_PROXY || env.no_proxy || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+const mergedNoProxy = Array.from(new Set([...existingNoProxy, ...loopbackBypass])).join(',');
+env.NO_PROXY = mergedNoProxy;
+env.no_proxy = mergedNoProxy;
+
 if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32) {
   console.log('[gate-env] JWT_SECRET: inherited from environment');
 } else {

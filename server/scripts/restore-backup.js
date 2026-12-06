@@ -17,6 +17,7 @@ function parseArgs(argv) {
     list: false,
     from: null,
     target: path.join(baseDir, 'database.sqlite'),
+    uploadsDir: process.env.UPLOADS_DIR ? path.resolve(process.env.UPLOADS_DIR) : null,
     port: process.env.PORT || 3000,
     skipHealthProbe: false,
     yes: false,
@@ -27,6 +28,7 @@ function parseArgs(argv) {
     if (arg === '--list') args.list = true;
     else if (arg === '--from') args.from = argv[++i];
     else if (arg === '--target') args.target = argv[++i];
+    else if (arg === '--uploads-dir') args.uploadsDir = argv[++i];
     else if (arg === '--port') args.port = parseInt(argv[++i], 10);
     else if (arg === '--skip-health-probe') args.skipHealthProbe = true;
     else if (arg === '--yes') args.yes = true;
@@ -188,9 +190,14 @@ async function runRestoreCli(argsObj = null, io = { log: console.log, error: con
   }
 
   try {
-    const res = restoreBackup(src, target, { minBytes: 0 });
+    const res = restoreBackup(src, target, {
+      minBytes: 0,
+      uploadsDir: args.uploadsDir ? path.resolve(args.uploadsDir) : null,
+    });
     io.log('Restore success!');
     io.log('Rollback path:', res.rollbackPath);
+    if (res.attachmentsRestored) io.log('Companion attachments restored.');
+    if (res.uploadsRestored) io.log('Companion uploads restored.');
     io.log('Integrity check:', verifyResult.integrity);
     io.log('User version:', verifyResult.user_version);
 

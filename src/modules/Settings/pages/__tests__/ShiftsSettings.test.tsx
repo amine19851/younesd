@@ -91,4 +91,27 @@ describe('ShiftsSettings — Policy Controls & Lock Date', () => {
       expect(saveSpy).toHaveBeenCalledWith({ lockDate: '' });
     });
   });
+
+  it('saves configurable returnWindowHours and quickReturnMaxCashDzd policy settings', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveSpy });
+
+    render(<ShiftsSettings />);
+
+    const windowInput = document.getElementById('return-window-hours-input') as HTMLInputElement;
+    const capInput = document.getElementById('quick-return-cap-input') as HTMLInputElement;
+    expect(windowInput.value).toBe('24');
+    expect(capInput.value).toBe('0');
+
+    fireEvent.change(windowInput, { target: { value: '72' } });
+    fireEvent.change(capInput, { target: { value: '1500' } });
+    fireEvent.click(screen.getByRole('button', { name: /حفظ سياسة المرتجعات/i }));
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({
+        returnWindowHours: 72,
+        quickReturnMaxCashDzd: 1500,
+      });
+    });
+  });
 });

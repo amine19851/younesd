@@ -1,9 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, Clock, ShieldCheck, Search, Download, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import { exportBatchesToCSV } from '../utils/exportProductsCsv';
+import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
 
 type ExpirationBatch = ReturnType<typeof useInventory>['expirationBatches'][number];
 
@@ -38,6 +39,26 @@ export function BatchManager() {
       })
       .map(({ batch }) => batch);
   }, [indexedBatches, search, statusFilter]);
+
+  const batchScrollRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const batchVirtualizer = useVirtualizer({
+    count: filteredBatches.length,
+    getScrollElement: () => batchScrollRef.current,
+    estimateSize: () => 56,
+    overscan: 8,
+  });
+  const virtualBatches = batchVirtualizer.getVirtualItems();
+  const {
+    indices: renderedBatchIndices,
+    paddingTop: batchPaddingTop,
+    paddingBottom: batchPaddingBottom,
+  } = resolveVirtualTableSlice(
+    filteredBatches.length,
+    virtualBatches,
+    batchVirtualizer.getTotalSize(),
+    56
+  );
 
   return (
     <div className="space-y-6">
@@ -177,9 +198,9 @@ export function BatchManager() {
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div ref={batchScrollRef} className="overflow-auto max-h-[65vh]">
           <table className="w-full text-right">
-            <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
+            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-700">
               <tr>
                 <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400">
                   المنتج
@@ -211,54 +232,72 @@ export function BatchManager() {
                   </td>
                 </tr>
               ) : (
-                <AnimatePresence>
-                  {filteredBatches.map((b: ExpirationBatch, i: number) => (
-                    <motion.tr
-                      key={`${b.productId}-${b.batchNo}-${i}`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                    >
-                      <td className="p-4 font-bold text-slate-800 dark:text-slate-100">
-                        {b.productName}
-                      </td>
-                      <td className="p-4 font-mono text-sm text-slate-600 dark:text-slate-400">
-                        {b.batchNo}
-                      </td>
-                      <td className="p-4 text-center font-bold text-slate-800 dark:text-slate-100">
-                        {b.qty}
-                      </td>
-                      <td className="p-4 text-center text-slate-700 dark:text-slate-300">
-                        {b.expiryDate}
-                      </td>
-                      <td className="p-4 text-center font-bold text-slate-800 dark:text-slate-100">
-                        {b.daysLeft < 0 ? 'منتهية' : `${b.daysLeft} يوم`}
-                      </td>
-                      <td className="p-4 text-center">
-                        <span
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                            b.status === 'expired'
-                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                <>
+                  {batchPaddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td
+                        colSpan={6}
+                        style={{ height: `${batchPaddingTop}px`, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                  {renderedBatchIndices.map(batchIdx => {
+                    const b = filteredBatches[batchIdx];
+                    if (!b) return null;
+                    return (
+                      <tr
+                        key={`${b.productId}-${b.batchNo}-${batchIdx}`}
+                        data-index={batchIdx}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                      >
+                        <td className="p-4 font-bold text-slate-800 dark:text-slate-100">
+                          {b.productName}
+                        </td>
+                        <td className="p-4 font-mono text-sm text-slate-600 dark:text-slate-400">
+                          {b.batchNo}
+                        </td>
+                        <td className="p-4 text-center font-bold text-slate-800 dark:text-slate-100">
+                          {b.qty}
+                        </td>
+                        <td className="p-4 text-center text-slate-700 dark:text-slate-300">
+                          {b.expiryDate}
+                        </td>
+                        <td className="p-4 text-center font-bold text-slate-800 dark:text-slate-100">
+                          {b.daysLeft < 0 ? 'منتهية' : `${b.daysLeft} يوم`}
+                        </td>
+                        <td className="p-4 text-center">
+                          <span
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                              b.status === 'expired'
+                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : b.status === 'critical'
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                  : b.status === 'warning'
+                                    ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                    : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {b.status === 'expired'
+                              ? 'تالفة'
                               : b.status === 'critical'
-                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                ? 'حرجة'
                                 : b.status === 'warning'
-                                  ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                          }`}
-                        >
-                          {b.status === 'expired'
-                            ? 'تالفة'
-                            : b.status === 'critical'
-                              ? 'حرجة'
-                              : b.status === 'warning'
-                                ? 'مراقبة'
-                                : 'سليمة'}
-                        </span>
-                      </td>
-                    </motion.tr>
-                  ))}
-                </AnimatePresence>
+                                  ? 'مراقبة'
+                                  : 'سليمة'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {batchPaddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td
+                        colSpan={6}
+                        style={{ height: `${batchPaddingBottom}px`, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>

@@ -31,6 +31,15 @@ async function verifyPasswordHash(password, storedHash) {
 
 // POST /api/auth/login  { username, password } -> { token, role, username, displayName }
 router.post('/auth/login', async (req, res) => {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ENABLE_LEGACY_PASSWORD_LOGIN !== 'true'
+  ) {
+    return res.status(410).json({
+      code: 'LEGACY_LOGIN_DISABLED',
+      error: 'Legacy password login is disabled in production; use PIN authentication.',
+    });
+  }
   try {
     const { username, password } = req.body || {};
     if (!username || !password) {
@@ -75,6 +84,16 @@ router.post('/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'default credentials expired' });
     }
 
+    // Auto-upgrade legacy bcrypt password hashes to argon2 on successful login
+    if (String(user.password_hash).startsWith('$2')) {
+      try {
+        const upgradedHash = await argon2.hash(password);
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(upgradedHash, user.id);
+      } catch {
+        // non-fatal hash migration failure
+      }
+    }
+
     clearAttempts(db, throttleKey, req.ip);
 
     const token = jwt.sign(
@@ -105,7 +124,10 @@ router.post('/auth/login', async (req, res) => {
 // GET /api/auth/me  -> current user from token (set by auth middleware)
 router.get('/auth/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'not authenticated' });
-  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || 'admin';
+  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
+  if (!role) {
+    return res.status(403).json({ error: 'Insufficient permission: user role is missing' });
+  }
   return res.json({
     id: req.user.id ?? req.user.uid ?? null,
     username: req.user.username || req.user.fullName || null,

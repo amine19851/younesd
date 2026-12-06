@@ -1,5 +1,5 @@
 import { notify } from '../../../../shared/notify';
-import type { Product, CartItem } from '../../../../shared/types';
+import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import React, { useState, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -8,6 +8,8 @@ import { Search, Package, Camera, Edit3 } from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import {
   parseBarcodeOrScale,
+  getAdditionalBarcodes,
+  getPackTiers,
   type ParseBarcodeOptions,
 } from '../../../../shared/utils/scaleBarcode';
 import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeArabic';
@@ -19,22 +21,6 @@ import { useDisplaySettings, type GridDensity } from '../../../../shared/utils/d
 
 import { QuickEditProductModal } from './QuickEditProductModal';
 import { QuickAddProductModal } from './QuickAddProductModal';
-
-type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
-
-const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as ProductMetadata;
-  }
-  return {};
-};
-
-const getAdditionalBarcodes = (product: Product): string[] => {
-  const additionalBarcodes = toProductMetadata(product.metadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
-    : [];
-};
 
 // 1. مكون البطاقة المعزول (يمنع التشنج)
 const getAvatarColor = (name: string) => {
@@ -276,7 +262,13 @@ export interface ProductGridProps {
   products: Product[];
   categories: string[];
   cart: CartItem[];
-  onProductSelect: (product: Product, qty: number, isScale: boolean, customPrice?: number) => void;
+  onProductSelect: (
+    product: Product,
+    qty: number,
+    isScale: boolean,
+    customPrice?: number,
+    options?: CartAddOptions
+  ) => void;
   allowNegativeStock?: boolean;
   resetSignal?: number;
   isAnyModalOpen?: boolean;
@@ -361,8 +353,20 @@ export const ProductGrid = ({
   };
 
   const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
-    const customPrice = resolveScaleCustomPrice(result.totalPrice, result.qty);
-    if (customPrice !== undefined) {
+    const customPrice =
+      result.customPrice ?? resolveScaleCustomPrice(result.totalPrice, result.qty);
+    const options: CartAddOptions | undefined =
+      result.isWholesale || result.packLabel || result.packUnits || result.packBarcode
+        ? {
+            isWholesale: result.isWholesale,
+            packLabel: result.packLabel,
+            packUnits: result.packUnits,
+            packBarcode: result.packBarcode,
+          }
+        : undefined;
+    if (options) {
+      onProductSelect(result.product, result.qty, result.isScale, customPrice, options);
+    } else if (customPrice !== undefined) {
       onProductSelect(result.product, result.qty, result.isScale, customPrice);
     } else {
       onProductSelect(result.product, result.qty, result.isScale);
@@ -438,6 +442,14 @@ export const ProductGrid = ({
         notFound?: boolean;
         scannedBarcode?: string;
         scaleParsed?: { qty?: number; totalPrice?: number; isScale?: boolean; barcode?: string };
+        packParsed?: {
+          qty?: number;
+          isWholesale?: boolean;
+          packLabel?: string;
+          packUnits?: number;
+          packBarcode?: string;
+          customPrice?: number;
+        };
       };
       const detail = (event as CustomEvent<PhoneScanDetail | undefined>).detail;
       if (!detail) return;
@@ -452,14 +464,25 @@ export const ProductGrid = ({
             isScale: true,
             totalPrice: detail.scaleParsed.totalPrice,
           });
+        } else if (detail.packParsed?.qty && detail.packParsed.qty > 0) {
+          selectResolvedProduct({
+            product: localMatch,
+            qty: detail.packParsed.qty,
+            isScale: false,
+            isWholesale: detail.packParsed.isWholesale,
+            packLabel: detail.packParsed.packLabel,
+            packUnits: detail.packParsed.packUnits,
+            packBarcode: detail.packParsed.packBarcode,
+            customPrice: detail.packParsed.customPrice,
+          });
         } else if (rawScanned) {
-          const parsedScale = parseBarcodeOrScale(
+          const parsedScan = parseBarcodeOrScale(
             rawScanned,
             products.includes(localMatch) ? products : [localMatch, ...products],
             scaleOptions
           );
-          if (parsedScale?.isScale) {
-            selectResolvedProduct(parsedScale);
+          if (parsedScan && String(parsedScan.product.id) === String(localMatch.id)) {
+            selectResolvedProduct(parsedScan);
           } else {
             selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
           }
@@ -708,23 +731,48 @@ export const ProductGrid = ({
     }
   };
 
+  // Pre-index barcodes and search strings once per products change (keeps 10k filtering instant)
+  const indexedProducts = useMemo(() => {
+    return products.map((p: Product) => ({
+      product: p,
+      nameLower: p.name ? p.name.toLowerCase() : '',
+      barcode: p.barcode || '',
+      wholesaleBarcode: p.wholesaleBarcode || '',
+      additionalBarcodes: getAdditionalBarcodes(p),
+      packBarcodes: getPackTiers(p).map(t => t.barcode),
+    }));
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    const list = products.filter((p: Product) => {
+    const list: Product[] = [];
+    for (const entry of indexedProducts) {
+      const p = entry.product;
       const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
-      if (!matchesCategory) return false;
-      if (!q) return true;
+      if (!matchesCategory) continue;
+      if (!q) {
+        list.push(p);
+        continue;
+      }
 
-      // Fast check on product name
-      if (p.name && p.name.toLowerCase().includes(q)) return true;
-
-      // Fast check on primary barcode
-      if (p.barcode && p.barcode.includes(debouncedQuery)) return true;
-
-      // Short-circuit: only extract/parse additional barcodes if name/primary barcode didn't match
-      const additionalBarcodes = getAdditionalBarcodes(p);
-      return additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
-    });
+      if (entry.nameLower.includes(q)) {
+        list.push(p);
+        continue;
+      }
+      if (
+        entry.barcode.includes(debouncedQuery) ||
+        entry.wholesaleBarcode.includes(debouncedQuery)
+      ) {
+        list.push(p);
+        continue;
+      }
+      if (
+        entry.additionalBarcodes.some(b => b.includes(debouncedQuery)) ||
+        entry.packBarcodes.some(b => b.includes(debouncedQuery))
+      ) {
+        list.push(p);
+      }
+    }
 
     if (sortBy === 'default') {
       return list;
@@ -743,7 +791,7 @@ export const ProductGrid = ({
       default:
         return sorted;
     }
-  }, [products, selectedCategory, debouncedQuery, sortBy]);
+  }, [indexedProducts, selectedCategory, debouncedQuery, sortBy]);
 
   // Intentional: Manual memoization prevents expensive re-renders of the grid
   const visibleProducts = useMemo(
@@ -764,7 +812,7 @@ export const ProductGrid = ({
   const cartQtyById = useMemo(() => {
     const map = new Map<string | number, number>();
     for (const item of cart) {
-      map.set(item.id, item.qty);
+      map.set(item.id, (map.get(item.id) || 0) + item.qty);
     }
     return map;
   }, [cart]);
@@ -806,7 +854,7 @@ export const ProductGrid = ({
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
     if (scrollHeight - scrollTop <= clientHeight + 100) {
       if (displayLimit < filteredProducts.length) {
-        setDisplayLimit((prev: number) => prev + 25);
+        setDisplayLimit((prev: number) => Math.min(prev + 50, filteredProducts.length));
       }
     }
   };
@@ -896,8 +944,8 @@ export const ProductGrid = ({
       )}
 
       {/* شريط البحث */}
-      <div className="px-5 py-3.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
-        <div className="relative mb-3 flex items-center gap-2">
+      <div className="px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
+        <div className="relative mb-1.5 flex items-center gap-1.5">
           <div className="relative flex-1">
             <input
               autoFocus
@@ -908,10 +956,10 @@ export const ProductGrid = ({
               onChange={handleInputChange}
               onKeyDown={handleSearchKeyDown}
               placeholder="ابحث بالاسم أو امسح الباركود..."
-              className="w-full h-11 pl-4 pr-11 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
+              className="w-full h-9 pl-4 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
             />
-            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
-              <Search className="w-4 h-4" />
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
+              <Search className="w-3.5 h-3.5" />
             </div>
             {debouncedQuery && (
               <button
@@ -922,7 +970,7 @@ export const ProductGrid = ({
                   setTimeout(() => searchInputRef.current?.focus(), 10);
                 }}
                 onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
               >
                 مسح
               </button>
@@ -934,7 +982,7 @@ export const ProductGrid = ({
               data-testid="product-sort-select"
               value={sortBy}
               onChange={e => setSortBy(e.target.value as ProductSortOption)}
-              className="h-11 px-3 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold transition-all outline-none cursor-pointer"
+              className="h-9 px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold transition-all outline-none cursor-pointer"
             >
               <option value="default">الترتيب الافتراضي</option>
               <option value="name-asc">أبجدياً (أ - ي)</option>
@@ -947,9 +995,9 @@ export const ProductGrid = ({
             type="button"
             onClick={() => setIsCameraScannerOpen(true)}
             title="مسح الباركود عبر كاميرا الجهاز"
-            className="h-11 px-3.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 flex items-center justify-center transition-all active:scale-95 shrink-0"
+            className="h-9 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 flex items-center justify-center transition-all active:scale-95 shrink-0"
           >
-            <Camera className="w-5 h-5" />
+            <Camera className="w-4 h-4" />
           </button>
         </div>
 
@@ -962,7 +1010,7 @@ export const ProductGrid = ({
         {/* Categories Horizontal Scrollable Pills */}
         <div
           data-testid="category-pills-strip"
-          className="flex items-center gap-2 pb-2 pt-1 px-1 w-full overflow-x-auto custom-scrollbar"
+          className="flex items-center gap-1.5 pb-1 pt-0.5 px-0.5 w-full overflow-x-auto custom-scrollbar"
         >
           <motion.button
             whileTap={{ scale: 0.95 }}
@@ -971,15 +1019,15 @@ export const ProductGrid = ({
               setDisplayLimit(50);
             }}
             onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-            className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
+            className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
               selectedCategory === 'الكل'
-                ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-md shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
+                ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-sm shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
                 : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700'
             }`}
           >
             <span className="text-center">الكل</span>
             <span
-              className={`text-[9px] px-1.5 py-0.5 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
+              className={`text-[9px] px-1.5 py-0.2 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
             >
               {products.length}
             </span>
@@ -1008,10 +1056,10 @@ export const ProductGrid = ({
                   setDisplayLimit(50);
                 }}
                 onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-                className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
+                className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
                   isSelected
-                    ? `bg-gradient-to-r ${bgGradient} text-white shadow-md border-transparent`
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700 shadow-sm'
+                    ? `bg-gradient-to-r ${bgGradient} text-white shadow-sm border-transparent`
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700 shadow-xs'
                 }`}
               >
                 {isSelected && (
@@ -1024,7 +1072,7 @@ export const ProductGrid = ({
                 <span className="relative z-10 text-center">{category}</span>
 
                 <span
-                  className={`relative z-10 text-[9px] px-1.5 py-0.5 rounded font-bold transition-colors inline-block ${
+                  className={`relative z-10 text-[9px] px-1.5 py-0.2 rounded font-bold transition-colors inline-block ${
                     isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
                   }`}
                 >
@@ -1039,7 +1087,7 @@ export const ProductGrid = ({
       {/* شبكة المنتجات (Lazy + Row Virtualization for Large Catalogs) */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto overflow-x-hidden p-4 custom-scrollbar"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 custom-scrollbar"
         onScroll={handleScroll}
       >
         {shouldUseRowVirtualization ? (

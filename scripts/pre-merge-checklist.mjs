@@ -1,4 +1,10 @@
-import { execSync } from 'child_process';
+import { execSync } from 'node:child_process';
+
+const args = process.argv.slice(2);
+const localOnly = args.includes('--local-only');
+const baseIdx = args.indexOf('--base');
+const baseRef =
+  baseIdx !== -1 && args[baseIdx + 1] ? args[baseIdx + 1] : localOnly ? 'main' : 'origin/main';
 
 function run(command, ignoreError = false) {
   try {
@@ -11,63 +17,93 @@ function run(command, ignoreError = false) {
   }
 }
 
-console.log('🔒 بدء قائمة تحقق ما قبل الدمج (Pre-Merge Checklist)...');
+export function findSecretMatchesInDiff(diffText) {
+  const secretAssignmentPatterns = [
+    /(?:^|[\s,{])(?:jwt_secret|api_key|secret_key|private_key|password|secret)\s*[:=]\s*(['"])([^'"\r\n]{6,})\1/i,
+    /(?:^|[\s,{])(?:auth|access|refresh|session|admin)_?token\s*[:=]\s*(['"])([^'"\r\n]{6,})\1/i,
+  ];
+  const placeholderRegex = /^(?:dummy|test|mock|example|sample|changeme|placeholder|1234)/i;
+  const findings = [];
 
-// 1. Check for exposed secrets
-console.log('\n🔑 1. التحقق من عدم وجود أسرار مكشوفة (Secrets)...');
-const diffStr = run(
-  'git diff origin/main..HEAD -- . ":!scripts/pre-merge-checklist.mjs"',
-  true
-).toLowerCase();
-const secretKeywords = ['jwt_secret=', 'api_key=', 'password=', 'token=', 'secret='];
-let foundSecret = false;
-for (const secret of secretKeywords) {
-  if (diffStr.includes(secret)) {
-    console.warn(`⚠️ تحذير: ربما تم الكشف عن أسرار مشابهة لـ '${secret}' في الـ Diff.`);
-    foundSecret = true;
+  for (const line of String(diffText || '').split(/\r?\n/)) {
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    if (line.includes('${')) continue;
+    for (const pattern of secretAssignmentPatterns) {
+      const m = line.match(pattern);
+      if (m && m[2] && !placeholderRegex.test(m[2])) {
+        findings.push(line.slice(0, 160));
+        break;
+      }
+    }
   }
-}
-if (foundSecret) {
-  console.error('💥 الرجاء مراجعة التغييرات لإزالة الأسرار المكشوفة قبل الدمج.');
-  process.exit(1);
+  return findings;
 }
 
-// 2. Verify GitHub PR checks
-console.log('\n🌐 2. التحقق من حالة فحوصات GitHub الفعلية...');
-let prDataJson = run('gh pr view --json statusCheckRollup');
-const prData = JSON.parse(prDataJson);
-const rollup = prData.statusCheckRollup || [];
+if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+  console.log('🔒 بدء قائمة تحقق ما قبل الدمج (Pre-Merge Checklist)...');
 
-if (rollup.length === 0) {
-  console.error('💥 لا توجد فحوصات مُسجلة في هذا الـ PR! ربما لم تنتهِ بعد.');
-  process.exit(1);
-}
-
-let allGreen = true;
-for (const check of rollup) {
-  if (check.conclusion !== 'SUCCESS' && check.status !== 'COMPLETED' && check.state !== 'SUCCESS') {
-    console.error(
-      `❌ الفحص [${check.name || check.context}] لم ينجح. الحالة: ${check.status || check.state} | ${check.conclusion || ''}`
-    );
-    allGreen = false;
-  } else {
-    console.log(`✅ الفحص [${check.name || check.context}] ناجح.`);
+  console.log(`\n🔑 1. التحقق من عدم وجود أسرار مكشوفة مقارنة بـ ${baseRef}...`);
+  const diffStr = run(
+    `git diff ${baseRef}..HEAD -- . ":!scripts/pre-merge-checklist.mjs" ":!**/__tests__/**"`,
+    true
+  );
+  const hits = findSecretMatchesInDiff(diffStr);
+  if (hits.length > 0) {
+    console.error('💥 تم رصد تعيينات أسرار محتملة في الفارق:');
+    for (const h of hits) console.error('  ', h);
+    process.exit(1);
   }
-}
+  console.log('✅ لا توجد أسرار حرفية مكشوفة في أسطر الإضافة.');
 
-if (!allGreen) {
-  console.error('💥 فشل أو لم يكتمل فحص واحد على الأقل في GitHub. يمنع الدمج حالياً.');
-  process.exit(1);
-} else {
+  if (localOnly) {
+    const status = run('git status --short');
+    if (status) {
+      console.error('❌ شجرة العمل تحتوي تعديلات غير مثبتة قبل الدمج:\n' + status);
+      process.exit(1);
+    }
+    console.log(`✅ الشجرة المحلية نظيفة وجاهزة للمراجعة/الدمج فوق ${baseRef}.`);
+    process.exit(0);
+  }
+
+  console.log('\n🌐 2. التحقق من حالة فحوصات GitHub الفعلية...');
+  const prDataJson = run('gh pr view --json statusCheckRollup');
+  const prData = JSON.parse(prDataJson);
+  const rollup = prData.statusCheckRollup || [];
+
+  if (rollup.length === 0) {
+    console.error('💥 لا توجد فحوصات مُسجلة في هذا الـ PR! ربما لم تنتهِ بعد.');
+    process.exit(1);
+  }
+
+  let allGreen = true;
+  for (const check of rollup) {
+    if (
+      check.conclusion !== 'SUCCESS' &&
+      check.status !== 'COMPLETED' &&
+      check.state !== 'SUCCESS'
+    ) {
+      console.error(
+        `❌ الفحص [${check.name || check.context}] لم ينجح. الحالة: ${check.status || check.state} | ${check.conclusion || ''}`
+      );
+      allGreen = false;
+    } else {
+      console.log(`✅ الفحص [${check.name || check.context}] ناجح.`);
+    }
+  }
+
+  if (!allGreen) {
+    console.error('💥 فشل أو لم يكتمل فحص واحد على الأقل في GitHub. يمنع الدمج حالياً.');
+    process.exit(1);
+  }
   console.log('✅ جميع فحوصات GitHub الفعلية خضراء وصحيحة.');
-}
 
-console.log('\n🚀 3. تنفيذ الدمج الآمن...');
-try {
-  const mergeResult = run('gh pr merge --merge --delete-branch');
-  console.log('🎉 تم دمج الـ Pull Request بنجاح!');
-  console.log(mergeResult);
-} catch {
-  console.error('💥 فشل الدمج الفعلي. يرجى التحقق من الرسالة أعلاه.');
-  process.exit(1);
+  console.log('\n🚀 3. تنفيذ الدمج الآمن...');
+  try {
+    const mergeResult = run('gh pr merge --merge --delete-branch');
+    console.log('🎉 تم دمج الـ Pull Request بنجاح!');
+    console.log(mergeResult);
+  } catch {
+    console.error('💥 فشل الدمج الفعلي. يرجى التحقق من الرسالة أعلاه.');
+    process.exit(1);
+  }
 }

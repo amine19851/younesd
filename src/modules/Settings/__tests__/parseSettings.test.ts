@@ -79,6 +79,9 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
     it('returns DEFAULT_SETTINGS on null or undefined input', () => {
       const res = parseSettings(null);
       expect(res).toEqual(DEFAULT_SETTINGS);
+      expect(res.storeName).toBe('');
+      expect(res.storeAddress).toBe('');
+      expect(res.storePhone).toBe('');
       expect(res.creditMarkupPct).toBe(5);
       expect(res.taxPercent).toBe(0);
       expect(res.autoPrintInvoice).toBe(true);

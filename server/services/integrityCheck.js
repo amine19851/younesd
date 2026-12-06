@@ -1,3 +1,7 @@
+const fs = require('fs');
+const path = require('path');
+const { uploadsDir } = require('../config/paths');
+
 module.exports = {
   runIntegrityChecks(db, opts = {}) {
     const {
@@ -324,6 +328,73 @@ module.exports = {
       }
     );
 
+    addCheck(
+      'orphan_attachments',
+      'Orphaned digital attachment records or missing files on disk',
+      'warning',
+      () => {
+        if (!hasTable('document_attachments')) {
+          return { skipped: true, note: 'document_attachments not available' };
+        }
+        const rows = db
+          .prepare('SELECT id, entity_type, entity_id, file_path FROM document_attachments')
+          .all();
+        if (rows.length === 0) return { count: 0, samples: [] };
+
+        const uploadsRoot = path.resolve(uploadsDir);
+        const existsByQuery = {
+          product: hasTable('products')
+            ? db.prepare('SELECT 1 FROM products WHERE CAST(id AS TEXT) = ? LIMIT 1')
+            : null,
+          expense: hasTable('expenses')
+            ? db.prepare('SELECT 1 FROM expenses WHERE CAST(id AS TEXT) = ? LIMIT 1')
+            : null,
+          supplier_invoice: hasTable('supplier_invoices')
+            ? db.prepare('SELECT 1 FROM supplier_invoices WHERE CAST(id AS TEXT) = ? LIMIT 1')
+            : null,
+          purchase_order: hasTable('purchase_orders')
+            ? db.prepare('SELECT 1 FROM purchase_orders WHERE CAST(id AS TEXT) = ? LIMIT 1')
+            : null,
+        };
+        const docExistsStmt = hasTable('documents')
+          ? db.prepare('SELECT 1 FROM documents WHERE CAST(id AS TEXT) = ? LIMIT 1')
+          : null;
+
+        const orphans = [];
+        for (const row of rows) {
+          const et = String(row.entity_type || '').trim();
+          const eid = String(row.entity_id || '').trim();
+          let parentExists = true;
+          if (Object.prototype.hasOwnProperty.call(existsByQuery, et)) {
+            const stmt = existsByQuery[et];
+            if (stmt) parentExists = Boolean(stmt.get(eid));
+          } else if (
+            docExistsStmt &&
+            ['purchase', 'payment', 'customer_payment', 'sale', 'return'].includes(et)
+          ) {
+            parentExists = Boolean(docExistsStmt.get(eid));
+          }
+
+          const safePath = row.file_path ? path.resolve(uploadsRoot, String(row.file_path)) : null;
+          const fileMissing =
+            !safePath ||
+            safePath === uploadsRoot ||
+            !safePath.startsWith(uploadsRoot + path.sep) ||
+            !fs.existsSync(safePath);
+
+          if (!parentExists || fileMissing) {
+            orphans.push({
+              id: row.id,
+              entityType: et,
+              entityId: eid,
+              reason: !parentExists ? 'missing_parent_entity' : 'missing_file_on_disk',
+            });
+          }
+        }
+        return { count: orphans.length, samples: orphans };
+      }
+    );
+
     addCheck('backup_stale', 'Backups are stale or missing', 'warning', () => {
       if (backupStatus === undefined) return { skipped: true, note: 'Backup status not provided' };
       if (!backupStatus.lastBackupAt) return { count: 1, samples: ['No backup completed'] };
@@ -582,8 +653,10 @@ module.exports = {
           .get();
         const stockRow = db
           .prepare(
-            `SELECT COALESCE(SUM(CAST(ROUND((COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
-             FROM products WHERE status IS NULL OR status != 'deleted'`
+            `SELECT COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
+             FROM products
+             WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+               AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
           )
           .get();
         const glCents = glRow?.glCents || 0;

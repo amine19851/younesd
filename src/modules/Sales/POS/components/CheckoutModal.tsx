@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
+import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
+import { fromCents } from '../../../../core/financial/money';
+import type { AppliedPromotion, LoyaltyPolicy } from '../../../../api/loyaltyPromoApi';
 
 /**
  * حساب مبالغ الفكة الذكية المقربة بناءً على إجمالي الفاتورة الفعلي
@@ -121,13 +124,25 @@ export interface CheckoutModalProps {
   setCardReceived?: (val: number) => void;
   paymentMethod: 'cash' | 'credit' | 'split';
   setPaymentMethod: (val: 'cash' | 'credit' | 'split') => void;
-  onConfirmSale: (opts: { sendWhatsApp: boolean; addChangeToCredit: boolean }) => Promise<void>;
+  onConfirmSale: (opts: {
+    sendWhatsApp: boolean;
+    addChangeToCredit: boolean;
+    redeemPoints?: number;
+    supervisorPin?: string;
+    allowOverCreditLimit?: boolean;
+  }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
   customers: Customer[];
   setSelectedCustomerId?: (id: string | number | null) => void;
   creditMarkupPct?: number;
   isSubmitting?: boolean;
+  loyaltyPolicy?: LoyaltyPolicy;
+  taxPolicy?: CartTaxPolicy | null;
+  promotionDiscountDzd?: number;
+  appliedPromotions?: AppliedPromotion[];
+  requirePinForVoid?: boolean;
+  canOverrideCreditLimit?: boolean;
 }
 
 export const CheckoutModal = ({
@@ -148,10 +163,19 @@ export const CheckoutModal = ({
   setSelectedCustomerId,
   creditMarkupPct = 0,
   isSubmitting = false,
+  loyaltyPolicy,
+  taxPolicy = null,
+  promotionDiscountDzd = 0,
+  appliedPromotions = [],
+  requirePinForVoid = false,
+  canOverrideCreditLimit = false,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [addChangeToCredit, setAddChangeToCredit] = useState(false);
+  const [redeemPointsInput, setRedeemPointsInput] = useState(0);
+  const [supervisorPin, setSupervisorPin] = useState('');
+  const [allowOverCreditLimit, setAllowOverCreditLimit] = useState(false);
 
   const matchedCustomers = useMemo(() => {
     const q = customerSearchQuery.trim().toLowerCase();
@@ -178,17 +202,67 @@ export const CheckoutModal = ({
   }, [cart, total]);
   const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
+  const wasOpenRef = useRef(isOpen);
   useEffect(() => {
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAddChangeToCredit(false);
+      setRedeemPointsInput(0);
+      setSupervisorPin('');
+      setAllowOverCreditLimit(false);
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
+    } else if (wasOpenRef.current) {
+      setCashReceived?.(0);
+      setCardReceived?.(0);
+      setSupervisorPin('');
     }
-  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived, setCardReceived]);
+
+  useEffect(() => {
+    if (isOpen && paymentMethod !== 'split' && (cardReceived || 0) !== 0) {
+      setCardReceived?.(0);
+    }
+  }, [isOpen, paymentMethod, cardReceived, setCardReceived]);
+
+  const promoDiscount = !isNetReturn && total > 0 ? Math.max(0, promotionDiscountDzd || 0) : 0;
+  const netAfterPromo =
+    !isNetReturn && total > 0 ? Math.max(0, total - promoDiscount) : Math.abs(total);
+  const loyaltyEnabled = loyaltyPolicy?.loyaltyEnabled !== false;
+  const redeemRate = Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
+  const minRedeemPoints = Math.max(1, Number(loyaltyPolicy?.minRedeemPoints) || 10);
+  const availableLoyaltyPoints = Math.max(
+    0,
+    Math.floor(Number(selectedCustomer?.loyaltyPoints) || 0)
+  );
+  const maxRedeemablePoints =
+    !isNetReturn && selectedCustomer && loyaltyEnabled && netAfterPromo > 0
+      ? Math.min(availableLoyaltyPoints, Math.floor(netAfterPromo / redeemRate))
+      : 0;
+  const effectiveRedeemPoints =
+    redeemPointsInput > 0 && maxRedeemablePoints >= minRedeemPoints
+      ? Math.min(maxRedeemablePoints, Math.max(minRedeemPoints, redeemPointsInput))
+      : 0;
+  const loyaltyDiscountDzd = effectiveRedeemPoints * redeemRate;
+  const orderSummary = computeCartPayableSummary({
+    cart,
+    globalDiscount: appliedDiscount,
+    promoDiscountDzd: promoDiscount,
+    redeemDiscountDzd: loyaltyDiscountDzd,
+    taxPolicy,
+    isReturnMode: isNetReturn,
+  });
+  const exclusiveAddedTaxDzd = fromCents(orderSummary.exclusiveAddedTaxCents);
+  const netPayableTotal =
+    !isNetReturn && total > 0
+      ? cart.length > 0
+        ? fromCents(orderSummary.settledTotalCents)
+        : Math.max(0, netAfterPromo - loyaltyDiscountDzd)
+      : Math.abs(total);
 
   const mathResult = calculateCheckout({
-    cartTotal: Math.abs(total),
+    cartTotal: netPayableTotal,
     amountPaid: effectivePaid,
     hasCustomer: !!selectedCustomer,
     paymentMethod,
@@ -245,49 +319,68 @@ export const CheckoutModal = ({
   const isCreditDisabled =
     (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) && !hasCustomer;
   const limit = selectedCustomer?.creditLimit || 0;
+  const isBlacklistedCreditPurchase = Boolean(
+    !isNetReturn && hasCustomer && selectedCustomer?.blacklist && mathResult.newDebtFromSale > 0
+  );
   const isOverLimitPurchase =
-    !isNetReturn && (isCredit || isSplit) && hasCustomer && limit > 0 && finalDebt > limit;
+    !isNetReturn &&
+    (isCredit || isSplit) &&
+    hasCustomer &&
+    mathResult.newDebtFromSale > 0 &&
+    limit > 0 &&
+    finalDebt > limit;
+  const isOverLimitBlocked =
+    isOverLimitPurchase && !(canOverrideCreditLimit && allowOverCreditLimit);
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
+  const isPinMissingForReturn = Boolean(isNetReturn && requirePinForVoid && !supervisorPin.trim());
   const isConfirmDisabled =
     isCreditDisabled ||
     isCashShort ||
     isCardOverpaid ||
     confirming ||
     isDebtSettlementEmpty ||
-    isOverLimitPurchase;
+    isBlacklistedCreditPurchase ||
+    isOverLimitBlocked ||
+    isPinMissingForReturn;
 
   const confirmingRef = useRef(false);
-  const handleConfirm = useCallback(async () => {
-    if (confirmingRef.current) return;
-    confirmingRef.current = true;
-    setConfirming(true);
-    try {
-      await onConfirmSale({
-        sendWhatsApp: false,
-        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
-      });
-    } finally {
-      confirmingRef.current = false;
-      setConfirming(false);
-    }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
+  const submitCheckout = useCallback(
+    async (sendWhatsApp: boolean) => {
+      if (confirmingRef.current) return;
+      confirmingRef.current = true;
+      setConfirming(true);
+      try {
+        await onConfirmSale({
+          sendWhatsApp,
+          addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+          ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
+          ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+          ...(isOverLimitPurchase && canOverrideCreditLimit && allowOverCreditLimit
+            ? { allowOverCreditLimit: true }
+            : {}),
+        });
+      } finally {
+        confirmingRef.current = false;
+        setConfirming(false);
+      }
+    },
+    [
+      onConfirmSale,
+      hasOverpaymentForCredit,
+      addChangeToCredit,
+      effectiveRedeemPoints,
+      isNetReturn,
+      supervisorPin,
+      isOverLimitPurchase,
+      canOverrideCreditLimit,
+      allowOverCreditLimit,
+    ]
+  );
 
-  const handleConfirmWhatsApp = useCallback(async () => {
-    if (confirmingRef.current) return;
-    confirmingRef.current = true;
-    setConfirming(true);
-    try {
-      await onConfirmSale({
-        sendWhatsApp: true,
-        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
-      });
-    } finally {
-      confirmingRef.current = false;
-      setConfirming(false);
-    }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
+  const handleConfirm = useCallback(() => submitCheckout(false), [submitCheckout]);
+  const handleConfirmWhatsApp = useCallback(() => submitCheckout(true), [submitCheckout]);
 
   const keyStateRef = useRef({
     isConfirmDisabled,
@@ -448,6 +541,7 @@ export const CheckoutModal = ({
                         </p>
                         <p className="text-[11px] font-bold text-slate-400 dark:text-slate-400">
                           {selectedCustomer.phone || 'لا يوجد هاتف مسجل'}
+                          {loyaltyEnabled && ` • ${availableLoyaltyPoints} نقطة ولاء`}
                         </p>
                       </div>
                     </div>
@@ -560,10 +654,35 @@ export const CheckoutModal = ({
                       );
                     })}
                   </div>
+                  {isBlacklistedCreditPurchase && (
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800/70 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2"
+                    >
+                      <ShieldAlert size={16} className="shrink-0" />
+                      <span>الزبون مدرج في القائمة السوداء! البيع بالدين أو الآجل مرفوض.</span>
+                    </div>
+                  )}
                   {isOverLimitPurchase && (
-                    <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
-                      <ShieldAlert size={16} />
-                      <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-rose-600 dark:text-rose-300 text-xs font-bold flex flex-col gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert size={16} className="shrink-0" />
+                        <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
+                      </div>
+                      {canOverrideCreditLimit && (
+                        <label className="flex items-center gap-2 text-[11px] font-extrabold text-amber-800 dark:text-amber-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={allowOverCreditLimit}
+                            onChange={e => setAllowOverCreditLimit(e.target.checked)}
+                            className="rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+                          />
+                          <span>تجاوز السقف الائتماني بصلاحية المدير/المشرف</span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
@@ -835,6 +954,59 @@ export const CheckoutModal = ({
                           <span dir="ltr">-{formatDZD(appliedDiscount)}</span>
                         </div>
                       )}
+                      {promoDiscount > 0 && (
+                        <div className="flex justify-between items-center text-[11px] font-bold text-sky-300 bg-sky-500/10 px-2.5 py-1 rounded-md border border-sky-500/20">
+                          <span>
+                            خصم العروض التلقائية
+                            {appliedPromotions.length > 0
+                              ? ` (${appliedPromotions.map(p => p.name).join('، ')})`
+                              : ''}
+                            :
+                          </span>
+                          <span dir="ltr">-{formatDZD(promoDiscount)}</span>
+                        </div>
+                      )}
+                      {exclusiveAddedTaxDzd > 0 && (
+                        <div className="flex justify-between items-center text-[11px] font-bold text-indigo-300 bg-indigo-500/10 px-2.5 py-1 rounded-md border border-indigo-500/20">
+                          <span>ضريبة القيمة المضافة (TVA):</span>
+                          <span dir="ltr">+{formatDZD(exclusiveAddedTaxDzd)}</span>
+                        </div>
+                      )}
+                      {maxRedeemablePoints >= minRedeemPoints && (
+                        <div className="flex flex-col gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
+                          <div className="flex justify-between items-center gap-2">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={effectiveRedeemPoints > 0}
+                                onChange={e =>
+                                  setRedeemPointsInput(e.target.checked ? maxRedeemablePoints : 0)
+                                }
+                                className="w-3.5 h-3.5 accent-amber-400 rounded"
+                              />
+                              <span>استبدال نقاط الولاء ({maxRedeemablePoints} متاح)</span>
+                            </label>
+                            {loyaltyDiscountDzd > 0 && (
+                              <span dir="ltr">-{formatDZD(loyaltyDiscountDzd)}</span>
+                            )}
+                          </div>
+                          {effectiveRedeemPoints > 0 && (
+                            <input
+                              type="number"
+                              min={minRedeemPoints}
+                              max={maxRedeemablePoints}
+                              value={effectiveRedeemPoints}
+                              onChange={e =>
+                                setRedeemPointsInput(
+                                  Math.max(0, Math.floor(Number(e.target.value) || 0))
+                                )
+                              }
+                              aria-label="عدد نقاط الولاء للاستبدال"
+                              className="w-full bg-slate-800 border border-amber-400/30 rounded px-2 py-1 text-xs font-mono text-white"
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -986,6 +1158,21 @@ export const CheckoutModal = ({
 
               {/* Action Buttons (Pinned Sticky Footer) */}
               <div className="relative z-10 p-3.5 sm:p-4 bg-slate-900/98 backdrop-blur-md border-t border-white/10 flex flex-col gap-2 shrink-0 mt-auto shadow-2xl">
+                {isNetReturn && requirePinForVoid && (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-amber-300">
+                      رمز المشرف السري للمرتجع (PIN)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={supervisorPin}
+                      onChange={e => setSupervisorPin(e.target.value)}
+                      placeholder="أدخل رمز المشرف..."
+                      className="w-full px-3 py-2 rounded-lg bg-white/10 border border-amber-400/40 text-white text-sm font-mono focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                )}
                 {hasCustomer && (
                   <button
                     disabled={isConfirmDisabled || isSubmitting || confirming}

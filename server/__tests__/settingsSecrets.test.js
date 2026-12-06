@@ -126,7 +126,10 @@ describe('Settings secret keys (F-01)', () => {
 
     it('exports SECRET_SETTING_KEYS including admin_recovery_key', () => {
       expect(SECRET_SETTING_KEYS.has('admin_recovery_key')).toBe(true);
-      expect(SECRET_SETTING_KEYS.size).toBe(6);
+      expect(SECRET_SETTING_KEYS.has('offsiteEncryptionPassword')).toBe(true);
+      expect(SECRET_SETTING_KEYS.has('cloudBackupAccessKey')).toBe(true);
+      expect(SECRET_SETTING_KEYS.has('cloudBackupSecretKey')).toBe(true);
+      expect(SECRET_SETTING_KEYS.size).toBe(9);
     });
   });
 

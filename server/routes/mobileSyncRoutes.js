@@ -3,9 +3,12 @@ const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
 const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
+const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
@@ -65,7 +68,7 @@ router.post('/register', requireRole('admin'), (req, res) => {
       token: rawToken,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/register');
   }
 });
 
@@ -131,7 +134,7 @@ router.post(['/push', '/sync/push'], (req, res) => {
     }
     res.json({ success: true, received: events.length, inserted: insertedCount });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/push');
   }
 });
 
@@ -184,12 +187,12 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 
     res.json({ success: true, counts });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /mobile/counts/pending');
   }
 });
 
 // POST /api/mobile/counts/bulk-approve — approve multiple pending counts in one atomic transaction
-router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) => {
+router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const forceApprove = req.body?.force === true;
     const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
@@ -215,11 +218,16 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
         approvedProducts: [],
         staleCount: 0,
         staleIds: [],
+        missingCount: 0,
+        missingIds: [],
+        missingBarcodes: [],
       });
     }
 
     const approvedProductIds = [];
     const staleIds = [];
+    const missingIds = [];
+    const missingBarcodes = [];
     const approvedCountIds = [];
 
     db.transaction(() => {
@@ -235,7 +243,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       );
 
       const updateProductStmt = db.prepare(
-        'UPDATE products SET shopStock = ?, status = ? WHERE id = ?'
+        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
       );
 
       const insertAdjustmentStmt = hasTable(db, 'inventory_adjustments')
@@ -253,6 +261,8 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       for (const countRow of pendingRows) {
         const product = findProductByBarcode(db, countRow.barcode);
         if (!product) {
+          missingIds.push(countRow.id);
+          if (countRow.barcode) missingBarcodes.push(countRow.barcode);
           continue;
         }
 
@@ -276,10 +286,20 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
         const oldWarehouse = product.warehouseStock || 0;
         const diff = countRow.counted_quantity - oldShop;
         const nextTotal = countRow.counted_quantity + oldWarehouse;
-        const minThreshold = product.minStock != null ? product.minStock : 5;
+        const minThreshold =
+          product.minStock != null && product.minStock > 0 ? product.minStock : 10;
         const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
 
         updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
+
+        if (diff > 0) {
+          restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
+        } else if (diff < 0) {
+          deductBatchFEFO(db, product.id, Math.abs(diff), {
+            allowExpired: true,
+            location: 'shop',
+          });
+        }
 
         if (diff !== 0) {
           const valuationRateCents =
@@ -326,6 +346,33 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
             const absValue = Math.abs(valueDiff);
             const absValueCents = Math.abs(wholeDinarValueDiffCents);
             const ledUid = crypto.randomUUID();
+            if (hasTable(db, 'documents')) {
+              const docDetails = JSON.stringify({
+                source: 'Mobile Bulk Count Approval',
+                productId: product.id,
+                deviceId: countRow.device_id,
+                oldShop,
+                counted: countRow.counted_quantity,
+                diff,
+                direction: valueDiff > 0 ? 'increase' : 'decrease',
+              });
+              const docMeta = JSON.stringify({
+                voucherType: 'Stock Reconciliation',
+                productId: product.id,
+                mobileCountId: countRow.id,
+              });
+              if (hasColumn(db, 'documents', 'amountCents')) {
+                db.prepare(
+                  `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+                   VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
+                ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
+              } else {
+                db.prepare(
+                  `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
+                   VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
+                ).run(docRef, nowStr, absValue, docDetails, docMeta);
+              }
+            }
 
             if (valueDiff < 0) {
               insertLedgerStmt.run(
@@ -393,7 +440,13 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       ioModule.io.emit('products_delta', updatedProducts);
       ioModule.io.emit('stock_ledger_updated', true);
     }
+    const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+    const mobDocIds = approvedCountIds.map(cId => `MOB-COUNT-${cId}`);
+    if (mobDocIds.length > 0 && hasTable(db, 'documents')) {
+      emitDocumentsDelta(ioModule.io, db, mobDocIds);
+    }
     for (const cId of approvedCountIds) {
+      emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${cId}`);
       ioModule.io.emit('mobile_counts_updated', { action: 'approved', id: cId });
     }
 
@@ -403,9 +456,12 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       approvedProducts: updatedProducts,
       staleCount: staleIds.length,
       staleIds,
+      missingCount: missingIds.length,
+      missingIds,
+      missingBarcodes,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/bulk-approve');
   }
 });
 
@@ -472,13 +528,20 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       const oldWarehouse = product.warehouseStock || 0;
       const diff = countRow.counted_quantity - oldShop;
       const nextTotal = countRow.counted_quantity + oldWarehouse;
-      const minThreshold = product.minStock != null ? product.minStock : 5;
+      const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
       const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
-      db.prepare('UPDATE products SET shopStock = ?, status = ? WHERE id = ?').run(
-        countRow.counted_quantity,
-        newStatus,
-        product.id
-      );
+      db.prepare(
+        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(countRow.counted_quantity, newStatus, product.id);
+
+      if (diff > 0) {
+        restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
+      } else if (diff < 0) {
+        deductBatchFEFO(db, product.id, Math.abs(diff), {
+          allowExpired: true,
+          location: 'shop',
+        });
+      }
 
       // Record inventory adjustment in stock_ledger, inventory_adjustments, and ledger if there is a difference
       if (diff !== 0) {
@@ -539,6 +602,34 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
 
+          if (hasTable(db, 'documents')) {
+            const docDetails = JSON.stringify({
+              source: 'Mobile Count Approval',
+              productId: product.id,
+              deviceId: countRow.device_id,
+              oldShop,
+              counted: countRow.counted_quantity,
+              diff,
+              direction: valueDiff > 0 ? 'increase' : 'decrease',
+            });
+            const docMeta = JSON.stringify({
+              voucherType: 'Stock Reconciliation',
+              productId: product.id,
+              mobileCountId: Number(id),
+            });
+            if (hasColumn(db, 'documents', 'amountCents')) {
+              db.prepare(
+                `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+                 VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
+              ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
+            } else {
+              db.prepare(
+                `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
+                 VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
+              ).run(docRef, nowStr, absValue, docDetails, docMeta);
+            }
+          }
+
           if (valueDiff < 0) {
             insertLedger.run(
               `LED-${ledUid}-${id}-SHR`,
@@ -595,7 +686,11 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
     ioModule.io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     ioModule.io.emit('stock_ledger_updated', true);
     ioModule.io.emit('mobile_counts_updated', { action: 'approved', id });
-    require('../services/realtimeDelta').emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${id}`);
+    const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+    if (hasTable(db, 'documents')) {
+      emitDocumentsDelta(ioModule.io, db, [`MOB-COUNT-${id}`]);
+    }
+    emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${id}`);
 
     res.json({
       success: true,
@@ -614,7 +709,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         ...(error.details ? { details: error.details } : {}),
       });
     }
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/:id/approve');
   }
 });
 
@@ -646,7 +741,7 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
 
     res.json({ success: true, rejected: true });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/:id/reject');
   }
 });
 
@@ -695,7 +790,7 @@ router.get('/pull', (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND ((COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?))
@@ -705,7 +800,7 @@ router.get('/pull', (req, res) => {
               .all(since, since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND COALESCE(updated_at, '') > ?
@@ -718,7 +813,7 @@ router.get('/pull', (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND ((COALESCE(updated_at, '') > '') OR (COALESCE(updated_at, '') = '' AND id > ?))
@@ -728,7 +823,7 @@ router.get('/pull', (req, res) => {
               .all(lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
@@ -753,6 +848,7 @@ router.get('/pull', (req, res) => {
 
     const products = rawProducts.map(p => {
       let additionalBarcodes = [];
+      let packTiers = [];
       try {
         const meta =
           p.metadata && typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
@@ -761,6 +857,11 @@ router.get('/pull', (req, res) => {
             .map(b => (typeof b === 'string' ? b.trim() : ''))
             .filter(Boolean);
         }
+        if (Array.isArray(meta.packTiers)) {
+          packTiers = meta.packTiers.filter(
+            t => t && typeof t.barcode === 'string' && t.barcode.trim() && Number(t.units) > 0
+          );
+        }
       } catch {
         /* ignore malformed metadata */
       }
@@ -768,6 +869,7 @@ router.get('/pull', (req, res) => {
       return {
         ...rest,
         ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+        ...(packTiers.length > 0 ? { packTiers } : {}),
       };
     });
 
@@ -789,7 +891,7 @@ router.get('/pull', (req, res) => {
       data: { products, deletedIds, deletedBarcodes },
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /mobile/pull');
   }
 });
 
@@ -825,49 +927,11 @@ router.post('/live-scan', (req, res) => {
       device_id
     );
 
-    let product = db
-      .prepare(
-        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
-      )
-      .get(barcode, barcode);
-    let scaleParsed = null;
-
-    if (!product) {
-      const candidates = db
-        .prepare(
-          "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 10"
-        )
-        .all(`%"${barcode}"%`);
-      for (const cand of candidates) {
-        try {
-          const meta =
-            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-          if (
-            Array.isArray(meta?.additionalBarcodes) &&
-            meta.additionalBarcodes.includes(barcode)
-          ) {
-            product = cand;
-            break;
-          }
-        } catch {
-          // ignore corrupted metadata JSON
-        }
-      }
-    }
-
-    if (!product) {
-      const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
-      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
-      if (scaleMatch?.product) {
-        product = scaleMatch.product;
-        scaleParsed = {
-          qty: scaleMatch.qty,
-          totalPrice: scaleMatch.totalPrice,
-          isScale: true,
-          barcode,
-        };
-      }
-    }
+    const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
+    const resolved = resolveScannedProductWithDb(db, barcode);
+    const product = resolved?.product || null;
+    const scaleParsed = resolved?.scaleParsed || null;
+    const packParsed = resolved?.packParsed || null;
 
     const ioModule = require('./ioShim');
     if (product) {
@@ -896,18 +960,21 @@ router.post('/live-scan', (req, res) => {
         product.metadata = {};
       }
 
-      const payload = scaleParsed
-        ? { ...product, scannedBarcode: barcode, scaleParsed }
-        : { ...product, scannedBarcode: barcode };
+      const payload = {
+        ...product,
+        scannedBarcode: barcode,
+        ...(scaleParsed ? { scaleParsed } : {}),
+        ...(packParsed ? { packParsed } : {}),
+      };
 
       ioModule.io.emit('phone_scan_barcode', payload);
-      return res.json({ success: true, product, scaleParsed });
+      return res.json({ success: true, product, scaleParsed, packParsed });
     }
 
     ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });
     return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /mobile/live-scan', { includeSuccessFalse: true });
   }
 });
 

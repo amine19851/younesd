@@ -8,9 +8,13 @@ const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
-const { assertValidQuantityValue } = require('../checkoutGuards');
+const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 const { requireCents, toCents, fromCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const {
+  transferBatchesBetweenLocations,
+  reconcileBatchesAfterStockChange,
+} = require('../services/costingService');
 const {
   recordInventoryVarianceDocAndLedger,
   hasTable,
@@ -19,6 +23,7 @@ const {
 } = require('../services/inventoryAdjustmentLedger');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function recordInventoryVarianceLedger(
   dbInstance,
@@ -127,10 +132,17 @@ router.post(
     try {
       const {
         productId,
+        targetProductId,
+        sourceQty,
+        targetQty,
+        sourceLocation = 'shop',
+        targetLocation = 'shop',
         shopStock,
         warehouseStock,
         shopDelta,
         warehouseDelta,
+        voucherType: requestedVoucherType,
+        reason: packReason,
         idempotencyKey: bodyIdemKey,
       } = req.body || {};
       const idempotencyKey = bodyIdemKey || req.headers['idempotency-key'];
@@ -138,13 +150,26 @@ router.post(
         return res.status(400).json({ success: false, error: 'productId is required' });
       }
 
+      const isTwoSkuConversion =
+        targetProductId !== undefined &&
+        targetProductId !== null &&
+        String(targetProductId) !== String(productId);
       const hasDeltaMode = shopDelta !== undefined || warehouseDelta !== undefined;
       const dShopInput = shopDelta !== undefined ? Number(shopDelta) : 0;
       const dWarehouseInput = warehouseDelta !== undefined ? Number(warehouseDelta) : 0;
       const absShopInput = Number(shopStock);
       const absWarehouseInput = Number(warehouseStock);
 
-      if (hasDeltaMode) {
+      if (isTwoSkuConversion) {
+        const sQty = Number(sourceQty);
+        const tQty = Number(targetQty);
+        if (!Number.isFinite(sQty) || sQty <= 0 || !Number.isFinite(tQty) || tQty <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'sourceQty and targetQty must be positive numbers',
+          });
+        }
+      } else if (hasDeltaMode) {
         if (!Number.isFinite(dShopInput) || !Number.isFinite(dWarehouseInput)) {
           return res.status(400).json({
             success: false,
@@ -164,6 +189,7 @@ router.post(
       }
 
       let updatedProduct;
+      let updatedTargetProduct = null;
       let isDuplicate = false;
       let varianceDocId = null;
       db.transaction(() => {
@@ -175,8 +201,131 @@ router.post(
           if (existingPack) {
             isDuplicate = true;
             updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+            if (isTwoSkuConversion) {
+              updatedTargetProduct = db
+                .prepare('SELECT * FROM products WHERE id = ?')
+                .get(targetProductId);
+            }
             return;
           }
+        }
+
+        if (isTwoSkuConversion) {
+          const srcLoc = sourceLocation === 'warehouse' ? 'warehouse' : 'shop';
+          const dstLoc = targetLocation === 'warehouse' ? 'warehouse' : 'shop';
+          const srcProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+          const dstProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(targetProductId);
+          if (!srcProduct || !dstProduct) {
+            const err = new Error('Source or target product not found');
+            err.statusCode = 404;
+            throw err;
+          }
+          const srcQtyNum = Number(sourceQty);
+          const dstQtyNum = Number(targetQty);
+          const oldSrcShop = srcProduct.shopStock || 0;
+          const oldSrcWh = srcProduct.warehouseStock || 0;
+          const newSrcShop = srcLoc === 'shop' ? oldSrcShop - srcQtyNum : oldSrcShop;
+          const newSrcWh = srcLoc === 'warehouse' ? oldSrcWh - srcQtyNum : oldSrcWh;
+          if (newSrcShop < 0 || newSrcWh < 0) {
+            const err = new Error('Insufficient source product stock for conversion');
+            err.statusCode = 400;
+            throw err;
+          }
+          const oldDstShop = dstProduct.shopStock || 0;
+          const oldDstWh = dstProduct.warehouseStock || 0;
+          const newDstShop = dstLoc === 'shop' ? oldDstShop + dstQtyNum : oldDstShop;
+          const newDstWh = dstLoc === 'warehouse' ? oldDstWh + dstQtyNum : oldDstWh;
+
+          db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
+            newSrcShop,
+            newSrcWh,
+            srcProduct.id
+          );
+          db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
+            newDstShop,
+            newDstWh,
+            dstProduct.id
+          );
+
+          reconcileBatchesAfterStockChange(db, {
+            productId: srcProduct.id,
+            newShopStock: newSrcShop,
+            newWarehouseStock: newSrcWh,
+          });
+
+          const srcCostCents = srcProduct.buyPriceCents ?? toCents(srcProduct.buyPrice || 0);
+          const dstCostCents = dstProduct.buyPriceCents ?? toCents(dstProduct.buyPrice || 0);
+          const rawValueVarianceCents =
+            mulCents(dstCostCents, dstQtyNum) - mulCents(srcCostCents, srcQtyNum);
+          const convDocRef = idempotencyKey
+            ? `CONV-${idempotencyKey}`
+            : `CONV-${crypto.randomUUID().slice(0, 8)}`;
+
+          const varianceDoc =
+            rawValueVarianceCents !== 0
+              ? recordInventoryVarianceDocAndLedger(db, {
+                  rawValueCents: rawValueVarianceCents,
+                  docPrefix: 'DOC-INV-PACK',
+                  voucherType: 'Stock Transfer',
+                  reference: convDocRef,
+                  description: `تحويل مخزون بين صنفين: ${srcProduct.name} -> ${dstProduct.name}`,
+                  metadata: {
+                    sourceProductId: srcProduct.id,
+                    targetProductId: dstProduct.id,
+                    sourceQty: srcQtyNum,
+                    targetQty: dstQtyNum,
+                  },
+                  actorId: req.user?.id ?? null,
+                })
+              : null;
+          const effectiveRef = varianceDoc?.docId || convDocRef;
+          if (varianceDoc?.docId) varianceDocId = varianceDoc.docId;
+
+          dbModule.recordStockLedgerEntry(db, {
+            productId: srcProduct.id,
+            location: srcLoc,
+            qtyChange: -srcQtyNum,
+            valuationRateCents: srcCostCents,
+            voucherType: 'Stock Transfer',
+            voucherRef: effectiveRef,
+            createdBy: req.user?.username || 'system',
+          });
+          dbModule.recordStockLedgerEntry(db, {
+            productId: dstProduct.id,
+            location: dstLoc,
+            qtyChange: dstQtyNum,
+            valuationRateCents: dstCostCents,
+            voucherType: 'Stock Transfer',
+            voucherRef: effectiveRef,
+            createdBy: req.user?.username || 'system',
+          });
+
+          if (packKey && hasTable(db, 'idempotency_keys')) {
+            db.prepare(
+              'INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)'
+            ).run(packKey, String(productId));
+          }
+
+          logAudit(
+            req.user?.username || 'system',
+            'STOCK_PACK_UNPACK_CONVERT',
+            'product',
+            String(srcProduct.id),
+            {
+              targetProductId: dstProduct.id,
+              sourceQty: srcQtyNum,
+              targetQty: dstQtyNum,
+              sourceLocation: srcLoc,
+              targetLocation: dstLoc,
+            },
+            req.ip
+          );
+
+          updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(srcProduct.id);
+          updatedTargetProduct = db
+            .prepare('SELECT * FROM products WHERE id = ?')
+            .get(dstProduct.id);
+          return;
         }
 
         const oldProduct = db
@@ -216,9 +365,31 @@ router.post(
           );
         }
 
+        if (shopDiff > 0 && warehouseDiff < 0) {
+          transferBatchesBetweenLocations(db, {
+            productId: oldProduct.id,
+            fromLocation: 'warehouse',
+            toLocation: 'shop',
+            qty: Math.min(shopDiff, Math.abs(warehouseDiff)),
+          });
+        } else if (warehouseDiff > 0 && shopDiff < 0) {
+          transferBatchesBetweenLocations(db, {
+            productId: oldProduct.id,
+            fromLocation: 'shop',
+            toLocation: 'warehouse',
+            qty: Math.min(warehouseDiff, Math.abs(shopDiff)),
+          });
+        }
+        reconcileBatchesAfterStockChange(db, {
+          productId: oldProduct.id,
+          newShopStock: newShop,
+          newWarehouseStock: newWarehouse,
+        });
+
         const unitCostCents = oldProduct.buyPriceCents ?? toCents(oldProduct.buyPrice || 0);
         const docRef = idempotencyKey ? `TRF-${idempotencyKey}` : 'Pack/Unpack';
-        const voucherType = 'Manual Adjustment';
+        const voucherType =
+          requestedVoucherType === 'Stock Transfer' ? 'Stock Transfer' : 'Manual Adjustment';
         const netQtyDiff = shopDiff + warehouseDiff;
         const varianceDoc =
           netQtyDiff !== 0
@@ -259,6 +430,33 @@ router.post(
           });
         }
 
+        if ((shopDiff !== 0 || warehouseDiff !== 0) && hasTable(db, 'inventory_adjustments')) {
+          const rawPackValCents = mulCents(unitCostCents, netQtyDiff);
+          const wholePackValCents =
+            rawPackValCents === 0
+              ? 0
+              : Math.sign(rawPackValCents) * ceilToDinarCents(Math.abs(rawPackValCents));
+          db.prepare(
+            `INSERT INTO inventory_adjustments
+             (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          ).run(
+            oldProduct.id,
+            oldShop,
+            oldWarehouse,
+            newShop,
+            newWarehouse,
+            shopDiff,
+            warehouseDiff,
+            fromCents(wholePackValCents),
+            wholePackValCents,
+            packReason || 'تحويل / تفكيك مخزون',
+            req.user?.username || 'system',
+            null,
+            idempotencyKey ? `PACK-${idempotencyKey}` : `PACK-${crypto.randomUUID()}`
+          );
+        }
+
         if (packKey && hasTable(db, 'idempotency_keys')) {
           db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
             packKey,
@@ -285,7 +483,10 @@ router.post(
         updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
       })();
       if (!isDuplicate && updatedProduct) {
-        io.emit('products_delta', [updatedProduct]);
+        const deltaProds = updatedTargetProduct
+          ? [updatedProduct, updatedTargetProduct]
+          : [updatedProduct];
+        io.emit('products_delta', deltaProds);
         io.emit('stock_ledger_updated', true);
         if (varianceDocId) {
           try {
@@ -296,7 +497,12 @@ router.post(
           }
         }
       }
-      res.json({ success: true, duplicate: isDuplicate, product: updatedProduct });
+      res.json({
+        success: true,
+        duplicate: isDuplicate,
+        product: updatedProduct,
+        ...(updatedTargetProduct ? { targetProduct: updatedTargetProduct } : {}),
+      });
     } catch (error) {
       if (error.statusCode === 400) {
         return res.status(400).json({ success: false, error: error.message });
@@ -310,7 +516,7 @@ router.post(
           code: 'LEDGER_WRITE_FAILED',
         });
       }
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'POST /inventory/pack-unpack');
     }
   }
 );
@@ -321,7 +527,16 @@ router.post(
 router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const idempotencyKey = req.body?.idempotencyKey || req.headers['idempotency-key'];
   try {
-    const { productId, countedShop, countedWarehouse, reason, sessionId } = req.body || {};
+    const {
+      productId,
+      countedShop,
+      countedWarehouse,
+      baseShop,
+      baseWarehouse,
+      force,
+      reason,
+      sessionId,
+    } = req.body || {};
     const created_by = req.user?.username || 'unknown';
 
     if (!productId || !idempotencyKey)
@@ -344,12 +559,33 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
 
       const oldShop = product.shopStock || 0;
       const oldWarehouse = product.warehouseStock || 0;
+      if (force !== true) {
+        const shopConflict =
+          baseShop !== undefined &&
+          baseShop !== null &&
+          Math.abs(oldShop - Number(baseShop)) > 1e-6;
+        const warehouseConflict =
+          baseWarehouse !== undefined &&
+          baseWarehouse !== null &&
+          Math.abs(oldWarehouse - Number(baseWarehouse)) > 1e-6;
+        if (shopConflict || warehouseConflict) {
+          const err = new Error('تغير رصيد المنتج منذ بدء الجرد؛ يرجى المراجعة أو تأكيد التجاوز');
+          err.statusCode = 409;
+          err.code = 'CONCURRENT_STOCK_CHANGE';
+          err.conflict = {
+            productId: product.id,
+            oldShop,
+            oldWarehouse,
+            baseShop: baseShop ?? null,
+            baseWarehouse: baseWarehouse ?? null,
+          };
+          throw err;
+        }
+      }
       const isScaleProduct =
         req.body.isScale === true ||
-        product.unitType === 'kg' ||
-        product.unitType === 'g' ||
-        product.unitType === 'liter' ||
-        product.unitType === 'meter' ||
+        isFractionalUnitType(product.unitType) ||
+        product.isScale === 1 ||
         product.barcode === '999999999' ||
         (product.barcode && product.barcode.startsWith('99'));
 
@@ -362,6 +598,7 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
           newShop = assertValidQuantityValue(v, {
             productId,
             isScale: isScaleProduct,
+            unitType: product.unitType,
             barcode: product.barcode,
             productBarcode: product.barcode,
           });
@@ -377,6 +614,7 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
           newWarehouse = assertValidQuantityValue(v, {
             productId,
             isScale: isScaleProduct,
+            unitType: product.unitType,
             barcode: product.barcode,
             productBarcode: product.barcode,
           });
@@ -403,6 +641,11 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
         newWarehouse,
         productId
       );
+      reconcileBatchesAfterStockChange(db, {
+        productId: product.id,
+        newShopStock: newShop,
+        newWarehouseStock: newWarehouse,
+      });
 
       const info = db
         .prepare(
@@ -497,6 +740,14 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
     if (e && e.statusCode === 404) {
       return res.status(404).json({ error: 'product not found' });
     }
+    if (e && e.statusCode === 409) {
+      return res.status(409).json({
+        success: false,
+        code: e.code || 'CONCURRENT_STOCK_CHANGE',
+        error: e.message,
+        ...(e.conflict ? { conflict: e.conflict } : {}),
+      });
+    }
     if (isStockLedgerError(e)) {
       return res.status(500).json({
         error: 'فشل تسجيل تسوية المخزون في دفتر المخزون.',
@@ -560,7 +811,7 @@ router.get('/inventory/ledger', requireRole('admin'), (req, res) => {
       .all();
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /inventory/ledger');
   }
 });
 
@@ -571,6 +822,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       reconciliationItems,
       sessionId: reqSessionId,
       reason: reqReason,
+      force,
       idempotencyKey: bodyIdemKey,
     } = req.body || {};
     const idempotencyKey = bodyIdemKey || req.headers['idempotency-key'];
@@ -599,7 +851,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       }
 
       const getProduct = db.prepare(
-        'SELECT id, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE id=?'
+        'SELECT id, unitType, barcode, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE id=?'
       );
       const updateProduct = db.prepare(
         'UPDATE products SET shopStock=?, warehouseStock=? WHERE id=?'
@@ -610,23 +862,66 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
       );
 
+      const conflicts = [];
+      if (force !== true) {
+        for (const item of reconciliationItems) {
+          const prodRow = getProduct.get(item.productId);
+          if (!prodRow) continue;
+          const curShop = prodRow.shopStock || 0;
+          const curWh = prodRow.warehouseStock || 0;
+          const shopChanged =
+            item.baseShop !== undefined &&
+            item.baseShop !== null &&
+            Math.abs(curShop - Number(item.baseShop)) > 1e-6;
+          const whChanged =
+            item.baseWarehouse !== undefined &&
+            item.baseWarehouse !== null &&
+            Math.abs(curWh - Number(item.baseWarehouse)) > 1e-6;
+          if (shopChanged || whChanged) {
+            conflicts.push({
+              productId: prodRow.id,
+              currentShop: curShop,
+              currentWarehouse: curWh,
+              baseShop: item.baseShop ?? null,
+              baseWarehouse: item.baseWarehouse ?? null,
+            });
+          }
+        }
+        if (conflicts.length > 0) {
+          const conflictErr = new Error('تعارض جرد: تغيرت أرصدة بعض المنتجات منذ بدء الجرد');
+          conflictErr.statusCode = 409;
+          conflictErr.code = 'CONCURRENT_STOCK_CHANGE';
+          conflictErr.conflicts = conflicts;
+          throw conflictErr;
+        }
+      }
+
       reconciliationItems.forEach((item, idx) => {
         const p = getProduct.get(item.productId);
         if (p) {
           const oldShop = p.shopStock || 0;
           const oldWarehouse = p.warehouseStock || 0;
-          const newShop = item.shopStock !== undefined ? Number(item.shopStock) : oldShop;
-          const newWarehouse =
-            item.warehouseStock !== undefined ? Number(item.warehouseStock) : oldWarehouse;
-          if (
-            !Number.isFinite(newShop) ||
-            newShop < 0 ||
-            !Number.isFinite(newWarehouse) ||
-            newWarehouse < 0
-          ) {
-            const err = new Error('Stock quantities must be non-negative numbers');
-            err.statusCode = 400;
-            throw err;
+
+          let newShop = oldShop;
+          if (item.shopStock !== undefined) {
+            const rawShop = Number(item.shopStock);
+            if (!Number.isFinite(rawShop) || rawShop < 0) {
+              const err = new Error('Stock quantities must be non-negative numbers');
+              err.statusCode = 400;
+              throw err;
+            }
+            newShop = rawShop;
+          }
+
+          let newWarehouse = oldWarehouse;
+          if (item.warehouseStock !== undefined) {
+            const rawWh = Number(item.warehouseStock);
+            if (!Number.isFinite(rawWh) || rawWh < 0) {
+              const err = new Error('Stock quantities must be non-negative numbers');
+              err.statusCode = 400;
+              throw err;
+            }
+            newWarehouse = rawWh;
           }
 
           const shopDiff = newShop - oldShop;
@@ -658,6 +953,11 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
           }
 
           updateProduct.run(newShop, newWarehouse, item.productId);
+          reconcileBatchesAfterStockChange(db, {
+            productId: p.id,
+            newShopStock: newShop,
+            newWarehouseStock: newWarehouse,
+          });
 
           if (shopDiff !== 0 || warehouseDiff !== 0) {
             const qtyDiff = shopDiff + warehouseDiff;
@@ -738,13 +1038,21 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
     if (err && err.statusCode === 400) {
       return res.status(400).json({ success: false, error: err.message });
     }
+    if (err && err.statusCode === 409) {
+      return res.status(409).json({
+        success: false,
+        code: err.code || 'CONCURRENT_STOCK_CHANGE',
+        error: err.message,
+        conflicts: err.conflicts || [],
+      });
+    }
     if (isStockLedgerError(err)) {
       return res.status(500).json({
         error: 'فشل تسجيل مطابقة المخزون في الدفتر.',
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'POST /inventory/reconcile');
   }
 });
 
@@ -804,7 +1112,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
       categoryBreakdown,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /inventory/valuation');
   }
 });
 
@@ -881,15 +1189,18 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
   try {
     const rows = db
       .prepare(
-        `SELECT id, name, barcode, category, shopStock, warehouseStock, minStock,
+        `SELECT id, name, barcode, category, shopStock, warehouseStock,
+          CASE WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock ELSE 10 END AS minStock,
           (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) AS totalStock,
-          (minStock - (COALESCE(shopStock,0) + COALESCE(warehouseStock,0))) AS deficit
+          MAX(0, (CASE WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock ELSE 10 END) - (COALESCE(shopStock,0) + COALESCE(warehouseStock,0))) AS deficit
         FROM products
         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
-          AND minStock IS NOT NULL AND minStock > 0
-          AND (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) < minStock
-        ORDER BY deficit DESC`
+          AND (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) <= CASE
+            WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
+            ELSE 10
+          END
+        ORDER BY deficit DESC, totalStock ASC`
       )
       .all();
     res.json({ count: rows.length, products: rows });

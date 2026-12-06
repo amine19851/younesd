@@ -12,6 +12,8 @@ const {
 } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
 const { calculateProfit, getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
+const { allocateTaxDeductionByLines } = require('../services/taxService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function getRange(req) {
   const today = getTodayAlgiers();
@@ -25,7 +27,12 @@ router.get('/reports/summary', requireRole('admin', 'manager'), (req, res) => {
     const summary = calculateProfit({ from, to, db });
     res.json(summary);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (err.status && err.status < 500) {
+      return res
+        .status(err.status)
+        .json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    return sendInternalError(res, err, 'GET /reports/summary');
   }
 });
 
@@ -38,7 +45,7 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
              (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) AS totalStock
       FROM products
       WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-        AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+        AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')
         AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
         WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
         ELSE 10
@@ -49,7 +56,7 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
       .all();
     res.json({ count: rows.length, items: rows });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -57,7 +64,7 @@ router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => 
   try {
     const products = db
       .prepare(
-        "SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))"
+        "SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')"
       )
       .all();
     let totalValueCents = 0,
@@ -87,7 +94,7 @@ router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => 
       byCategory,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -191,7 +198,7 @@ router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => 
       aggregatedProducts,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -225,7 +232,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
          FROM documents 
          WHERE type = 'sale' 
            AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isVoided') END, 0) != 1
            AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
@@ -300,6 +307,9 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
         });
       }
 
+      const saleTaxCents = readJsonMoneyCents(d, 'taxAmountCents', 'taxAmount');
+      const saleTaxDeductions = allocateTaxDeductionByLines(lineRevenuesCents, cart, saleTaxCents);
+
       for (let i = 0; i < cart.length; i++) {
         const it = cart[i];
         const qty = Number(it.qty) || 0;
@@ -313,7 +323,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
           profitCents: 0,
         };
         map[key].qty += qty;
-        const revenueCents = lineRevenuesCents[i] || 0;
+        const revenueCents = Math.max(0, (lineRevenuesCents[i] || 0) - (saleTaxDeductions[i] || 0));
         const lineCostCents = readJsonMoneyCents(it, 'costCents', 'cost');
         const cogsCents = mulCents(lineCostCents, qty);
         map[key].revenueCents += revenueCents;
@@ -328,8 +338,8 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
          FROM documents 
          WHERE type = 'return' 
            AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
-           AND (json_extract(metadata, '$.supplierId') IS NULL)
+           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isVoided') END, 0) != 1
+           AND (CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.supplierId') END) IS NULL
            AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
@@ -354,7 +364,19 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
         continue;
       }
       const items = Array.isArray(d) ? d : d.items || [];
-      for (const it of items) {
+      const itemLineRefunds = items.map(it => {
+        const qty = Math.abs(Number(it.returnQty ?? it.qty) || 0);
+        const hasExplicitRefund =
+          (it.lineRefundCents !== undefined && it.lineRefundCents !== null) ||
+          (it.lineRefund !== undefined && it.lineRefund !== null);
+        return hasExplicitRefund
+          ? Math.abs(readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund'))
+          : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
+      });
+      const retTaxCents = readJsonMoneyCents(d, 'taxAmountCents', 'taxAmount');
+      const retTaxDeductions = allocateTaxDeductionByLines(itemLineRefunds, items, retTaxCents);
+
+      items.forEach((it, idx) => {
         const key = String(it.productId != null ? it.productId : it.id != null ? it.id : it.name);
         if (!map[key]) {
           map[key] = {
@@ -366,21 +388,21 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
           };
         }
         const qty = Math.abs(Number(it.returnQty ?? it.qty) || 0);
-        const rawRefund = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
-        const lineRefundCents =
-          rawRefund !== 0
-            ? Math.abs(rawRefund)
-            : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
-        const rawCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
-        const lineCogsCents =
-          rawCogs !== 0
-            ? Math.abs(rawCogs)
-            : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
+        const lineRefundCents = Math.max(
+          0,
+          (itemLineRefunds[idx] || 0) - (retTaxDeductions[idx] || 0)
+        );
+        const hasExplicitCogs =
+          (it.lineCogsCents !== undefined && it.lineCogsCents !== null) ||
+          (it.lineCogs !== undefined && it.lineCogs !== null);
+        const lineCogsCents = hasExplicitCogs
+          ? Math.abs(readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs'))
+          : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
 
         map[key].qty -= qty;
         map[key].revenueCents -= lineRefundCents;
         map[key].profitCents -= lineRefundCents - lineCogsCents;
-      }
+      });
     }
 
     const items = Object.values(map)
@@ -410,7 +432,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
     });
     res.json({ from, to, items: topItems, corruptedDataCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 

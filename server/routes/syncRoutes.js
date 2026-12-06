@@ -23,19 +23,19 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
       if (lastId > 0) {
         rows = db
           .prepare(
-            'SELECT * FROM products WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM products WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            'SELECT * FROM products WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM products WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare('SELECT * FROM products ORDER BY updated_at ASC, id ASC LIMIT ?')
+        .prepare("SELECT * FROM products ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
         .all(limit);
     }
 
@@ -43,7 +43,7 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
     const deletedIds = rows.filter(r => r.status === 'deleted').map(r => r.id);
 
     const lastItem = rows[rows.length - 1];
-    const nextSince = lastItem ? lastItem.updated_at : since;
+    const nextSince = lastItem ? String(lastItem.updated_at ?? '') : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
     const hasMore = rows.length === limit;
 
@@ -74,19 +74,19 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
       if (lastId) {
         rows = db
           .prepare(
-            'SELECT * FROM suppliers WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM suppliers WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            'SELECT * FROM suppliers WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM suppliers WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare('SELECT * FROM suppliers ORDER BY updated_at ASC, id ASC LIMIT ?')
+        .prepare("SELECT * FROM suppliers ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
         .all(limit);
     }
 
@@ -96,7 +96,7 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
     const deletedIds = rows.filter(isDeletedSupplier).map(r => r.id);
 
     const lastItem = rows[rows.length - 1];
-    const nextSince = lastItem ? lastItem.updated_at : since;
+    const nextSince = lastItem ? String(lastItem.updated_at ?? '') : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
     const hasMore = rows.length === limit;
 
@@ -127,19 +127,19 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
       if (lastId > 0) {
         rows = db
           .prepare(
-            'SELECT * FROM customers WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM customers WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            'SELECT * FROM customers WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
+            "SELECT * FROM customers WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare('SELECT * FROM customers ORDER BY updated_at ASC, id ASC LIMIT ?')
+        .prepare("SELECT * FROM customers ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
         .all(limit);
     }
 
@@ -148,7 +148,7 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
     const deletedIds = rows.filter(isDeletedCustomer).map(r => r.id);
 
     const lastItem = rows[rows.length - 1];
-    const nextSince = lastItem ? lastItem.updated_at : since;
+    const nextSince = lastItem ? String(lastItem.updated_at ?? '') : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
     const hasMore = rows.length === limit;
 
@@ -323,17 +323,19 @@ router.get('/sync/purchase-orders', requireAuth, requireRole('admin', 'manager')
       rows = lastId
         ? db
             .prepare(
-              'SELECT * FROM purchase_orders WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
+              "SELECT * FROM purchase_orders WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
             )
             .all(since, since, lastId, limit)
         : db
             .prepare(
-              'SELECT * FROM purchase_orders WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
+              "SELECT * FROM purchase_orders WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
             )
             .all(since, limit);
     } else {
       rows = db
-        .prepare('SELECT * FROM purchase_orders ORDER BY updated_at ASC, id ASC LIMIT ?')
+        .prepare(
+          "SELECT * FROM purchase_orders ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+        )
         .all(limit);
     }
 
@@ -344,7 +346,7 @@ router.get('/sync/purchase-orders', requireAuth, requireRole('admin', 'manager')
       count: rows.length,
       hasMore,
       nextCursor: {
-        since: lastItem ? lastItem.updated_at : since,
+        since: lastItem ? String(lastItem.updated_at ?? '') : since,
         lastId: lastItem ? lastItem.id : lastId,
       },
       purchaseOrders: rows,
@@ -368,17 +370,19 @@ router.get('/sync/supplier-invoices', requireAuth, requireRole('admin', 'manager
       rows = lastId
         ? db
             .prepare(
-              'SELECT * FROM supplier_invoices WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
+              "SELECT * FROM supplier_invoices WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
             )
             .all(since, since, lastId, limit)
         : db
             .prepare(
-              'SELECT * FROM supplier_invoices WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
+              "SELECT * FROM supplier_invoices WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
             )
             .all(since, limit);
     } else {
       rows = db
-        .prepare('SELECT * FROM supplier_invoices ORDER BY updated_at ASC, id ASC LIMIT ?')
+        .prepare(
+          "SELECT * FROM supplier_invoices ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+        )
         .all(limit);
     }
 
@@ -389,7 +393,7 @@ router.get('/sync/supplier-invoices', requireAuth, requireRole('admin', 'manager
       count: rows.length,
       hasMore,
       nextCursor: {
-        since: lastItem ? lastItem.updated_at : since,
+        since: lastItem ? String(lastItem.updated_at ?? '') : since,
         lastId: lastItem ? lastItem.id : lastId,
       },
       supplierInvoices: rows,

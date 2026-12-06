@@ -1,5 +1,6 @@
 import type { Product, CartItem } from '../../shared/types';
 import { toCents, fromCents, mulCents, addCents } from './money';
+import { toProductMetadata } from '../../shared/utils/scaleBarcode';
 
 export interface CategoryValuationSummary {
   category: string;
@@ -134,9 +135,10 @@ export function updateInventoryAfterSale(
     const qtyDiff =
       cartItem.qty < 0 ? Math.abs(cartItem.qty) : isReturnMode ? cartItem.qty : -cartItem.qty;
     const prod = currentProducts.find(p => String(p.id) === String(cartItem.id));
+    const parsedMeta = toProductMetadata(prod?.metadata);
     const meta =
-      prod?.metadata && typeof prod.metadata === 'object' && !Array.isArray(prod.metadata)
-        ? (prod.metadata as {
+      parsedMeta.isComposite === true && Array.isArray(parsedMeta.components)
+        ? (parsedMeta as {
             isComposite?: boolean;
             components?: Array<{ productId: string | number; quantity: number }>;
           })

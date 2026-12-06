@@ -36,7 +36,11 @@ vi.mock('expo-secure-store', () => ({
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
-import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+import {
+  pushUnsyncedItems,
+  sendLiveBarcodeScan,
+  sendPhoneOcrInvoice,
+} from '../services/syncService';
 import {
   registerSecureStoreDriver,
   saveSecureToken,
@@ -146,6 +150,35 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useCatalogStore.getState().findProduct('613000113')?.name).toBe('حليب كانديا');
       expect(useCatalogStore.getState().findProduct('613000114')?.name).toBe('حليب كانديا');
       expect(useCatalogStore.getState().findProduct('UNKNOWN')).toBeUndefined();
+    });
+
+    it('evicts stale secondary barcodes when updating an existing product via setProducts', () => {
+      const store = useCatalogStore.getState();
+      store.setProducts([
+        {
+          id: 5,
+          barcode: '613000500',
+          wholesaleBarcode: '613000501',
+          additionalBarcodes: ['613000502'],
+          name: 'عصير',
+          sellPriceCents: 12000,
+        },
+      ]);
+      expect(useCatalogStore.getState().findProduct('613000501')).toBeDefined();
+      expect(useCatalogStore.getState().findProduct('613000502')).toBeDefined();
+
+      // Remove wholesaleBarcode & additionalBarcodes on updated product
+      useCatalogStore.getState().setProducts([
+        {
+          id: 5,
+          barcode: '613000500',
+          name: 'عصير محدث',
+          sellPriceCents: 14000,
+        },
+      ]);
+      expect(useCatalogStore.getState().findProduct('613000500')?.name).toBe('عصير محدث');
+      expect(useCatalogStore.getState().findProduct('613000501')).toBeUndefined();
+      expect(useCatalogStore.getState().findProduct('613000502')).toBeUndefined();
     });
 
     it('pulls catalog from /api/mobile/pull with auth headers and handles failures gracefully', async () => {
@@ -373,6 +406,23 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(foundRes.ok).toBe(true);
       expect(foundRes.found).toBe(true);
       expect(foundRes.productName).toBe('قهوة أروما');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.10:3000/api/mobile/live-scan',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer tok-live',
+            'x-device-token': 'tok-live',
+            'x-device-id': 'scanner-live',
+          }),
+        })
+      );
+      const liveScanBody = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
+      expect(liveScanBody).toEqual({
+        device_id: 'scanner-live',
+        barcode: '613001',
+      });
+      expect(liveScanBody.token).toBeUndefined();
 
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -385,6 +435,76 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       mockFetch.mockRejectedValueOnce(new Error('Network down'));
       const errRes = await sendLiveBarcodeScan('613001');
       expect(errRes.ok).toBe(false);
+    });
+
+    it('sends phone OCR invoice image or text with unified x-device-id and x-device-token headers', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'tok-ocr',
+        deviceId: 'phone-ocr-1',
+      });
+
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          items: {
+            meta: { supplierName: 'مؤسسة الفجر' },
+            products: [{ name: 'سكر', qty: 10 }],
+          },
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await sendPhoneOcrInvoice({ imageBase64: 'AAA=' });
+      expect(res.ok).toBe(true);
+      expect(res.productCount).toBe(1);
+      expect(res.supplierName).toBe('مؤسسة الفجر');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.10:3000/api/phone/ocr',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer tok-ocr',
+            'x-device-token': 'tok-ocr',
+            'x-device-id': 'phone-ocr-1',
+          }),
+        })
+      );
+    });
+
+    it('[MOB-03] passes AbortSignal to fetch and fails cleanly when request times out', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'tok-timeout',
+        deviceId: 'scanner-timeout',
+      });
+      useInventoryStore.getState().addItem('123456', 2);
+
+      vi.useFakeTimers();
+      try {
+        const mockFetch = vi.fn((_url: string, init?: RequestInit) => {
+          expect(init?.signal).toBeDefined();
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              const abortErr = new Error('The operation was aborted');
+              abortErr.name = 'AbortError';
+              reject(abortErr);
+            });
+          });
+        });
+        vi.stubGlobal('fetch', mockFetch);
+
+        const pushPromise = pushUnsyncedItems();
+        await vi.advanceTimersByTimeAsync(15_001);
+        const result = await pushPromise;
+
+        expect(result.ok).toBe(false);
+        expect(result.error).toContain('Timeout');
+        expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -516,6 +636,60 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(dark.bg).not.toBe(dark.text);
 
       expect(fallback.isDark).toBe(false);
+    });
+  });
+
+  describe('Wave A: Mobile Offline Scale & Pack Barcode Resolution', () => {
+    it('resolves EAN-13 scale weight/price, wholesaleBarcode, and custom packTiers offline', () => {
+      useCatalogStore.getState().setProducts([
+        {
+          id: 101,
+          barcode: '00123',
+          name: 'جبن أبيض ميزان',
+          sellPriceCents: 120000,
+          category: 'أجبان',
+        },
+        {
+          id: 102,
+          barcode: '61380001',
+          wholesaleBarcode: '61380012',
+          unitsPerPack: 12,
+          name: 'ماء معدني 1.5 لتر',
+          sellPriceCents: 4000,
+          wholesalePriceCents: 3500,
+          packTiers: [
+            { barcode: '61380006', label: 'ربطة 6', units: 6, unitPriceCents: 3800 },
+          ],
+          category: 'مشروبات',
+        },
+      ]);
+
+      const store = useCatalogStore.getState();
+
+      // 1. Weight prefix 21, PLU 00123, 00500g = 0.5 kg
+      const scaleWeight = store.resolveScannedBarcode('2100123005000');
+      expect(scaleWeight?.product.id).toBe(101);
+      expect(scaleWeight?.isScale).toBe(true);
+      expect(scaleWeight?.qty).toBe(0.5);
+
+      // 2. Price prefix 22, PLU 00123, 00600 DZD = 0.5 kg (600 / 1200)
+      const scalePrice = store.resolveScannedBarcode('2200123006000');
+      expect(scalePrice?.product.id).toBe(101);
+      expect(scalePrice?.isScale).toBe(true);
+      expect(scalePrice?.qty).toBe(0.5);
+      expect(scalePrice?.totalPriceCents).toBe(60000);
+
+      // 3. Wholesale carton barcode -> qty = unitsPerPack (12)
+      const packWholesale = store.resolveScannedBarcode('61380012');
+      expect(packWholesale?.product.id).toBe(102);
+      expect(packWholesale?.qty).toBe(12);
+      expect(packWholesale?.packLabel).toBe('كرتون ×12');
+
+      // 4. Custom packTier -> qty = 6, label = ربطة 6
+      const pack6 = store.resolveScannedBarcode('61380006');
+      expect(pack6?.product.id).toBe(102);
+      expect(pack6?.qty).toBe(6);
+      expect(pack6?.packLabel).toBe('ربطة 6');
     });
   });
 });

@@ -38,6 +38,12 @@ function getAlgiersDate(dateStr) {
 /**
  * Returns today's date formatted as YYYY-MM-DD in Africa/Algiers timezone.
  */
+function isValidYmd(ymd) {
+  if (!ymd || typeof ymd !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const d = new Date(`${ymd}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === ymd;
+}
+
 function getTodayAlgiers() {
   return algiersDateFormatter.format(new Date());
 }
@@ -73,6 +79,13 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
   let fromDate = from ? getAlgiersDate(from) || from : today;
   let toDate = to ? getAlgiersDate(to) || to : today;
 
+  if (!isValidYmd(fromDate) || !isValidYmd(toDate)) {
+    const err = new Error('صيغة تاريخ التقرير غير صالحة');
+    err.status = 400;
+    err.code = 'INVALID_DATE_RANGE';
+    throw err;
+  }
+
   if (fromDate > toDate) {
     const tmp = fromDate;
     fromDate = toDate;
@@ -102,7 +115,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        FROM documents 
        WHERE type = 'sale' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-         AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+         AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isVoided') END, 0) != 1
          AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
@@ -241,12 +254,17 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     }
 
     // Add accrual-based credit markup fee recorded on sale details so net profit matches Ledger
+    // and exclude collected TVA tax from net profit revenue
     if (!Array.isArray(details) && details) {
       const markupCents =
         readJsonMoneyCents(details, 'markupAmountCents', 'markupAmount') ||
         readJsonMoneyCents(details, 'creditMarkupCents', 'creditMarkup');
       if (markupCents > 0) {
         totalSaleRevenueCents += markupCents;
+      }
+      const taxCents = readJsonMoneyCents(details, 'taxAmountCents', 'taxAmount');
+      if (taxCents > 0) {
+        totalSaleRevenueCents = Math.max(0, totalSaleRevenueCents - taxCents);
       }
     }
   }
@@ -258,8 +276,8 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        FROM documents 
        WHERE type = 'return' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-         AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
-         AND (json_extract(metadata, '$.supplierId') IS NULL)
+         AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isVoided') END, 0) != 1
+         AND (CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.supplierId') END) IS NULL
          AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
@@ -295,19 +313,27 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     let rowCogsCents = 0;
 
     for (const it of items) {
-      const rawRefund =
-        readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund') ||
-        readJsonMoneyCents(it, 'effectiveLineTotalCents', 'effectiveLineTotal');
       const qty = Math.abs(Number(it.returnQty ?? it.qty ?? 1));
-      const lineRefund =
-        rawRefund !== 0
-          ? Math.abs(rawRefund)
-          : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
+      const hasExplicitRefund =
+        (it.lineRefundCents !== undefined && it.lineRefundCents !== null) ||
+        (it.lineRefund !== undefined && it.lineRefund !== null) ||
+        (it.effectiveLineTotalCents !== undefined && it.effectiveLineTotalCents !== null) ||
+        (it.effectiveLineTotal !== undefined && it.effectiveLineTotal !== null);
+      const rawRefund =
+        it.lineRefundCents !== undefined || it.lineRefund !== undefined
+          ? readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund')
+          : readJsonMoneyCents(it, 'effectiveLineTotalCents', 'effectiveLineTotal');
+      const lineRefund = hasExplicitRefund
+        ? Math.abs(rawRefund)
+        : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
+
+      const hasExplicitCogs =
+        (it.lineCogsCents !== undefined && it.lineCogsCents !== null) ||
+        (it.lineCogs !== undefined && it.lineCogs !== null);
       const rawCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
-      const lineCogs =
-        rawCogs !== 0
-          ? Math.abs(rawCogs)
-          : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
+      const lineCogs = hasExplicitCogs
+        ? Math.abs(rawCogs)
+        : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
       rowRefundCents += lineRefund;
       rowCogsCents += lineCogs;
     }
@@ -318,6 +344,11 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
           ? row.amountCents
           : toCents(row.amount || 0)
       );
+    }
+
+    const retTaxCents = readJsonMoneyCents(details, 'taxAmountCents', 'taxAmount');
+    if (retTaxCents > 0) {
+      rowRefundCents = Math.max(0, rowRefundCents - Math.abs(retTaxCents));
     }
 
     totalReturnRefundCents += rowRefundCents;
@@ -363,7 +394,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
              LOWER(l.account) IN ('depreciation_expense', 'scrap_expense')
              OR (LOWER(l.account) = 'expense' AND d.type = 'cashflow')
            )
-           AND (d.id IS NULL OR ((d.status IS NULL OR (d.status != 'cancelled' AND d.status != 'ملغاة')) AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)))
+           AND (d.id IS NULL OR ((d.status IS NULL OR (d.status != 'cancelled' AND d.status != 'ملغاة')) AND COALESCE(CASE WHEN json_valid(d.metadata) = 1 THEN json_extract(d.metadata, '$.isVoided') END, 0) != 1))
            AND l.date >= ? AND l.date < ?`
       )
       .all(candidateFrom, candidateTo);
@@ -412,16 +443,37 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     // ignore if table not present in test db
   }
 
+  let hasSupplierInvoicesTable = false;
   try {
-    // 4b. Direct POS purchases recorded in documents
+    hasSupplierInvoicesTable = !!targetDb
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supplier_invoices'")
+      .get();
+  } catch {
+    hasSupplierInvoicesTable = false;
+  }
+
+  try {
+    // 4b. Direct POS purchases recorded in documents (exclude POs already tracked in supplier_invoices)
     const docPurchaseRows = targetDb
       .prepare(
         `SELECT id, type, date, amount, amountCents, status, metadata 
          FROM documents 
          WHERE type = 'purchase' 
            AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
-           AND (json_extract(metadata, '$.supplierInvoiceId') IS NULL)
+           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isVoided') END, 0) != 1
+           AND (CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.supplierInvoiceId') END) IS NULL
+           ${
+             hasSupplierInvoicesTable
+               ? `AND (
+                    (CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.poId') END) IS NULL
+                    OR NOT EXISTS (
+                      SELECT 1 FROM supplier_invoices si
+                      WHERE si.purchaseOrderId = CAST(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.poId') END AS TEXT)
+                         OR (CASE WHEN json_valid(si.notes) = 1 THEN json_extract(si.notes, '$.poId') END) = CAST(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.poId') END AS TEXT)
+                    )
+                  )`
+               : ''
+           }
            AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);

@@ -1,9 +1,13 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 const { backupsDir, logsDir } = require('../config/paths');
+const { encryptBackupFile } = require('./backupCrypto');
+const { uploadFileToS3Compatible } = require('./s3UploadService');
+const { copyDirRecursiveSync, restoreCompanionDirsSync } = require('./backupCompanionHelper');
 
 function hashFileSha256Sync(filePath) {
   const hash = crypto.createHash('sha256');
@@ -105,28 +109,6 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 }
 
 let activeBackupPromise = null;
-
-function copyDirRecursiveSync(srcDir, targetDir, excludeNames = new Set()) {
-  if (!fs.existsSync(srcDir)) return 0;
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-  let copiedCount = 0;
-  for (const entry of entries) {
-    if (excludeNames.has(entry.name)) continue;
-    const srcEntry = path.join(srcDir, entry.name);
-    const destEntry = path.join(targetDir, entry.name);
-    if (entry.isDirectory()) {
-      const subCount = copyDirRecursiveSync(srcEntry, destEntry);
-      copiedCount += subCount;
-    } else if (entry.isFile()) {
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
-      }
-      fs.copyFileSync(srcEntry, destEntry);
-      copiedCount++;
-    }
-  }
-  return copiedCount;
-}
 
 async function copyDirRecursiveAsync(srcDir, targetDir) {
   let hasDir = false;
@@ -376,6 +358,63 @@ function selectBackupsToKeep(
 
   return { keep: finalKeep, remove };
 }
+function readOffsiteSettingsFromDb() {
+  try {
+    const { db } = require('../db');
+    const keys = [
+      'offsiteBackupDir',
+      'offsiteEncryptionEnabled',
+      'offsiteEncryptionPassword',
+      'cloudBackupProvider',
+      'cloudBackupEndpoint',
+      'cloudBackupBucket',
+      'cloudBackupRegion',
+      'cloudBackupAccessKey',
+      'cloudBackupSecretKey',
+    ];
+    const placeholders = keys.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT key, value FROM settings WHERE key IN (${placeholders})`)
+      .all(...keys);
+    const map = {};
+    for (const r of rows) {
+      map[r.key] = r.value;
+    }
+    const dir = typeof map.offsiteBackupDir === 'string' ? map.offsiteBackupDir.trim() : '';
+    const encEnabled =
+      map.offsiteEncryptionEnabled === 'true' || map.offsiteEncryptionEnabled === '1';
+    const encPass =
+      typeof map.offsiteEncryptionPassword === 'string' ? map.offsiteEncryptionPassword : '';
+    const provider =
+      typeof map.cloudBackupProvider === 'string' ? map.cloudBackupProvider.trim() : 'none';
+    const cloudConfigured =
+      provider === 's3' &&
+      Boolean(
+        String(map.cloudBackupEndpoint || '').trim() &&
+        String(map.cloudBackupBucket || '').trim() &&
+        String(map.cloudBackupAccessKey || '').trim() &&
+        String(map.cloudBackupSecretKey || '').trim()
+      );
+    return {
+      dir,
+      encEnabled,
+      encPass,
+      cloudConfig: cloudConfigured
+        ? {
+            provider,
+            endpoint: String(map.cloudBackupEndpoint).trim(),
+            bucket: String(map.cloudBackupBucket).trim(),
+            region: String(map.cloudBackupRegion || 'auto').trim() || 'auto',
+            accessKeyId: String(map.cloudBackupAccessKey).trim(),
+            secretAccessKey: String(map.cloudBackupSecretKey).trim(),
+          }
+        : null,
+    };
+  } catch {
+    return { dir: '', encEnabled: false, encPass: '', cloudConfig: null };
+  }
+}
+
 function getBackupStatus() {
   const statusPath = path.join(backupsDir, 'offsite-status.json');
   let status = {
@@ -383,6 +422,9 @@ function getBackupStatus() {
     lastOffsiteCopyAt: null,
     lastOffsiteError: null,
     lastOffsiteErrorAt: null,
+    lastCloudSyncAt: null,
+    lastCloudError: null,
+    lastCloudErrorAt: null,
   };
   try {
     if (fs.existsSync(statusPath)) {
@@ -392,23 +434,41 @@ function getBackupStatus() {
     /* ignore */
   }
 
-  status.offsiteConfigured = !!process.env.BACKUP_COPY_DIR;
+  const envDir = (process.env.BACKUP_COPY_DIR || '').trim();
+  const dbSettings = readOffsiteSettingsFromDb();
+  const offsiteDirConfigured = Boolean(envDir || dbSettings.dir);
+  const cloudConfigured = Boolean(dbSettings.cloudConfig);
+
+  status.offsiteConfigured = offsiteDirConfigured || cloudConfigured;
+  status.offsiteDirConfigured = offsiteDirConfigured;
+  status.offsiteEncryptionActive = Boolean(dbSettings.encEnabled && dbSettings.encPass);
+  status.cloudConfigured = cloudConfigured;
 
   const nowMs = Date.now();
   const getAge = isoStr => (isoStr ? (nowMs - new Date(isoStr).getTime()) / 3600000 : null);
 
   const localAgeHours = getAge(status.lastBackupAt);
   const offsiteAgeHours = getAge(status.lastOffsiteCopyAt);
+  const cloudAgeHours = getAge(status.lastCloudSyncAt);
 
   status.localAgeHours = localAgeHours;
   status.offsiteAgeHours = offsiteAgeHours;
+  status.cloudAgeHours = cloudAgeHours;
 
-  status.localStale = localAgeHours !== null ? localAgeHours > 24 : true;
-  status.offsiteStale = status.offsiteConfigured
+  const localOffsiteStale = offsiteDirConfigured
     ? offsiteAgeHours !== null
       ? offsiteAgeHours > 24 * 7
       : true
     : false;
+  const cloudStale = cloudConfigured
+    ? cloudAgeHours !== null
+      ? cloudAgeHours > 24 * 7
+      : true
+    : false;
+
+  status.localStale = localAgeHours !== null ? localAgeHours > 24 : true;
+  status.cloudStale = cloudStale;
+  status.offsiteStale = localOffsiteStale || cloudStale;
   status.offsiteMissing = !status.offsiteConfigured;
 
   return status;
@@ -425,6 +485,9 @@ function writeBackupStatus(updates) {
 
     // Status files NEVER contain offsiteConfigured, they just store timestamps.
     delete merged.offsiteConfigured;
+    delete merged.offsiteDirConfigured;
+    delete merged.offsiteEncryptionActive;
+    delete merged.cloudConfigured;
 
     const tempPath =
       statusPath + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
@@ -450,107 +513,263 @@ function writeBackupStatus(updates) {
 
 const { pipeline } = require('stream/promises');
 
+async function copyDirEncryptedAsync(srcDir, targetDir, passphrase) {
+  let hasDir = false;
+  try {
+    const st = await fs.promises.stat(srcDir);
+    hasDir = st.isDirectory();
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!hasDir) return;
+  await fs.promises.mkdir(targetDir, { recursive: true });
+  const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcEntry = path.join(srcDir, entry.name);
+    const destEntry = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      await copyDirEncryptedAsync(srcEntry, destEntry, passphrase);
+    } else if (entry.isFile()) {
+      await encryptBackupFile(srcEntry, `${destEntry}.spbak`, passphrase);
+    }
+  }
+}
+
 async function executeOffsiteCopy(localDbPath) {
   let partialPath = null;
+  let cloudTempPath = null;
   try {
-    const destDir = process.env.BACKUP_COPY_DIR;
-    if (!destDir) return;
+    const envDir = (process.env.BACKUP_COPY_DIR || '').trim();
+    const dbSettings = readOffsiteSettingsFromDb();
+    const destDir = envDir || dbSettings.dir;
+    const cloudConfig = dbSettings.cloudConfig;
 
-    let stats;
-    try {
-      stats = await fs.promises.stat(destDir);
-    } catch (e) {
-      if (e.code === 'ENOENT') throw new Error(`OFFSITE_DIR_NOT_FOUND: ${destDir}`);
-      throw e;
-    }
-    if (!stats.isDirectory()) {
-      throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${destDir}`);
-    }
-    const resolvedDest = await fs.promises.realpath(path.resolve(destDir));
-    const resolvedLocal = await fs.promises.realpath(path.resolve(backupsDir));
+    if (!destDir && !cloudConfig) return;
 
-    if (process.platform === 'win32') {
-      if (resolvedDest.toLowerCase() === resolvedLocal.toLowerCase()) {
-        throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
-      }
-    } else {
-      if (resolvedDest === resolvedLocal) {
-        throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
-      }
-    }
-
-    const rel = path.relative(resolvedLocal, resolvedDest);
-    // If it doesn't start with '..' and is not absolute, it's inside
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
-    }
-
-    const relContains = path.relative(resolvedDest, resolvedLocal);
-    if (relContains && !relContains.startsWith('..') && !path.isAbsolute(relContains)) {
-      throw new Error(`OFFSITE_DIR_INVALID: Cannot contain local backups dir`);
+    if (dbSettings.encEnabled && (!dbSettings.encPass || dbSettings.encPass.length < 8)) {
+      throw new Error('OFFSITE_ENCRYPTION_PASSWORD_REQUIRED');
     }
 
     const dbFileName = path.basename(localDbPath);
     const manifestFileName = dbFileName + '.manifest.json';
     const localManifestPath = localDbPath + '.manifest.json';
-
-    const offsiteDbPath = path.join(resolvedDest, dbFileName);
-    partialPath = offsiteDbPath + '.partial';
-
-    try {
-      await fs.promises.unlink(partialPath);
-    } catch {
-      /* ignore */
-    }
-
     const manifestStr = await fs.promises.readFile(localManifestPath, 'utf8');
     const manifest = JSON.parse(manifestStr);
 
-    const readStream = fs.createReadStream(localDbPath);
-    const writeStream = fs.createWriteStream(partialPath);
-    await pipeline(readStream, writeStream);
+    let uploadedPayloadPath = localDbPath;
+    let uploadedObjectName = dbFileName;
+    let cloudManifestObj = manifest;
 
-    const fh = await fs.promises.open(partialPath, 'r+');
-    try {
-      await fh.sync();
-    } finally {
-      await fh.close();
+    if (destDir) {
+      let stats;
+      try {
+        stats = await fs.promises.stat(destDir);
+      } catch (e) {
+        if (e.code === 'ENOENT') throw new Error(`OFFSITE_DIR_NOT_FOUND: ${destDir}`);
+        throw e;
+      }
+      if (!stats.isDirectory()) {
+        throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${destDir}`);
+      }
+      const resolvedDest = await fs.promises.realpath(path.resolve(destDir));
+      const resolvedLocal = await fs.promises.realpath(path.resolve(backupsDir));
+
+      if (process.platform === 'win32') {
+        if (resolvedDest.toLowerCase() === resolvedLocal.toLowerCase()) {
+          throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+        }
+      } else {
+        if (resolvedDest === resolvedLocal) {
+          throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+        }
+      }
+
+      const rel = path.relative(resolvedLocal, resolvedDest);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+      }
+
+      const relContains = path.relative(resolvedDest, resolvedLocal);
+      if (relContains && !relContains.startsWith('..') && !path.isAbsolute(relContains)) {
+        throw new Error(`OFFSITE_DIR_INVALID: Cannot contain local backups dir`);
+      }
+
+      const targetFileName = dbSettings.encEnabled ? `${dbFileName}.spbak` : dbFileName;
+      const offsiteDbPath = path.join(resolvedDest, targetFileName);
+      partialPath = path.join(resolvedDest, `${dbFileName}.partial`);
+
+      try {
+        await fs.promises.unlink(partialPath);
+      } catch {
+        /* ignore */
+      }
+
+      if (dbSettings.encEnabled) {
+        await encryptBackupFile(localDbPath, partialPath, dbSettings.encPass);
+        await fs.promises.rename(partialPath, offsiteDbPath);
+        const encManifest = {
+          ...manifest,
+          encrypted: true,
+          cipher: 'aes-256-gcm',
+          encryptedFile: targetFileName,
+        };
+        cloudManifestObj = encManifest;
+        uploadedPayloadPath = offsiteDbPath;
+        uploadedObjectName = targetFileName;
+        await fs.promises.writeFile(
+          path.join(resolvedDest, manifestFileName),
+          JSON.stringify(encManifest, null, 2)
+        );
+
+        await copyDirEncryptedAsync(
+          localDbPath + '.attachments',
+          path.join(resolvedDest, dbFileName + '.attachments'),
+          dbSettings.encPass
+        );
+        await copyDirEncryptedAsync(
+          localDbPath + '.uploads',
+          path.join(resolvedDest, dbFileName + '.uploads'),
+          dbSettings.encPass
+        );
+      } else {
+        const readStream = fs.createReadStream(localDbPath);
+        const writeStream = fs.createWriteStream(partialPath);
+        await pipeline(readStream, writeStream);
+
+        const fh = await fs.promises.open(partialPath, 'r+');
+        try {
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
+
+        const verifyHash = crypto.createHash('sha256');
+        const verifyStream = fs.createReadStream(partialPath);
+        for await (const chunk of verifyStream) {
+          verifyHash.update(chunk);
+        }
+        const digest = verifyHash.digest('hex');
+
+        if (digest !== manifest.sha256) {
+          throw new Error(
+            `OFFSITE_CORRUPTED: SHA256 mismatch on copy. Expected ${manifest.sha256}, got ${digest}`
+          );
+        }
+
+        await fs.promises.rename(partialPath, offsiteDbPath);
+        await fs.promises.copyFile(localManifestPath, path.join(resolvedDest, manifestFileName));
+
+        await copyDirRecursiveAsync(
+          localDbPath + '.attachments',
+          path.join(resolvedDest, dbFileName + '.attachments')
+        );
+        await copyDirRecursiveAsync(
+          localDbPath + '.uploads',
+          path.join(resolvedDest, dbFileName + '.uploads')
+        );
+      }
+
+      rotateBackups(resolvedDest, undefined);
+
+      writeBackupStatus({
+        lastOffsiteCopyAt: new Date().toISOString(),
+        lastOffsiteError: null,
+        lastOffsiteErrorAt: null,
+      });
     }
 
-    const verifyHash = crypto.createHash('sha256');
-    const verifyStream = fs.createReadStream(partialPath);
-    for await (const chunk of verifyStream) {
-      verifyHash.update(chunk);
+    if (cloudConfig) {
+      try {
+        if (dbSettings.encEnabled && uploadedPayloadPath === localDbPath) {
+          cloudTempPath = path.join(
+            os.tmpdir(),
+            `superpos-cloud-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.spbak`
+          );
+          await encryptBackupFile(localDbPath, cloudTempPath, dbSettings.encPass);
+          uploadedPayloadPath = cloudTempPath;
+          uploadedObjectName = `${dbFileName}.spbak`;
+          cloudManifestObj = {
+            ...manifest,
+            encrypted: true,
+            cipher: 'aes-256-gcm',
+            encryptedFile: uploadedObjectName,
+          };
+        }
+
+        const manifestTempPath = path.join(
+          os.tmpdir(),
+          `superpos-manifest-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`
+        );
+        try {
+          await fs.promises.writeFile(manifestTempPath, JSON.stringify(cloudManifestObj, null, 2));
+          await uploadFileToS3Compatible(
+            uploadedPayloadPath,
+            `superpos-backups/${uploadedObjectName}`,
+            cloudConfig
+          );
+          await uploadFileToS3Compatible(
+            manifestTempPath,
+            `superpos-backups/${manifestFileName}`,
+            cloudConfig
+          );
+        } finally {
+          await fs.promises.unlink(manifestTempPath).catch(() => {});
+        }
+
+        const uploadSubdirToCloud = async (srcDir, prefix) => {
+          try {
+            await fs.promises.access(srcDir);
+          } catch {
+            return;
+          }
+          const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+          for (const entry of entries) {
+            const full = path.join(srcDir, entry.name);
+            const objKey = `${prefix}/${entry.name}`;
+            if (entry.isDirectory()) {
+              await uploadSubdirToCloud(full, objKey);
+            } else if (entry.isFile()) {
+              if (dbSettings.encEnabled) {
+                const tmpAssetEnc = path.join(
+                  os.tmpdir(),
+                  `superpos-asset-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.spbak`
+                );
+                try {
+                  await encryptBackupFile(full, tmpAssetEnc, dbSettings.encPass);
+                  await uploadFileToS3Compatible(tmpAssetEnc, `${objKey}.spbak`, cloudConfig);
+                } finally {
+                  await fs.promises.unlink(tmpAssetEnc).catch(() => {});
+                }
+              } else {
+                await uploadFileToS3Compatible(full, objKey, cloudConfig);
+              }
+            }
+          }
+        };
+
+        await uploadSubdirToCloud(
+          localDbPath + '.attachments',
+          `superpos-backups/${dbFileName}.attachments`
+        );
+        await uploadSubdirToCloud(
+          localDbPath + '.uploads',
+          `superpos-backups/${dbFileName}.uploads`
+        );
+
+        const syncedAt = new Date().toISOString();
+        writeBackupStatus({
+          lastCloudSyncAt: syncedAt,
+          lastCloudError: null,
+          lastCloudErrorAt: null,
+        });
+      } catch (cloudErr) {
+        writeBackupStatus({
+          lastCloudError: cloudErr.message,
+          lastCloudErrorAt: new Date().toISOString(),
+        });
+        logError('CloudBackup', cloudErr);
+      }
     }
-    const digest = verifyHash.digest('hex');
-
-    if (digest !== manifest.sha256) {
-      throw new Error(
-        `OFFSITE_CORRUPTED: SHA256 mismatch on copy. Expected ${manifest.sha256}, got ${digest}`
-      );
-    }
-
-    await fs.promises.rename(partialPath, offsiteDbPath);
-    await fs.promises.copyFile(localManifestPath, path.join(resolvedDest, manifestFileName));
-
-    // Mirror companion attachments & uploads folders if present alongside local backup
-    await copyDirRecursiveAsync(
-      localDbPath + '.attachments',
-      path.join(resolvedDest, dbFileName + '.attachments')
-    );
-    await copyDirRecursiveAsync(
-      localDbPath + '.uploads',
-      path.join(resolvedDest, dbFileName + '.uploads')
-    );
-
-    // Rotating the offsite dir may stay sync because it is small metadata work
-    rotateBackups(resolvedDest, undefined);
-
-    writeBackupStatus({
-      lastOffsiteCopyAt: new Date().toISOString(),
-      lastOffsiteError: null,
-      lastOffsiteErrorAt: null,
-    });
   } catch (err) {
     writeBackupStatus({
       lastOffsiteError: err.message,
@@ -561,6 +780,14 @@ async function executeOffsiteCopy(localDbPath) {
     if (partialPath) {
       try {
         await fs.promises.unlink(partialPath);
+      } catch {
+        /* ignore */
+      }
+    }
+  } finally {
+    if (cloudTempPath) {
+      try {
+        await fs.promises.unlink(cloudTempPath);
       } catch {
         /* ignore */
       }
@@ -600,12 +827,23 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       }
     }
 
-    const dbFiles = allFiles.filter(f => /^superpos-.+\.db$/.test(f));
+    const dbFiles = Array.from(
+      new Set(
+        allFiles
+          .filter(f => /^superpos-.+\.db(?:\.spbak)?$/.test(f))
+          .map(f => f.replace(/\.spbak$/, ''))
+      )
+    );
 
     let toDelete = [];
     if (keepLastN !== undefined) {
       const sorted = dbFiles
-        .map(f => ({ name: f, time: fs.statSync(path.join(targetDir, f)).mtimeMs }))
+        .map(f => {
+          const candPath = fs.existsSync(path.join(targetDir, f))
+            ? path.join(targetDir, f)
+            : path.join(targetDir, `${f}.spbak`);
+          return { name: f, time: fs.statSync(candPath).mtimeMs };
+        })
         .sort((a, b) => b.time - a.time);
       if (sorted.length > keepLastN) {
         toDelete = sorted.slice(keepLastN).map(x => x.name);
@@ -619,6 +857,11 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       if (!/^superpos-.+\.db$/.test(f)) return;
       try {
         fs.unlinkSync(path.join(targetDir, f));
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(path.join(targetDir, `${f}.spbak`));
       } catch {
         /* ignore */
       }
@@ -650,7 +893,11 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
     });
 
     const currentFiles = fs.readdirSync(targetDir);
-    const remainingDbs = new Set(currentFiles.filter(f => /^superpos-.+\.db$/.test(f)));
+    const remainingDbs = new Set(
+      currentFiles
+        .filter(f => /^superpos-.+\.db(?:\.spbak)?$/.test(f))
+        .map(f => f.replace(/\.spbak$/, ''))
+    );
     currentFiles.forEach(f => {
       if (/^superpos-.+\.db\.manifest\.json$/.test(f)) {
         const dbName = f.replace('.manifest.json', '');
@@ -766,11 +1013,36 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
       destDb.close();
     }
 
-    return { success: true, rollbackPath };
+    // 8. Restore companion .attachments and .uploads atomically (with rollback on error)
+    let companionRes = {
+      attachmentsRestored: false,
+      uploadsRestored: false,
+      targetUploadsRoot: null,
+    };
+    if (!options.skipCompanionDirs) {
+      companionRes = restoreCompanionDirsSync({
+        srcBackupPath: srcPath,
+        targetDbPath,
+        uploadsDir: options.uploadsDir || null,
+      });
+    }
+
+    return {
+      success: true,
+      rollbackPath,
+      attachmentsRestored: companionRes.attachmentsRestored,
+      uploadsRestored: companionRes.uploadsRestored,
+    };
   } catch (err) {
     let finalErr = err;
-    if (err.code === 'EBUSY' || err.code === 'EPERM') {
+    if (!swapped && (err.code === 'EBUSY' || err.code === 'EPERM')) {
       const lockErr = new Error('Database file is in use. Stop the SuperPOS server and retry.');
+      lockErr.code = 'TARGET_IN_USE';
+      finalErr = lockErr;
+    } else if (swapped && (err.code === 'EBUSY' || err.code === 'EPERM')) {
+      const lockErr = new Error(
+        'Uploads/attachments directory is in use. Close any open file previews and retry.'
+      );
       lockErr.code = 'TARGET_IN_USE';
       finalErr = lockErr;
     }

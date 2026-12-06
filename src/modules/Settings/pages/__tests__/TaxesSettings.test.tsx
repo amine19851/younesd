@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import TaxesSettings from '../TaxesSettings';
 import { useStore } from '../../../../store/useStore';
 import { DEFAULT_SETTINGS } from '../../parseSettings';
@@ -127,5 +127,54 @@ describe('TaxesSettings', () => {
     fireEvent.click(submitBtn);
     expect(screen.getByText('يجب أن تكون نسبة الضريبة بين 0 و 100%')).toBeInTheDocument();
     expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows toggling optional TVA engine (inclusive vs exclusive) and previews live tax', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveSpy });
+
+    render(<TaxesSettings />);
+
+    fireEvent.click(screen.getByTestId('tva-enabled-toggle'));
+    fireEvent.change(screen.getByTestId('tax-percent-input'), { target: { value: '19' } });
+    fireEvent.change(screen.getByTestId('tva-mode-select'), { target: { value: 'exclusive' } });
+
+    expect(screen.getByTestId('receipt-footer-preview')).toHaveTextContent('342.00');
+
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tvaEnabled: true,
+          tvaMode: 'exclusive',
+          taxPercent: 19,
+        })
+      );
+    });
+  });
+
+  it('syncs form fields when store settings hydrate asynchronously after mount', async () => {
+    render(<TaxesSettings />);
+
+    expect(screen.getByTestId('tva-enabled-toggle')).not.toBeChecked();
+
+    act(() => {
+      useStore.setState({
+        settings: {
+          ...DEFAULT_SETTINGS,
+          tvaEnabled: true,
+          tvaMode: 'exclusive',
+          taxPercent: 19,
+          creditMarkupPct: 8,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tva-enabled-toggle')).toBeChecked();
+      expect(screen.getByTestId('tva-mode-select')).toHaveValue('exclusive');
+      expect(screen.getByTestId('tax-percent-input')).toHaveValue(19);
+      expect(screen.getByTestId('credit-markup-input')).toHaveValue(8);
+    });
   });
 });

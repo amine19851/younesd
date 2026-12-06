@@ -5,6 +5,7 @@ const { postLedgerEntry } = require('./ledger.service');
 const { hasPermission } = require('./auth.service');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
 const { hasTable } = require('./inventoryAdjustmentLedger');
+const { formatAlgiersStampFromDate } = require('../utils/time');
 
 class InvalidAmountError extends Error {
   constructor(field, message = `Invalid amount for ${field}`) {
@@ -54,7 +55,7 @@ function openShift(db, actor, openingFloatCents, opts = {}) {
   const repo = new ShiftsRepository(db);
   try {
     const shiftId = idGenerator();
-    repo.openShift(shiftId, actor.id, parsed.value, clock().toISOString());
+    repo.openShift(shiftId, actor.id, parsed.value, formatAlgiersStampFromDate(clock(), true));
     return { ok: true, shiftId };
   } catch (err) {
     if (err instanceof ShiftAlreadyOpenError) return { ok: false, code: 'SHIFT_ALREADY_OPEN' };
@@ -129,7 +130,7 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   const clock = opts.clock ?? (() => new Date());
   const idGenerator = opts.idGenerator ?? randomUUID;
   const eventId = idGenerator();
-  const createdAt = clock().toISOString();
+  const createdAt = formatAlgiersStampFromDate(clock(), true);
   const docRef = `SHIFT-EVENT-${eventId}`;
 
   db.transaction(() => {
@@ -282,7 +283,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
       };
     }
 
-    const closedAt = clock().toISOString();
+    const closedAt = formatAlgiersStampFromDate(clock(), true);
 
     const changed = repo.closeShift(
       shiftId,
@@ -311,7 +312,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
             description: `Cash ${differenceCents > 0 ? 'over' : 'short'} at shift close by ${actor.fullName}`,
           },
           {
-            account: 'cash',
+            account: 'Cash',
             debitCents: differenceCents > 0 ? differenceCents : 0,
             creditCents: differenceCents < 0 ? -differenceCents : 0,
             documentRef: `SHIFT-${shiftId}`,

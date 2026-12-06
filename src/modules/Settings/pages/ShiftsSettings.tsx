@@ -33,6 +33,36 @@ export default function ShiftsSettings() {
   const enforceShiftBalance = Boolean(settings.enforceShiftBalance);
   const enforceOpenShift = Boolean(settings.enforceOpenShift);
 
+  const storedReturnWindowHours = Number(settings.returnWindowHours) || 24;
+  const storedQuickReturnMaxCashDzd = Number(settings.quickReturnMaxCashDzd) || 0;
+  const [returnWindowInput, setReturnWindowInput] = useState(String(storedReturnWindowHours));
+  const [quickReturnCapInput, setQuickReturnCapInput] = useState(
+    String(storedQuickReturnMaxCashDzd)
+  );
+  const [prevReturnPolicy, setPrevReturnPolicy] = useState(
+    `${storedReturnWindowHours}:${storedQuickReturnMaxCashDzd}`
+  );
+  const currentReturnPolicy = `${storedReturnWindowHours}:${storedQuickReturnMaxCashDzd}`;
+  if (currentReturnPolicy !== prevReturnPolicy) {
+    setPrevReturnPolicy(currentReturnPolicy);
+    setReturnWindowInput(String(storedReturnWindowHours));
+    setQuickReturnCapInput(String(storedQuickReturnMaxCashDzd));
+  }
+
+  const handleSaveReturnPolicy = async () => {
+    const parsedWindow = Math.max(1, Math.min(8760, Math.round(Number(returnWindowInput) || 24)));
+    const parsedCap = Math.max(0, Math.round(Number(quickReturnCapInput) || 0));
+    setSavingSettingKey('returnPolicy');
+    try {
+      await saveSettings({
+        returnWindowHours: parsedWindow,
+        quickReturnMaxCashDzd: parsedCap,
+      });
+    } finally {
+      setSavingSettingKey(null);
+    }
+  };
+
   const handleSaveLockDate = async () => {
     setSavingSettingKey('lockDate');
     try {
@@ -310,6 +340,67 @@ export default function ShiftsSettings() {
                 </span>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Return Window & Quick Return Limits */}
+        <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              سياسة المرتجعات (Return Window & Cash Cap)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              تحديد مدة السماح لإرجاع الفواتير بالساعات، وسقف المرتجع النقدي السريع للكاشير بدون رمز
+              المشرف (`0` = بدون سقف).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="return-window-hours-input"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                مدة سماح الإرجاع (ساعة)
+              </label>
+              <input
+                id="return-window-hours-input"
+                type="number"
+                min={1}
+                max={8760}
+                value={returnWindowInput}
+                onChange={e => setReturnWindowInput(e.target.value)}
+                disabled={savingSettingKey === 'returnPolicy' || !canEdit}
+                className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="quick-return-cap-input"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                سقف المرتجع النقدي السريع (دج)
+              </label>
+              <input
+                id="quick-return-cap-input"
+                type="number"
+                min={0}
+                step={100}
+                value={quickReturnCapInput}
+                onChange={e => setQuickReturnCapInput(e.target.value)}
+                disabled={savingSettingKey === 'returnPolicy' || !canEdit}
+                className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+              />
+            </div>
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={handleSaveReturnPolicy}
+              disabled={savingSettingKey === 'returnPolicy' || !canEdit}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+            >
+              حفظ سياسة المرتجعات
+            </button>
           </div>
         </div>
 

@@ -62,16 +62,41 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
       expect(matched?.matchType).toBe('fuzzy');
     });
 
-    it('يرجع null عند عدم وجود أي تطابق أو عند تمرير اسم فارغ', () => {
+    it('يرجع null عند عدم وجود أي تطابق أو عند تمرير اسم فارغ أو للموردين المؤرشفين', () => {
       expect(ocrService.matchSupplier('')).toBeNull();
       expect(ocrService.matchSupplier(null)).toBeNull();
       expect(ocrService.matchSupplier('مورد غير موجود إطلاقاً 99999')).toBeNull();
+
+      db.prepare('UPDATE suppliers SET isArchived = 1 WHERE id = ?').run(testSupplierId);
+      expect(ocrService.matchSupplier('مؤسسة الهضاب للمشروبات')).toBeNull();
+    });
+
+    it('يحدث الاسم البديل للمورد عند التصحيح ويمنع المطابقة الضبابية للكلمات القانونية العامة فقط', () => {
+      const altSupplierId = 'SUP-PH1-TEST-002';
+      db.prepare('DELETE FROM suppliers WHERE id = ?').run(altSupplierId);
+      db.prepare(
+        'INSERT INTO suppliers (id, name, company, phone, balanceCents) VALUES (?, ?, ?, ?, ?)'
+      ).run(altSupplierId, 'مجمع البركة الغذائي', 'EL BARAKA SARL', '0550111999', 0);
+
+      try {
+        ocrService.saveSupplierAlias('TEST-RAW-SUP', testSupplierId);
+        ocrService.saveSupplierAlias('TEST-RAW-SUP', altSupplierId);
+        const matched = ocrService.matchSupplier('test-raw-sup');
+        expect(matched?.id).toBe(altSupplierId);
+        expect(ocrService.matchSupplier('SARL')).toBeNull();
+      } finally {
+        db.prepare('DELETE FROM suppliers WHERE id = ?').run(altSupplierId);
+      }
     });
   });
 
   describe('الأرشفة والمرفقات الرقمية المشفرة (Digital Document Attachments)', () => {
     it('يحفظ المرفق الرقمي ويحسب كود التجزئة SHA-256 ويسجله في قاعدة البيانات', () => {
-      const fakeImageBase64 = Buffer.from('TEST-IMAGE-CONTENT-FOR-OCR').toString('base64');
+      const fakeJpegBytes = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+        Buffer.from('TEST-IMAGE-CONTENT-FOR-OCR'),
+      ]);
+      const fakeImageBase64 = fakeJpegBytes.toString('base64');
       const entityId = 'TEST-EXP-001';
 
       const result = ocrService.saveDocumentAttachment({
@@ -105,6 +130,35 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
       expect(emptyList).toHaveLength(0);
     });
 
+    it('يمنع تكرار تخزين المرفق لنفس الكيان وبصمة SHA-256 ويعيد المرفق الموجود', () => {
+      const fakeJpegBytes = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+        Buffer.from('TEST-DEDUP-IMAGE-BYTES-W3'),
+      ]);
+      const base64 = fakeJpegBytes.toString('base64');
+      const entityId = 'TEST-EXP-DEDUP-01';
+
+      const first = ocrService.saveDocumentAttachment({
+        entityType: 'expense',
+        entityId,
+        imageBase64: base64,
+        mimeType: 'image/jpeg',
+      });
+      const second = ocrService.saveDocumentAttachment({
+        entityType: 'expense',
+        entityId,
+        imageBase64: base64,
+        mimeType: 'image/jpeg',
+      });
+
+      expect(first.id).toBeTruthy();
+      expect(second.id).toBe(first.id);
+      expect(second.deduplicated).toBe(true);
+      expect(ocrService.getDocumentAttachments('expense', entityId)).toHaveLength(1);
+
+      ocrService.deleteDocumentAttachment(first.id);
+    });
+
     it('يرمي خطأ عند استدعاء حفظ المرفق بمعاملات ناقصة أو صورة غير صالحة', () => {
       expect(() =>
         ocrService.saveDocumentAttachment({
@@ -121,6 +175,61 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
           imageBase64: '',
         })
       ).toThrow();
+
+      expect(() =>
+        ocrService.saveDocumentAttachment({
+          entityType: 'expense',
+          entityId: 'TEST-BAD-MIME',
+          imageBase64: Buffer.from('<svg></svg>').toString('base64'),
+          mimeType: 'image/svg+xml',
+        })
+      ).toThrow();
+
+      expect(() =>
+        ocrService.saveDocumentAttachment({
+          entityType: 'unknown_entity',
+          entityId: 'TEST-BAD-ENT',
+          imageBase64: Buffer.from('abc').toString('base64'),
+          mimeType: 'image/jpeg',
+        })
+      ).toThrow();
+
+      expect(() =>
+        ocrService.saveDocumentAttachment({
+          entityType: 'expense',
+          entityId: 'TEST-SPOOFED-SIG',
+          imageBase64: Buffer.from('<script>alert(1)</script>').toString('base64'),
+          mimeType: 'image/jpeg',
+        })
+      ).toThrow();
+    });
+
+    it('يمنع حذف ملفات خارج مجلد المرفقات المسموح عند وجود محاولة Path Traversal', () => {
+      const outsidePath = path.resolve(uploadsDir, '..', 'test-outside-do-not-delete.tmp');
+      fs.writeFileSync(outsidePath, 'keep-me');
+      try {
+        db.prepare(
+          `INSERT INTO document_attachments (id, entity_type, entity_id, file_path, file_hash, mime_type, file_size)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          'TEST-EVIL-ATT',
+          'expense',
+          'TEST-EXP-EVIL',
+          '../test-outside-do-not-delete.tmp',
+          'h',
+          'image/jpeg',
+          7
+        );
+        const delRes = ocrService.deleteDocumentAttachment('TEST-EVIL-ATT');
+        expect(delRes.success).toBe(true);
+        expect(fs.existsSync(outsidePath)).toBe(true);
+      } finally {
+        try {
+          fs.rmSync(outsidePath, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
     });
   });
 

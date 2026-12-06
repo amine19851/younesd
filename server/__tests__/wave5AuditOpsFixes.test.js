@@ -1,5 +1,8 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
+const Database = require('better-sqlite3');
 const request = require('supertest');
 const { app, db } = require('../index');
 const { logsDir } = require('../config/paths');
@@ -80,6 +83,60 @@ describe('Wave 5 Remediation: Security Audit Logs & Log Rotation', () => {
       } catch {
         /* ignore cleanup */
       }
+    }
+  });
+
+  it('3. Out-of-process Node SQLite verification via server package require catches FK errors without root dependency', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'w5-node-sqlite-'));
+    const validDbPath = path.join(tmpDir, 'valid.sqlite');
+    const badFkDbPath = path.join(tmpDir, 'bad-fk.sqlite');
+    const serverPkgPath = path.resolve(__dirname, '../package.json');
+
+    try {
+      const vdb = new Database(validDbPath);
+      vdb.exec('CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);');
+      vdb.close();
+
+      const bdb = new Database(badFkDbPath);
+      bdb.pragma('foreign_keys = OFF');
+      bdb.exec(
+        'CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id));'
+      );
+      bdb.exec('INSERT INTO c VALUES (1, 999);');
+      bdb.close();
+
+      const verifyScript = `
+        const { createRequire } = require('module');
+        const [dbPath, pkgPath, checkFk] = process.argv.slice(1);
+        const serverRequire = createRequire(pkgPath);
+        const Db = serverRequire('better-sqlite3');
+        const testDb = new Db(dbPath, { readonly: true });
+        try {
+          const integrity = testDb.pragma('integrity_check', { simple: true });
+          if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
+            process.exitCode = 11;
+          } else if (checkFk === '1') {
+            const fk = testDb.pragma('foreign_key_check');
+            if (Array.isArray(fk) && fk.length > 0) process.exitCode = 12;
+          }
+        } finally {
+          testDb.close();
+        }
+      `;
+
+      expect(() =>
+        execFileSync(process.execPath, ['-e', verifyScript, validDbPath, serverPkgPath, '1'])
+      ).not.toThrow();
+
+      let exitStatus = 0;
+      try {
+        execFileSync(process.execPath, ['-e', verifyScript, badFkDbPath, serverPkgPath, '1']);
+      } catch (err) {
+        exitStatus = err.status;
+      }
+      expect(exitStatus).toBe(12);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

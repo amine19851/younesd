@@ -6,6 +6,15 @@ import * as fs from 'fs';
 const E2E_API_PORT = process.env.E2E_API_PORT || 3199;
 const E2E_WEB_PORT = process.env.E2E_WEB_PORT || 5199;
 
+const loopbackBypass = ['localhost', '127.0.0.1', '::1'];
+const existingNoProxy = String(process.env.NO_PROXY || process.env.no_proxy || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+const mergedNoProxy = Array.from(new Set([...existingNoProxy, ...loopbackBypass])).join(',');
+process.env.NO_PROXY = mergedNoProxy;
+process.env.no_proxy = mergedNoProxy;
+
 process.env.E2E_DB_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-e2e-'));
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'dummy-secret-32-chars-long-e2e-test';
 

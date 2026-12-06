@@ -6,20 +6,30 @@ const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { toCents, addCents, mulCents } = require('../money');
-const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+} = require('../services/inventoryAdjustmentLedger');
+const { reconcileBatchesAfterStockChange } = require('../services/costingService');
+const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 const {
   createBackup,
   logError,
   getBackupStatus,
   syncBackupSchedule,
+  waitForOffsiteIdle,
 } = require('../services/backupService');
-const { getAiUsage, getGeminiModelName } = require('../services/aiService');
+const {
+  getAiUsage,
+  getGeminiModelName,
+  resolveActiveGeminiModel,
+  runInteractionWithTimeout,
+} = require('../services/aiService');
 const { computeDisplayPairToken } = require('../services/socketService');
 const { backupsDir } = require('../config/paths');
-// For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
-const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 let _io = null;
 const setIo = instance => {
@@ -63,13 +73,18 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
     }
 
     let unguardedRoutes = [];
+    let unguardedGetRoutes = [];
     try {
-      const { getUnguardedRoutes } = require('../services/routeGuardAudit');
+      const { getUnguardedRoutes, getUnguardedGetRoutes } = require('../services/routeGuardAudit');
       if (req.app && (req.app.router || req.app._router)) {
-        unguardedRoutes = getUnguardedRoutes(req.app.router || req.app._router);
+        const appRouter = req.app.router || req.app._router;
+        unguardedRoutes = getUnguardedRoutes(appRouter);
+        unguardedGetRoutes = getUnguardedGetRoutes(appRouter);
       }
     } catch (e) {
-      console.error('Audit error:', e);
+      if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+        console.error('Audit error:', e);
+      }
     }
 
     let userCount = 0;
@@ -90,12 +105,13 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       },
       security: {
         mutatingRoutesWithoutRoleGuard: { count: unguardedRoutes.length, routes: unguardedRoutes },
+        getRoutesWithoutRoleGuard: { count: unguardedGetRoutes.length, routes: unguardedGetRoutes },
       },
       backups: { lastBackupFile, count: backupCount },
       uptimeSeconds: process.uptime(),
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /diagnostics');
   }
 });
 
@@ -170,7 +186,10 @@ router.post('/backup', requireRole('admin'), async (req, res) => {
     res.json({ success: true, message: `Backup created successfully in ${backupsDir}`, file });
   } catch (error) {
     logError('ManualBackup', error);
-    res.status(500).json({ success: false, message: error.message });
+    sendInternalError(res, error, 'POST /backup', {
+      includeSuccessFalse: true,
+      includeMessage: true,
+    });
   }
 });
 
@@ -228,8 +247,7 @@ router.get('/settings', (req, res) => {
 
     res.json({ success: true, settings: settingsPayload });
   } catch (error) {
-    console.error('Error fetching settings:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /settings', { includeSuccessFalse: true });
   }
 });
 
@@ -245,6 +263,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
   try {
     const ignoredKeys = [];
     for (const [key, value] of Object.entries(settingsToUpdate || {})) {
+      if (key === 'returnWindowHours') {
+        const hours = Number(value);
+        if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_RETURN_WINDOW',
+            error: 'نافذة سماح المرتجعات يجب أن تكون عدداً صحيحاً بين 1 و 8760 ساعة',
+          });
+        }
+      }
+      if (key === 'quickReturnMaxCashDzd') {
+        const maxCash = Number(value);
+        if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_QUICK_RETURN_LIMIT',
+            error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
+          });
+        }
+      }
       if (key === 'lockDate') {
         const str = value === null || value === undefined ? '' : String(value).trim();
         if (str !== '') {
@@ -295,6 +333,8 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           requirePinForVoid: 'UPDATE_SECURITY_POLICY_SETTING',
           enforceOpenShift: 'UPDATE_SECURITY_POLICY_SETTING',
           enforceShiftBalance: 'UPDATE_SECURITY_POLICY_SETTING',
+          returnWindowHours: 'UPDATE_SECURITY_POLICY_SETTING',
+          quickReturnMaxCashDzd: 'UPDATE_SECURITY_POLICY_SETTING',
         };
         if (Object.prototype.hasOwnProperty.call(AUDITED_SETTING_ACTIONS, key)) {
           const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -323,6 +363,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         }
 
         let storedValue;
+        if (key === 'returnWindowHours') {
+          const hours = Number(value);
+          if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_RETURN_WINDOW',
+              error: 'نافذة سماح المرتجعات يجب أن تكون عدداً صحيحاً بين 1 و 8760 ساعة',
+            });
+          }
+        }
+        if (key === 'quickReturnMaxCashDzd') {
+          const maxCash = Number(value);
+          if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_QUICK_RETURN_LIMIT',
+              error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
+            });
+          }
+        }
         if (key === 'lockDate') {
           storedValue = value === null || value === undefined ? '' : String(value).trim();
         } else if (BOOLEAN_POLICY_KEYS.has(key)) {
@@ -380,8 +440,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
     }
     res.json(responsePayload);
   } catch (error) {
-    console.error('Error saving settings:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /settings', { includeSuccessFalse: true });
   }
 });
 
@@ -397,19 +456,30 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   if (!apiKey) {
     return res.json({ success: false, message: 'API Key is required.' });
   }
+  const controller = new AbortController();
+  const abortIfClosed = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', abortIfClosed);
   try {
-    const testGenAI = new GoogleGenerativeAI(apiKey);
-    const targetModel =
+    const rawTarget =
       (modelName && String(modelName).trim()) ||
-      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-3.8-flash');
+      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-4-hydrogen');
+    const targetModel =
+      typeof resolveActiveGeminiModel === 'function'
+        ? resolveActiveGeminiModel(rawTarget)
+        : rawTarget;
 
-    const testModel = testGenAI.getGenerativeModel({ model: targetModel });
-    const result = await testModel.generateContent(
-      "Reply with EXACTLY the word 'OK' and nothing else."
-    );
+    const { text } = await runInteractionWithTimeout({
+      apiKey,
+      model: targetModel,
+      input: "Reply with EXACTLY the word 'OK' and nothing else.",
+      timeoutMs: 15000,
+      signal: controller.signal,
+    });
 
-    const text = result.response.text().trim();
-    if (text.includes('OK') || text.includes('ok')) {
+    const cleanText = String(text || '').trim();
+    if (cleanText.includes('OK') || cleanText.includes('ok')) {
       res.json({
         success: true,
         message: 'تم الاتصال بنجاح! النموذج المختبر: ' + targetModel,
@@ -417,12 +487,23 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
     } else {
       res.json({
         success: true,
-        message: `تم الاتصال بالنموذج (${targetModel})، لكن وردت استجابة غير متوقعة: ${text}`,
+        message: `تم الاتصال بالنموذج (${targetModel})، لكن وردت استجابة غير متوقعة: ${cleanText}`,
       });
     }
   } catch (error) {
-    console.error('Gemini Test Error:', error);
-    res.json({ success: false, message: 'فشل الاتصال: ' + error.message });
+    if (process.env.NODE_ENV !== 'test') {
+      console.error('Gemini Test Error:', error);
+    }
+    const status = Number(error?.status || error?.statusCode || 0);
+    const errMsg =
+      status === 401 || status === 403
+        ? 'مفتاح API غير صالح أو لا يملك صلاحية الوصول.'
+        : error?.code === 'AI_TIMEOUT'
+          ? 'انتهت مهلة الاتصال بخدمة Gemini.'
+          : String(error?.message || 'فشل الاتصال بخدمة Gemini');
+    res.json({ success: false, message: 'فشل الاتصال: ' + errMsg });
+  } finally {
+    res.off('close', abortIfClosed);
   }
 });
 
@@ -453,7 +534,7 @@ router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
     }
     res.json({ success: true, data: parsed });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /settings/:domain', { includeSuccessFalse: true });
   }
 });
 
@@ -473,7 +554,7 @@ router.post('/settings/:domain', requireRole('admin'), (req, res) => {
     );
     res.json({ success: true });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /settings/:domain', { includeSuccessFalse: true });
   }
 });
 
@@ -560,7 +641,7 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'GET /system/doctor/diagnose', { includeSuccessFalse: true });
   }
 });
 
@@ -646,6 +727,23 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
             });
             updateShop.run(prod.id);
           }
+          reconcileBatchesAfterStockChange(db, {
+            productId: prod.id,
+            newShopStock: Math.max(0, Number(prod.shopStock) || 0),
+            newWarehouseStock: Math.max(0, Number(prod.warehouseStock) || 0),
+          });
+        }
+
+        if (hasTable(db, 'product_batches')) {
+          const negBatches = db
+            .prepare('SELECT DISTINCT productId FROM product_batches WHERE quantityCents < 0')
+            .all();
+          if (negBatches.length > 0) {
+            db.prepare('DELETE FROM product_batches WHERE quantityCents < 0').run();
+            for (const row of negBatches) {
+              syncProductExpiryBatchesMirror(db, row.productId);
+            }
+          }
         }
       } else if (type === 'missingBarcode' || type === 'barcode') {
         const missing = db
@@ -724,7 +822,9 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /system/doctor/fix-negative-stock', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -756,8 +856,12 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
     }
     res.json({ success: true, merged });
   } catch (err) {
-    const status = err instanceof MergeError ? err.status : 500;
-    res.status(status).json({ success: false, error: err.message });
+    if (err instanceof MergeError && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    return sendInternalError(res, err, 'POST /system/doctor/merge', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -766,7 +870,7 @@ router.get('/system/network', requireRole('admin', 'manager', 'cashier'), (req, 
     const terminalId = typeof req.query?.terminalId === 'string' ? req.query.terminalId : 'term_1';
     res.json(getNetworkInfoPayload(terminalId));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /system/network');
   }
 });
 
@@ -823,6 +927,25 @@ router.get('/system/backup-status', requireRole('manager', 'admin'), (req, res) 
     res.json(status);
   } catch {
     res.status(500).json({ error: 'Failed to fetch backup status' });
+  }
+});
+
+router.post('/system/sync-offsite-backup', requireRole('admin'), async (req, res) => {
+  try {
+    const file = await createBackup(true);
+    await waitForOffsiteIdle();
+    const status = getBackupStatus();
+    res.json({
+      success: true,
+      file,
+      status,
+    });
+  } catch (error) {
+    logError('SyncOffsiteBackup', error);
+    sendInternalError(res, error, 'POST /system/sync-offsite-backup', {
+      includeSuccessFalse: true,
+      includeMessage: true,
+    });
   }
 });
 
@@ -918,7 +1041,7 @@ router.get('/system/pre-update-check', requireRole('manager', 'admin'), (req, re
       serverReadyForUpdate,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /system/pre-update-check', { includeSuccessFalse: true });
   }
 });
 

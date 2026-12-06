@@ -1,3 +1,18 @@
+export interface ProductPackTier {
+  barcode: string;
+  label: string;
+  units: number;
+  unitPrice?: number;
+  unitPriceCents?: number;
+}
+
+export interface CartAddOptions {
+  isWholesale?: boolean;
+  packLabel?: string;
+  packBarcode?: string;
+  packUnits?: number;
+}
+
 export interface Product {
   id: string | number;
   barcode: string;
@@ -73,6 +88,9 @@ export interface CartItem extends Product {
   isWholesale?: boolean;
   isSemiWholesale?: boolean;
   isManualPrice?: boolean;
+  packLabel?: string;
+  packBarcode?: string;
+  packUnits?: number;
 }
 
 export interface HeldCart {

@@ -16,9 +16,11 @@ import {
   Camera,
   Sparkles,
   Loader2,
+  Paperclip,
 } from 'lucide-react';
 import { UnifiedCameraCapture } from '../../shared/components/ocr/UnifiedCameraCapture';
-import { stripBase64Prefix } from '../../shared/utils/imageOptimizer';
+import { EntityAttachmentsModal } from '../../shared/components/ocr/EntityAttachmentsModal';
+import { optimizeOcrImage, stripBase64Prefix } from '../../shared/utils/imageOptimizer';
 import { AiAPI } from '../../api/client';
 import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
@@ -32,6 +34,28 @@ import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
 import { exportExpensesListToCsv } from './utils/exportExpensesCsv';
 import { getAlgiersYMD, getAlgiersDateKey } from '../Reports/utils/algiersDateRanges';
+
+const EXPENSE_CATEGORIES = [
+  'مصروف عام',
+  'خدمات',
+  'إيجار',
+  'رواتب',
+  'صيانة',
+  'تسويق',
+  'نثريات',
+] as const;
+
+function mapOcrExpenseCategory(rawCategory?: string): string {
+  const val = String(rawCategory || '').trim();
+  if (!val) return 'مصروف عام';
+  if (val.includes('إيجار')) return 'إيجار';
+  if (val.includes('رواتب')) return 'رواتب';
+  if (val.includes('خدمات') || val.includes('فواتير')) return 'خدمات';
+  if (val.includes('صيانة')) return 'صيانة';
+  if (val.includes('تسويق')) return 'تسويق';
+  if (val.includes('وقود') || val.includes('أدوات') || val.includes('نثريات')) return 'نثريات';
+  return 'مصروف عام';
+}
 
 export default function Expenses() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -57,6 +81,7 @@ export default function Expenses() {
     amount: '',
     notes: '',
     recipient: '',
+    category: 'مصروف عام',
     paymentSource: 'cash' as 'cash' | 'safe' | 'bank',
     date: getAlgiersYMD(),
   });
@@ -78,24 +103,50 @@ export default function Expenses() {
   const [showOcrCapture, setShowOcrCapture] = useState<boolean>(false);
   const [isScanningOcr, setIsScanningOcr] = useState<boolean>(false);
   const [scannedReceiptImage, setScannedReceiptImage] = useState<string | null>(null);
+  const [selectedExpenseForAttachments, setSelectedExpenseForAttachments] =
+    useState<Expense | null>(null);
 
   const handleOcrExpenseCapture = async (dataUrl: string) => {
     setShowOcrCapture(false);
-    setScannedReceiptImage(dataUrl);
     setIsScanningOcr(true);
     try {
-      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
-      const response = await AiAPI.scanExpense(base64Data, mimeType);
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'receipt' });
+      setScannedReceiptImage(optimized.dataUrl);
+      const response = await AiAPI.scanExpense(optimized.base64Data, optimized.mimeType);
       if (response && response.success && response.data) {
-        const { recipient, amount, date, notes } = response.data;
+        const { recipient, amount, date, notes, category, invoiceNumber } = response.data;
+        const rawAmount = Number(amount) || 0;
+        const roundedAmount = Math.max(0, Math.round(rawAmount));
+        const cleanNotes = String(notes || '').trim();
+        const cleanInv = String(invoiceNumber || '').trim();
+        const baseNotes = cleanNotes || (recipient ? `مصاريف ${recipient}` : '');
+        const roundedHint =
+          rawAmount > 0 && rawAmount !== roundedAmount
+            ? ` [المبلغ الأصلي بالوصل: ${rawAmount} دج]`
+            : '';
+        const notesWithInv =
+          cleanInv && !baseNotes.includes(cleanInv)
+            ? baseNotes
+              ? `${baseNotes} (فاتورة #${cleanInv})`
+              : `فاتورة #${cleanInv}`
+            : baseNotes;
+        const combinedNotes = `${notesWithInv}${roundedHint}`.trim();
+
         setExpenseForm(prev => ({
           ...prev,
-          amount: amount > 0 ? String(amount) : prev.amount,
+          amount: roundedAmount > 0 ? String(roundedAmount) : prev.amount,
           recipient: recipient || prev.recipient,
           date: date || prev.date,
-          notes: notes || (recipient ? `مصاريف ${recipient}` : prev.notes),
+          category: mapOcrExpenseCategory(category),
+          notes: combinedNotes || prev.notes,
         }));
-        notify.success('تم استخراج وقراءة بيانات وصل المصروف بنجاح!');
+        if (rawAmount > 0 && rawAmount !== roundedAmount) {
+          notify.warning(
+            `تم تقريب المبلغ المستخرج (${rawAmount} دج) إلى ${roundedAmount} دج ليتوافق مع الدينار الصحيح.`
+          );
+        } else {
+          notify.success('تم استخراج وقراءة بيانات وصل المصروف بنجاح!');
+        }
       } else {
         notify.warning(response?.error || 'تعذر استخراج بيانات المصروف بدقة.');
       }
@@ -201,7 +252,7 @@ export default function Expenses() {
 
     setIsSubmitting(true);
     try {
-      const expenseCategory = selectedTemplate?.category || 'مصروف عام';
+      const expenseCategory = selectedTemplate?.category || expenseForm.category || 'مصروف عام';
       const expenseReference = selectedTemplate
         ? `${selectedTemplate.name}${trimmedNotes ? ` - ${trimmedNotes}` : ''}`
         : trimmedNotes;
@@ -295,10 +346,12 @@ export default function Expenses() {
 
       // إذا تم مسح إيصال المصروف بالكاميرا، نحفظه كمرفق رقمي رسمي
       if (scannedReceiptImage) {
+        const { base64Data, mimeType } = stripBase64Prefix(scannedReceiptImage);
         AiAPI.attachDocument({
           entityType: 'expense',
           entityId: docId,
-          imageBase64: scannedReceiptImage,
+          imageBase64: base64Data,
+          mimeType,
         }).catch(err => {
           console.warn('Failed to attach scanned expense receipt:', err);
         });
@@ -312,6 +365,7 @@ export default function Expenses() {
         amount: '',
         notes: '',
         recipient: '',
+        category: 'مصروف عام',
         paymentSource: 'cash',
         date: getAlgiersYMD(),
       });
@@ -650,16 +704,27 @@ export default function Expenses() {
                       {formatDZD(exp.amount)}
                     </td>
                     <td className="p-3.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedExpenseForVoucher(exp)}
-                        title="معاينة وطباعة سند الصرف"
-                        aria-label="معاينة وطباعة سند الصرف"
-                        className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1"
-                      >
-                        <Printer size={14} />
-                        <span className="text-[11px] font-bold">طباعة السند</span>
-                      </button>
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedExpenseForVoucher(exp)}
+                          title="معاينة وطباعة سند الصرف"
+                          aria-label="معاينة وطباعة سند الصرف"
+                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1"
+                        >
+                          <Printer size={14} />
+                          <span className="text-[11px] font-bold">طباعة السند</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedExpenseForAttachments(exp)}
+                          title="عرض المرفقات الرقمية للمصروف"
+                          aria-label="عرض المرفقات الرقمية للمصروف"
+                          className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 transition-colors inline-flex items-center gap-1"
+                        >
+                          <Paperclip size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -988,6 +1053,30 @@ export default function Expenses() {
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
               </div>
+
+              {!selectedTemplate && (
+                <div>
+                  <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-200">
+                    تصنيف المصروف
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EXPENSE_CATEGORIES.map(cat => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setExpenseForm(prev => ({ ...prev, category: cat }))}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                          expenseForm.category === cat
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -997,7 +1086,14 @@ export default function Expenses() {
               onClick={() => {
                 setIsRecordModalOpen(false);
                 setSelectedTemplate(null);
-                setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
+                setScannedReceiptImage(null);
+                setExpenseForm(prev => ({
+                  ...prev,
+                  amount: '',
+                  notes: '',
+                  recipient: '',
+                  category: 'مصروف عام',
+                }));
               }}
               disabled={isSubmitting}
               className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
@@ -1155,6 +1251,15 @@ export default function Expenses() {
         isOpen={Boolean(selectedExpenseForVoucher)}
         onClose={() => setSelectedExpenseForVoucher(null)}
         expense={selectedExpenseForVoucher}
+      />
+
+      {/* المرفقات الرقمية المؤرشفة للمصروف */}
+      <EntityAttachmentsModal
+        isOpen={Boolean(selectedExpenseForAttachments)}
+        onClose={() => setSelectedExpenseForAttachments(null)}
+        entityType="expense"
+        entityId={selectedExpenseForAttachments?.id ?? null}
+        title={`مرفقات المصروف: ${selectedExpenseForAttachments?.reference || ''}`}
       />
     </div>
   );

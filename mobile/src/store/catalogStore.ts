@@ -1,18 +1,16 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  resolveMobileScannedBarcode,
+  type MobileCatalogProductLike,
+  type MobileResolvedBarcode,
+  type MobileScaleOptions,
+} from '../utils/scaleBarcode';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 
-export interface CatalogProduct {
-  id: number | string;
-  barcode: string;
-  wholesaleBarcode?: string;
-  additionalBarcodes?: string[];
-  name: string;
-  sellPriceCents: number;
-  wholesalePriceCents?: number;
-  category?: string;
-  updated_at?: string;
-}
+export type CatalogProduct = MobileCatalogProductLike;
 
 interface CatalogState {
   productsByBarcode: Record<string, CatalogProduct>;
@@ -20,6 +18,10 @@ interface CatalogState {
   isLoading: boolean;
   setProducts: (list: CatalogProduct[]) => void;
   findProduct: (barcode: string) => CatalogProduct | undefined;
+  resolveScannedBarcode: (
+    barcode: string,
+    options?: MobileScaleOptions
+  ) => MobileResolvedBarcode | null;
   pullCatalog: (
     serverUrl: string,
     apiToken: string,
@@ -31,7 +33,13 @@ function buildProductBarcodeMap(
   list: CatalogProduct[],
   initialMap: Record<string, CatalogProduct> = {}
 ): Record<string, CatalogProduct> {
-  const map: Record<string, CatalogProduct> = { ...initialMap };
+  const incomingIds = new Set(list.map(p => String(p.id)));
+  const map: Record<string, CatalogProduct> = {};
+  for (const [existingBc, existingProd] of Object.entries(initialMap)) {
+    if (!incomingIds.has(String(existingProd.id))) {
+      map[existingBc] = existingProd;
+    }
+  }
   for (const p of list) {
     if (p.barcode) {
       map[p.barcode.trim()] = p;
@@ -45,6 +53,14 @@ function buildProductBarcodeMap(
     if (Array.isArray(p.additionalBarcodes)) {
       for (const ab of p.additionalBarcodes) {
         const trimmed = typeof ab === 'string' ? ab.trim() : '';
+        if (trimmed && !map[trimmed]) {
+          map[trimmed] = p;
+        }
+      }
+    }
+    if (Array.isArray(p.packTiers)) {
+      for (const tier of p.packTiers) {
+        const trimmed = typeof tier?.barcode === 'string' ? tier.barcode.trim() : '';
         if (trimmed && !map[trimmed]) {
           map[trimmed] = p;
         }
@@ -73,6 +89,10 @@ export const useCatalogStore = create<CatalogState>()(
         return get().productsByBarcode[barcode.trim()];
       },
 
+      resolveScannedBarcode: (barcode, options) => {
+        return resolveMobileScannedBarcode(barcode, get().productsByBarcode, options);
+      },
+
       pullCatalog: async (serverUrl, apiToken, deviceId) => {
         if (!serverUrl || !apiToken) {
           return { success: false, count: 0, error: 'الخادم أو رمز المصادقة غير مضبوط' };
@@ -81,12 +101,7 @@ export const useCatalogStore = create<CatalogState>()(
         set({ isLoading: true });
         try {
           const baseUrl = serverUrl.replace(/\/+$/, '');
-          const authHeaders = {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiToken.trim()}`,
-            'x-device-id': deviceId || 'device-expo-mobile',
-            'x-device-token': apiToken.trim(),
-          };
+          const authHeaders = buildMobileAuthHeaders({ apiToken, deviceId });
           const allProducts: CatalogProduct[] = [];
           const allDeletedIds = new Set<string>();
           const allDeletedBarcodes = new Set<string>();
@@ -103,7 +118,7 @@ export const useCatalogStore = create<CatalogState>()(
               }
             }
             const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
-            const res = await fetch(endpoint, { method: 'GET', headers: authHeaders });
+            const res = await fetchWithTimeout(endpoint, { method: 'GET', headers: authHeaders }, 20_000);
 
             if (!res.ok) {
               set({ isLoading: false });

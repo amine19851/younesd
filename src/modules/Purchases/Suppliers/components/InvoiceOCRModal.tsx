@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Camera,
   Sparkles,
@@ -18,11 +18,12 @@ import {
 import { Modal } from '../../../../shared/components/Modal';
 import { notify } from '../../../../shared/notify';
 import { formatDZD } from '../../../../shared/utils/format';
+import { toCents, fromCents, addCents, subCents } from '../../../../core/financial/money';
 import { useStore } from '../../../../store/useStore';
 import { AiAPI } from '../../../../api/client';
 import { uuid } from '../../../../lib/uuid';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
-import { stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
+import { optimizeOcrImage, stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
 import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
 import type { Product } from '../../../../shared/types';
 import type { OcrInvoiceProduct } from '../../../../store/storeTypes';
@@ -33,6 +34,8 @@ export interface InvoiceOCRModalProps {
   suppliers: Supplier[];
   products: Product[];
   onOrderCreated?: (order: PurchaseOrder) => void;
+  initialPhoneDraft?: ScanResponseData | null;
+  onDraftConsumed?: () => void;
 }
 
 export interface ReviewItem {
@@ -54,21 +57,34 @@ export interface ReviewItem {
   expiryDate?: string;
 }
 
-interface ScanResponseData {
+export interface ScanResponseData {
   success: boolean;
+  needsManualReview?: boolean;
+  rawText?: string;
   meta?: {
     supplierName?: string;
     invoiceNumber?: string;
     date?: string;
     subtotal?: number;
     discount?: number;
+    taxAmount?: number;
+    stampDuty?: number;
     totalTTC?: number;
     itemsSumMismatch?: boolean;
     totalMismatch?: boolean;
     totalCalculatedItems?: number;
+    duplicateInvoiceWarning?: string;
+    duplicateInvoice?: {
+      duplicateInvoiceId: string;
+      invoiceNumber: string;
+      date: string;
+      totalAmountCents: number;
+    } | null;
   };
   products?: Array<{
     productName: string;
+    barcode?: string | null;
+    expiryDate?: string | null;
     qty: number;
     buyPrice: number;
     total: number;
@@ -91,6 +107,8 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   suppliers,
   products,
   onOrderCreated,
+  initialPhoneDraft,
+  onDraftConsumed,
 }) => {
   const ingestOcrInvoice = useStore(state => state.ingestOcrInvoice);
 
@@ -98,13 +116,21 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | number>(
     suppliers[0]?.id ?? ''
   );
+  const [extractedSupplierName, setExtractedSupplierName] = useState<string>('');
   const [invoiceNumber, setInvoiceNumber] = useState<string>('');
   const [invoiceDate, setInvoiceDate] = useState<string>(
     new Date().toISOString().split('T')[0] ?? ''
   );
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewImages, setPreviewImages] = useState<
+    Array<{ base64Data: string; mimeType: string }>
+  >([]);
   const [items, setItems] = useState<ReviewItem[]>([]);
+  const [discountAmount, setDiscountAmount] = useState<number>(0);
+  const [taxAmount, setTaxAmount] = useState<number>(0);
+  const [stampDuty, setStampDuty] = useState<number>(0);
   const [docMismatchWarning, setDocMismatchWarning] = useState<string | null>(null);
+  const [duplicateInvoiceWarning, setDuplicateInvoiceWarning] = useState<string | null>(null);
   const [filterIssuesOnly, setFilterIssuesOnly] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -113,19 +139,44 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
     if (isSubmitting) return;
     setStep('upload');
     setPreviewImage(null);
+    setPreviewImages([]);
+    setExtractedSupplierName('');
     setItems([]);
+    setDiscountAmount(0);
+    setTaxAmount(0);
+    setStampDuty(0);
     setDocMismatchWarning(null);
+    setDuplicateInvoiceWarning(null);
     setFilterIssuesOnly(false);
     onClose();
   };
 
-  // إرسال الصورة لنقطة نهاية الذكاء الاصطناعي
-  const executeOcrScan = async (base64Data: string, mimeType: string) => {
-    setStep('scanning');
-    setDocMismatchWarning(null);
-
-    try {
-      const response = (await AiAPI.scanInvoice(base64Data, mimeType)) as ScanResponseData;
+  const applyScanResponse = useCallback(
+    (response: ScanResponseData) => {
+      if (response.needsManualReview) {
+        const excerpt = response.rawText
+          ? ` — النص المستخرج: ${response.rawText.slice(0, 220)}`
+          : '';
+        setDocMismatchWarning(
+          `تعذر هيكلة الفاتورة تلقائياً؛ يمكنك إضافة وتعديل البنود يدوياً.${excerpt}`
+        );
+        setItems([
+          {
+            id: uuid(),
+            productName: '',
+            qty: 1,
+            buyPrice: 0,
+            total: 0,
+            matchType: 'new',
+            isNew: true,
+            suggestedRetailPrice: 0,
+            customRetailPrice: 0,
+          },
+        ]);
+        setStep('review');
+        notify.warning('تعذر الهيكلة الآلية؛ يرجى مراجعة أو إدخال البنود يدوياً.');
+        return;
+      }
 
       if (!response || !response.success || !response.products) {
         throw new Error(
@@ -133,19 +184,22 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         );
       }
 
+      const rawSupplier = (response.meta?.supplierName || '').trim();
+      setExtractedSupplierName(rawSupplier);
+
       // محاولة مطابقة المورد تلقائياً
       const matchedFromBackend = (response.meta as { matchedSupplier?: { id: string } })
         ?.matchedSupplier;
       if (matchedFromBackend && matchedFromBackend.id) {
         setSelectedSupplierId(matchedFromBackend.id);
       } else {
-        const extractedSupplierName = response.meta?.supplierName?.trim().toLowerCase() || '';
-        if (extractedSupplierName && suppliers.length > 0) {
+        const extractedLower = rawSupplier.toLowerCase();
+        if (extractedLower && suppliers.length > 0) {
           const matched = suppliers.find(
             s =>
-              s.name.toLowerCase().includes(extractedSupplierName) ||
-              extractedSupplierName.includes(s.name.toLowerCase()) ||
-              (s.company && s.company.toLowerCase().includes(extractedSupplierName))
+              s.name.toLowerCase().includes(extractedLower) ||
+              extractedLower.includes(s.name.toLowerCase()) ||
+              (s.company && s.company.toLowerCase().includes(extractedLower))
           );
           if (matched) {
             setSelectedSupplierId(matched.id);
@@ -160,9 +214,21 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         setInvoiceDate(response.meta.date);
       }
 
+      setDiscountAmount(Math.max(0, Number(response.meta?.discount) || 0));
+      setTaxAmount(Math.max(0, Number(response.meta?.taxAmount) || 0));
+      setStampDuty(Math.max(0, Number(response.meta?.stampDuty) || 0));
+      setDuplicateInvoiceWarning(response.meta?.duplicateInvoiceWarning || null);
+
       if (response.meta?.totalMismatch || response.meta?.itemsSumMismatch) {
         setDocMismatchWarning(
           'تنبيه تدقيق: هناك فرق حسابي بين إجمالي الوصل المطبوع ومجموع بنود الفاتورة. يرجى مراجعة الأسعار والكميات.'
+        );
+      } else if (
+        (response.meta?.taxAmount && response.meta.taxAmount > 0) ||
+        (response.meta?.stampDuty && response.meta.stampDuty > 0)
+      ) {
+        setDocMismatchWarning(
+          `ملاحظة ضريبية: تحتوي الفاتورة على ضريبة TVA بقيمة ${response.meta?.taxAmount || 0} دج وطابع جبائي ${response.meta?.stampDuty || 0} دج.`
         );
       }
 
@@ -193,13 +259,86 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
             p.suggestedRetailPrice ||
             (matchedProd ? matchedProd.sellPrice : Math.ceil(buyPrice * 1.25)),
           isNew: Boolean(p.isNew ?? !p.internalId),
-          barcode: matchedProd?.barcode,
+          barcode: p.barcode || matchedProd?.barcode,
+          expiryDate: p.expiryDate || undefined,
         };
       });
 
       setItems(parsedItems);
       setStep('review');
       notify.success(`تم استخراج ${parsedItems.length} بند بنجاح من الفاتورة.`);
+    },
+    [products, suppliers]
+  );
+
+  useEffect(() => {
+    if (isOpen && initialPhoneDraft && initialPhoneDraft.products) {
+      try {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        applyScanResponse(initialPhoneDraft);
+      } catch {
+        // ignore invalid phone draft
+      }
+      onDraftConsumed?.();
+    }
+  }, [isOpen, initialPhoneDraft, applyScanResponse, onDraftConsumed]);
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      step !== 'review' ||
+      !selectedSupplierId ||
+      !invoiceNumber.trim() ||
+      typeof AiAPI.checkDuplicateInvoice !== 'function'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      AiAPI.checkDuplicateInvoice(selectedSupplierId, invoiceNumber.trim())
+        .then(res => {
+          if (cancelled) return;
+          if (res?.duplicate) {
+            setDuplicateInvoiceWarning(
+              `تنبيه تكرار: توجد فاتورة مسجلة مسبقاً لنفس المورد برقم "${res.duplicate.invoiceNumber}" بتاريخ ${res.duplicate.date}.`
+            );
+          } else {
+            setDuplicateInvoiceWarning(null);
+          }
+        })
+        .catch(() => {
+          // ignore silent duplicate probe failures when offline
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, step, selectedSupplierId, invoiceNumber]);
+
+  // إرسال الصورة (أو عدة صفحات) لنقطة نهاية الذكاء الاصطناعي
+  const executeOcrScan = async (
+    base64Data: string,
+    mimeType: string,
+    extraPages?: Array<{ base64Data: string; mimeType: string }>
+  ) => {
+    setStep('scanning');
+    setDocMismatchWarning(null);
+    setDuplicateInvoiceWarning(null);
+
+    try {
+      const response = (
+        extraPages && extraPages.length > 1
+          ? await AiAPI.scanInvoice(
+              base64Data,
+              mimeType,
+              extraPages.map(p => ({ image: p.base64Data, mimeType: p.mimeType }))
+            )
+          : await AiAPI.scanInvoice(base64Data, mimeType)
+      ) as ScanResponseData;
+      applyScanResponse(response);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'فشلت معالجة الفاتورة.';
       notify.error(message);
@@ -265,6 +404,9 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
 
       setInvoiceNumber('BL-DZ-2026/894');
       setInvoiceDate(new Date().toISOString().split('T')[0] ?? '2026-11-15');
+      setDiscountAmount(0);
+      setTaxAmount(0);
+      setStampDuty(0);
       if (suppliers[0]) {
         setSelectedSupplierId(suppliers[0].id);
       }
@@ -353,10 +495,23 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
     setItems(prev => [...prev, newItem]);
   };
 
-  // الحسابات الإجمالية للبنود المعروضة
-  const calculatedGrandTotal = useMemo(() => {
-    return items.reduce((sum, it) => sum + (Number(it.total) || 0), 0);
+  // الحسابات الإجمالية للبنود والضرائب بالسنتيم الدقيق
+  const itemsSubtotal = useMemo(() => {
+    const subtotalCents = items.reduce((sum, it) => sum + toCents(Number(it.total) || 0), 0);
+    return fromCents(subtotalCents);
   }, [items]);
+
+  const calculatedGrandTotal = useMemo(() => {
+    const subtotalCents = toCents(itemsSubtotal);
+    const taxCents = toCents(Math.max(0, Number(taxAmount) || 0));
+    const stampCents = toCents(Math.max(0, Number(stampDuty) || 0));
+    const discountCents = toCents(Math.max(0, Number(discountAmount) || 0));
+    const netCents = Math.max(
+      0,
+      subCents(addCents(subtotalCents, taxCents, stampCents), discountCents)
+    );
+    return fromCents(netCents);
+  }, [itemsSubtotal, discountAmount, taxAmount, stampDuty]);
 
   // إحصائيات المراجعة
   const stats = useMemo(() => {
@@ -407,6 +562,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
               : Math.ceil(it.buyPrice * 1.25);
 
         return {
+          productId: it.isNew ? undefined : it.internalId,
           name: it.internalName || it.productName.trim(),
           barcode: it.barcode || undefined,
           qty: it.qty,
@@ -422,17 +578,53 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         ocrProductsPayload,
         selectedSupplierId,
         calculatedGrandTotal,
-        invoiceNumber || `BL-${Date.now()}`
+        invoiceNumber || `BL-${Date.now()}`,
+        {
+          invoiceDate,
+          subtotalAmount: itemsSubtotal,
+          discountAmount,
+          taxAmount,
+          stampDuty,
+        }
       );
 
-      // حفظ صورة الوصل الأصلية كمرفق رقمي رسمي مشفر بـ SHA-256
-      if (previewImage && ocrResult?.newPO?.id) {
-        AiAPI.attachDocument({
-          entityType: 'purchase_order',
-          entityId: ocrResult.newPO.id,
-          imageBase64: previewImage,
-        }).catch(err => {
-          console.warn('Failed to attach scanned invoice image:', err);
+      // حفظ صور الوصل الأصلية كمرفقات رقمية رسمية مشفرة بـ SHA-256 وربطها بمعرف فاتورة المورد الفعلي
+      const attachmentEntityId = ocrResult?.newInvoice?.id || ocrResult?.newPO?.id;
+      const attachmentEntityType = ocrResult?.newInvoice?.id
+        ? 'supplier_invoice'
+        : 'purchase_order';
+      if (attachmentEntityId && typeof AiAPI.attachDocument === 'function') {
+        const pagesToAttach =
+          previewImages.length > 0
+            ? previewImages
+            : previewImage
+              ? [stripBase64Prefix(previewImage)]
+              : [];
+        for (const page of pagesToAttach) {
+          if (!page.base64Data) continue;
+          AiAPI.attachDocument({
+            entityType: attachmentEntityType,
+            entityId: attachmentEntityId,
+            imageBase64: page.base64Data,
+            mimeType: page.mimeType,
+          }).catch(err => {
+            console.warn('Failed to attach scanned invoice image:', err);
+          });
+        }
+      }
+
+      // التعلم التلقائي للموردين: حفظ الاسم التجاري البديل للمورد عند اختلافه عن السجل الداخلي
+      const chosenSupplier = suppliers.find(s => String(s.id) === String(selectedSupplierId));
+      const cleanExtractedSupplier = extractedSupplierName.trim();
+      if (
+        cleanExtractedSupplier &&
+        chosenSupplier &&
+        typeof AiAPI.saveSupplierAlias === 'function' &&
+        cleanExtractedSupplier.toLowerCase() !== chosenSupplier.name.trim().toLowerCase() &&
+        cleanExtractedSupplier.toLowerCase() !== (chosenSupplier.company || '').trim().toLowerCase()
+      ) {
+        AiAPI.saveSupplierAlias(cleanExtractedSupplier, selectedSupplierId).catch(err => {
+          console.warn('Failed to auto-save supplier alias:', cleanExtractedSupplier, err);
         });
       }
 
@@ -446,9 +638,11 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
       if (aliasesToLearn.length > 0) {
         Promise.allSettled(
           aliasesToLearn.map(it =>
-            AiAPI.saveAlias(it.productName.trim(), it.internalId!).catch(err => {
-              console.warn('Failed to auto-save item alias:', it.productName, err);
-            })
+            AiAPI.saveAlias(it.productName.trim(), it.internalId!, selectedSupplierId).catch(
+              err => {
+                console.warn('Failed to auto-save item alias:', it.productName, err);
+              }
+            )
           )
         ).catch(() => {});
       }
@@ -506,13 +700,33 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
             {/* مكون الكاميرا والرفع الموحد */}
             <UnifiedCameraCapture
               onCapture={async capturedDataUrl => {
-                setPreviewImage(capturedDataUrl);
-                const { base64Data, mimeType } = stripBase64Prefix(capturedDataUrl);
-                await executeOcrScan(base64Data, mimeType);
+                const optimized = await optimizeOcrImage(capturedDataUrl, { preset: 'invoice' });
+                setPreviewImage(optimized.dataUrl);
+                setPreviewImages([
+                  { base64Data: optimized.base64Data, mimeType: optimized.mimeType },
+                ]);
+                await executeOcrScan(optimized.base64Data, optimized.mimeType);
+              }}
+              onCaptureMultiple={async capturedDataUrls => {
+                const optimizedPages = await Promise.all(
+                  capturedDataUrls.map(url => optimizeOcrImage(url, { preset: 'invoice' }))
+                );
+                if (optimizedPages.length === 0) return;
+                setPreviewImage(optimizedPages[0]!.dataUrl);
+                setPreviewImages(
+                  optimizedPages.map(p => ({ base64Data: p.base64Data, mimeType: p.mimeType }))
+                );
+                await executeOcrScan(
+                  optimizedPages[0]!.base64Data,
+                  optimizedPages[0]!.mimeType,
+                  optimizedPages.length > 1 ? optimizedPages : undefined
+                );
               }}
               title="مسح وتصوير وصل تسليم المورد (Bon de Livraison)"
               description="وجه كاميرا الويب بوضوح نحو الوصل الورقي أو اسحب وأفلت الملف هنا"
               acceptPdf={true}
+              allowMultiPage={true}
+              maxPages={5}
             />
 
             {/* زر الوصل التجريبي للاختبار والعرض السريع */}
@@ -562,15 +776,21 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
               </p>
             </div>
 
-            {previewImage && (
-              <div className="mt-2 w-32 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm opacity-60">
-                <img
-                  src={previewImage}
-                  alt="Invoice preview"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            )}
+            {previewImage &&
+              (previewImage.startsWith('data:application/pdf') ? (
+                <div className="mt-2 px-4 py-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                  <FileText className="w-5 h-5" />
+                  <span>مستند PDF قيد التحليل...</span>
+                </div>
+              ) : (
+                <div className="mt-2 w-32 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm opacity-60">
+                  <img
+                    src={previewImage}
+                    alt="Invoice preview"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              ))}
           </div>
         )}
 
@@ -624,6 +844,20 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* تنبيه تكرار رقم الفاتورة لنفس المورد إن وُجد */}
+            {duplicateInvoiceWarning && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-3 text-xs text-rose-900 dark:text-rose-200"
+              >
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <span className="font-bold">تحذير احتمال تكرار الفاتورة:</span>
+                  <p>{duplicateInvoiceWarning}</p>
+                </div>
+              </div>
+            )}
 
             {/* تنبيه التدقيق الحسابي إن وُجد */}
             {docMismatchWarning && (
@@ -708,6 +942,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                       <th className="p-3 font-bold text-center w-24">الكمية</th>
                       <th className="p-3 font-bold text-center w-28">سعر الشراء</th>
                       <th className="p-3 font-bold text-center w-36">سعر البيع المقترح</th>
+                      <th className="p-3 font-bold text-center w-32">تاريخ الصلاحية</th>
                       <th className="p-3 font-bold text-left w-28">الإجمالي</th>
                       <th className="p-3 font-bold text-center w-12">حذف</th>
                     </tr>
@@ -716,7 +951,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                     {displayedItems.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={9}
                           className="p-8 text-center text-slate-400 dark:text-slate-500"
                         >
                           لا توجد بنود تطابق شروط العرض الحالية.
@@ -848,6 +1083,21 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                               )}
                           </td>
 
+                          {/* تاريخ الصلاحية */}
+                          <td className="p-3 text-center">
+                            <input
+                              type="date"
+                              aria-label={`تاريخ الصلاحية ${item.productName}`}
+                              value={item.expiryDate || ''}
+                              onChange={e =>
+                                handleUpdateItem(item.id, {
+                                  expiryDate: e.target.value || undefined,
+                                })
+                              }
+                              className="px-2 py-1 text-center font-mono bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-lg text-[11px] focus:ring-2 focus:ring-emerald-500 outline-none"
+                            />
+                          </td>
+
                           {/* إجمالي السطر */}
                           <td className="p-3 text-left font-mono font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
                             {formatDZD(item.total)}
@@ -874,6 +1124,63 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            {/* تفاصيل الخصم وضريبة TVA والطابع الجبائي */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 text-xs">
+              <div>
+                <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  مجموع السلع (HT)
+                </span>
+                <div className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 font-mono font-bold text-slate-700 dark:text-slate-200">
+                  {formatDZD(itemsSubtotal)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  الخصم التجاري (Remise)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  aria-label="الخصم التجاري"
+                  value={discountAmount}
+                  onChange={e => setDiscountAmount(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 font-mono font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  الضريبة (TVA)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  aria-label="ضريبة TVA"
+                  value={taxAmount}
+                  onChange={e => setTaxAmount(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 font-mono font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  الطابع الجبائي (Timbre)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  aria-label="الطابع الجبائي"
+                  value={stampDuty}
+                  onChange={e => setStampDuty(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 font-mono font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500"
+                />
               </div>
             </div>
 

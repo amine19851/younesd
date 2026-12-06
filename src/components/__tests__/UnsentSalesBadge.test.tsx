@@ -45,4 +45,13 @@ describe('UnsentSalesBadge Component (ARCH-1 PR1)', () => {
     const badge = screen.getByTestId('unsent-sales-badge');
     expect(badge.textContent).toContain("⚠️ 2 vente(s) en attente d'envoi");
   });
+
+  it('renders prominent crimson deadletter alert when quarantined failures exist', () => {
+    render(<UnsentSalesBadge count={3} deadletterCount={2} isOnline={true} lang="ar" />);
+
+    const badge = screen.getByTestId('unsent-sales-badge');
+    expect(badge.getAttribute('data-deadletter-count')).toBe('2');
+    expect(badge.textContent).toContain('2 فشل مزامنة محجور');
+    expect(badge.className).toContain('bg-rose-700');
+  });
 });

@@ -256,8 +256,21 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
       set({ submitProgress: { completed, total } });
     });
 
-    if (result.success) {
+    if (result.success && !result.queuedOffline) {
       await get().clearDraft();
+      return true;
+    } else if (result.queuedOffline) {
+      // Preserve local draft until server reconciles outbox job
+      set({
+        draft: { ...draft, status: 'draft', updatedAt: new Date().toISOString() },
+        submitProgress: null,
+        submitErrors: [],
+      });
+      await db.inventorySessionDrafts.put({
+        ...draft,
+        status: 'draft',
+        updatedAt: new Date().toISOString(),
+      });
       return true;
     } else {
       set({

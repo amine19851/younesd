@@ -6,11 +6,16 @@ const { randomUUID: uuidv4 } = require('crypto');
 const { idem } = require('../services/idempotencyService');
 const { toCents, fromCents, addCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
-const { assertValidQuantityValue, InsufficientStockError } = require('../checkoutGuards');
+const {
+  assertValidQuantityValue,
+  isFractionalUnitType,
+  InsufficientStockError,
+} = require('../checkoutGuards');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   emitSuppliersDelta,
   emitDocumentsDelta,
@@ -39,8 +44,7 @@ router.get('/', (req, res) => {
       .all();
     res.json({ success: true, suppliers });
   } catch (err) {
-    console.error('Error fetching suppliers:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'GET /suppliers', { includeSuccessFalse: true });
   }
 });
 
@@ -162,8 +166,7 @@ router.post('/', (req, res) => {
         }
       }
     }
-    console.error('Error creating supplier:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /suppliers', { includeSuccessFalse: true });
   }
 });
 
@@ -243,8 +246,7 @@ router.put('/:id', (req, res) => {
     if (updated) emitSuppliersDelta(io, [updated]);
     res.json({ success: true, supplier: updated });
   } catch (err) {
-    console.error('Error updating supplier:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'PUT /suppliers/:id', { includeSuccessFalse: true });
   }
 });
 
@@ -293,7 +295,7 @@ router.patch('/:id/archive', (req, res) => {
     io.emit('suppliers_delta', { deletedIds: [id] });
     res.json({ success: true, id });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'PATCH /suppliers/:id/archive', { includeSuccessFalse: true });
   }
 });
 
@@ -493,8 +495,14 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
-    console.error('Error recording payment:', err);
-    res.status(500).json({ success: false, error: err.message });
+    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
+      const again = idem.findOp(idemKey);
+      if (again) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+      }
+    }
+    sendInternalError(res, err, 'POST /suppliers/:id/payment', { includeSuccessFalse: true });
   }
 });
 
@@ -555,14 +563,6 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateReturnUserId)
         ? candidateReturnUserId
         : null;
-    const shiftLookupId = verifiedReturnUserId ?? candidateReturnUserId;
-    const shift =
-      req && shiftLookupId
-        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-            db
-          ).findOpenShiftForCashier(shiftLookupId)
-        : undefined;
-    if (shift) returnMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
     const nowStr = getNowAlgiersStamp();
@@ -596,7 +596,9 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
 
           const qty = assertValidQuantityValue(item.qty || item.quantity, {
             productId: prod.id,
-            isScale: item.isScale === true || prod.unitType === 'weight' || prod.isScale === 1,
+            isScale:
+              item.isScale === true || isFractionalUnitType(prod.unitType) || prod.isScale === 1,
+            unitType: prod.unitType,
             barcode: prod.barcode,
           });
           const targetLoc =
@@ -794,6 +796,13 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
+    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
+      const again = idem.findOp(idemKey);
+      if (again) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+      }
+    }
     if (err instanceof InsufficientStockError || err?.code === 'INSUFFICIENT_STOCK') {
       return res.status(409).json({
         success: false,
@@ -814,8 +823,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         error: err.message,
       });
     }
-    console.error('Error recording return:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /suppliers/:id/return', { includeSuccessFalse: true });
   }
 });
 

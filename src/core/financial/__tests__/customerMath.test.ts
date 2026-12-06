@@ -56,9 +56,8 @@ describe('customerMath', () => {
     );
 
     expect(result.debt).toBe(50); // 100 - 50 = 50
-    // lifetime and loyalty still go up slightly due to absolute value logic in current POS
     expect(result.loyaltyPoints).toBe(10); // 10 + 0 = 10
-    expect(result.lifetimeValue).toBe(550); // 500 + 50
+    expect(result.lifetimeValue).toBe(450); // 500 - 50 = 450 on return
   });
 
   it('updates credit balance when paying in advance (surplus)', () => {

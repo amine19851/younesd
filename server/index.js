@@ -60,10 +60,10 @@ const { gzipMiddleware } = require('./middleware/gzipMiddleware');
 app.use(corsMiddleware);
 app.use(gzipMiddleware({ threshold: 1024 }));
 
-// Rate limiting
+// Rate limiting (raise threshold in E2E/test harnesses so fast CI runners do not exhaust 1-min window across specs)
 const globalLimiter = rateLimit({
   windowMs: 60000,
-  max: 300,
+  max: isTestEnvironment() ? 10000 : 1200,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -75,16 +75,29 @@ const aiLimiter = rateLimit({
 });
 
 app.use('/api', globalLimiter);
-app.use(['/api/ai', '/api/ocr', '/api/voice-command', '/api/predictive-restock'], aiLimiter);
+app.use(
+  ['/api/ai', '/api/ocr', '/api/phone/ocr', '/api/voice-command', '/api/predictive-restock'],
+  aiLimiter
+);
 const { uploadsDir } = require('./config/paths');
+const { ALLOWED_IMAGE_EXTENSIONS } = require('./middleware/upload');
 // Block public unauthenticated access to sensitive financial invoice scans & attachments
 app.use('/uploads/attachments', (req, res) => {
   res.status(403).json({ error: 'forbidden: attachments require authentication' });
 });
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', (req, res, next) => {
+  const reqPath = (req.path || '').split('?')[0];
+  const ext = path.extname(path.basename(reqPath)).toLowerCase();
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+    return res.status(403).json({ error: 'forbidden: unsupported upload asset type' });
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny', index: false }));
 const legacyUploadsDir = path.join(__dirname, '../public/uploads');
 if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {
-  app.use('/uploads', express.static(legacyUploadsDir));
+  app.use('/uploads', express.static(legacyUploadsDir, { dotfiles: 'deny', index: false }));
 }
 
 const rootPkg = (() => {
@@ -114,7 +127,7 @@ const { attachSession } = require('./middleware/attachSession');
 app.use(attachSession);
 app.use('/api', authMiddleware);
 
-app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '50mb' }));
+app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 app.use((err, req, res, next) => {
@@ -141,6 +154,11 @@ app.use('/api', inventoryRoutes.router);
 const posRoutes = require('./routes/posRoutes');
 posRoutes.setIo(io);
 app.use('/api', posRoutes.router);
+
+// Loyalty & Promotions routes
+const loyaltyPromoRoutes = require('./routes/loyaltyPromoRoutes');
+loyaltyPromoRoutes.setIo(io);
+app.use('/api', loyaltyPromoRoutes.router);
 
 // System routes (settings, system doctor, network, backup)
 const systemRoutes = require('./routes/systemRoutes');
@@ -204,25 +222,20 @@ app.use('/api/hardware', hardwareRoutes.router);
 // Routes above pull it via require('../db') — this line gets the same cached instance.
 const { db } = require('./db');
 
-// 🛠️ Seed default settings (INSERT OR IGNORE — safe to run every boot).
-// Migrations create the settings table; this populates it with store defaults.
+// 🛠️ Seed default non-identifying system settings (INSERT OR IGNORE — safe to run every boot).
+// Store identity & fiscal IDs (storeName, storePhone, storeAddress, storeNif, storeRc, storeNis)
+// are left unseeded so new installs configure their own shop profile cleanly.
 {
   const defaults = [
     { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
-    { key: 'geminiModel', value: 'gemini-3.8-flash' },
+    { key: 'geminiModel', value: 'gemini-4-hydrogen' },
     { key: 'geminiTemperature', value: '0.2' },
     { key: 'autoBackupLocal', value: 'true' },
     {
       key: 'geminiPrompt',
       value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',
     },
-    { key: 'storeName', value: 'سوبرماركت يونس (YOUNES SUPERMARKET)' },
-    { key: 'storePhone', value: '0550112233' },
-    { key: 'storeAddress', value: 'حي 5 جويلية، باب الزوار، الجزائر' },
-    { key: 'storeNif', value: '198735120045612' },
-    { key: 'storeRc', value: '16/00-0987451B12' },
-    { key: 'storeNis', value: '0001234567891234' },
-    { key: 'storeFooter', value: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.' },
+    { key: 'storeFooter', value: 'شكراً لزيارتكم!' },
   ];
   const stmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   db.transaction(() => {

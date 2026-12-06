@@ -149,4 +149,57 @@ describe('CartPanel UX Enhancements', () => {
 
     expect(defaultProps.onApplyPriceTier).toHaveBeenCalledWith('wholesale');
   });
+
+  it('defaults to compact high-density rows, enforces min-h-0 scroll bounding, and toggles row density cleanly', () => {
+    localStorage.removeItem('pos_cart_density');
+    const onToggleExpand = vi.fn();
+    render(
+      <CartPanel {...defaultProps} isCartExpanded={false} onToggleExpandCart={onToggleExpand} />
+    );
+
+    const ledger = screen.getByTestId('cart-items-ledger');
+    expect(ledger.className).toContain('min-h-0');
+    expect(ledger.className).toContain('overflow-y-auto');
+
+    const firstRow = screen.getAllByTestId('cart-line')[0]!;
+    expect(firstRow.className).toContain('py-1');
+
+    // Toggle density from compact -> comfortable
+    const densityBtn = screen.getByTestId('cart-density-toggle');
+    fireEvent.click(densityBtn);
+    expect(localStorage.getItem('pos_cart_density')).toBe('comfortable');
+    expect(screen.getAllByTestId('cart-line')[0]!.className).toContain('py-2');
+
+    // Toggle cart width expansion callback
+    fireEvent.click(screen.getByTestId('cart-expand-toggle'));
+    expect(onToggleExpand).toHaveBeenCalledTimes(1);
+
+    // Compact checkout button & unified payment/action bar remain accessible
+    const checkoutBtn = screen.getByTestId('checkout-btn');
+    expect(checkoutBtn.className).toContain('h-10');
+    expect(screen.getByTestId('payment-method-cash')).toBeInTheDocument();
+    expect(screen.getByTestId('payment-method-credit')).toBeInTheDocument();
+    expect(screen.getByTestId('payment-method-detailed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تعليق السلة الحالية (F8)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'إضافة خصم على الفاتورة (F6)' })).toBeInTheDocument();
+  });
+
+  it('auto-scrolls back to top when a new item is prepended while scrolled down', () => {
+    const { rerender } = render(<CartPanel {...defaultProps} />);
+    const ledger = screen.getByTestId('cart-items-ledger');
+    const scrollToSpy = vi.fn();
+    Object.defineProperty(ledger, 'scrollTo', { value: scrollToSpy, configurable: true });
+    Object.defineProperty(ledger, 'scrollTop', { value: 180, writable: true, configurable: true });
+
+    const newItem = createMockItem({
+      id: 99,
+      cartItemId: 'item-new-99',
+      name: 'زيت المائدة 5 لتر',
+      price: 650,
+      qty: 1,
+    });
+    rerender(<CartPanel {...defaultProps} cart={[newItem, ...mockItems]} />);
+
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
 });

@@ -10,6 +10,10 @@ import {
   RotateCcw,
   Printer,
   Wallet,
+  PauseCircle,
+  Layers,
+  Keyboard,
+  X,
 } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
@@ -18,6 +22,7 @@ import type {
   Product,
   Customer,
   CartItem,
+  CartAddOptions,
   HeldCart,
   LedgerEntry,
   ErpDocument,
@@ -36,6 +41,14 @@ import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
 import { ZReportModal, ZReportData } from './components/ZReportModal';
 import { ShiftsAPI } from '../../../api/client';
+import {
+  LoyaltyAPI,
+  PromotionsAPI,
+  type LoyaltyPolicy,
+  type TaxPolicy,
+  type Promotion,
+} from '../../../api/loyaltyPromoApi';
+import { evaluatePromotionsClient } from '../../../shared/utils/promotions';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
@@ -86,7 +99,20 @@ export default function POSModule({
     return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
   }, [customers, selectedCustomerId]);
 
-  const cartLogic = useCartLogic(selectedCustomer?.category);
+  const [activePromotions, setActivePromotions] = useState<Promotion[]>([]);
+  const [loyaltyPolicy, setLoyaltyPolicy] = useState<LoyaltyPolicy>({
+    loyaltyEnabled: true,
+    earnDzdPerPoint: 100,
+    redeemDzdPerPoint: 1,
+    minRedeemPoints: 10,
+  });
+  const [taxPolicy, setTaxPolicy] = useState<TaxPolicy>({
+    tvaEnabled: false,
+    taxPercent: 0,
+    tvaMode: 'inclusive',
+  });
+
+  const cartLogic = useCartLogic(selectedCustomer?.category, { activePromotions, taxPolicy });
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -95,6 +121,7 @@ export default function POSModule({
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const currentUser = useStore(state => state.currentUser);
+  const storeSettings = useStore((state: AppState) => state.settings);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
@@ -223,6 +250,46 @@ export default function POSModule({
     return 480; // العرض الافتراضي المريح للشاشات الكبيرة
   });
   const [isDragging, setIsDragging] = useState(false);
+  const [isCartExpanded, setIsCartExpanded] = useState(false);
+  const savedWidthBeforeExpandRef = useRef<number | null>(null);
+  const [isShortcutsBarVisible, setIsShortcutsBarVisible] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('pos_shortcuts_bar_visible');
+      if (saved === 'false') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+
+  const handleToggleShortcutsBar = useCallback(() => {
+    setIsShortcutsBarVisible(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('pos_shortcuts_bar_visible', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleExpandCart = useCallback(() => {
+    setIsCartExpanded(prev => {
+      if (!prev) {
+        savedWidthBeforeExpandRef.current = cartWidth;
+        const viewportW =
+          typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1366;
+        const expandedW = Math.min(760, Math.max(520, Math.floor(viewportW * 0.56)));
+        setCartWidth(expandedW);
+        return true;
+      }
+      const restoreW = savedWidthBeforeExpandRef.current ?? 430;
+      savedWidthBeforeExpandRef.current = null;
+      setCartWidth(restoreW);
+      return false;
+    });
+  }, [cartWidth]);
 
   useEffect(() => {
     try {
@@ -290,7 +357,31 @@ export default function POSModule({
         }
       })
       .catch(() => {});
-  }, []);
+
+    let active = true;
+    if (currentUser) {
+      PromotionsAPI.getActive()
+        .then(res => {
+          if (active && Array.isArray(res?.promotions)) {
+            setActivePromotions(res.promotions);
+          }
+        })
+        .catch(() => {});
+      LoyaltyAPI.getPolicy()
+        .then(res => {
+          if (active && res?.policy) {
+            setLoyaltyPolicy(res.policy);
+          }
+          if (active && res?.tax) {
+            setTaxPolicy(res.tax);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -330,6 +421,13 @@ export default function POSModule({
 
   const cashierName = currentUser?.fullName || 'System';
 
+  const promoEvaluation = useMemo(() => {
+    if (cartLogic.isReturnMode) {
+      return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
+    }
+    return evaluatePromotionsClient(activePromotions, cartLogic.cart);
+  }, [activePromotions, cartLogic.cart, cartLogic.isReturnMode]);
+
   const handleConfirmSale = useCheckoutSubmit({
     cartLogic,
     selectedCustomer,
@@ -348,6 +446,9 @@ export default function POSModule({
     setResetSignal,
     setCartSessionId,
     setShowSuccessToast,
+    promoDiscountDzd: promoEvaluation.promotionDiscountDzd,
+    loyaltyPolicy,
+    taxPolicy,
   });
 
   const cartLogicRef = useRef<
@@ -480,7 +581,7 @@ export default function POSModule({
       const amountCents = Math.round(amount * 100);
 
       try {
-        await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
+        const payRes = await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
 
         const currentDebtCents =
           customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
@@ -520,6 +621,12 @@ export default function POSModule({
         if (storeSettings.autoOpenDrawer !== false) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }
+        return {
+          documentId:
+            payRes && payRes.document && 'id' in payRes.document
+              ? String((payRes.document as { id: string | number }).id)
+              : undefined,
+        };
       } catch (err) {
         logger.error('Error confirming debt payment from POS:', err);
         posSounds.playError();
@@ -803,9 +910,19 @@ export default function POSModule({
   };
 
   const handleProductSelect = useCallback(
-    (product: Product, qty: number, isScale: boolean, customPrice?: number) => {
+    (
+      product: Product,
+      qty: number,
+      isScale: boolean,
+      customPrice?: number,
+      options?: CartAddOptions
+    ) => {
       const existingItem = cartLogic.cart.find(
-        (i: CartItem) => String(i.id) === String(product.id)
+        (i: CartItem) =>
+          String(i.id) === String(product.id) &&
+          !i.isScale &&
+          Boolean(i.isWholesale) === Boolean(options?.isWholesale) &&
+          (i.packBarcode || '') === (options?.packBarcode || '')
       );
       const totalExistingQty = cartLogic.cart
         .filter((i: CartItem) => String(i.id) === String(product.id))
@@ -851,7 +968,7 @@ export default function POSModule({
         }
       }
       posSounds.playAdd();
-      cartLogic.addToCart(product, qty, isScale, customPrice);
+      cartLogic.addToCart(product, qty, isScale, customPrice, options);
 
       if (existingItem && !isScale) {
         setActiveCartItemId(existingItem.cartItemId);
@@ -907,6 +1024,10 @@ export default function POSModule({
             isDiscountOpen={isDiscountOpen}
             setIsDiscountOpen={setIsDiscountOpen}
             isSubmitting={isSubmitting}
+            promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
+            taxPolicy={taxPolicy}
+            isCartExpanded={isCartExpanded}
+            onToggleExpandCart={handleToggleExpandCart}
           />
         </div>
 
@@ -927,19 +1048,19 @@ export default function POSModule({
 
         {/* ── الجانب الأيسر: شريط أدوات الكاشير بالأعلى + شبكة المنتجات (تأخذ المساحة المتبقية) ── */}
         <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-slate-50 dark:bg-slate-950">
-          {/* ── UNIFIED CASHIER MICRO-BAR (44px) يعلو المنتجات فقط ── */}
+          {/* ── UNIFIED CASHIER MICRO-BAR (38px) يعلو المنتجات فقط ── */}
           <div
             data-testid="pos-top-bar"
-            className="w-full min-h-[44px] h-[44px] shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 px-2.5 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
+            className="w-full min-h-[38px] h-[38px] shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 px-2 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
           >
-            {/* Right: Menu + Shift + Held Carts */}
-            <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
+            {/* Right: Menu + Shift + Core Cashier Tools */}
+            <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
               <button
                 onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
                 aria-label="فتح القائمة الجانبية"
-                className="w-8 h-8 shrink-0 flex items-center justify-center rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+                className="w-7 h-7 shrink-0 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
               >
-                <span className="text-xl leading-none font-bold">☰</span>
+                <span className="text-lg leading-none font-bold">☰</span>
               </button>
               <button
                 onClick={() =>
@@ -948,7 +1069,7 @@ export default function POSModule({
                 aria-label={
                   currentShift ? `إدارة الوردية: ${currentShift.cashier}` : 'افتح الوردية'
                 }
-                className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-100 dark:border-emerald-800/60' : 'bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border-rose-100 dark:border-rose-800/60'}`}
+                className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2 py-1 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-100 dark:border-emerald-800/60' : 'bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border-rose-100 dark:border-rose-800/60'}`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
@@ -965,21 +1086,23 @@ export default function POSModule({
                 disabled={cartLogic.cart.length === 0}
                 title="تعليق السلة الحالية (F8)"
                 aria-label="تعليق السلة الحالية (F8)"
-                className="shrink-0 whitespace-nowrap rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
               >
-                تعليق السلة (F8)
+                <PauseCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">تعليق (F8)</span>
               </button>
               <button
                 onClick={() => setIsHeldCartsOpen(true)}
                 title="قائمة السلات المعلقة (F9)"
                 aria-label="قائمة السلات المعلقة (F9)"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1.5 rounded-lg bg-neutral-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-neutral-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
               >
-                <span>السلات المعلقة (F9)</span>
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">المعلقة (F9)</span>
                 {heldCarts.length > 0 && (
                   <span
                     data-testid="held-carts-badge"
-                    className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950"
+                    className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-black text-slate-950"
                   >
                     {heldCarts.length}
                   </span>
@@ -989,37 +1112,37 @@ export default function POSModule({
                 onClick={() => setIsCashflowOpen(true)}
                 title="حركات الصندوق النقدية - إيداع أو سحب (F7)"
                 aria-label="حركة الصندوق (F7)"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-bold transition-colors"
               >
                 <ArrowDownUp className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>حركة الصندوق (F7)</span>
+                <span className="hidden 2xl:inline">الصندوق (F7)</span>
               </button>
               <button
                 onClick={() => setIsReturnsModalOpen(true)}
                 title="إرجاع مبيعات (Return Sale)"
                 aria-label="إرجاع مبيعات"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60 px-2.5 py-1 text-[11px] font-bold transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60 px-2 py-1 text-[11px] font-bold transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span>إرجاع مبيعات</span>
+                <span className="hidden 2xl:inline">إرجاع مبيعات</span>
               </button>
               <button
                 onClick={handleReprintLastReceipt}
                 title="إعادة طباعة آخر وصل للزبون فوراً (F12)"
                 aria-label="إعادة طباعة آخر وصل (F12)"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 px-2.5 py-1 text-[11px] font-bold transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 px-2 py-1 text-[11px] font-bold transition-colors"
               >
                 <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>آخر وصل (F12)</span>
+                <span className="hidden 2xl:inline">آخر وصل (F12)</span>
               </button>
               <button
                 onClick={handleOpenCashDrawer}
                 title="فتح درج النقود اليدوي (F11)"
                 aria-label="فتح درج النقود (F11)"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-1 text-[11px] font-bold transition-colors"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-2 py-1 text-[11px] font-bold transition-colors"
               >
                 <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>فتح الدرج (F11)</span>
+                <span className="hidden 2xl:inline">الدرج (F11)</span>
               </button>
             </div>
 
@@ -1041,8 +1164,8 @@ export default function POSModule({
               </span>
             </div>
 
-            {/* Left: Clock + Close Shift */}
-            <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
+            {/* Left: Display, Audio, Shortcuts toggle, Clock + Close Shift */}
+            <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
               <button
                 onClick={() =>
                   window.open(
@@ -1053,25 +1176,25 @@ export default function POSModule({
                 }
                 title="فتح شاشة العميل المستقلة"
                 aria-label="فتح شاشة العميل المستقلة"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80 dark:border-indigo-800/60"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 px-2 py-1 rounded-lg font-bold text-[11px] transition-colors border border-indigo-200/80 dark:border-indigo-800/60"
               >
                 <Monitor className="w-3.5 h-3.5 shrink-0" />
-                <span>شاشة العميل</span>
+                <span className="hidden 2xl:inline">شاشة العميل</span>
               </button>
               <button
                 onClick={() => setIsDisplayPairModalOpen(true)}
                 title="ربط شاشة ثانية أو تابلت لاسلكي للزبائن عبر الواي فاي"
                 aria-label="ربط شاشة ثانية أو تابلت لاسلكي"
-                className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80 dark:border-indigo-800/60"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 px-2 py-1 rounded-lg font-bold text-[11px] transition-colors border border-indigo-200/80 dark:border-indigo-800/60"
               >
                 <QrCode className="w-3.5 h-3.5 shrink-0" />
-                <span>ربط تابلت</span>
+                <span className="hidden 2xl:inline">ربط تابلت</span>
               </button>
               <button
                 onClick={handleToggleAudio}
                 title={isAudioMuted ? 'تفعيل المؤثرات الصوتية' : 'كتم المؤثرات الصوتية'}
                 aria-label={isAudioMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
-                className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border ${
+                className={`shrink-0 whitespace-nowrap flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] transition-colors border ${
                   isAudioMuted
                     ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
                     : 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60'
@@ -1082,14 +1205,35 @@ export default function POSModule({
                 ) : (
                   <Volume2 className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{isAudioMuted ? 'صامت' : 'صوت'}</span>
+                <span className="hidden 2xl:inline">{isAudioMuted ? 'صامت' : 'صوت'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-shortcuts-bar"
+                onClick={handleToggleShortcutsBar}
+                title={
+                  isShortcutsBarVisible
+                    ? 'إخفاء شريط اختصارات لوحة المفاتيح لتوسيع مساحة السلة'
+                    : 'إظهار شريط اختصارات لوحة المفاتيح'
+                }
+                aria-label={
+                  isShortcutsBarVisible ? 'إخفاء شريط الاختصارات' : 'إظهار شريط الاختصارات'
+                }
+                aria-pressed={isShortcutsBarVisible}
+                className={`shrink-0 whitespace-nowrap flex items-center justify-center px-2 py-1 rounded-lg font-bold text-[11px] transition-colors border ${
+                  isShortcutsBarVisible
+                    ? 'bg-slate-800 text-white border-slate-700 hover:bg-slate-700'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Keyboard className="w-3.5 h-3.5 shrink-0" />
               </button>
               <ClockDisplay />
               {currentShift && (
                 <button
                   onClick={() => setIsShiftCloseModalOpen(true)}
                   aria-label="إغلاق الوردية"
-                  className="shrink-0 whitespace-nowrap bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200 dark:border-slate-700"
+                  className="shrink-0 whitespace-nowrap bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2 py-1 rounded-lg font-bold text-[11px] transition-colors border border-slate-200 dark:border-slate-700"
                 >
                   إغلاق الوردية
                 </button>
@@ -1125,105 +1269,116 @@ export default function POSModule({
       </div>
       {/* end flex body */}
 
-      {/* ── KEYBOARD SHORTCUTS HINT STRIP (سوبرماركت - شريط اختصارات الكاشير السفلي 28px) ── */}
-      <div className="w-full h-7 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-4 px-3 text-[11px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20">
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              Enter
-            </kbd>
-            <span>إتمام البيع</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-violet-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F4
-            </kbd>
-            <span>دفع مفصّل</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-sky-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F1/F2
-            </kbd>
-            <span>الكمية (+/-)</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-rose-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F3
-            </kbd>
-            <span>وضع الإرجاع</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F5
-            </kbd>
-            <span>تحديد زبون</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-purple-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F6
-            </kbd>
-            <span>خصم السلة</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-teal-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F7
-            </kbd>
-            <span>حركة الصندوق</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F8
-            </kbd>
-            <span>تعليق السلة</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-neutral-300 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F9
-            </kbd>
-            <span>السلات المعلقة</span>
-            {heldCarts.length > 0 && (
-              <span
-                data-testid="bottom-held-carts-badge"
-                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-slate-950"
-              >
-                {heldCarts.length}
-              </span>
-            )}
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-yellow-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              F10
-            </kbd>
-            <span>{currentShift ? 'إغلاق الوردية' : 'فتح وردية'}</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-red-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              Del
-            </kbd>
-            <span>حذف سلعة</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
-              Esc
-            </kbd>
-            <span>إفراغ السلة</span>
-          </span>
+      {/* ── KEYBOARD SHORTCUTS HINT STRIP (قابل للطي - 24px) ── */}
+      {isShortcutsBarVisible && (
+        <div
+          data-testid="pos-shortcuts-bar"
+          className="w-full h-6 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-3 px-2.5 text-[10px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20"
+        >
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-emerald-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                Enter
+              </kbd>
+              <span>إتمام البيع</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-violet-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F4
+              </kbd>
+              <span>دفع مفصّل</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-sky-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F1/F2
+              </kbd>
+              <span>الكمية (+/-)</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-rose-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F3
+              </kbd>
+              <span>وضع الإرجاع</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-indigo-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F5
+              </kbd>
+              <span>تحديد زبون</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-purple-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F6
+              </kbd>
+              <span>خصم السلة</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-teal-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F7
+              </kbd>
+              <span>حركة الصندوق</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-amber-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F8
+              </kbd>
+              <span>تعليق السلة</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-neutral-300 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F9
+              </kbd>
+              <span>السلات المعلقة</span>
+              {heldCarts.length > 0 && (
+                <span
+                  data-testid="bottom-held-carts-badge"
+                  className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[9px] font-black text-slate-950"
+                >
+                  {heldCarts.length}
+                </span>
+              )}
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-yellow-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                F10
+              </kbd>
+              <span>{currentShift ? 'إغلاق الوردية' : 'فتح وردية'}</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-red-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                Del
+              </kbd>
+              <span>حذف سلعة</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-slate-300 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                Esc
+              </kbd>
+              <span>إفراغ السلة</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleToggleShortcutsBar}
+            title="إخفاء شريط الاختصارات لتوفير مساحة إضافية"
+            aria-label="إغلاق شريط الاختصارات"
+            className="text-slate-400 hover:text-white p-0.5 rounded transition-colors shrink-0"
+          >
+            <X size={12} />
+          </button>
         </div>
-        <div className="flex items-center gap-2 text-slate-400 font-mono text-[10px] shrink-0">
-          <span>شاشة كمبيوتر | وضع الكاشير السريع</span>
-        </div>
-      </div>
+      )}
       {/* Modal - Checkout */}
       <CheckoutModal
         isOpen={isCheckoutOpen}
@@ -1243,6 +1398,16 @@ export default function POSModule({
         customers={customers}
         setSelectedCustomerId={setSelectedCustomerId}
         creditMarkupPct={cartLogic.creditMarkupPct}
+        loyaltyPolicy={loyaltyPolicy}
+        taxPolicy={taxPolicy}
+        promotionDiscountDzd={promoEvaluation.promotionDiscountDzd}
+        appliedPromotions={promoEvaluation.appliedPromotions}
+        requirePinForVoid={Boolean(
+          (storeSettings as Record<string, unknown> | undefined)?.requirePinForVoid
+        )}
+        canOverrideCreditLimit={
+          currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager'
+        }
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
@@ -1301,51 +1466,86 @@ export default function POSModule({
           }
 
           if (mode === 'merge' && cartLogic.cart.length > 0) {
+            const targetReturnMode = cartLogic.isReturnMode;
             const merged = [...cartLogic.cart];
-            for (const item of resumedCart.cart) {
+            for (const rawItem of resumedCart.cart) {
+              const absQty = Math.abs(rawItem.qty);
+              const normalizedItem: CartItem = {
+                ...rawItem,
+                qty: targetReturnMode ? -absQty : absQty,
+              };
               const existingIdx = merged.findIndex(
                 existing =>
-                  existing.id === item.id &&
+                  existing.id === normalizedItem.id &&
+                  Boolean(existing.isWholesale) === Boolean(normalizedItem.isWholesale) &&
+                  Boolean(existing.isSemiWholesale) === Boolean(normalizedItem.isSemiWholesale) &&
+                  (existing.packBarcode || '') === (normalizedItem.packBarcode || '') &&
                   !existing.isScale &&
-                  !item.isScale &&
-                  existing.barcode !== '999999999'
+                  !normalizedItem.isScale &&
+                  existing.barcode !== '999999999' &&
+                  normalizedItem.barcode !== '999999999' &&
+                  !existing.isManualPrice &&
+                  !normalizedItem.isManualPrice
               );
               if (existingIdx >= 0 && merged[existingIdx]) {
                 merged[existingIdx] = {
                   ...merged[existingIdx]!,
-                  qty: merged[existingIdx]!.qty + item.qty,
+                  qty: merged[existingIdx]!.qty + normalizedItem.qty,
                 };
               } else {
-                merged.push(item);
+                merged.push(normalizedItem);
               }
             }
-            if (!allowNegativeStock) {
+            if (!allowNegativeStock && !targetReturnMode) {
+              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
               for (const row of merged) {
                 if (row.qty > 0 && row.barcode !== '999999999') {
-                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
-                  if (prod && row.qty > prod.shopStock) {
-                    notify.warning(
-                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                    );
-                  }
+                  const key = String(row.id);
+                  const cur = qtyByProd.get(key);
+                  qtyByProd.set(key, {
+                    name: row.name,
+                    totalQty: (cur?.totalQty || 0) + row.qty,
+                  });
+                }
+              }
+              for (const [idKey, info] of qtyByProd.entries()) {
+                const prod = products.find((p: Product) => String(p.id) === idKey);
+                if (prod && info.totalQty > prod.shopStock) {
+                  notify.warning(
+                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                  );
                 }
               }
             }
             cartLogic.restoreCart(
               merged,
               resumedCart.paymentMethod || cartLogic.paymentMethod,
-              false
+              targetReturnMode
             );
+            if (typeof resumedCart.globalDiscount === 'number' && resumedCart.globalDiscount > 0) {
+              cartLogic.setGlobalDiscount(
+                (cartLogic.globalDiscount || 0) + resumedCart.globalDiscount
+              );
+            }
           } else {
             if (!allowNegativeStock) {
+              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
               for (const row of resumedCart.cart) {
                 if (row.qty > 0 && row.barcode !== '999999999') {
-                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
-                  if (prod && row.qty > prod.shopStock) {
-                    notify.warning(
-                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                    );
-                  }
+                  const key = String(row.id);
+                  const cur = qtyByProd.get(key);
+                  qtyByProd.set(key, {
+                    name: row.name,
+                    totalQty: (cur?.totalQty || 0) + row.qty,
+                  });
+                }
+              }
+              for (const [idKey, info] of qtyByProd.entries()) {
+                const prod = products.find((p: Product) => String(p.id) === idKey);
+                if (prod && info.totalQty > prod.shopStock) {
+                  notify.warning(
+                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                  );
                 }
               }
             }

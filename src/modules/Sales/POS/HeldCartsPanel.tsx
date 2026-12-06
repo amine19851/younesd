@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { CartsAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
 import type { HeldCart, CartItem } from '../../../shared/types';
-import { toCents, fromCents, addCents, mulCents } from '../../../core/financial/money';
+import { toCents, fromCents, addCents, mulCents, subCents } from '../../../core/financial/money';
 import { ChevronDown, ChevronUp, ShoppingBag, User, Clock, Play, Trash2 } from 'lucide-react';
 
 type HeldCartsPanelProps = {
@@ -194,10 +194,18 @@ export default function HeldCartsPanel({
 
         <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
           {heldCarts.map(cart => {
-            const totalCents = cart.cart.reduce(
+            const grossTotalCents = cart.cart.reduce(
               (sum, item) => addCents(sum, mulCents(item.qty, toCents(item.price))),
               0
             );
+            const discountCents =
+              grossTotalCents > 0 &&
+              typeof cart.globalDiscount === 'number' &&
+              cart.globalDiscount > 0
+                ? Math.min(grossTotalCents, toCents(cart.globalDiscount))
+                : 0;
+            const totalCents =
+              discountCents > 0 ? subCents(grossTotalCents, discountCents) : grossTotalCents;
             const total = fromCents(totalCents);
             const customerName =
               cart.customer?.name ||

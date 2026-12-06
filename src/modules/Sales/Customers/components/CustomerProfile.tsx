@@ -21,6 +21,7 @@ import {
   MessageCircle,
   RotateCcw,
   FileSpreadsheet,
+  Paperclip,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -38,6 +39,7 @@ import type { LedgerEntry } from './CustomerLedger';
 import { CustomersAPI } from '../../../../api/client';
 import { notify } from '../../../../shared/notify';
 import { ReceiptVoucherModal } from './ReceiptVoucherModal';
+import { EntityAttachmentsModal } from '../../../../shared/components/ocr/EntityAttachmentsModal';
 import { generateDebtReminderLink } from '../../../../utils/whatsapp';
 import { useStore } from '../../../../store/useStore';
 import { exportCustomerStatementToCsv } from '../utils/exportCustomersCsv';
@@ -63,6 +65,7 @@ export const CustomerProfile = ({
   const [receiptDoc, setReceiptDoc] = useState<{ id: string; date: string; amount: number } | null>(
     null
   );
+  const [attachmentsEntityId, setAttachmentsEntityId] = useState<string | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState<
     'all' | 'credit_sale' | 'payment' | 'return_credit'
@@ -628,32 +631,45 @@ export const CustomerProfile = ({
                         </td>
                         <td className="p-4 text-center">
                           {entry.documentRef ? (
-                            <button
-                              onClick={() => {
-                                if (isSale || entry.type === 'return_credit') {
-                                  if (onViewInvoice) onViewInvoice(entry.documentRef!);
-                                } else {
-                                  setReceiptDoc({
-                                    id: entry.documentRef!,
-                                    date: entry.date,
-                                    amount: entry.amount,
-                                  });
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() => {
+                                  if (isSale || entry.type === 'return_credit') {
+                                    if (onViewInvoice) onViewInvoice(entry.documentRef!);
+                                  } else {
+                                    setReceiptDoc({
+                                      id: entry.documentRef!,
+                                      date: entry.date,
+                                      amount: entry.amount,
+                                    });
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50 rounded-xl font-mono font-black text-xs transition-all active:scale-95 cursor-pointer"
+                                title={
+                                  isSale || entry.type === 'return_credit'
+                                    ? 'عرض الفاتورة'
+                                    : 'عرض سند القبض'
                                 }
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50 rounded-xl font-mono font-black text-xs transition-all active:scale-95 cursor-pointer"
-                              title={
-                                isSale || entry.type === 'return_credit'
-                                  ? 'عرض الفاتورة'
-                                  : 'عرض سند القبض'
-                              }
-                            >
-                              <span>{entry.documentRef}</span>
-                              {isSale || entry.type === 'return_credit' ? (
-                                <ExternalLink size={11} />
-                              ) : (
-                                <Receipt size={11} />
+                              >
+                                <span>{entry.documentRef}</span>
+                                {isSale || entry.type === 'return_credit' ? (
+                                  <ExternalLink size={11} />
+                                ) : (
+                                  <Receipt size={11} />
+                                )}
+                              </button>
+                              {!isSale && entry.type !== 'return_credit' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAttachmentsEntityId(entry.documentRef!)}
+                                  className="inline-flex items-center justify-center p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-xl transition-all cursor-pointer"
+                                  title="عرض المرفقات الرقمية"
+                                  aria-label="عرض المرفقات الرقمية"
+                                >
+                                  <Paperclip size={12} />
+                                </button>
                               )}
-                            </button>
+                            </div>
                           ) : (
                             <span className="text-slate-400">-</span>
                           )}
@@ -739,6 +755,14 @@ export const CustomerProfile = ({
         onClose={() => setReceiptDoc(null)}
         document={receiptDoc}
         customerName={customer.name}
+      />
+
+      <EntityAttachmentsModal
+        isOpen={Boolean(attachmentsEntityId)}
+        onClose={() => setAttachmentsEntityId(null)}
+        entityType="customer_payment"
+        entityId={attachmentsEntityId}
+        title={`مرفقات سند القبض #${attachmentsEntityId || ''}`}
       />
     </motion.div>
   );

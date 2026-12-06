@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { notify } from '../../../shared/notify';
 import { useStore, type AppState } from '../../../store/useStore';
 import {
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../../../shared/components/Modal';
 import { PurchaseOrderDetailModal } from './components/PurchaseOrderDetailModal';
-import { InvoiceOCRModal } from './components/InvoiceOCRModal';
+import { InvoiceOCRModal, type ScanResponseData } from './components/InvoiceOCRModal';
 import { PriceChangeAdjustmentModal } from './components/PriceChangeAdjustmentModal';
 import { detectBuyPriceChanges, type PriceChangeItem } from './utils/priceChangeDetection';
 import { calculateInvoiceDueDate } from './utils/supplierInvoiceUtils';
@@ -67,7 +67,20 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isOcrModalOpen, setIsOcrModalOpen] = useState(false);
+  const [phoneOcrDraft, setPhoneOcrDraft] = useState<ScanResponseData | null>(null);
   const [selectedPoForDetail, setSelectedPoForDetail] = useState<PurchaseOrder | null>(null);
+
+  useEffect(() => {
+    const handlePhoneOcrDraft = (event: Event) => {
+      const detail = (event as CustomEvent<ScanResponseData | undefined>).detail;
+      if (detail && Array.isArray(detail.products)) {
+        setPhoneOcrDraft(detail);
+        setIsOcrModalOpen(true);
+      }
+    };
+    window.addEventListener('phone_scan_ocr_invoice', handlePhoneOcrDraft);
+    return () => window.removeEventListener('phone_scan_ocr_invoice', handlePhoneOcrDraft);
+  }, []);
   const [newPoSupplier, setNewPoSupplier] = useState<string | number>(suppliers[0]?.id ?? '');
   const [newPoItems, setNewPoItems] = useState<NewPoItem[]>([]);
   const [newItemForm, setNewItemForm] = useState<NewItemForm>({
@@ -1029,9 +1042,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       {/* نافذة مسح وصولات وفواتير الشراء بالذكاء الاصطناعي (OCR) */}
       <InvoiceOCRModal
         isOpen={isOcrModalOpen}
-        onClose={() => setIsOcrModalOpen(false)}
+        onClose={() => {
+          setIsOcrModalOpen(false);
+          setPhoneOcrDraft(null);
+        }}
         suppliers={suppliers}
         products={products}
+        initialPhoneDraft={phoneOcrDraft}
+        onDraftConsumed={() => setPhoneOcrDraft(null)}
         onOrderCreated={createdPo => {
           setSelectedPoForDetail(createdPo);
         }}

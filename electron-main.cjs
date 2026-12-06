@@ -2,13 +2,49 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, session, dialog } = req
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const os = require('os');
+const { spawn, execFileSync } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
-const BACKEND_PORT = process.env.PORT || 3000;
+let BACKEND_PORT = Number(process.env.PORT) || 3000;
+
+function isPortAvailable(port) {
+  return new Promise(resolve => {
+    let net;
+    try {
+      net = require('net');
+    } catch {
+      return resolve(true);
+    }
+    if (!net || typeof net.createServer !== 'function') {
+      return resolve(true);
+    }
+    const probe = net.createServer();
+    probe.unref();
+    probe.once('error', () => {
+      resolve(false);
+    });
+    probe.listen(port, '127.0.0.1', () => {
+      probe.close(() => resolve(true));
+    });
+  });
+}
+
+async function resolveAvailableBackendPort(preferredPort = 3000, maxAttempts = 20) {
+  for (let offset = 0; offset <= maxAttempts; offset++) {
+    const candidate = preferredPort + offset;
+    if (await isPortAvailable(candidate)) {
+      if (offset > 0) {
+        console.warn(`[electron] Port ${preferredPort} busy, using fallback port ${candidate}`);
+      }
+      return candidate;
+    }
+  }
+  return preferredPort;
+}
 
 function getAllowedAppOrigins() {
   const origins = new Set([`http://127.0.0.1:${BACKEND_PORT}`, `http://localhost:${BACKEND_PORT}`]);
@@ -19,15 +55,20 @@ function getAllowedAppOrigins() {
   return origins;
 }
 
-function isAllowedNavigationUrl(targetUrl) {
+function isAllowedAppOriginUrl(targetUrl) {
   if (!targetUrl || typeof targetUrl !== 'string') return false;
-  if (targetUrl === 'about:blank' || targetUrl.startsWith('data:text/html')) return true;
   try {
     const parsed = new URL(targetUrl);
     return getAllowedAppOrigins().has(parsed.origin);
   } catch {
     return false;
   }
+}
+
+function isAllowedNavigationUrl(targetUrl) {
+  if (!targetUrl || typeof targetUrl !== 'string') return false;
+  if (targetUrl === 'about:blank' || targetUrl.startsWith('data:text/html')) return true;
+  return isAllowedAppOriginUrl(targetUrl);
 }
 
 function isSafeExternalOpenUrl(targetUrl) {
@@ -43,7 +84,7 @@ function isSafeExternalOpenUrl(targetUrl) {
 
 function isTrustedIpcSender(event) {
   if (!event || !event.senderFrame || !event.senderFrame.url) return false;
-  return isAllowedNavigationUrl(event.senderFrame.url);
+  return isAllowedAppOriginUrl(event.senderFrame.url);
 }
 
 function resolveBackendHost() {
@@ -61,6 +102,73 @@ function resolveBackendHost() {
     /* ignore invalid network config */
   }
   return app.isPackaged ? '127.0.0.1' : '0.0.0.0';
+}
+
+function resolveNodeAndServerPaths() {
+  const localServerDir = path.join(__dirname, 'server');
+  if (app.isPackaged) {
+    // In packaged production, use bundled node.exe to guarantee 100% ABI match with better-sqlite3 (ADR-BUILD-02)
+    let nodeExecutable = path.join(process.resourcesPath, 'bin', 'node.exe');
+    if (!fs.existsSync(nodeExecutable)) {
+      nodeExecutable = 'node';
+    }
+    let serverDir = path.join(process.resourcesPath, 'app.asar.unpacked', 'server');
+    if (!fs.existsSync(path.join(serverDir, 'index.js'))) {
+      serverDir = localServerDir;
+    }
+    return { nodeExecutable, serverDir };
+  }
+  return { nodeExecutable: 'node', serverDir: localServerDir };
+}
+
+function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } = {}) {
+  const { nodeExecutable, serverDir } = resolveNodeAndServerPaths();
+  const serverPkgPath = path.join(serverDir, 'package.json');
+  const verifyScript = `
+    const { createRequire } = require('module');
+    const [dbPath, pkgPath, checkFk] = process.argv.slice(1);
+    const serverRequire = createRequire(pkgPath);
+    const Database = serverRequire('better-sqlite3');
+    const testDb = new Database(dbPath, { readonly: true });
+    try {
+      const integrity = testDb.pragma('integrity_check', { simple: true });
+      if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
+        console.error('INTEGRITY_FAILED');
+        process.exit(11);
+      }
+      if (checkFk === '1') {
+        const fkViolations = testDb.pragma('foreign_key_check');
+        if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+          console.error('FK_FAILED');
+          process.exit(12);
+        }
+      }
+    } finally {
+      testDb.close();
+    }
+  `;
+
+  try {
+    execFileSync(
+      nodeExecutable,
+      ['-e', verifyScript, targetFilePath, serverPkgPath, checkForeignKeys ? '1' : '0'],
+      { encoding: 'utf8', timeout: 15000 }
+    );
+  } catch (err) {
+    if (err && err.status === 11) {
+      throw new Error(
+        checkForeignKeys
+          ? 'فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح'
+          : 'فشل التحقق من قاعدة البيانات بعد الاستعادة'
+      );
+    }
+    if (err && err.status === 12) {
+      throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
+    }
+    throw new Error(
+      `تعذر فحص قاعدة البيانات عبر Node: ${err && err.message ? err.message : String(err)}`
+    );
+  }
 }
 
 function waitForServer(port, maxRetries = 40) {
@@ -205,7 +313,7 @@ async function createWindow() {
 <html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
   <div style="text-align:center;max-width:550px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
     <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ تعذر تشغيل خادم SuperPOS المحلي</h1>
-    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. يرجى التحقق من سجل الأخطاء أدناه.</p>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. قد يكون المنفذ محجوزاً من برنامج آخر أو محظوراً من جدار الحماية. يرجى التحقق من سجل الأخطاء أدناه.</p>
     <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
       <strong>Log file:</strong><br/>${logPath}
     </div>
@@ -259,7 +367,10 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'اختر ملف النسخة الاحتياطية لاستعادتها',
       filters: [
-        { name: 'SQLite Database Backup (*.db)', extensions: ['db', 'sqlite', 'sqlite3'] },
+        {
+          name: 'SuperPOS Backup (*.db, *.spbak)',
+          extensions: ['db', 'sqlite', 'sqlite3', 'spbak', 'enc'],
+        },
         { name: 'All Files (*.*)', extensions: ['*'] },
       ],
       properties: ['openFile'],
@@ -268,7 +379,17 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     return filePaths[0];
   });
 
-  ipcMain.handle('database:restore', async (event, backupFilePath) => {
+  ipcMain.handle('dialog:select-backup-directory', async event => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختر مجلد حفظ النسخ الاحتياطية الخارجية (USB / سحابة متزامنة / NAS)',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths || filePaths.length === 0) return null;
+    return filePaths[0];
+  });
+
+  ipcMain.handle('database:restore', async (event, backupFilePath, options = {}) => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
     if (!backupFilePath || typeof backupFilePath !== 'string') {
       throw new Error('مسار ملف النسخة الاحتياطية غير صالح');
@@ -277,190 +398,132 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       throw new Error('ملف النسخة الاحتياطية المحدد غير موجود');
     }
 
-    // Verify backup integrity with better-sqlite3 before touching live DB
-    const Database = require('better-sqlite3');
-    const testDb = new Database(backupFilePath, { readonly: true });
-    try {
-      const integrity = testDb.pragma('integrity_check', { simple: true });
-      if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
-        throw new Error('فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح');
+    const { serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+    const { isEncryptedBackupFile, decryptBackupFile } = require(
+      path.join(resolvedServerDir, 'services', 'backupCrypto.js')
+    );
+
+    const passphrase = typeof options?.passphrase === 'string' ? options.passphrase : '';
+    const isEncrypted = await isEncryptedBackupFile(backupFilePath);
+    let decryptedTempPath = null;
+    let effectiveBackupPath = backupFilePath;
+
+    if (isEncrypted) {
+      if (!passphrase) {
+        throw new Error('ENCRYPTED_BACKUP_PASSWORD_REQUIRED');
       }
-      const fkViolations = testDb.pragma('foreign_key_check');
-      if (Array.isArray(fkViolations) && fkViolations.length > 0) {
-        throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
-      }
-    } finally {
-      testDb.close();
+      decryptedTempPath = path.join(os.tmpdir(), `superpos-restore-${Date.now()}.sqlite`);
+      await decryptBackupFile(backupFilePath, decryptedTempPath, passphrase);
+      effectiveBackupPath = decryptedTempPath;
     }
 
-    // Stop backend server
-    await stopBackendGracefully();
-
-    const serverDir = path.join(__dirname, 'server');
-    const userDataDir = path.join(app.getPath('userData'), 'data');
-    const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
-    const targetDb = path.join(dbDir, 'database.sqlite');
-
-    // Create an automatic safety backup of current live DB before overwriting
-    let safetyBackup = null;
-    if (fs.existsSync(targetDb)) {
-      safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
-      fs.copyFileSync(targetDb, safetyBackup);
-    }
-
-    // Copy backup atomically over live DB and rollback on post-copy verification failure
     try {
-      fs.copyFileSync(backupFilePath, targetDb);
-      for (const suffix of ['-wal', '-shm']) {
-        try {
-          if (fs.existsSync(targetDb + suffix)) {
-            fs.unlinkSync(targetDb + suffix);
+      // Verify backup integrity with the bundled Node + server better-sqlite3 before touching live DB
+      verifySqliteFileWithNode(effectiveBackupPath, { checkForeignKeys: true });
+
+      // Stop backend server
+      await stopBackendGracefully();
+
+      const serverDir = path.join(__dirname, 'server');
+      const userDataDir = path.join(app.getPath('userData'), 'data');
+      const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+      const targetDb = path.join(dbDir, 'database.sqlite');
+
+      // Create an automatic safety backup of current live DB before overwriting
+      let safetyBackup = null;
+      if (fs.existsSync(targetDb)) {
+        safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
+        fs.copyFileSync(targetDb, safetyBackup);
+      }
+
+      // Copy backup atomically over live DB and rollback on post-copy verification failure
+      try {
+        fs.copyFileSync(effectiveBackupPath, targetDb);
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            if (fs.existsSync(targetDb + suffix)) {
+              fs.unlinkSync(targetDb + suffix);
+            }
+          } catch {
+            /* ignore */
           }
+        }
+
+        verifySqliteFileWithNode(targetDb, { checkForeignKeys: false });
+      } catch (restoreErr) {
+        if (safetyBackup && fs.existsSync(safetyBackup)) {
+          try {
+            fs.copyFileSync(safetyBackup, targetDb);
+            for (const suffix of ['-wal', '-shm']) {
+              try {
+                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+              } catch {
+                /* ignore */
+              }
+            }
+          } catch {
+            /* ignore rollback failure */
+          }
+        }
+        throw restoreErr;
+      }
+
+      // Restore companion attachments and non-attachment product uploads atomically with rollback
+      const { restoreCompanionDirsAsync } = require(
+        path.join(resolvedServerDir, 'services', 'backupCompanionHelper.js')
+      );
+      const targetUploadsRoot =
+        app.isPackaged || dbDir !== serverDir
+          ? path.join(dbDir, 'uploads')
+          : path.join(__dirname, 'public', 'uploads');
+
+      try {
+        await restoreCompanionDirsAsync({
+          srcBackupPath: backupFilePath,
+          targetUploadsRoot,
+          isEncrypted,
+          passphrase,
+          decryptFileFn: decryptBackupFile,
+        });
+      } catch (companionErr) {
+        if (safetyBackup && fs.existsSync(safetyBackup)) {
+          try {
+            fs.copyFileSync(safetyBackup, targetDb);
+            for (const suffix of ['-wal', '-shm']) {
+              try {
+                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+              } catch {
+                /* ignore */
+              }
+            }
+          } catch {
+            /* ignore DB rollback failure */
+          }
+        }
+        throw companionErr;
+      }
+
+      // Restart backend server
+      startBackend();
+      const ready = await waitForServer(BACKEND_PORT);
+      if (!ready) {
+        throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
+      }
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.reload();
+      }
+
+      return { success: true };
+    } finally {
+      if (decryptedTempPath && fs.existsSync(decryptedTempPath)) {
+        try {
+          fs.unlinkSync(decryptedTempPath);
         } catch {
           /* ignore */
         }
       }
-
-      const verifyRestoredDb = new Database(targetDb, { readonly: true });
-      try {
-        const postIntegrity = verifyRestoredDb.pragma('integrity_check', { simple: true });
-        if (postIntegrity !== 'ok' && postIntegrity?.integrity_check !== 'ok') {
-          throw new Error('فشل التحقق من قاعدة البيانات بعد الاستعادة');
-        }
-      } finally {
-        verifyRestoredDb.close();
-      }
-    } catch (restoreErr) {
-      if (safetyBackup && fs.existsSync(safetyBackup)) {
-        try {
-          fs.copyFileSync(safetyBackup, targetDb);
-          for (const suffix of ['-wal', '-shm']) {
-            try {
-              if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
-            } catch {
-              /* ignore */
-            }
-          }
-        } catch {
-          /* ignore rollback failure */
-        }
-      }
-      throw restoreErr;
     }
-
-    // Restore companion attachments and non-attachment product uploads atomically with rollback
-    const targetUploadsRoot =
-      app.isPackaged || dbDir !== serverDir
-        ? path.join(dbDir, 'uploads')
-        : path.join(__dirname, 'public', 'uploads');
-
-    const copyDirRecursive = (srcDir, destDir) => {
-      fs.mkdirSync(destDir, { recursive: true });
-      const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-      for (const entry of entries) {
-        const srcEntry = path.join(srcDir, entry.name);
-        const destEntry = path.join(destDir, entry.name);
-        if (entry.isDirectory()) {
-          copyDirRecursive(srcEntry, destEntry);
-        } else if (entry.isFile()) {
-          fs.copyFileSync(srcEntry, destEntry);
-        }
-      }
-    };
-
-    const attDir = backupFilePath + '.attachments';
-    if (fs.existsSync(attDir)) {
-      const targetAttDir = path.join(targetUploadsRoot, 'attachments');
-      const attBackupDir = fs.existsSync(targetAttDir)
-        ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
-        : null;
-      try {
-        if (attBackupDir) {
-          fs.renameSync(targetAttDir, attBackupDir);
-        }
-        copyDirRecursive(attDir, targetAttDir);
-        if (attBackupDir && fs.existsSync(attBackupDir)) {
-          fs.rmSync(attBackupDir, { recursive: true, force: true });
-        }
-      } catch (attErr) {
-        try {
-          if (fs.existsSync(targetAttDir)) {
-            fs.rmSync(targetAttDir, { recursive: true, force: true });
-          }
-          if (attBackupDir && fs.existsSync(attBackupDir)) {
-            fs.renameSync(attBackupDir, targetAttDir);
-          }
-        } catch {
-          /* ignore attachments rollback failure */
-        }
-        throw attErr;
-      }
-    }
-
-    const uploadsBackupSrc = backupFilePath + '.uploads';
-    if (fs.existsSync(uploadsBackupSrc)) {
-      fs.mkdirSync(targetUploadsRoot, { recursive: true });
-      const nonAttBackupDir = path.join(
-        path.dirname(targetUploadsRoot),
-        `uploads-pre-restore-${Date.now()}`
-      );
-      const movedEntries = [];
-      try {
-        const existingEntries = fs.readdirSync(targetUploadsRoot);
-        for (const name of existingEntries) {
-          if (name === 'attachments' || name.startsWith('attachments-pre-restore-')) continue;
-          fs.mkdirSync(nonAttBackupDir, { recursive: true });
-          fs.renameSync(path.join(targetUploadsRoot, name), path.join(nonAttBackupDir, name));
-          movedEntries.push(name);
-        }
-        const incomingEntries = fs.readdirSync(uploadsBackupSrc, { withFileTypes: true });
-        for (const entry of incomingEntries) {
-          if (entry.name === 'attachments') continue;
-          const srcEntry = path.join(uploadsBackupSrc, entry.name);
-          const destEntry = path.join(targetUploadsRoot, entry.name);
-          if (entry.isDirectory()) {
-            copyDirRecursive(srcEntry, destEntry);
-          } else if (entry.isFile()) {
-            fs.copyFileSync(srcEntry, destEntry);
-          }
-        }
-        if (fs.existsSync(nonAttBackupDir)) {
-          fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
-        }
-      } catch (upErr) {
-        try {
-          for (const entry of fs.readdirSync(targetUploadsRoot)) {
-            if (entry === 'attachments' || entry.startsWith('attachments-pre-restore-')) continue;
-            fs.rmSync(path.join(targetUploadsRoot, entry), { recursive: true, force: true });
-          }
-          for (const name of movedEntries) {
-            const bk = path.join(nonAttBackupDir, name);
-            if (fs.existsSync(bk)) {
-              fs.renameSync(bk, path.join(targetUploadsRoot, name));
-            }
-          }
-          if (fs.existsSync(nonAttBackupDir)) {
-            fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
-          }
-        } catch {
-          /* ignore uploads rollback failure */
-        }
-        throw upErr;
-      }
-    }
-
-    // Restart backend server
-    startBackend();
-    const ready = await waitForServer(BACKEND_PORT);
-    if (!ready) {
-      throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
-    }
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.reload();
-    }
-
-    return { success: true };
   });
 
   ipcMain.handle('system:set-network-config', async (event, config) => {
@@ -485,6 +548,30 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     }
 
     return { success: true, allowLan, restarted, ready };
+  });
+
+  ipcMain.handle('system:check-for-updates', async event => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error('Unauthorized IPC sender');
+    }
+    try {
+      const { autoUpdater } = require('electron-updater');
+      const res = await autoUpdater.checkForUpdates();
+      return {
+        supported: true,
+        updateAvailable: Boolean(
+          res?.updateInfo?.version && res.updateInfo.version !== app.getVersion()
+        ),
+        version: res?.updateInfo?.version || app.getVersion(),
+      };
+    } catch {
+      return {
+        supported: false,
+        updateAvailable: false,
+        version: app.getVersion(),
+        reason: 'ELECTRON_UPDATER_NOT_INSTALLED',
+      };
+    }
   });
 }
 
@@ -537,23 +624,8 @@ function startBackend() {
     }
   }
 
-  let nodeExecutable;
-  let serverPath;
-
-  if (app.isPackaged) {
-    // In packaged production, use bundled node.exe to guarantee 100% ABI match with better-sqlite3 (ADR-BUILD-02)
-    nodeExecutable = path.join(process.resourcesPath, 'bin', 'node.exe');
-    if (!fs.existsSync(nodeExecutable)) {
-      nodeExecutable = 'node'; // Fallback to system node
-    }
-    serverPath = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.js');
-    if (!fs.existsSync(serverPath)) {
-      serverPath = path.join(__dirname, 'server', 'index.js');
-    }
-  } else {
-    nodeExecutable = 'node';
-    serverPath = path.join(__dirname, 'server', 'index.js');
-  }
+  const { nodeExecutable, serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+  const serverPath = path.join(resolvedServerDir, 'index.js');
 
   logStream.write(
     `[boot] Starting backend via: ${nodeExecutable} ${serverPath} at ${new Date().toISOString()}\n`
@@ -625,7 +697,7 @@ function stopBackendGracefully() {
         }
         finish();
       }
-    }, 15000);
+    }, 45000);
 
     backendProcess.once('exit', () => {
       clearTimeout(timer);
@@ -674,15 +746,49 @@ if (!gotTheLock) {
       });
     }
 
-    startBackend();
-    createWindow();
+    const startUpdater = () => {
+      try {
+        const { autoUpdater } = require('electron-updater');
+        autoUpdater.autoDownload = false;
+        autoUpdater.on('error', err => {
+          console.warn('[updater] error:', err?.message || err);
+        });
+        autoUpdater.on('update-available', info => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('fromMain', {
+              type: 'update-available',
+              version: info?.version || null,
+            });
+          }
+        });
+        autoUpdater.on('update-not-available', () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('fromMain', {
+              type: 'update-not-available',
+            });
+          }
+        });
+        autoUpdater.checkForUpdatesAndNotify();
+      } catch {
+        // electron-updater is omitted in base packaging wave per ADR-BUILD-02
+      }
+    };
 
-    // Auto Updater hook (safe no-op when electron-updater is not installed)
-    try {
-      const { autoUpdater } = require('electron-updater');
-      autoUpdater.checkForUpdatesAndNotify();
-    } catch {
-      // electron-updater is not active in base packaging wave per ADR-BUILD-02
+    const bootDesktop = () => {
+      startBackend();
+      createWindow();
+      startUpdater();
+    };
+
+    if (!process.env.PORT && app.isPackaged) {
+      void resolveAvailableBackendPort(BACKEND_PORT)
+        .then(resolved => {
+          BACKEND_PORT = resolved;
+        })
+        .catch(() => {})
+        .finally(bootDesktop);
+    } else {
+      bootDesktop();
     }
   });
 

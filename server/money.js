@@ -12,12 +12,20 @@ function roundHalfAwayFromZero(n) {
 function toCents(amount) {
   if (typeof amount === 'string') {
     const cleaned = amount.trim().replace(',', '.');
-    const [intPart, fracRaw = ''] = cleaned.split('.');
-    const frac = (fracRaw + '00').slice(0, 2);
-    const sign = cleaned.startsWith('-') ? -1 : 1;
-    const cents = Math.abs(parseInt(intPart || '0', 10)) * 100 + parseInt(frac, 10);
-    if (!Number.isFinite(cents)) throw new Error('toCents: bad string');
-    return sign * cents;
+    const match = /^([+-])?(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(cleaned);
+    if (!match) throw new Error('toCents: bad string');
+    const sign = match[1] === '-' ? -1 : 1;
+    const intDigits = match[2] || '0';
+    const fracDigits = match[3] ?? match[4] ?? '';
+    const intNum = Number(intDigits);
+    if (!Number.isSafeInteger(intNum)) throw new Error('toCents: bad string');
+
+    const padded = fracDigits + '000';
+    const fracTwo = parseInt(padded.slice(0, 2), 10);
+    const thirdDigit = padded.charCodeAt(2) - 48;
+    const absCents = intNum * 100 + fracTwo + (thirdDigit >= 5 ? 1 : 0);
+    if (!Number.isSafeInteger(absCents)) throw new Error('toCents: bad string');
+    return absCents === 0 ? 0 : sign * absCents;
   }
   if (!Number.isFinite(amount)) throw new Error('toCents: non-finite');
   return roundHalfAwayFromZero((amount + Number.EPSILON * Math.sign(amount)) * 100);
@@ -84,15 +92,11 @@ function splitCents(totalCents, parts, step) {
 
 /**
  * True when an integer cents value is a whole number of dinars.
- * Enforcement status (measured 2026-07-30): this predicate IS wired up at the
- * treasury request boundary. server/routes/treasuryRoutes.js rejects a
- * non-whole client amount with HTTP 400 and code NON_WHOLE_DINARS
- * (MONEY-REJECT-CENTIMES-01, pull request 42). The earlier note that said
- * rejection was deferred to protect 525 legacy rows is obsolete: those rows
- * were removed when the test database was regenerated (DB-REGEN-01).
- * Still NOT wired up: posRoutes.js and inventoryRoutes.js, and every
- * server-derived amount, which is made whole by splitCents at the point of
- * division rather than rejected at the boundary.
+ * Enforcement status: wired at request and service boundaries in
+ * treasuryRoutes.js and posService.js (via isWholeDinars /
+ * findNonWholeDinarField), rejecting non-whole client amounts with HTTP 400 and
+ * code NON_WHOLE_DINARS. Server-derived splits and allocations are made whole
+ * via splitCents at the point of division.
  */
 function isWholeDinars(cents) {
   return Number.isInteger(cents) && cents % MINOR === 0;

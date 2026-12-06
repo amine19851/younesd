@@ -17,31 +17,39 @@ import {
   FlipHorizontal,
   Eye,
   FileText,
+  Plus,
 } from 'lucide-react';
-import { rotateImage } from '../../utils/imageOptimizer';
+import { rotateImage, MAX_CLIENT_OCR_BYTES } from '../../utils/imageOptimizer';
 import { notify } from '../../notify';
 
 export interface UnifiedCameraCaptureProps {
   onCapture: (capturedDataUrl: string) => void;
+  onCaptureMultiple?: (capturedDataUrls: string[]) => void;
   onCancel?: () => void;
   title?: string;
   description?: string;
   acceptPdf?: boolean;
+  allowMultiPage?: boolean;
+  maxPages?: number;
   disabled?: boolean;
   className?: string;
 }
 
 export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
   onCapture,
+  onCaptureMultiple,
   onCancel,
   title = 'مسح وتصوير المستند',
   description = 'وجه الكاميرا نحو المستند بوضوح أو اسحب ملف الصورة هنا',
-  acceptPdf = true,
+  acceptPdf = false,
+  allowMultiPage = false,
+  maxPages = 5,
   disabled = false,
   className = '',
 }) => {
   const [mode, setMode] = useState<'upload' | 'camera'>('upload');
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const [queuedPages, setQueuedPages] = useState<string[]>([]);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraAvailable, setCameraAvailable] = useState<boolean>(true);
   const [isRotating, setIsRotating] = useState<boolean>(false);
@@ -171,7 +179,16 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
     const isPdf = file.type === 'application/pdf';
 
     if (!isImage && (!acceptPdf || !isPdf)) {
-      notify.error('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP) أو مستند PDF.');
+      notify.error(
+        acceptPdf
+          ? 'يرجى اختيار ملف صورة صالح (JPG, PNG, WebP) أو مستند PDF.'
+          : 'يرجى اختيار ملف صورة صالح (JPG, PNG, WebP).'
+      );
+      return;
+    }
+
+    if (file.size > MAX_CLIENT_OCR_BYTES) {
+      notify.error('حجم الملف يتجاوز الحد الأقصى المسموح به (10 ميغابايت).');
       return;
     }
 
@@ -229,9 +246,25 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
     }
   };
 
-  // Confirm image and send to parent
+  // Queue current page and prepare camera/dropzone for another page
+  const handleAddNextPage = () => {
+    if (!capturedImage || queuedPages.length + 1 >= maxPages) return;
+    setQueuedPages(prev => [...prev, capturedImage]);
+    setCapturedImage(null);
+    if (mode === 'camera') {
+      startCameraStream();
+    }
+  };
+
+  // Confirm image(s) and send to parent
   const handleConfirm = () => {
     if (!capturedImage) return;
+    const allPages = [...queuedPages, capturedImage];
+    if (onCaptureMultiple && (allowMultiPage || allPages.length > 1)) {
+      setQueuedPages([]);
+      onCaptureMultiple(allPages);
+      return;
+    }
     onCapture(capturedImage);
   };
 
@@ -323,7 +356,12 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
                 اسحب وأفلت صورة الوصل هنا، أو انقر للاستعراض
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                الصيغ المدعومة: JPG، PNG، WebP {acceptPdf && 'أو PDF'} (بحد أقصى 15 ميغابايت)
+                الصيغ المدعومة: JPG، PNG، WebP {acceptPdf && 'أو PDF'} (بحد أقصى 10 ميغابايت)
+                {allowMultiPage && queuedPages.length > 0 && (
+                  <span className="mr-2 text-emerald-600 dark:text-emerald-400 font-bold">
+                    — تم تجهيز {queuedPages.length} صفحة، أضف الصفحة التالية
+                  </span>
+                )}
               </p>
             </div>
           )}
@@ -415,15 +453,31 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleConfirm}
-              disabled={disabled}
-              className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white font-bold text-sm shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-all"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              تأكيد وبدء المسح الذكي
-            </button>
+            <div className="flex items-center gap-2">
+              {allowMultiPage && queuedPages.length + 1 < maxPages && (
+                <button
+                  type="button"
+                  onClick={handleAddNextPage}
+                  disabled={disabled}
+                  className="px-3.5 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  إضافة صفحة ({queuedPages.length + 1}/{maxPages})
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleConfirm}
+                disabled={disabled}
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white font-bold text-sm shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-all"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {queuedPages.length > 0
+                  ? `تأكيد ومسح (${queuedPages.length + 1} صفحات)`
+                  : 'تأكيد وبدء المسح الذكي'}
+              </button>
+            </div>
           </div>
         </div>
       )}

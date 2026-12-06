@@ -21,6 +21,7 @@ export interface AppUser {
 }
 
 export type OcrInvoiceProduct = {
+  productId?: string | number;
   barcode?: string;
   convertedQty?: number;
   qty: number;
@@ -31,6 +32,14 @@ export type OcrInvoiceProduct = {
   expiryDate?: string;
   category?: string;
   unit?: string;
+};
+
+export type OcrIngestOptions = {
+  invoiceDate?: string;
+  subtotalAmount?: number;
+  discountAmount?: number;
+  taxAmount?: number;
+  stampDuty?: number;
 };
 
 export type ArrayUpdater<T> = T[] | ((prev: T[]) => T[]);
@@ -56,7 +65,8 @@ export interface InventorySlice {
     ocrProducts: OcrInvoiceProduct[],
     supplierId: string | number,
     totalAmount: number,
-    invoiceNumber?: string
+    invoiceNumber?: string,
+    options?: OcrIngestOptions
   ) => Promise<{ newPO: PurchaseOrder; newInvoice: SupplierInvoice }>;
   cancelInvoice: (
     invoiceId: string,

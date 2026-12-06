@@ -22,6 +22,9 @@ vi.mock('../../../../api/client', () => ({
   AiAPI: {
     scanInvoice: vi.fn(),
     saveAlias: vi.fn().mockResolvedValue({ success: true }),
+    saveSupplierAlias: vi.fn().mockResolvedValue({ success: true }),
+    attachDocument: vi.fn().mockResolvedValue({ success: true }),
+    checkDuplicateInvoice: vi.fn().mockResolvedValue({ success: true, duplicate: null }),
   },
 }));
 
@@ -344,5 +347,392 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
       // التحقق من استدعاء حفظ الأسماء البديلة للأصناف المرتبطة
       expect(AiAPI.saveAlias).toHaveBeenCalled();
     });
+  });
+
+  it('يتعلم اسم المورد البديل تلقائياً ويمرر productId ويربط المرفق بالفاتورة الفعلية', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-tmp_SUP1' },
+      newInvoice: { id: 'INV-PO-tmp_SUP1' },
+    });
+    useStore.setState({
+      ingestOcrInvoice: ingestOcrInvoiceMock,
+    });
+
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'SARL EL WIFAK DISTRIB',
+        invoiceNumber: 'FAC-778',
+        date: '2026-11-28',
+        subtotal: 6000,
+        taxAmount: 1140,
+        stampDuty: 72,
+        totalTTC: 7212,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          barcode: '6130001001',
+          qty: 10,
+          buyPrice: 600,
+          total: 6000,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['invoice-img'], 'invoice.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,imgBase64Ok';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('FAC-778')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [ocrPayload] = ingestOcrInvoiceMock.mock.calls[0] as [
+      Array<{ productId?: string | number }>,
+    ];
+    expect(ocrPayload[0]?.productId).toBe('prod-1');
+    expect(AiAPI.saveSupplierAlias).toHaveBeenCalledWith('SARL EL WIFAK DISTRIB', 'sup-1');
+    expect(AiAPI.attachDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'supplier_invoice',
+        entityId: 'INV-PO-tmp_SUP1',
+        imageBase64: 'imgBase64Ok',
+      })
+    );
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('ينتقل لمرحلة المراجعة اليدوية مع عرض النص المستخرج عند إرجاع needsManualReview', async () => {
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: false,
+      needsManualReview: true,
+      rawText: 'RAW TEXT SAMPLE 123',
+      error: 'Unstructured output',
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['bad-img'], 'invoice.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,rawImg';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/RAW TEXT SAMPLE 123/)).toBeInTheDocument();
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('يحسب صافي TTC متضمناً TVA والطابع الجبائي والخصم ويمررها إلى ingestOcrInvoice', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-TTC-1' },
+      newInvoice: { id: 'INV-PO-TTC-1' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'الوفاق',
+        invoiceNumber: 'FAC-TVA-99',
+        date: '2026-11-30',
+        subtotal: 6000,
+        discount: 200,
+        taxAmount: 1102,
+        stampDuty: 100,
+        totalTTC: 7002,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          qty: 10,
+          buyPrice: 600,
+          total: 6000,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['invoice-tva'], 'invoice.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,imgTva';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('FAC-TVA-99')).toBeInTheDocument();
+    });
+
+    // تعديل الطابع الجبائي إلى 150 دج ليصبح الصافي 6000 - 200 + 1102 + 150 = 7052
+    const timbreInput = screen.getByLabelText('الطابع الجبائي') as HTMLInputElement;
+    fireEvent.change(timbreInput, { target: { value: '150' } });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [, supplierId, totalTTC, invNum, opts] = ingestOcrInvoiceMock.mock.calls[0] as [
+      unknown[],
+      string,
+      number,
+      string,
+      Record<string, unknown>,
+    ];
+    expect(supplierId).toBe('sup-1');
+    expect(totalTTC).toBe(7052);
+    expect(invNum).toBe('FAC-TVA-99');
+    expect(opts).toEqual({
+      invoiceDate: '2026-11-30',
+      subtotalAmount: 6000,
+      discountAmount: 200,
+      taxAmount: 1102,
+      stampDuty: 150,
+    });
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('يعرض تحذير تكرار الفاتورة ويمرر supplierId عند حفظ الأسماء البديلة للأصناف', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-DUP-1' },
+      newInvoice: { id: 'INV-PO-DUP-1' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق لتوزيع المواد الغذائية',
+        invoiceNumber: 'FAC-DUP-88',
+        date: '2026-12-01',
+        subtotal: 600,
+        totalTTC: 600,
+        duplicateInvoiceWarning:
+          'تنبيه تكرار: توجد فاتورة مسجلة مسبقاً لنفس المورد برقم "FAC-DUP-88" بتاريخ 2026-11-01.',
+      },
+      products: [
+        {
+          productName: 'HUILE ELIO 5L ALIAS',
+          qty: 1,
+          buyPrice: 600,
+          total: 600,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+    (AiAPI.checkDuplicateInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      duplicate: {
+        duplicateInvoiceId: 'INV-PREV-88',
+        invoiceNumber: 'FAC-DUP-88',
+        date: '2026-11-01',
+        totalAmountCents: 60000,
+      },
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['dup-inv'], 'dup.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,imgDup';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/تحذير احتمال تكرار الفاتورة/)).toBeInTheDocument();
+      expect(screen.getByText(/FAC-DUP-88/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(AiAPI.saveAlias).toHaveBeenCalledWith('HUILE ELIO 5L ALIAS', 'prod-1', 'sup-1');
+    });
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('يدعم المسح متعدد الصفحات وتعديل تاريخ الصلاحية وإرفاق كل الصفحات بالفاتورة', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-MULTI-1' },
+      newInvoice: { id: 'INV-PO-MULTI-1' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق لتوزيع المواد الغذائية',
+        invoiceNumber: 'FAC-MULTI-2026',
+        date: '2026-12-03',
+        subtotal: 600,
+        totalTTC: 600,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          qty: 1,
+          buyPrice: 600,
+          total: 600,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          expiryDate: '2027-01-15',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    let pageCounter = 0;
+    const originalFileReader = window.FileReader;
+    class MultiPageReader {
+      result = '';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        pageCounter += 1;
+        this.result = `data:image/jpeg;base64,invPage${pageCounter}`;
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MultiPageReader as unknown as typeof FileReader;
+
+    const input1 = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input1, {
+      target: { files: [new File(['p1'], 'p1.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(await screen.findByText('إضافة صفحة (1/5)'));
+
+    const input2 = await waitFor(
+      () => document.querySelector('input[type="file"]') as HTMLInputElement
+    );
+    fireEvent.change(input2, {
+      target: { files: [new File(['p2'], 'p2.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(await screen.findByText('تأكيد ومسح (2 صفحات)'));
+
+    await waitFor(() => {
+      expect(AiAPI.scanInvoice).toHaveBeenCalledWith('invPage1', 'image/jpeg', [
+        { image: 'invPage1', mimeType: 'image/jpeg' },
+        { image: 'invPage2', mimeType: 'image/jpeg' },
+      ]);
+      expect(screen.getByDisplayValue('2027-01-15')).toBeInTheDocument();
+    });
+
+    const expiryInput = screen.getByLabelText('تاريخ الصلاحية زيت المائدة إيليو 5 لتر');
+    fireEvent.change(expiryInput, { target: { value: '2027-09-30' } });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [payload] = ingestOcrInvoiceMock.mock.calls[0] as [Array<{ expiryDate?: string }>];
+    expect(payload[0]?.expiryDate).toBe('2027-09-30');
+    expect(AiAPI.attachDocument).toHaveBeenCalledTimes(2);
+
+    window.FileReader = originalFileReader;
   });
 });

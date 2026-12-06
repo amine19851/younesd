@@ -11,8 +11,7 @@ import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfile } from './components/CustomerProfile';
 import { ReceiptVoucherModal } from './components/ReceiptVoucherModal';
 import { useStore, type AppState } from '../../../store/useStore';
-import { CustomersAPI, AiAPI } from '../../../api/client';
-import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
+import { CustomersAPI } from '../../../api/client';
 import { db } from '../../../db/database';
 import { enqueue } from '../../../db/outbox';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
@@ -406,7 +405,6 @@ export default function CustomersModule({
         transactionId?: string;
         senderName?: string;
         recipientAccount?: string;
-        scannedImage?: string;
       }
     ) => {
       if (typeof amount !== 'number' || isNaN(amount) || amount <= 0 || !isFinite(amount)) {
@@ -504,7 +502,7 @@ export default function CustomersModule({
             });
             setIsReceiptOpen(true);
           }
-          return;
+          return { documentId: offlineDoc.id };
         } catch (offlineErr) {
           logger.error('Error saving offline payment:', offlineErr);
           notify.error('تعذر حفظ الدفعة محلياً');
@@ -555,20 +553,6 @@ export default function CustomersModule({
             };
             setLedgerEntries(prev => [paymentEntry, ...prev]);
 
-            if (details?.scannedImage) {
-              try {
-                const { base64Data, mimeType } = stripBase64Prefix(details.scannedImage);
-                await AiAPI.attachDocument({
-                  entityType: 'customer_payment',
-                  entityId: paymentDocId || idempotencyKey,
-                  imageBase64: base64Data,
-                  mimeType,
-                });
-              } catch (attachErr) {
-                logger.warn('Failed to attach payment slip:', attachErr);
-              }
-            }
-
             setIsPaymentOpen(false);
             notify.success(
               `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
@@ -582,6 +566,7 @@ export default function CustomersModule({
               });
               setIsReceiptOpen(true);
             }
+            return { documentId: paymentDocId };
           } catch (localErr) {
             logger.error('Error updating local state/db after successful payment:', localErr);
             setIsPaymentOpen(false);

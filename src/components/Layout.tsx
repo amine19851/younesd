@@ -431,7 +431,7 @@ export default function Layout({
 
       {/* ── PAGE CONTENT ─────────────────────────────────────────────────── */}
       <main
-        className="flex-1 overflow-auto custom-scrollbar relative"
+        className={`flex-1 min-h-0 custom-scrollbar relative ${isPos ? 'overflow-hidden' : 'overflow-auto'}`}
         style={{ padding: isPos ? '0px' : '20px' }}
       >
         <motion.div
@@ -439,7 +439,7 @@ export default function Layout({
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: 'easeOut' }}
-          className="h-full"
+          className="h-full min-h-0"
         >
           {children}
         </motion.div>

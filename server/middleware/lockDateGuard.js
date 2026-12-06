@@ -21,6 +21,10 @@ function collectCandidateDates(req) {
   };
 
   pushRaw(body.date);
+  pushRaw(body.issueDate);
+  pushRaw(body.purchaseDate);
+  pushRaw(body.lastDepreciationDate);
+  pushRaw(body.closedAt);
   pushRaw(body.newDoc?.date);
   pushRaw(body.expense?.date);
   pushRaw(body.loan?.issueDate);
@@ -57,10 +61,14 @@ function collectCandidateDates(req) {
         .prepare('SELECT date FROM supplier_invoices WHERE id = ?')
         .get(String(recordId));
       if (si?.date) pushRaw(si.date);
-    } else if (pathStr.includes('/loans/')) {
+    } else if (pathStr.includes('/loans/') && !pathStr.includes('/payment')) {
       const loan = db.prepare('SELECT issueDate FROM loans WHERE id = ?').get(String(recordId));
       if (loan?.issueDate) pushRaw(loan.issueDate);
-    } else if (pathStr.includes('/shifts/')) {
+    } else if (
+      pathStr.includes('/shifts/') &&
+      !pathStr.includes('/close') &&
+      !pathStr.includes('/cash-event')
+    ) {
       const shift = db.prepare('SELECT opened_at FROM shifts WHERE id = ?').get(String(recordId));
       if (shift?.opened_at) pushRaw(shift.opened_at);
     }

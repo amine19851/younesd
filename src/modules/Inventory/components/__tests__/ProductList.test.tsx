@@ -422,4 +422,39 @@ describe('ProductList Component', () => {
     // Indicator should be gone
     expect(screen.queryByTestId('cell-saving-indicator')).toBeNull();
   });
+
+  it('supports virtualized "all" view mode and limits DOM rows via react-virtual', () => {
+    const bulkProducts: Product[] = Array.from({ length: 120 }, (_, idx) => ({
+      id: `bulk-${idx + 1}`,
+      name: `صنف اختبار ${idx + 1}`,
+      barcode: `999${String(idx + 1).padStart(4, '0')}`,
+      category: 'ألبان وأجبان',
+      buyPrice: 50,
+      wholesalePrice: 60,
+      sellPrice: 80,
+      shopStock: 10,
+      warehouseStock: 20,
+      minStock: 2,
+      unitsPerPack: 1,
+      status: 'good',
+    }));
+    mockProducts.push(...bulkProducts);
+    try {
+      const { container } = render(
+        <ProductList
+          onEditProduct={mockOnEditProduct}
+          onDeleteProduct={mockOnDeleteProduct}
+          onAddBatch={mockOnAddBatch}
+        />
+      );
+      const pageSelect = screen.getByLabelText('عدد المنتجات في الصفحة');
+      fireEvent.change(pageSelect, { target: { value: '0' } });
+
+      const renderedRows = container.querySelectorAll('tbody tr[data-index]');
+      expect(renderedRows.length).toBeGreaterThan(0);
+      expect(renderedRows.length).toBeLessThan(122);
+    } finally {
+      mockProducts.splice(2);
+    }
+  });
 });

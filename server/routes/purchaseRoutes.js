@@ -8,11 +8,16 @@ const { idem } = require('../services/idempotencyService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
-const { assertValidQuantityValue } = require('../checkoutGuards');
-const { fromCents, toCents, addCents, mulCents } = require('../money');
+const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
+const { fromCents, toCents, addCents, subCents, mulCents } = require('../money');
 const AppError = require('../errors/AppError');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
+const {
+  computeWeightedAverageCostCents,
+  mergeExpiryBatchesWithLocation,
+} = require('../services/costingService');
 const {
   emitDocumentsDelta,
   emitLedgerDelta,
@@ -21,6 +26,7 @@ const {
 const crypto = require('crypto');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('../services/profitService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function parsePoRow(row) {
   if (!row) return null;
@@ -59,6 +65,10 @@ function formatSupplierInvoiceRow(row, items = []) {
     invoiceNumber: meta.invoiceNumber || row.id,
     poId: meta.poId || row.purchaseOrderId || undefined,
     dueDate: meta.dueDate || undefined,
+    ...(typeof meta.subtotalAmount === 'number' ? { subtotalAmount: meta.subtotalAmount } : {}),
+    ...(typeof meta.discountAmount === 'number' ? { discountAmount: meta.discountAmount } : {}),
+    ...(typeof meta.taxAmount === 'number' ? { taxAmount: meta.taxAmount } : {}),
+    ...(typeof meta.stampDuty === 'number' ? { stampDuty: meta.stampDuty } : {}),
     totalAmount: fromCents(row.totalAmountCents || 0),
     paidAmount: fromCents(row.paidAmountCents || 0),
     dueAmount: fromCents(row.dueAmountCents || 0),
@@ -131,64 +141,75 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
 
         const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
           productId: p.productId || p.id,
-          isScale: p.isScale === true || existing.unitType === 'weight' || existing.isScale === 1,
+          isScale:
+            p.isScale === true || isFractionalUnitType(existing.unitType) || existing.isScale === 1,
+          unitType: existing.unitType,
           barcode: p.barcode || existing.barcode,
         });
+        const existingBuyCents =
+          typeof existing.buyPriceCents === 'number'
+            ? existing.buyPriceCents
+            : toCents(existing.buyPrice || 0);
         const resolvedBuyPrice =
           p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice))
             ? Number(p.buyPrice)
             : Number(existing.buyPrice || 0);
         const unitBuyCents = toCents(resolvedBuyPrice);
+        const existingTotalQty =
+          (Number(existing.shopStock) || 0) + (Number(existing.warehouseStock) || 0);
+        const wacBuyCents =
+          qtyAdded > 0 && p.buyPrice !== undefined && p.buyPrice !== null
+            ? computeWeightedAverageCostCents({
+                existingQty: existingTotalQty,
+                existingCostCents: existingBuyCents,
+                addedQty: qtyAdded,
+                addedCostCents: unitBuyCents,
+              })
+            : unitBuyCents;
+        const wacBuyPrice = fromCents(wacBuyCents);
         const lineTotalCents = mulCents(unitBuyCents, qtyAdded);
         totalAmountCents = addCents(totalAmountCents, lineTotalCents);
 
-        const expiryBatches =
-          typeof existing.expiryBatches === 'string'
-            ? JSON.parse(existing.expiryBatches || '[]')
-            : existing.expiryBatches || [];
+        const targetLoc =
+          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+        const mergedBatches = mergeExpiryBatchesWithLocation(
+          existing.expiryBatches,
+          [
+            ...(Array.isArray(p.expiryBatches)
+              ? p.expiryBatches
+              : typeof p.expiryBatches === 'string' && p.expiryBatches.trim()
+                ? JSON.parse(p.expiryBatches)
+                : []),
+            ...(p.batchNumber && p.expiryDate
+              ? [
+                  {
+                    batchNo: p.batchNumber,
+                    qty: qtyAdded,
+                    expiryDate: p.expiryDate,
+                    location: targetLoc,
+                  },
+                ]
+              : []),
+          ],
+          targetLoc
+        );
         const incomingBatches =
           typeof p.expiryBatches === 'string'
             ? JSON.parse(p.expiryBatches || '[]')
             : p.expiryBatches || [];
-        const mergedBatches = [...expiryBatches];
-        incomingBatches.forEach(b => {
-          const existingIdx = mergedBatches.findIndex(mb => mb.batchNo === b.batchNo);
-          if (existingIdx === -1) {
-            mergedBatches.push(b);
-          } else {
-            mergedBatches[existingIdx] = {
-              ...mergedBatches[existingIdx],
-              qty: (Number(mergedBatches[existingIdx].qty) || 0) + (Number(b.qty) || 0),
-              expiryDate: b.expiryDate || mergedBatches[existingIdx].expiryDate,
-            };
-          }
-        });
-        if (
-          p.batchNumber &&
-          p.expiryDate &&
-          !mergedBatches.some(mb => mb.batchNo === p.batchNumber)
-        ) {
-          mergedBatches.push({
-            batchNo: p.batchNumber,
-            qty: qtyAdded,
-            expiryDate: p.expiryDate,
-          });
-        }
 
-        const targetLoc =
-          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
         if (targetLoc === 'warehouse') {
           updateWarehouseProductStmt.run(
-            resolvedBuyPrice,
-            unitBuyCents,
+            wacBuyPrice,
+            wacBuyCents,
             (existing.warehouseStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
           );
         } else {
           updateShopProductStmt.run(
-            resolvedBuyPrice,
-            unitBuyCents,
+            wacBuyPrice,
+            wacBuyCents,
             (existing.shopStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
@@ -213,14 +234,22 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             batchNumber: p.batchNumber,
             expiryDate: p.expiryDate,
             qty: qtyAdded,
+            location: targetLoc,
           });
         } else if (Array.isArray(incomingBatches) && incomingBatches.length > 0) {
           for (const b of incomingBatches) {
             if (b && b.batchNo && b.expiryDate && Number(b.qty) > 0) {
+              const bLoc =
+                b.location === 'warehouse'
+                  ? 'warehouse'
+                  : b.location === 'shop'
+                    ? 'shop'
+                    : targetLoc;
               batchesToUpsert.push({
                 batchNumber: b.batchNo,
                 expiryDate: b.expiryDate,
                 qty: Number(b.qty),
+                location: bLoc,
               });
             }
           }
@@ -248,7 +277,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
               qtyStored,
               unitBuyCents,
               new Date().toISOString(),
-              targetLoc
+              bItem.location || targetLoc
             );
           }
 
@@ -273,9 +302,37 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         });
       });
 
-      const roundedTotalCents = ceilToDinarCents(totalAmountCents);
+      const discountNum = Number(req.body?.discountAmount ?? req.body?.discount ?? 0) || 0;
+      const taxNum = Number(req.body?.taxAmount ?? req.body?.tva ?? 0) || 0;
+      const stampDutyNum = Number(req.body?.stampDuty ?? req.body?.timbre ?? 0) || 0;
+      if (
+        !Number.isFinite(discountNum) ||
+        discountNum < 0 ||
+        !Number.isFinite(taxNum) ||
+        taxNum < 0 ||
+        !Number.isFinite(stampDutyNum) ||
+        stampDutyNum < 0
+      ) {
+        throw new AppError(
+          'قيم الخصم والضريبة والطابع الجبائي يجب أن تكون أرقاماً غير سالبة',
+          400,
+          'INVALID_INVOICE_ADJUSTMENTS'
+        );
+      }
+
+      const itemsSubtotalCents = totalAmountCents;
+      const discountCents = toCents(discountNum);
+      const taxCents = toCents(taxNum);
+      const stampDutyCents = toCents(stampDutyNum);
+      const hasAdjustments = discountCents > 0 || taxCents > 0 || stampDutyCents > 0;
+      const rawPayableCents = Math.max(
+        0,
+        subCents(addCents(itemsSubtotalCents, taxCents, stampDutyCents), discountCents)
+      );
+
+      const roundedTotalCents = ceilToDinarCents(rawPayableCents);
       const totalAmount = fromCents(roundedTotalCents);
-      const roundingVarianceCents = roundedTotalCents - totalAmountCents;
+      const roundingVarianceCents = roundedTotalCents - rawPayableCents;
 
       if (supplierObj) {
         const currentBalanceCents = supplierObj.balanceCents ?? 0;
@@ -308,15 +365,21 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       const details = {
         source: 'Server-Authoritative Purchase',
         itemsCount: productsList.length,
-        rawTotalCents: totalAmountCents,
+        subtotalCents: itemsSubtotalCents,
+        discountCents,
+        taxCents,
+        stampDutyCents,
+        rawTotalCents: rawPayableCents,
         roundedTotalCents,
         roundingVarianceCents,
         items: purchaseLineItems,
       };
       const rawSupplierInvoiceId = req.body?.supplierInvoiceId || req.body?.invoiceId || null;
+      const rawPurchasePoId = req.body?.poId || req.body?.purchaseOrderId || null;
       const metadata = {
         ...(supplierId ? { supplierId } : {}),
         ...(rawSupplierInvoiceId ? { supplierInvoiceId: String(rawSupplierInvoiceId) } : {}),
+        ...(rawPurchasePoId ? { poId: String(rawPurchasePoId) } : {}),
       };
 
       resultDoc = {
@@ -365,21 +428,107 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       const insertLedger = db.prepare(
         'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
       );
-      insertLedger.run(
-        `LED-${docId}-1`,
-        nowStr,
-        'Inventory',
-        totalAmount,
-        0,
-        `وصل استلام مشتريات - ${docId}`,
-        docId
-      );
-
       const apDesc = supplierName
         ? `ذمم موردين - ${supplierName} - ${docId}`
         : `ذمم موردين - ${docId}`;
 
-      insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
+      if (!hasAdjustments) {
+        insertLedger.run(
+          `LED-${docId}-1`,
+          nowStr,
+          'Inventory',
+          totalAmount,
+          0,
+          `وصل استلام مشتريات - ${docId}`,
+          docId
+        );
+        insertLedger.run(
+          `LED-${docId}-2`,
+          nowStr,
+          'AccountsPayable',
+          0,
+          totalAmount,
+          apDesc,
+          docId
+        );
+      } else {
+        const invLedgerCents = Math.round(itemsSubtotalCents / 100) * 100;
+        const taxLedgerCents = Math.round(taxCents / 100) * 100;
+        const stampLedgerCents = Math.round(stampDutyCents / 100) * 100;
+        const discLedgerCents = Math.round(discountCents / 100) * 100;
+        const apCreditCents = roundedTotalCents;
+
+        let seq = 1;
+        if (invLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'Inventory',
+            fromCents(invLedgerCents),
+            0,
+            `وصل استلام مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (taxLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'TaxPayable',
+            fromCents(taxLedgerCents),
+            0,
+            `ضريبة TVA مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (stampLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'StampDuty',
+            fromCents(stampLedgerCents),
+            0,
+            `طابع جبائي مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (discLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'PurchaseDiscounts',
+            0,
+            fromCents(discLedgerCents),
+            `خصم تجاري مكتسب - ${docId}`,
+            docId
+          );
+        }
+
+        insertLedger.run(
+          `LED-${docId}-${seq++}`,
+          nowStr,
+          'AccountsPayable',
+          0,
+          fromCents(apCreditCents),
+          apDesc,
+          docId
+        );
+
+        const totalDebitsCents = invLedgerCents + taxLedgerCents + stampLedgerCents;
+        const totalCreditsCents = apCreditCents + discLedgerCents;
+        const ledgerRoundingDiffCents = totalCreditsCents - totalDebitsCents;
+        if (ledgerRoundingDiffCents !== 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'rounding_adjustment',
+            ledgerRoundingDiffCents > 0 ? fromCents(ledgerRoundingDiffCents) : 0,
+            ledgerRoundingDiffCents < 0 ? fromCents(-ledgerRoundingDiffCents) : 0,
+            `تسوية تدوير فاتورة مشتريات - ${docId}`,
+            docId
+          );
+        }
+      }
 
       if (supplierId) {
         db.prepare('UPDATE suppliers SET balanceCents = balanceCents + ? WHERE id = ?').run(
@@ -429,7 +578,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       if (again)
         return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
     }
-    res.status(500).json({ error: 'Transaction Failed', details: error.message });
+    sendInternalError(res, error, 'POST /purchase');
   }
 });
 
@@ -457,7 +606,7 @@ router.get('/purchase-orders', requireRole('admin', 'manager'), (req, res) => {
       .all(...params, limit);
     return res.json({ success: true, purchaseOrders: rows.map(parsePoRow) });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'GET /purchase-orders', { includeSuccessFalse: true });
   }
 });
 
@@ -553,7 +702,9 @@ router.post('/purchase-orders', requireRole('admin', 'manager'), lockDateGuard, 
         .status(404)
         .json({ success: false, error: 'المورد غير موجود', code: 'SUPPLIER_NOT_FOUND' });
     }
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'purchaseRoutes SUPPLIER_NOT_FOUND fallback', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -595,7 +746,7 @@ router.put('/purchase-orders/:id', requireRole('admin', 'manager'), lockDateGuar
     io.emit('purchase_orders_updated', { purchaseOrder: updated });
     return res.json({ success: true, purchaseOrder: updated });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'PUT /purchase-orders/:id', { includeSuccessFalse: true });
   }
 });
 
@@ -639,7 +790,7 @@ router.get('/supplier-invoices', requireRole('admin', 'manager'), (req, res) => 
       supplierInvoices: rows.map(r => formatSupplierInvoiceRow(r, itemsByInv.get(r.id) || [])),
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'GET /supplier-invoices', { includeSuccessFalse: true });
   }
 });
 
@@ -661,6 +812,7 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
       supplierId,
       poId,
       purchaseOrderId,
+      purchaseDocId,
       invoiceNumber,
       date = getNowAlgiersStamp(true),
       dueDate,
@@ -711,12 +863,33 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
         if (poExists) validPoId = String(rawPoId);
       }
 
+      const { subtotalAmount, discountAmount, taxAmount, stampDuty } = req.body || {};
+
       const metaNotes = JSON.stringify({
         invoiceNumber: invoiceNumber || id,
         poId: rawPoId,
+        ...(purchaseDocId ? { purchaseDocId: String(purchaseDocId) } : {}),
         dueDate: dueDate || null,
+        ...(subtotalAmount !== undefined ? { subtotalAmount: Number(subtotalAmount) || 0 } : {}),
+        ...(discountAmount !== undefined ? { discountAmount: Number(discountAmount) || 0 } : {}),
+        ...(taxAmount !== undefined ? { taxAmount: Number(taxAmount) || 0 } : {}),
+        ...(stampDuty !== undefined ? { stampDuty: Number(stampDuty) || 0 } : {}),
         notes: notes || '',
       });
+
+      if (purchaseDocId) {
+        db.prepare(
+          `UPDATE documents
+           SET metadata = json_set(COALESCE(metadata, '{}'), '$.supplierInvoiceId', ?)
+           WHERE id = ? AND type = 'purchase'`
+        ).run(String(id), String(purchaseDocId));
+      } else if (rawPoId) {
+        db.prepare(
+          `UPDATE documents
+           SET metadata = json_set(COALESCE(metadata, '{}'), '$.supplierInvoiceId', ?)
+           WHERE type = 'purchase' AND json_extract(metadata, '$.poId') = ? AND json_extract(metadata, '$.supplierInvoiceId') IS NULL`
+        ).run(String(id), String(rawPoId));
+      }
 
       const existingInv = db
         .prepare('SELECT id FROM supplier_invoices WHERE id = ?')
@@ -806,7 +979,9 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
         .status(404)
         .json({ success: false, error: 'المورد غير موجود', code: 'SUPPLIER_NOT_FOUND' });
     }
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'purchaseRoutes SUPPLIER_NOT_FOUND fallback', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -828,7 +1003,16 @@ router.post(
 
     try {
       const invoiceId = String(req.params.id);
-      const { allocatedAmount, newPaidAmount, newStatus } = req.body || {};
+      const { allocatedAmount, newPaidAmount } = req.body || {};
+
+      if (
+        rejectNonWholeDinars(res, {
+          allocatedAmount,
+          newPaidAmount,
+        })
+      ) {
+        return;
+      }
 
       let updatedInvoice = null;
       db.transaction(() => {
@@ -838,14 +1022,47 @@ router.post(
           err.statusCode = 404;
           throw err;
         }
-        const nextPaidCents =
-          newPaidAmount !== undefined
-            ? toCents(Number(newPaidAmount) || 0)
-            : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
-        const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
+        if (existing.status === 'cancelled' || existing.status === 'ملغاة') {
+          const err = new Error('لا يمكن تسجيل دفعة على فاتورة مورد ملغاة');
+          err.statusCode = 409;
+          err.code = 'INVOICE_CANCELLED';
+          throw err;
+        }
+
+        const totalAmountCents = existing.totalAmountCents || 0;
+        const currentPaidCents = existing.paidAmountCents || 0;
+        let nextPaidCents;
+
+        if (newPaidAmount !== undefined && newPaidAmount !== null) {
+          const parsedNewPaid = Number(newPaidAmount);
+          if (!Number.isFinite(parsedNewPaid) || parsedNewPaid < 0) {
+            const err = new Error('قيمة المبلغ المدفوع غير صالحة');
+            err.statusCode = 400;
+            err.code = 'INVALID_AMOUNT';
+            throw err;
+          }
+          nextPaidCents = toCents(parsedNewPaid);
+        } else {
+          const parsedAllocated = Number(allocatedAmount);
+          if (!Number.isFinite(parsedAllocated) || parsedAllocated <= 0) {
+            const err = new Error('المبلغ المخصص للسداد يجب أن يكون أكبر من الصفر');
+            err.statusCode = 400;
+            err.code = 'INVALID_AMOUNT';
+            throw err;
+          }
+          nextPaidCents = currentPaidCents + toCents(parsedAllocated);
+        }
+
+        if (nextPaidCents < 0 || nextPaidCents > totalAmountCents) {
+          const err = new Error('إجمالي المبلغ المسدد يتجاوز القيمة الإجمالية لفاتورة المورد');
+          err.statusCode = 400;
+          err.code = 'ALLOCATION_EXCEEDS_INVOICE_TOTAL';
+          throw err;
+        }
+
+        const nextDueCents = Math.max(0, totalAmountCents - nextPaidCents);
         const resolvedStatus =
-          newStatus ||
-          (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
+          nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة';
 
         db.prepare(
           `UPDATE supplier_invoices
@@ -869,10 +1086,23 @@ router.post(
       io.emit('supplier_invoices_updated', { invoice: updatedInvoice });
       return res.json({ success: true, invoice: updatedInvoice });
     } catch (err) {
-      if (err.statusCode === 404) {
-        return res.status(404).json({ success: false, error: 'فاتورة المورد غير موجودة' });
+      if (String(err.code || '').startsWith('SQLITE_CONSTRAINT') && idempotencyKey) {
+        const again = idem.findOp(idempotencyKey);
+        if (again) {
+          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+        }
       }
-      return res.status(500).json({ success: false, error: err.message });
+      if (err.statusCode) {
+        return res.status(err.statusCode).json({
+          success: false,
+          code: err.code || 'VALIDATION_ERROR',
+          error:
+            err.message === 'SUPPLIER_INVOICE_NOT_FOUND' ? 'فاتورة المورد غير موجودة' : err.message,
+        });
+      }
+      return sendInternalError(res, err, 'POST /supplier-invoices/:id/payment', {
+        includeSuccessFalse: true,
+      });
     }
   }
 );

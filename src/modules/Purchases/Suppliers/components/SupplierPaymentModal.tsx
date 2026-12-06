@@ -60,12 +60,16 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
   const unpaidInvoices = useMemo(() => {
     if (!supplier) return [];
     return invoices
-      .filter(
-        inv =>
+      .filter(inv => {
+        const invStatus = String(inv.status || '');
+        return (
           String(inv.supplierId) === String(supplier.id) &&
-          inv.status !== 'مدفوعة' &&
+          invStatus !== 'مدفوعة' &&
+          invStatus !== 'cancelled' &&
+          invStatus !== 'ملغاة' &&
           getInvoiceRemainingAmount(inv) > 0
-      )
+        );
+      })
       .sort((a, b) => {
         // ترتيب تصاعدي حسب تاريخ الاستحقاق (الأقدم استحقاقاً أولاً)
         const dateA = a.dueDate || a.date;

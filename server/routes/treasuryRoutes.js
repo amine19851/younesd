@@ -16,7 +16,7 @@ const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { getNowAlgiersStamp } = require('../utils/time');
-const { getTodayAlgiers } = require('../services/profitService');
+const { getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
 
 let io;
 function setIo(socketIo) {
@@ -87,23 +87,33 @@ function ledgerAmountFields(newDoc, entries) {
 function insertTreasuryLedgerEntries(entries) {
   if (!entries || !Array.isArray(entries) || entries.length === 0) return;
   const insertLedger = db.prepare(
-    'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   entries.forEach(e => {
     const dCents = typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
     const cCents =
       typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
-    insertLedger.run(
-      e.id,
-      e.date,
-      e.account,
-      e.debit !== undefined ? e.debit : dCents / 100,
-      e.credit !== undefined ? e.credit : cCents / 100,
-      dCents,
-      cCents,
-      e.description,
-      e.documentRef
-    );
+    try {
+      insertLedger.run(
+        e.id,
+        e.date,
+        e.account,
+        e.debit !== undefined ? e.debit : dCents / 100,
+        e.credit !== undefined ? e.credit : cCents / 100,
+        dCents,
+        cCents,
+        e.description,
+        e.documentRef
+      );
+    } catch (err) {
+      if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        const conflictErr = new Error('معرّف قيد اليومية مستخدم مسبقاً (تعارض في القيد المحاسبي)');
+        conflictErr.status = 409;
+        conflictErr.code = 'DUPLICATE_LEDGER_ENTRY_ID';
+        throw conflictErr;
+      }
+      throw err;
+    }
   });
 }
 
@@ -248,10 +258,11 @@ router.post(
     const val = validateFinancials(targetDomainAmount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
-    db.transaction(() => {
-      // 1. Insert/Update Asset
-      db.prepare(
-        `
+    try {
+      db.transaction(() => {
+        // 1. Insert/Update Asset
+        db.prepare(
+          `
         INSERT OR REPLACE INTO fixed_assets (
           id, name, category, purchaseDate,
           purchaseValue, purchaseValueCents,
@@ -262,76 +273,82 @@ router.post(
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
-      ).run(
-        asset.id,
-        asset.name,
-        asset.category,
-        asset.purchaseDate,
-        asset.purchaseValue,
-        toCents(Number(asset.purchaseValue) || 0),
-        asset.salvageValue,
-        toCents(Number(asset.salvageValue) || 0),
-        asset.usefulLifeMonths,
-        asset.accumulatedDepreciation,
-        toCents(Number(asset.accumulatedDepreciation) || 0),
-        asset.lastDepreciationDate,
-        asset.status
-      );
-
-      // 2. Insert Document if provided
-      if (newDoc) {
-        const docAmountCents =
-          typeof newDoc.amountCents === 'number'
-            ? newDoc.amountCents
-            : toCents(Number(newDoc.amount) || 0);
-        const touchesCash =
-          Array.isArray(entries) && entries.length > 0
-            ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
-            : (asset.paymentSource || 'cash') === 'cash';
-        const shift =
-          touchesCash && req && (req.user?.id || req.user?.uid)
-            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-                db
-              ).findOpenShiftForCashier(req.user.id || req.user.uid)
-            : undefined;
-        const assetMetadata = {
-          assetId: asset.id,
-          paymentSource: asset.paymentSource || 'cash',
-        };
-        if (shift) assetMetadata.shiftId = shift.id;
-        if (req.user?.id || req.user?.uid) assetMetadata.recordedBy = req.user.id || req.user.uid;
-        db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
-          newDoc.id,
-          newDoc.type,
-          newDoc.date,
-          newDoc.amount,
-          docAmountCents,
-          newDoc.status,
-          typeof newDoc.reference === 'string' ? newDoc.reference : '',
-          JSON.stringify(assetMetadata)
+          asset.id,
+          asset.name,
+          asset.category,
+          asset.purchaseDate,
+          asset.purchaseValue,
+          toCents(Number(asset.purchaseValue) || 0),
+          asset.salvageValue,
+          toCents(Number(asset.salvageValue) || 0),
+          asset.usefulLifeMonths,
+          asset.accumulatedDepreciation,
+          toCents(Number(asset.accumulatedDepreciation) || 0),
+          asset.lastDepreciationDate,
+          asset.status
         );
+
+        // 2. Insert Document if provided
+        if (newDoc) {
+          const docAmountCents =
+            typeof newDoc.amountCents === 'number'
+              ? newDoc.amountCents
+              : toCents(Number(newDoc.amount) || 0);
+          const touchesCash =
+            Array.isArray(entries) && entries.length > 0
+              ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+              : (asset.paymentSource || 'cash') === 'cash';
+          const shift =
+            touchesCash && req && (req.user?.id || req.user?.uid)
+              ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                  db
+                ).findOpenShiftForCashier(req.user.id || req.user.uid)
+              : undefined;
+          const assetMetadata = {
+            assetId: asset.id,
+            paymentSource: asset.paymentSource || 'cash',
+          };
+          if (shift) assetMetadata.shiftId = shift.id;
+          if (req.user?.id || req.user?.uid) assetMetadata.recordedBy = req.user.id || req.user.uid;
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            newDoc.id,
+            newDoc.type,
+            newDoc.date,
+            newDoc.amount,
+            docAmountCents,
+            newDoc.status,
+            typeof newDoc.reference === 'string' ? newDoc.reference : '',
+            JSON.stringify(assetMetadata)
+          );
+        }
+
+        // 3. Insert Ledger if provided
+        insertTreasuryLedgerEntries(entries);
+
+        logAudit(
+          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+          'UPSERT_FIXED_ASSET',
+          'fixed_asset',
+          asset.id,
+          {
+            name: asset.name,
+            purchaseValue: asset.purchaseValue,
+            paymentSource: asset.paymentSource || 'cash',
+          },
+          req.ip
+        );
+
+        idem.record(idempotencyKey, asset.id);
+      })();
+    } catch (err) {
+      if (err?.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
       }
-
-      // 3. Insert Ledger if provided
-      insertTreasuryLedgerEntries(entries);
-
-      logAudit(
-        req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
-        'UPSERT_FIXED_ASSET',
-        'fixed_asset',
-        asset.id,
-        {
-          name: asset.name,
-          purchaseValue: asset.purchaseValue,
-          paymentSource: asset.paymentSource || 'cash',
-        },
-        req.ip
-      );
-
-      idem.record(idempotencyKey, asset.id);
-    })();
+      throw err;
+    }
 
     const savedAsset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get(asset.id) || asset;
 
@@ -493,8 +510,17 @@ router.post(
     if (!val.valid) return res.status(400).json({ error: val.error });
 
     const totalBatchCents = toCents(Number(totalDepreciationAmount) || 0);
+    const seenAssetIds = new Set();
     let sumItemDeltasCents = 0;
     for (const item of items) {
+      const aid = String(item.assetId || '').trim();
+      if (!aid || seenAssetIds.has(aid)) {
+        return res.status(400).json({
+          error: `توجد أصول مكررة داخل دفعة الإهلاك (${aid || 'غير محدد'})`,
+          code: 'DUPLICATE_ASSET_IN_BATCH',
+        });
+      }
+      seenAssetIds.add(aid);
       sumItemDeltasCents = addCents(
         sumItemDeltasCents,
         toCents(Number(item.depreciationForPeriod) || 0)
@@ -532,6 +558,20 @@ router.post(
             const err = new Error(`الأصل مستبعد مسبقاً: ${existing.name}`);
             err.status = 409;
             err.code = 'ASSET_ALREADY_DISPOSED';
+            throw err;
+          }
+
+          const depYmd = getAlgiersDate(date) || String(date || '').slice(0, 10);
+          const lastDepYmd = existing.lastDepreciationDate
+            ? getAlgiersDate(existing.lastDepreciationDate) ||
+              String(existing.lastDepreciationDate).slice(0, 10)
+            : '';
+          if (lastDepYmd && depYmd && depYmd <= lastDepYmd) {
+            const err = new Error(
+              `تم احتساب إهلاك الأصل (${existing.name}) مسبقاً حتى تاريخ ${lastDepYmd}`
+            );
+            err.status = 409;
+            err.code = 'ASSET_ALREADY_DEPRECIATED_FOR_PERIOD';
             throw err;
           }
 
@@ -669,9 +709,10 @@ router.post(
 
     const effectiveSource = paymentSource || loan.paymentSource || 'cash';
 
-    db.transaction(() => {
-      db.prepare(
-        `
+    try {
+      db.transaction(() => {
+        db.prepare(
+          `
         INSERT INTO loans (
           id, employeeName, issueDate,
           totalAmount, totalAmountCents,
@@ -689,69 +730,75 @@ router.post(
           status = excluded.status,
           notes = excluded.notes
       `
-      ).run(
-        loan.id,
-        loan.employeeName,
-        loan.issueDate,
-        loan.totalAmount,
-        toCents(Number(loan.totalAmount) || 0),
-        loan.paidAmount,
-        toCents(Number(loan.paidAmount) || 0),
-        loan.status,
-        loan.notes || ''
-      );
-
-      if (newDoc) {
-        const loanCents = toCents(Number(loan.totalAmount) || 0);
-        const touchesCash =
-          Array.isArray(entries) && entries.length > 0
-            ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
-            : effectiveSource === 'cash';
-        const shift =
-          touchesCash && req && (req.user?.id || req.user?.uid)
-            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-                db
-              ).findOpenShiftForCashier(req.user.id || req.user.uid)
-            : undefined;
-
-        const docMetadata = {
-          loanId: loan.id,
-          paymentSource: effectiveSource,
-        };
-        if (shift) docMetadata.shiftId = shift.id;
-        if (req.user?.id || req.user?.uid) docMetadata.recordedBy = req.user.id || req.user.uid;
-
-        db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
-          newDoc.id,
-          newDoc.type,
-          newDoc.date,
-          newDoc.amount,
-          loanCents,
-          newDoc.status,
-          newDoc.reference || '',
-          JSON.stringify(docMetadata)
+          loan.id,
+          loan.employeeName,
+          loan.issueDate,
+          loan.totalAmount,
+          toCents(Number(loan.totalAmount) || 0),
+          loan.paidAmount,
+          toCents(Number(loan.paidAmount) || 0),
+          loan.status,
+          loan.notes || ''
         );
+
+        if (newDoc) {
+          const loanCents = toCents(Number(loan.totalAmount) || 0);
+          const touchesCash =
+            Array.isArray(entries) && entries.length > 0
+              ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+              : effectiveSource === 'cash';
+          const shift =
+            touchesCash && req && (req.user?.id || req.user?.uid)
+              ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                  db
+                ).findOpenShiftForCashier(req.user.id || req.user.uid)
+              : undefined;
+
+          const docMetadata = {
+            loanId: loan.id,
+            paymentSource: effectiveSource,
+          };
+          if (shift) docMetadata.shiftId = shift.id;
+          if (req.user?.id || req.user?.uid) docMetadata.recordedBy = req.user.id || req.user.uid;
+
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            newDoc.id,
+            newDoc.type,
+            newDoc.date,
+            newDoc.amount,
+            loanCents,
+            newDoc.status,
+            newDoc.reference || '',
+            JSON.stringify(docMetadata)
+          );
+        }
+
+        insertTreasuryLedgerEntries(entries);
+
+        logAudit(
+          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+          'ISSUE_LOAN',
+          'loan',
+          loan.id,
+          {
+            employeeName: loan.employeeName,
+            totalAmount: loan.totalAmount,
+            paymentSource: effectiveSource,
+          },
+          req.ip
+        );
+
+        idem.record(idempotencyKey, loan.id);
+      })();
+    } catch (err) {
+      if (err?.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
       }
-
-      insertTreasuryLedgerEntries(entries);
-
-      logAudit(
-        req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
-        'ISSUE_LOAN',
-        'loan',
-        loan.id,
-        {
-          employeeName: loan.employeeName,
-          totalAmount: loan.totalAmount,
-          paymentSource: effectiveSource,
-        },
-        req.ip
-      );
-
-      idem.record(idempotencyKey, loan.id);
-    })();
+      throw err;
+    }
 
     const savedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loan.id) || loan;
 
@@ -807,7 +854,15 @@ router.post(
     const remainingCents = Math.max(0, totalCents - currentPaidCents);
     const paymentCents = toCents(numAmount);
 
-    if (remainingCents > 0 && paymentCents > remainingCents) {
+    if (remainingCents <= 0 || existingLoan.status === 'paid') {
+      return res.status(409).json({
+        error: 'تم سداد هذه السلفة بالكامل مسبقاً',
+        code: 'LOAN_ALREADY_PAID',
+        remainingCents: 0,
+      });
+    }
+
+    if (paymentCents > remainingCents) {
       return res.status(400).json({
         error: `المبلغ المدفوع (${numAmount} دج) يتجاوز الرصيد المتبقي للقرض (${remainingCents / 100} دج)`,
         code: 'OVERPAYMENT_NOT_ALLOWED',
@@ -820,13 +875,14 @@ router.post(
 
     let updatedLoan = null;
     let paymentApplied = false;
-    db.transaction(() => {
-      // LOAN-PAYMENT-DOUBLE-01: the payment row is inserted with OR IGNORE, so a
-      // replayed payment id inserts nothing. The balance must move ONLY when the
-      // row was actually written, otherwise the same payment is counted twice.
-      const inserted = db
-        .prepare(
-          `
+    try {
+      db.transaction(() => {
+        // LOAN-PAYMENT-DOUBLE-01: the payment row is inserted with OR IGNORE, so a
+        // replayed payment id inserts nothing. The balance must move ONLY when the
+        // row was actually written, otherwise the same payment is counted twice.
+        const inserted = db
+          .prepare(
+            `
         INSERT OR IGNORE INTO loan_payments (
           id, loan_id, date,
           amount, amountCents,
@@ -834,121 +890,126 @@ router.post(
         )
         VALUES (?, ?, ?, ?, ?, ?)
       `
-        )
-        .run(
-          payment.id,
-          id,
-          payment.date,
-          payment.amount,
-          toCents(Number(payment.amount) || 0),
-          payment.notes || ''
-        );
+          )
+          .run(
+            payment.id,
+            id,
+            payment.date,
+            payment.amount,
+            toCents(Number(payment.amount) || 0),
+            payment.notes || ''
+          );
 
-      paymentApplied = inserted.changes > 0;
+        paymentApplied = inserted.changes > 0;
 
-      if (paymentApplied) {
-        // MONEY-FLOAT-EQ-01: cents is the source of truth; derive legacy float from cents.
-        db.prepare(
-          `
+        if (paymentApplied) {
+          // MONEY-FLOAT-EQ-01: cents is the source of truth; derive legacy float from cents.
+          db.prepare(
+            `
         UPDATE loans SET
           paidAmountCents = COALESCE(paidAmountCents, 0) + ?,
           paidAmount = ROUND((COALESCE(paidAmountCents, 0) + ?) / 100.0, 2)
         WHERE id = ?
       `
-        ).run(paymentCents, paymentCents, id);
+          ).run(paymentCents, paymentCents, id);
 
-        // MONEY-FLOAT-EQ-01: compare integer cents, never floats.
-        db.prepare(
-          `
+          // MONEY-FLOAT-EQ-01: compare integer cents, never floats.
+          db.prepare(
+            `
         UPDATE loans SET status = 'paid'
         WHERE id = ? AND COALESCE(paidAmountCents, 0) >= COALESCE(totalAmountCents, 0)
       `
-        ).run(id);
+          ).run(id);
+        }
+
+        updatedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
+
+        const docId = newDoc?.id || `DOC-LPAY-${payment.id || Date.now()}`;
+        const docDate = newDoc?.date || payment.date || getNowAlgiersStamp();
+        const docAmount = newDoc?.amount ?? numAmount;
+        const docAmountCents = toCents(docAmount);
+
+        if (paymentApplied) {
+          const touchesCash =
+            Array.isArray(entries) && entries.length > 0
+              ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+              : effectiveSource === 'cash';
+
+          const shift =
+            touchesCash && req && (req.user?.id || req.user?.uid)
+              ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                  db
+                ).findOpenShiftForCashier(req.user.id || req.user.uid)
+              : undefined;
+          const loanMetadata = {
+            loanId: id,
+            paymentSource: effectiveSource,
+          };
+          if (shift) loanMetadata.shiftId = shift.id;
+          if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
+
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            docId,
+            newDoc?.type || 'loan_payment',
+            docDate,
+            docAmount,
+            docAmountCents,
+            newDoc?.status || 'posted',
+            newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
+            JSON.stringify(loanMetadata)
+          );
+
+          if (entries && Array.isArray(entries) && entries.length > 0) {
+            insertTreasuryLedgerEntries(entries);
+          } else {
+            // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
+            const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
+            insertTreasuryLedgerEntries([
+              {
+                id: `LED-${docId}-1`,
+                date: docDate,
+                account: debitAccount,
+                debit: docAmount,
+                credit: 0,
+                debitCents: docAmountCents,
+                creditCents: 0,
+                description: `دخول نقدية سداد سلفة: ${existingLoan.employeeName}`,
+                documentRef: docId,
+              },
+              {
+                id: `LED-${docId}-2`,
+                date: docDate,
+                account: 'loans_receivable',
+                debit: 0,
+                credit: docAmount,
+                debitCents: 0,
+                creditCents: docAmountCents,
+                description: `سداد سلفة: ${existingLoan.employeeName}`,
+                documentRef: docId,
+              },
+            ]);
+          }
+
+          logAudit(
+            req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+            'LOAN_PAYMENT',
+            'loan',
+            id,
+            { amount: numAmount, paymentSource: effectiveSource, paymentId: payment.id },
+            req.ip
+          );
+        }
+
+        idem.record(idempotencyKey, payment.id);
+      })();
+    } catch (err) {
+      if (err?.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
       }
-
-      updatedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
-
-      const docId = newDoc?.id || `DOC-LPAY-${payment.id || Date.now()}`;
-      const docDate = newDoc?.date || payment.date || getNowAlgiersStamp();
-      const docAmount = newDoc?.amount ?? numAmount;
-      const docAmountCents = toCents(docAmount);
-
-      const touchesCash =
-        Array.isArray(entries) && entries.length > 0
-          ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
-          : effectiveSource === 'cash';
-
-      const shift =
-        touchesCash && req && (req.user?.id || req.user?.uid)
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(req.user.id || req.user.uid)
-          : undefined;
-      const loanMetadata = {
-        loanId: id,
-        paymentSource: effectiveSource,
-      };
-      if (shift) loanMetadata.shiftId = shift.id;
-      if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
-
-      db.prepare(
-        'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(
-        docId,
-        newDoc?.type || 'loan_payment',
-        docDate,
-        docAmount,
-        docAmountCents,
-        newDoc?.status || 'posted',
-        newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
-        JSON.stringify(loanMetadata)
-      );
-
-      if (entries && Array.isArray(entries) && entries.length > 0) {
-        insertTreasuryLedgerEntries(entries);
-      } else if (paymentApplied) {
-        // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
-        const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        insertLedger.run(
-          `LED-${docId}-1`,
-          docDate,
-          debitAccount,
-          docAmount,
-          0,
-          docAmountCents,
-          0,
-          `دخول نقدية سداد سلفة: ${existingLoan.employeeName}`,
-          docId
-        );
-        insertLedger.run(
-          `LED-${docId}-2`,
-          docDate,
-          'LoansReceivable',
-          0,
-          docAmount,
-          0,
-          docAmountCents,
-          `سداد سلفة: ${existingLoan.employeeName}`,
-          docId
-        );
-      }
-
-      if (paymentApplied) {
-        logAudit(
-          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
-          'LOAN_PAYMENT',
-          'loan',
-          id,
-          { amount: numAmount, paymentSource: effectiveSource, paymentId: payment.id },
-          req.ip
-        );
-      }
-
-      idem.record(idempotencyKey, payment.id);
-    })();
+      throw err;
+    }
 
     if (io) {
       if (updatedLoan) io.emit('treasury_delta', { type: 'loan', data: updatedLoan });
@@ -989,20 +1050,37 @@ router.post(
 
     const rejected = rejectNonWholeDinars(res, {
       amount: expense.amount,
+      ...(expense.amountCents !== undefined && expense.amountCents !== null
+        ? { amountCents: Number(expense.amountCents) / 100 }
+        : {}),
       ...ledgerAmountFields(newDoc, entries),
     });
     if (rejected) return;
+
+    const amountCents = toCents(Number(expense.amount) || 0);
+    if (
+      expense.amountCents !== undefined &&
+      expense.amountCents !== null &&
+      Number(expense.amountCents) !== amountCents
+    ) {
+      return res.status(400).json({
+        error: 'Conflicting expense amount and amountCents',
+        code: 'AMOUNT_CENTS_MISMATCH',
+        amountCents: Number(expense.amountCents),
+        expectedAmountCents: amountCents,
+      });
+    }
 
     const val = validateFinancials(expense.amount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
     const paymentSource = expense.paymentSource || 'cash';
     const recipient = expense.recipient ? String(expense.recipient).trim() : null;
-    const amountCents = toCents(Number(expense.amount) || 0);
 
-    db.transaction(() => {
-      db.prepare(
-        `
+    try {
+      db.transaction(() => {
+        db.prepare(
+          `
         INSERT OR REPLACE INTO expenses (
           id, amount, amountCents,
           date, notes, category, reference,
@@ -1010,58 +1088,64 @@ router.post(
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
-      ).run(
-        expense.id,
-        expense.amount,
-        amountCents,
-        expense.date,
-        expense.notes || '',
-        expense.category || '',
-        expense.reference || '',
-        paymentSource,
-        recipient
-      );
-
-      if (newDoc) {
-        const expenseCents = amountCents;
-        const touchesCash =
-          paymentSource === 'cash' ||
-          (Array.isArray(entries) &&
-            entries.some(e => String(e.account || '').toLowerCase() === 'cash'));
-        const shift =
-          touchesCash && req && (req.user?.id || req.user?.uid)
-            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-                db
-              ).findOpenShiftForCashier(req.user.id || req.user.uid)
-            : undefined;
-
-        const docMetadata = {
-          category: expense.category || 'expense',
-          paymentSource,
-          recipient: recipient || undefined,
-        };
-        if (shift) docMetadata.shiftId = shift.id;
-        if (req.user?.id) docMetadata.recordedBy = req.user.id;
-
-        db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
-          newDoc.id,
-          newDoc.type,
-          newDoc.date,
-          newDoc.amount,
-          expenseCents,
-          newDoc.status || 'posted',
-          newDoc.reference || '',
-          JSON.stringify(docMetadata),
-          idempotencyKey
+          expense.id,
+          expense.amount,
+          amountCents,
+          expense.date,
+          expense.notes || '',
+          expense.category || '',
+          expense.reference || '',
+          paymentSource,
+          recipient
         );
+
+        if (newDoc) {
+          const expenseCents = amountCents;
+          const touchesCash =
+            paymentSource === 'cash' ||
+            (Array.isArray(entries) &&
+              entries.some(e => String(e.account || '').toLowerCase() === 'cash'));
+          const shift =
+            touchesCash && req && (req.user?.id || req.user?.uid)
+              ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                  db
+                ).findOpenShiftForCashier(req.user.id || req.user.uid)
+              : undefined;
+
+          const docMetadata = {
+            category: expense.category || 'expense',
+            paymentSource,
+            recipient: recipient || undefined,
+          };
+          if (shift) docMetadata.shiftId = shift.id;
+          if (req.user?.id) docMetadata.recordedBy = req.user.id;
+
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            newDoc.id,
+            newDoc.type,
+            newDoc.date,
+            newDoc.amount,
+            expenseCents,
+            newDoc.status || 'posted',
+            newDoc.reference || '',
+            JSON.stringify(docMetadata),
+            idempotencyKey
+          );
+        }
+
+        insertTreasuryLedgerEntries(entries);
+
+        idem.record(idempotencyKey, expense.id);
+      })();
+    } catch (err) {
+      if (err?.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
       }
-
-      insertTreasuryLedgerEntries(entries);
-
-      idem.record(idempotencyKey, expense.id);
-    })();
+      throw err;
+    }
 
     const savedExpense = {
       ...expense,

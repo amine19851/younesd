@@ -10,6 +10,7 @@ import {
   FileUp,
   Monitor,
   Users,
+  Gift,
 } from 'lucide-react';
 import StoreProfileSettings from './pages/StoreProfileSettings';
 import DisplaySettings from './pages/DisplaySettings';
@@ -20,6 +21,7 @@ import UsersSettings from './pages/UsersSettings';
 import BackupSettings from './pages/BackupSettings';
 import ImportCenterSettings from './pages/ImportCenterSettings';
 import AiSettings from './pages/AiSettings';
+import LoyaltyPromotionsSettings from './pages/LoyaltyPromotionsSettings';
 import { Brain } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
@@ -38,6 +40,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'taxes', label: 'الضرائب والرسوم', icon: Percent },
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
+  { id: 'loyalty', label: 'الولاء والعروض', icon: Gift, roles: ['admin', 'manager'] },
   { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users, roles: ['admin'] },
   { id: 'ai', label: 'الذكاء الاصطناعي و OCR', icon: Brain, roles: ['admin', 'manager'] },
   { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive, roles: ['admin'] },
@@ -81,6 +84,8 @@ export function SettingsLayout() {
         return <HardwareSettings />;
       case 'shifts':
         return <ShiftsSettings />;
+      case 'loyalty':
+        return <LoyaltyPromotionsSettings />;
       case 'users':
         return <UsersSettings />;
       case 'ai':

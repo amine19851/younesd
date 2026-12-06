@@ -46,8 +46,9 @@ const algiersStampFormatter = new Intl.DateTimeFormat('en-CA', {
   hour12: false,
 });
 
-function getNowAlgiersStamp(includeSeconds = false) {
-  const parts = algiersStampFormatter.formatToParts(new Date());
+function formatAlgiersStampFromDate(dateObj = new Date(), includeSeconds = true) {
+  const safeDate = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+  const parts = algiersStampFormatter.formatToParts(safeDate);
   const map = {};
   for (const p of parts) map[p.type] = p.value;
   const h = map.hour === '24' ? '00' : map.hour;
@@ -55,7 +56,12 @@ function getNowAlgiersStamp(includeSeconds = false) {
   return `${map.year}-${map.month}-${map.day}T${h}:${map.minute}${sec}+01:00`;
 }
 
+function getNowAlgiersStamp(includeSeconds = false) {
+  return formatAlgiersStampFromDate(new Date(), includeSeconds);
+}
+
 module.exports = {
   parseSaleTimestampUtc,
+  formatAlgiersStampFromDate,
   getNowAlgiersStamp,
 };

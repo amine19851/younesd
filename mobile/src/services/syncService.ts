@@ -1,5 +1,7 @@
 import { useInventoryStore } from '../store/inventoryStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { buildMobileAuthHeaders } from './mobileAuthHeaders';
 
 export type LiveScanResult = {
   ok: boolean;
@@ -12,6 +14,13 @@ export type PushSyncResult = {
   ok: boolean;
   syncedCount: number;
   error?: string;
+};
+
+export type PhoneOcrResult = {
+  ok: boolean;
+  supplierName?: string;
+  productCount?: number;
+  message: string;
 };
 
 export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
@@ -37,13 +46,9 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
   }
 
   try {
-    const response = await fetch(API_URL, {
+    const response = await fetchWithTimeout(API_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiToken}`,
-        'x-device-token': apiToken,
-      },
+      headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
       body: JSON.stringify({
         device_id: settings.deviceId || 'device-expo-mobile',
         events: unsyncedItems.map(item => ({
@@ -101,19 +106,18 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
 
   const endpoint = serverUrl.replace(/\/+$/, '') + '/api/mobile/live-scan';
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiToken}`,
-        'x-device-token': apiToken,
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+        body: JSON.stringify({
+          device_id: settings.deviceId || 'device-expo-mobile',
+          barcode: cleanBarcode,
+        }),
       },
-      body: JSON.stringify({
-        device_id: settings.deviceId || 'device-expo-mobile',
-        barcode: cleanBarcode,
-        token: apiToken,
-      }),
-    });
+      10_000
+    );
 
     const data = (await response.json().catch(() => null)) as {
       success?: boolean;
@@ -146,6 +150,78 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
     return {
       ok: false,
       message: 'تعذر الوصول إلى الخادم لإرسال المسح المباشر.',
+    };
+  }
+};
+
+export const sendPhoneOcrInvoice = async ({
+  text,
+  imageBase64,
+  mimeType = 'image/jpeg',
+}: {
+  text?: string;
+  imageBase64?: string;
+  mimeType?: string;
+}): Promise<PhoneOcrResult> => {
+  const cleanText = text?.trim() || '';
+  const cleanImage = imageBase64?.trim() || '';
+  if (!cleanText && !cleanImage) {
+    return { ok: false, message: 'يرجى التقاط صورة الفاتورة أو إدخال نصها أولاً.' };
+  }
+
+  const settings = useSettingsStore.getState();
+  const serverUrl = settings.serverUrl?.trim();
+  const apiToken = settings.apiToken?.trim();
+  if (!serverUrl || !apiToken) {
+    return {
+      ok: false,
+      message: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.',
+    };
+  }
+
+  const endpoint = serverUrl.replace(/\/+$/, '') + '/api/phone/ocr';
+  try {
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+        body: JSON.stringify({
+          ...(cleanImage ? { imageBase64: cleanImage, mimeType } : {}),
+          ...(cleanText ? { text: cleanText } : {}),
+        }),
+      },
+      60_000
+    );
+
+    const data = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      error?: string;
+      items?: {
+        meta?: { supplierName?: string };
+        products?: unknown[];
+      };
+    } | null;
+
+    if (!response.ok || !data?.success) {
+      return {
+        ok: false,
+        message: data?.error || `فشل تحليل الفاتورة عبر الخادم (HTTP ${response.status})`,
+      };
+    }
+
+    const supplierName = data.items?.meta?.supplierName || '';
+    const productCount = Array.isArray(data.items?.products) ? data.items.products.length : 0;
+    return {
+      ok: true,
+      supplierName,
+      productCount,
+      message: `تم تحليل وإرسال الفاتورة للحاسوب (${productCount} صنف${supplierName ? ` — ${supplierName}` : ''})`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'تعذر الاتصال بالخادم أثناء تحليل الفاتورة.',
     };
   }
 };

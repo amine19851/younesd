@@ -46,8 +46,13 @@
   },
   "private": true,
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "decode-uri-component": "^0.5.1",
-    "minimatch": "^11.0.9",
-    "uuid": "^11.1.1"
+    "minimatch": "^11.0.10",
+    "node-forge": "^1.4.4",
+    "terser": "^5.51.4",
+    "uuid": "^11.1.1",
+    "ws@^7.0.0": "^7.5.14",
+    "ws@^8.0.0": "^8.23.1"
   }
 }

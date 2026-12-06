@@ -412,4 +412,64 @@ describe('profitService (Q-100 real profit calculation)', () => {
     expect(result.expenses).toBe(25);
     expect(result.netProfit).toBe(35); // 60 - 25
   });
+
+  it('10. rejects invalid date ranges with 400 status instead of RangeError', () => {
+    expect(() => calculateProfit({ from: '2026-02-30', to: '2026-02-30', db })).toThrow(
+      'صيغة تاريخ التقرير غير صالحة'
+    );
+    expect(() => calculateProfit({ from: 'invalid-date', to: '2026-10-25', db })).toThrow();
+  });
+
+  it('11. free promo return line (lineRefundCents: 0) does not subtract full catalog price', () => {
+    db.prepare(
+      `INSERT INTO documents (id, type, date, amount, amountCents, status, details)
+       VALUES ('DOC-FREE-SALE', 'sale', '2026-10-25 10:00', 100, 10000, 'posted', ?)`
+    ).run(
+      JSON.stringify({
+        cart: [
+          {
+            id: 1,
+            name: 'Paid Item',
+            qty: 1,
+            priceCents: 10000,
+            costCents: 5000,
+            effectiveLineTotalCents: 10000,
+          },
+          {
+            id: 2,
+            name: 'Free Promo Item',
+            qty: 1,
+            priceCents: 5000,
+            costCents: 2000,
+            effectiveLineTotalCents: 0,
+          },
+        ],
+      })
+    );
+
+    db.prepare(
+      `INSERT INTO documents (id, type, date, amount, amountCents, status, details)
+       VALUES ('DOC-FREE-RET', 'return', '2026-10-25 12:00', 0, 0, 'completed', ?)`
+    ).run(
+      JSON.stringify({
+        items: [
+          {
+            productId: 2,
+            name: 'Free Promo Item',
+            returnQty: 1,
+            priceCents: 5000,
+            costCents: 2000,
+            lineRefundCents: 0,
+            lineCogsCents: 2000,
+          },
+        ],
+      })
+    );
+
+    const result = calculateProfit({ from: '2026-10-25', to: '2026-10-25', db });
+    expect(result.revenue).toBe(100);
+    expect(result.returnsTotal).toBe(0);
+    expect(result.cogs).toBe(50);
+    expect(result.grossProfit).toBe(50);
+  });
 });

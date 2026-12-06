@@ -20,13 +20,12 @@
   "ignoreDependencies": [
     "electron-updater",
     "lint-staged",
-    "@google/generative-ai",
+    "@google/genai",
     "dotenv",
     "supertest",
     "@electron/asar",
     "asar"
   ],
-  "ignoreBinaries": ["gitleaks", "semgrep"],
   "rules": {
     "files": "error",
     "dependencies": "error",

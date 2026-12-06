@@ -26,6 +26,10 @@ const PUBLIC_SETTING_KEYS = new Set([
   'scaleWeightPrefixes',
   'scalePricePrefixes',
   'scaleValidateChecksum',
+  'tvaEnabled',
+  'tvaMode',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([
@@ -44,11 +48,24 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   // Frontend settings UI writable
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteBackupDir',
+  'offsiteEncryptionEnabled',
+  'offsiteEncryptionPassword',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
+  'cloudBackupAccessKey',
+  'cloudBackupSecretKey',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
   'allowLan',
   'importRoundTo5',
+  'loyaltyEnabled',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');

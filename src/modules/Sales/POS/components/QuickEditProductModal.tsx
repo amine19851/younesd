@@ -4,25 +4,16 @@ import { Modal } from '../../../../shared/components/Modal';
 import { Product } from '../../../../shared/types';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { notify } from '../../../../shared/notify';
+import {
+  getAdditionalBarcodes as getProdAdditionalBarcodes,
+  getAllProductBarcodes,
+  toProductMetadata,
+} from '../../../../shared/utils/scaleBarcode';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
 const generateBarcode = () => {
   return Math.floor(10000000 + Math.random() * 90000000).toString();
-};
-
-type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
-const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as ProductMetadata;
-  }
-  return {};
-};
-const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
-  const additionalBarcodes = toProductMetadata(metadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((b): b is string => typeof b === 'string')
-    : [];
 };
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -103,7 +94,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     wholesalePrice: product.wholesalePrice || '',
     semiWholesalePrice: product.semiWholesalePrice || '',
     creditPrice: product.creditPrice || '',
-    additionalBarcodes: getAdditionalBarcodes(product.metadata),
+    additionalBarcodes: getProdAdditionalBarcodes(product),
   }));
   const [formData, setFormData] = useState<QuickEditFormData>(initialData);
 
@@ -144,11 +135,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       return;
     }
     const conflict = products.find(
-      p =>
-        String(p.id) !== String(product.id) &&
-        ((p.barcode && p.barcode.trim() === trimmed) ||
-          (p.wholesaleBarcode && p.wholesaleBarcode.trim() === trimmed) ||
-          getAdditionalBarcodes(p.metadata).some(b => b.trim() === trimmed))
+      p => String(p.id) !== String(product.id) && getAllProductBarcodes(p).includes(trimmed)
     );
     if (conflict) {
       notify.error(`الباركود "${trimmed}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
@@ -164,11 +151,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     const finalBarcode = formData.barcode.trim() || generateBarcode();
 
     const conflict = products.find(
-      p =>
-        String(p.id) !== String(product.id) &&
-        ((p.barcode && p.barcode.trim() === finalBarcode) ||
-          (p.wholesaleBarcode && p.wholesaleBarcode.trim() === finalBarcode) ||
-          getAdditionalBarcodes(p.metadata).some(b => b.trim() === finalBarcode))
+      p => String(p.id) !== String(product.id) && getAllProductBarcodes(p).includes(finalBarcode)
     );
     if (conflict) {
       notify.error(`الباركود "${finalBarcode}" مستخدم بالفعل للمنتج: "${conflict.name}"`);

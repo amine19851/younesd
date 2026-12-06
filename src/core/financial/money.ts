@@ -11,12 +11,20 @@ export function roundHalfAwayFromZero(n: number): number {
 export function toCents(amount: number | string): number {
   if (typeof amount === 'string') {
     const cleaned = amount.trim().replace(',', '.');
-    const [intPart, fracRaw = ''] = cleaned.split('.');
-    const frac = (fracRaw + '00').slice(0, 2);
-    const sign = cleaned.startsWith('-') ? -1 : 1;
-    const cents = Math.abs(parseInt(intPart || '0', 10)) * 100 + parseInt(frac, 10);
-    if (!Number.isFinite(cents)) throw new Error('toCents: bad string');
-    return sign * cents;
+    const match = /^([+-])?(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(cleaned);
+    if (!match) throw new Error('toCents: bad string');
+    const sign = match[1] === '-' ? -1 : 1;
+    const intDigits = match[2] || '0';
+    const fracDigits = match[3] ?? match[4] ?? '';
+    const intNum = Number(intDigits);
+    if (!Number.isSafeInteger(intNum)) throw new Error('toCents: bad string');
+
+    const padded = fracDigits + '000';
+    const fracTwo = parseInt(padded.slice(0, 2), 10);
+    const thirdDigit = padded.charCodeAt(2) - 48;
+    const absCents = intNum * 100 + fracTwo + (thirdDigit >= 5 ? 1 : 0);
+    if (!Number.isSafeInteger(absCents)) throw new Error('toCents: bad string');
+    return absCents === 0 ? 0 : sign * absCents;
   }
   if (!Number.isFinite(amount)) throw new Error('toCents: non-finite');
   return roundHalfAwayFromZero((amount + Number.EPSILON * Math.sign(amount)) * 100);

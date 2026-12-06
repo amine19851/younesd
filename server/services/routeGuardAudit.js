@@ -7,6 +7,129 @@ const PUBLIC_PATHS = [
   '/heartbeat',
 ];
 
+const PUBLIC_GET_ALLOWLIST = [
+  '/health',
+  '/api/health',
+  '/api/heartbeat',
+  '/api/auth/users',
+  '/api/auth/owner',
+  '/api/mobile/health',
+  '/api/mobile/sync/health',
+  '/download-app',
+];
+
+const AUTHENTICATED_GET_ALLOWLIST = [
+  '/api/auth/session',
+  '/api/shifts/current',
+  '/api/mobile/pull',
+];
+
+const EXPRESS5_MOUNT_PROBES = [
+  '/api/suppliers/__probe__',
+  '/api/import/__probe__',
+  '/api/mobile/__probe__',
+  '/api/shifts/__probe__',
+  '/api/hardware/__probe__',
+  '/api/users/__probe__',
+  '/api/carts/__probe__',
+  '/api/auth/__probe__',
+  '/api/__probe__',
+  '/uploads/__probe__',
+];
+
+function normalizeRoutePath(fullPath) {
+  if (!fullPath || typeof fullPath !== 'string') return '/';
+  const collapsed = fullPath.replace(/\/+/g, '/');
+  if (collapsed.length > 1 && collapsed.endsWith('/')) {
+    return collapsed.slice(0, -1);
+  }
+  return collapsed;
+}
+
+function isAllowlistedPath(fullPath, allowlist) {
+  const norm = normalizeRoutePath(fullPath);
+  return allowlist.some(entry => {
+    const normEntry = normalizeRoutePath(entry);
+    return norm === normEntry || norm === '/api' + normEntry;
+  });
+}
+
+function classifyGuardName(fn, explicitName) {
+  if (explicitName && explicitName !== '<anonymous>') {
+    if (
+      explicitName === 'requireRole' ||
+      explicitName === 'requirePermission' ||
+      explicitName === 'requireAuth' ||
+      explicitName.includes('requireRole') ||
+      explicitName.includes('requirePermission')
+    ) {
+      return explicitName;
+    }
+  }
+  if (fn && typeof fn === 'function') {
+    const code = fn.toString();
+    if (code.includes('req.user.role') || code.includes('requireRole')) return 'requireRole';
+    if (
+      code.includes('requirePermission') ||
+      code.includes('hasPermission(') ||
+      code.includes('requiredPermission')
+    ) {
+      return 'requirePermission';
+    }
+    if (code.includes('requireAuth')) return 'requireAuth';
+  }
+  return explicitName || '';
+}
+
+function layerMatchesPath(layer, localPath) {
+  if (!layer || layer.slash === true) return true;
+  if (!Array.isArray(layer.matchers) || layer.matchers.length === 0) {
+    return true;
+  }
+  const probe = normalizeRoutePath(String(localPath || '/')).replace(/:([^/]+)/g, 'sample-$1');
+  return layer.matchers.some(matcher => {
+    if (typeof matcher !== 'function') return false;
+    return Boolean(matcher(probe));
+  });
+}
+
+function resolveRouterPrefix(layer, prefix) {
+  if (layer.regexp) {
+    const str = layer.regexp.toString();
+    const match = str.match(/\^\\\/([^\\/?$]+)/);
+    if (match && match[1]) {
+      return prefix + '/' + match[1];
+    }
+    if (str.includes('api')) {
+      return '/api';
+    }
+    return prefix;
+  }
+
+  // Express 5 does not expose layer.regexp; inspect layer.slash and layer.matchers instead.
+  if (layer.slash === true) {
+    return prefix;
+  }
+
+  if (Array.isArray(layer.matchers) && typeof layer.matchers[0] === 'function') {
+    let bestMatch = '';
+    for (const probe of EXPRESS5_MOUNT_PROBES) {
+      const m = layer.matchers[0](probe);
+      if (m && typeof m.path === 'string' && m.path.length > bestMatch.length) {
+        bestMatch = m.path;
+      }
+    }
+    if (bestMatch) {
+      return normalizeRoutePath(prefix + bestMatch);
+    }
+  }
+
+  if (prefix === '') {
+    return '/api';
+  }
+  return prefix;
+}
+
 const isUnguardedMutatingRoute = (path, method, middlewares) => {
   const mutatingMethods = ['post', 'put', 'patch', 'delete'];
   if (!mutatingMethods.includes(method.toLowerCase())) return false;
@@ -20,58 +143,93 @@ const isUnguardedMutatingRoute = (path, method, middlewares) => {
   return !hasRequireRole;
 };
 
-const getUnguardedRoutes = router => {
-  const unguardedRoutes = [];
+const isUnguardedGetRoute = (path, middlewares, options = {}) => {
+  const publicAllowlist = options.publicGetAllowlist || PUBLIC_GET_ALLOWLIST;
+  const authAllowlist = options.authenticatedGetAllowlist || AUTHENTICATED_GET_ALLOWLIST;
 
-  const extractRoutes = (routerObj, prefix = '') => {
+  if (isAllowlistedPath(path, publicAllowlist) || isAllowlistedPath(path, authAllowlist)) {
+    return false;
+  }
+
+  const hasRoleGuard = (middlewares || []).some(
+    m =>
+      m === 'requireRole' ||
+      m === 'requirePermission' ||
+      m.includes('requireRole') ||
+      m.includes('requirePermission')
+  );
+
+  return !hasRoleGuard;
+};
+
+function collectAllRoutes(router) {
+  const collected = [];
+
+  const extractRoutes = (routerObj, prefix = '', inheritedLayers = []) => {
     if (!routerObj || !Array.isArray(routerObj.stack)) return;
+    const localMiddlewareLayers = [...inheritedLayers];
+
     routerObj.stack.forEach(layer => {
       if (!layer) return;
+
       if (layer.route) {
-        const path = prefix + (layer.route.path || '');
+        const rawRoutePaths = Array.isArray(layer.route.path)
+          ? layer.route.path
+          : [layer.route.path || ''];
         const methods = Object.keys(layer.route.methods || {});
-        const middlewares = Array.isArray(layer.route.stack)
-          ? layer.route.stack.map(s => {
-              if (s.name && s.name !== '<anonymous>') return s.name;
-              if (s.handle && typeof s.handle === 'function') {
-                const code = s.handle.toString();
-                if (code.includes('req.user.role') || code.includes('requireRole'))
-                  return 'requireRole';
-              }
-              return s.name || '';
-            })
+        const routeMiddlewares = Array.isArray(layer.route.stack)
+          ? layer.route.stack.map(s => classifyGuardName(s.handle, s.name))
           : [];
 
-        methods.forEach(method => {
-          if (isUnguardedMutatingRoute(path, method, middlewares)) {
-            unguardedRoutes.push(`${method.toUpperCase()} ${path}`);
-          }
+        rawRoutePaths.forEach(rawSubPath => {
+          const fullPath = normalizeRoutePath(prefix + rawSubPath);
+          const applicableInherited = localMiddlewareLayers
+            .filter(ml => layerMatchesPath(ml.layer, rawSubPath))
+            .map(ml => ml.guardName);
+          const middlewares = [...applicableInherited, ...routeMiddlewares];
+
+          methods.forEach(method => {
+            collected.push({ method, path: fullPath, middlewares });
+          });
         });
       } else if (layer.name === 'router' && layer.handle && Array.isArray(layer.handle.stack)) {
-        let nextPrefix = prefix;
-        if (layer.regexp) {
-          const str = layer.regexp.toString();
-          const match = str.match(/\^\\\/([^\\/?$]+)/);
-          if (match && match[1]) {
-            nextPrefix = prefix + '/' + match[1];
-          } else if (str.includes('api')) {
-            nextPrefix = '/api';
-          }
-        } else {
-          // Express 5 workaround: layer.regexp is not available.
-          // Since our app routes are all mounted under /api, we use it directly
-          // if we are traversing the top-level router.
-          if (prefix === '') {
-            nextPrefix = '/api';
-          }
+        const nextPrefix = resolveRouterPrefix(layer, prefix);
+        extractRoutes(layer.handle, nextPrefix, localMiddlewareLayers);
+      } else if (!layer.route && layer.handle) {
+        const guardName = classifyGuardName(layer.handle, layer.name);
+        if (guardName && guardName !== '<anonymous>') {
+          localMiddlewareLayers.push({ layer, guardName });
         }
-        extractRoutes(layer.handle, nextPrefix);
       }
     });
   };
 
   extractRoutes(router);
-  return unguardedRoutes;
+  return collected;
+}
+
+const getUnguardedRoutes = router => {
+  const routes = collectAllRoutes(router);
+  return routes
+    .filter(r => isUnguardedMutatingRoute(r.path, r.method, r.middlewares))
+    .map(r => `${r.method.toUpperCase()} ${r.path}`);
 };
 
-module.exports = { PUBLIC_PATHS, isUnguardedMutatingRoute, getUnguardedRoutes };
+const getUnguardedGetRoutes = (router, options = {}) => {
+  const routes = collectAllRoutes(router);
+  return routes
+    .filter(
+      r => r.method.toLowerCase() === 'get' && isUnguardedGetRoute(r.path, r.middlewares, options)
+    )
+    .map(r => `GET ${r.path}`);
+};
+
+module.exports = {
+  PUBLIC_PATHS,
+  PUBLIC_GET_ALLOWLIST,
+  AUTHENTICATED_GET_ALLOWLIST,
+  isUnguardedMutatingRoute,
+  isUnguardedGetRoute,
+  getUnguardedRoutes,
+  getUnguardedGetRoutes,
+};

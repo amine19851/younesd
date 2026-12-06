@@ -412,4 +412,41 @@ describe('Restore CLI', () => {
     },
     10000
   );
+
+  test('T10 CLI restore restores companion .attachments and .uploads directories atomically', async () => {
+    const dir = createTempDir();
+    const livePath = setupDummyDB(dir, 'database.sqlite', 5);
+    const uploadsRoot = path.join(dir, 'uploads');
+    fs.mkdirSync(path.join(uploadsRoot, 'attachments'), { recursive: true });
+    fs.writeFileSync(path.join(uploadsRoot, 'attachments', 'stale.jpg'), 'stale-att');
+    fs.writeFileSync(path.join(uploadsRoot, 'old-prod.png'), 'stale-prod');
+
+    const backupDbPath = path.join(dir, 'backup.db');
+    createBackup(setupDummyDB(dir, 'temp_backup_src_comp.sqlite', 2), backupDbPath);
+    fs.mkdirSync(`${backupDbPath}.attachments`, { recursive: true });
+    fs.writeFileSync(path.join(`${backupDbPath}.attachments`, 'inv-101.jpg'), 'restored-att');
+    fs.mkdirSync(`${backupDbPath}.uploads`, { recursive: true });
+    fs.writeFileSync(path.join(`${backupDbPath}.uploads`, 'prod-202.png'), 'restored-prod');
+
+    const io = captureIo();
+    const result = await runRestoreCli(
+      {
+        from: backupDbPath,
+        target: livePath,
+        uploadsDir: uploadsRoot,
+        yes: true,
+        skipHealthProbe: true,
+      },
+      io
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.code).toBe('OK');
+    expect(fs.readFileSync(path.join(uploadsRoot, 'attachments', 'inv-101.jpg'), 'utf8')).toBe(
+      'restored-att'
+    );
+    expect(fs.existsSync(path.join(uploadsRoot, 'attachments', 'stale.jpg'))).toBe(false);
+    expect(fs.readFileSync(path.join(uploadsRoot, 'prod-202.png'), 'utf8')).toBe('restored-prod');
+    expect(fs.existsSync(path.join(uploadsRoot, 'old-prod.png'))).toBe(false);
+  });
 });

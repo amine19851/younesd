@@ -379,7 +379,7 @@ describe('MONEY-INPUT-1: Shift Monetary Input Validation and Route Guards', () =
       expect(sumCredit).toBe(5000);
       expect(sumDebit).toBe(sumCredit);
 
-      const cashRow = rows.find(r => r.account === 'cash');
+      const cashRow = rows.find(r => r.account === 'Cash');
       const diffRow = rows.find(r => r.account === 'cash_over_short');
       expect(cashRow.debitCents).toBe(5000);
       expect(cashRow.creditCents).toBe(0);
@@ -409,7 +409,7 @@ describe('MONEY-INPUT-1: Shift Monetary Input Validation and Route Guards', () =
       expect(sumCredit).toBe(5000);
       expect(sumDebit).toBe(sumCredit);
 
-      const cashRow = rows.find(r => r.account === 'cash');
+      const cashRow = rows.find(r => r.account === 'Cash');
       const diffRow = rows.find(r => r.account === 'cash_over_short');
       expect(cashRow.debitCents).toBe(0);
       expect(cashRow.creditCents).toBe(5000);

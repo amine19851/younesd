@@ -268,4 +268,40 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
       });
     }
   });
+
+  it('allows collapsing bottom shortcuts strip and expanding/restoring cart pane width', () => {
+    localStorage.removeItem('pos_shortcuts_bar_visible');
+    localStorage.removeItem('pos_cart_width');
+    const origWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1366,
+      });
+      render(<POSModule />);
+
+      expect(screen.getByTestId('pos-shortcuts-bar')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('toggle-shortcuts-bar'));
+      expect(screen.queryByTestId('pos-shortcuts-bar')).not.toBeInTheDocument();
+      expect(localStorage.getItem('pos_shortcuts_bar_visible')).toBe('false');
+
+      fireEvent.click(screen.getByTestId('toggle-shortcuts-bar'));
+      expect(screen.getByTestId('pos-shortcuts-bar')).toBeInTheDocument();
+
+      const cartPane = screen.getByTestId('pos-cart-pane');
+      expect(cartPane).toHaveStyle({ width: '430px' });
+      fireEvent.click(screen.getByTestId('cart-expand-toggle'));
+      expect(parseInt(cartPane.style.width, 10)).toBeGreaterThan(500);
+
+      fireEvent.click(screen.getByTestId('cart-expand-toggle'));
+      expect(cartPane).toHaveStyle({ width: '430px' });
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: origWidth,
+      });
+    }
+  });
 });

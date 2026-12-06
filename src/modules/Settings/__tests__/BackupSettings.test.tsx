@@ -285,4 +285,37 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
       expect(toast.success).toHaveBeenCalledWith('تمت استعادة قاعدة البيانات بنجاح!');
     });
   });
+
+  it('Prompts for passphrase when selecting an encrypted .spbak backup and forwards passphrase to restoreBackup', async () => {
+    const selectMock = vi.fn().mockResolvedValue('D:\\External\\superpos-2026.db.spbak');
+    const restoreMock = vi.fn().mockResolvedValue({ success: true });
+
+    (
+      window as unknown as {
+        electron: { selectBackupFile: typeof selectMock; restoreBackup: typeof restoreMock };
+      }
+    ).electron = {
+      selectBackupFile: selectMock,
+      restoreBackup: restoreMock,
+    };
+
+    render(<BackupSettings />);
+    fireEvent.click(screen.getByTestId('restore-backup-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('restore-passphrase-input')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByTestId('restore-passphrase-input'), {
+      target: { value: 'SecretPass123' },
+    });
+    fireEvent.click(screen.getByTestId('confirm-restore-backup-btn'));
+
+    await waitFor(() => {
+      expect(restoreMock).toHaveBeenCalledWith('D:\\External\\superpos-2026.db.spbak', {
+        passphrase: 'SecretPass123',
+      });
+      expect(toast.success).toHaveBeenCalledWith('تمت استعادة قاعدة البيانات بنجاح!');
+    });
+  });
 });

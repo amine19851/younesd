@@ -6,6 +6,7 @@ import Expenses from '../index';
 import type { Expense, ExpenseTemplate } from '../../../shared/types/treasury';
 import { notify } from '../../../shared/notify';
 import { enqueue } from '../../../db/outbox';
+import { AiAPI } from '../../../api/client';
 
 vi.mock('../../../shared/notify', () => ({
   notify: {
@@ -85,6 +86,10 @@ vi.mock('../../../store/useStore', () => ({
 describe('Expenses Module', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSetDocuments.mockResolvedValue(undefined);
+    mockSetLedger.mockResolvedValue(undefined);
+    mockSetExpenses.mockResolvedValue(undefined);
+    mockSetExpenseTemplates.mockResolvedValue(undefined);
     mockIsDateLocked = vi.fn(() => false);
   });
 
@@ -264,7 +269,7 @@ describe('Expenses Module', () => {
 
   it('يمنع التسجيل المزدوج للمصروف ويغير حالة الزر أثناء التنفيذ', async () => {
     let resolveDoc: () => void = () => {};
-    mockSetDocuments.mockImplementation(
+    mockSetDocuments.mockImplementationOnce(
       () =>
         new Promise<void>(resolve => {
           resolveDoc = resolve;
@@ -297,5 +302,101 @@ describe('Expenses Module', () => {
     await waitFor(() => {
       expect(notify.success).toHaveBeenCalled();
     });
+  });
+
+  it('يربط التصنيف ورقم الفاتورة عند مسح إيصال المصروف عبر OCR ويرفقه بالخادم', async () => {
+    const scanSpy = vi.spyOn(AiAPI, 'scanExpense').mockResolvedValueOnce({
+      success: true,
+      data: {
+        recipient: 'سونلغاز',
+        date: '2026-11-20',
+        amount: 4500,
+        category: 'فواتير وخدمات',
+        invoiceNumber: 'SGZ-2026-88',
+        notes: 'فاتورة كهرباء الثلاثي',
+      },
+    });
+    const attachSpy = vi.spyOn(AiAPI, 'attachDocument').mockResolvedValueOnce({ success: true });
+
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,expenseSlipBase64';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    try {
+      render(<Expenses />);
+      fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
+      fireEvent.click(screen.getByText(/تصوير أو مسح إيصال المصروف \(OCR\)/i));
+
+      const file = new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' });
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, { target: { files: [file] } });
+      fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+      await waitFor(() => {
+        expect(scanSpy).toHaveBeenCalledWith('expenseSlipBase64', 'image/jpeg');
+        expect(screen.getByDisplayValue('4500')).toBeInTheDocument();
+        expect(
+          screen.getByDisplayValue('فاتورة كهرباء الثلاثي (فاتورة #SGZ-2026-88)')
+        ).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
+
+      await waitFor(() => {
+        expect(mockSetExpenses).toHaveBeenCalled();
+        expect(attachSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityType: 'expense',
+            imageBase64: 'expenseSlipBase64',
+            mimeType: 'image/jpeg',
+          })
+        );
+      });
+
+      const savedExpenses = mockSetExpenses.mock.calls[0]?.[0] as Expense[];
+      expect(savedExpenses[0]?.category).toBe('خدمات');
+    } finally {
+      window.FileReader = originalFileReader;
+      scanSpy.mockRestore();
+      attachSpy.mockRestore();
+    }
+  });
+
+  it('يفتح نافذة المرفقات الرقمية للمصروف ويجلب المرفقات عند النقر على أيقونة المرفقات', async () => {
+    const getAttSpy = vi.spyOn(AiAPI, 'getAttachments').mockResolvedValueOnce({
+      success: true,
+      attachments: [
+        {
+          id: 'ATT-EXP-1',
+          entity_type: 'expense',
+          entity_id: 'exp-1',
+          file_path: 'attachments/exp-1.jpg',
+          file_hash: 'abc',
+          mime_type: 'image/jpeg',
+          file_size: 2048,
+          created_at: '2026-12-01',
+        },
+      ],
+    });
+
+    try {
+      render(<Expenses />);
+      const attachBtns = screen.getAllByRole('button', { name: 'عرض المرفقات الرقمية للمصروف' });
+      expect(attachBtns.length).toBeGreaterThan(0);
+      fireEvent.click(attachBtns[0]!);
+
+      await waitFor(() => {
+        expect(getAttSpy).toHaveBeenCalledWith('expense', 'exp-1');
+        expect(screen.getByText(/image\/jpeg \(2 KB\)/)).toBeInTheDocument();
+      });
+    } finally {
+      getAttSpy.mockRestore();
+    }
   });
 });

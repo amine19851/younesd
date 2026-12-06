@@ -178,7 +178,17 @@ export const InventoryAPI = {
   diagnose: () => apiFetch<unknown>('/api/system/doctor/diagnose'),
 
   fix: (body: Record<string, unknown>) =>
-    apiFetch<unknown>('/api/system/doctor/fix', { method: 'POST', body: JSON.stringify(body) }),
+    apiFetch<unknown>('/api/system/doctor/fix', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...body,
+        idempotencyKey:
+          body.idempotencyKey ||
+          (typeof globalThis.crypto?.randomUUID === 'function'
+            ? globalThis.crypto.randomUUID()
+            : `fix-${String(body.type || 'op')}-${Date.now()}`),
+      }),
+    }),
 
   merge: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/system/doctor/merge', { method: 'POST', body: JSON.stringify(body) }),
@@ -234,6 +244,16 @@ export const PosAPI = {
   scanBarcode: (barcode: string) =>
     apiFetch<unknown>('/api/phone/barcode', { method: 'POST', body: JSON.stringify({ barcode }) }),
 };
+
+export {
+  LoyaltyAPI,
+  PromotionsAPI,
+  type LoyaltyPolicy,
+  type TaxPolicy,
+  type LoyaltyLedgerEntry,
+  type Promotion,
+  type AppliedPromotion,
+} from './loyaltyPromoApi';
 
 export const ReturnsAPI = {
   submitReturn: (payload: Record<string, unknown>) =>
@@ -345,17 +365,43 @@ export const UsersAPI = {
 };
 
 export const AiAPI = {
-  scanInvoice: (image: string, mimeType: string) =>
+  scanInvoice: (
+    image: string,
+    mimeType: string,
+    images?: Array<{ image: string; mimeType: string }>
+  ) =>
     apiFetch<unknown>('/api/ocr/scan-invoice', {
       method: 'POST',
-      body: JSON.stringify({ image, mimeType }),
+      body: JSON.stringify(
+        images && images.length > 0 ? { image, mimeType, images } : { image, mimeType }
+      ),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
-  saveAlias: (supplierItemName: string, internalProductId: string | number) =>
-    apiFetch<{ success: boolean }>('/api/ocr/save-alias', {
+  saveAlias: (
+    supplierItemName: string,
+    internalProductId: string | number,
+    supplierId?: string | number
+  ) =>
+    apiFetch<{ success: boolean; supplierId?: string }>('/api/ocr/save-alias', {
       method: 'POST',
-      body: JSON.stringify({ supplierItemName, internalProductId }),
+      body: JSON.stringify({ supplierItemName, internalProductId, supplierId }),
     }),
+
+  checkDuplicateInvoice: (supplierId: string | number, invoiceNumber: string) =>
+    apiFetch<{
+      success: boolean;
+      duplicate?: {
+        duplicateInvoiceId: string;
+        invoiceNumber: string;
+        date: string;
+        totalAmountCents: number;
+      } | null;
+      warning?: string | null;
+    }>(
+      `/api/ocr/check-duplicate-invoice?supplierId=${encodeURIComponent(String(supplierId))}&invoiceNumber=${encodeURIComponent(invoiceNumber)}`
+    ),
 
   saveSupplierAlias: (rawSupplierName: string, internalSupplierId: string | number) =>
     apiFetch<{ success: boolean }>('/api/ocr/save-supplier-alias', {
@@ -378,6 +424,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-expense', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   scanProductLabel: (image: string, mimeType: string) =>
@@ -395,6 +443,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-product-label', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   scanPaymentSlip: (image: string, mimeType: string) =>
@@ -412,6 +462,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-payment-slip', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   attachDocument: (payload: {
@@ -461,9 +513,15 @@ export const AiAPI = {
     ),
 
   extractDate: (image: string, mimeType: string) =>
-    apiFetch<unknown>('/api/ocr/extract-date', {
+    apiFetch<{
+      success: boolean;
+      data?: { expiryDate?: string | null; batchNumber?: string | null };
+      error?: string;
+    }>('/api/ocr/extract-date', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
   voiceCommand: (text: string) =>
     apiFetch<unknown>('/api/voice-command', { method: 'POST', body: JSON.stringify({ text }) }),
@@ -569,6 +627,11 @@ export type BackupStatus = {
   lastOffsiteError: string | null;
   lastOffsiteErrorAt: string | null;
   offsiteConfigured: boolean;
+  offsiteDirConfigured?: boolean;
+  offsiteEncryptionActive?: boolean;
+  cloudConfigured?: boolean;
+  lastCloudSyncAt?: string | null;
+  lastCloudError?: string | null;
   localAgeHours: number | null;
   offsiteAgeHours: number | null;
   localStale: boolean;
@@ -614,6 +677,15 @@ export const SystemAPI = {
       retries: 0,
       timeoutMs: 30000,
     }),
+  syncOffsiteBackup: () =>
+    apiFetch<{ success: boolean; file?: string; status?: BackupStatus; message?: string }>(
+      '/api/system/sync-offsite-backup',
+      {
+        method: 'POST',
+        retries: 0,
+        timeoutMs: 45000,
+      }
+    ),
 };
 
 export type SaveSettingsResponse = {
@@ -665,6 +737,9 @@ export const MobileAPI = {
       approvedProducts: Product[];
       staleCount?: number;
       staleIds?: (number | string)[];
+      missingCount?: number;
+      missingIds?: (number | string)[];
+      missingBarcodes?: string[];
     }>('/api/mobile/counts/bulk-approve', {
       method: 'POST',
       body: JSON.stringify(body),

@@ -40,7 +40,7 @@ export default function ScannerScreen() {
 
   const scannedItems = useInventoryStore(state => state.scannedItems);
   const addItem = useInventoryStore(state => state.addItem);
-  const findProduct = useCatalogStore(state => state.findProduct);
+  const resolveScannedBarcode = useCatalogStore(state => state.resolveScannedBarcode);
 
   useEffect(() => {
     const getPermissions = async () => {
@@ -54,14 +54,14 @@ export default function ScannerScreen() {
     const cleanBarcode = (data || '').trim();
     if (!cleanBarcode) return;
 
-    const catalogProd = findProduct(cleanBarcode);
+    const resolved = resolveScannedBarcode(cleanBarcode);
+    const catalogProd = resolved?.product;
     const prodName = catalogProd?.name || 'صنف غير مسجل بالكتالوج';
-    const priceText = catalogProd?.sellPriceCents
-      ? `${(catalogProd.sellPriceCents / 100).toFixed(2)} د.ج`
-      : undefined;
+    const priceCents = resolved?.totalPriceCents ?? catalogProd?.sellPriceCents;
+    const priceText = priceCents ? `${(priceCents / 100).toFixed(2)} د.ج` : undefined;
 
     setLastScannedProduct({
-      name: prodName,
+      name: resolved?.packLabel ? `${prodName} (${resolved.packLabel})` : prodName,
       barcode: cleanBarcode,
       price: priceText,
     });
@@ -74,9 +74,11 @@ export default function ScannerScreen() {
       return;
     }
 
+    const addedQty = resolved?.qty && resolved.qty > 0 ? resolved.qty : 1;
     // Audit mode: continuous registration without blocking dialogs
-    addItem(cleanBarcode, 1);
-    setLastScanMessage(`✅ تم تسجيل الباركود: ${cleanBarcode} (+1)`);
+    addItem(catalogProd?.barcode || cleanBarcode, addedQty);
+    const qtyLabel = resolved?.isScale ? `${addedQty} كغ` : `+${addedQty}`;
+    setLastScanMessage(`✅ تم تسجيل الباركود: ${cleanBarcode} (${qtyLabel})`);
   };
 
   const handleBarCodeScanned = async ({ data }: { type: string; data: string }) => {
@@ -102,13 +104,18 @@ export default function ScannerScreen() {
     if (scanMode === 'live') {
       await processBarcode(clean);
     } else {
-      addItem(clean, qty);
-      const catalogProd = findProduct(clean);
+      const resolved = resolveScannedBarcode(clean);
+      const catalogProd = resolved?.product;
+      const effectiveQty =
+        manualQty.trim() !== '1' || !resolved ? qty : resolved.qty > 0 ? resolved.qty : qty;
+      addItem(catalogProd?.barcode || clean, effectiveQty);
       setLastScannedProduct({
-        name: catalogProd?.name || 'صنف غير مسجل بالكتالوج',
+        name: resolved?.packLabel
+          ? `${catalogProd?.name || clean} (${resolved.packLabel})`
+          : catalogProd?.name || 'صنف غير مسجل بالكتالوج',
         barcode: clean,
       });
-      setLastScanMessage(`✅ تم إدخال ${clean} يدويًا (+${qty})`);
+      setLastScanMessage(`✅ تم إدخال ${clean} يدويًا (+${effectiveQty})`);
     }
 
     setManualBarcode('');

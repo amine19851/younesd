@@ -6,12 +6,14 @@ import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/c
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
 import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
-import { toCents } from '../../../../core/financial/money';
+import { computeCartPayableSummary } from '../../../../core/financial/taxMath';
+import { fromCents, toCents } from '../../../../core/financial/money';
 import { enqueue } from '../../../../db/outbox';
 import { uuid } from '../../../../lib/uuid';
 import { useStore } from '../../../../store/useStore';
 import { printerService, type PrinterConfig } from '../../../../core/hardware/printerService';
 import type { ReceiptData, ReceiptItem } from '../../../../core/hardware/escpos';
+import type { LoyaltyPolicy, TaxPolicy } from '../../../../api/loyaltyPromoApi';
 import type {
   Customer,
   CartItem,
@@ -39,6 +41,9 @@ interface UseCheckoutSubmitProps {
   setResetSignal: React.Dispatch<React.SetStateAction<number>>;
   setCartSessionId: (id: string) => void;
   setShowSuccessToast: (val: boolean) => void;
+  promoDiscountDzd?: number;
+  loyaltyPolicy?: LoyaltyPolicy;
+  taxPolicy?: TaxPolicy;
 }
 
 export function useCheckoutSubmit({
@@ -59,17 +64,26 @@ export function useCheckoutSubmit({
   setResetSignal,
   setCartSessionId,
   setShowSuccessToast,
+  promoDiscountDzd = 0,
+  loyaltyPolicy,
+  taxPolicy,
 }: UseCheckoutSubmitProps) {
   return useCallback(
     async ({
       sendWhatsApp,
       addChangeToCredit,
+      redeemPoints = 0,
+      supervisorPin,
+      allowOverCreditLimit = false,
     }: {
       sendWhatsApp: boolean;
       addChangeToCredit: boolean;
+      redeemPoints?: number;
+      supervisorPin?: string;
+      allowOverCreditLimit?: boolean;
     }) => {
       let advancePayment = cartLogic.cashReceived || 0;
-      const cardPaid = cartLogic.cardReceived || 0;
+      const cardPaid = cartLogic.paymentMethod === 'split' ? cartLogic.cardReceived || 0 : 0;
       const totalPaid =
         cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
 
@@ -82,15 +96,94 @@ export function useCheckoutSubmit({
         return;
       }
 
+      const isNetReturn = cartLogic.total < 0;
+      const safeRedeemPoints =
+        cartLogic.total > 0 && !isDebtSettlement && selectedCustomer
+          ? Math.max(0, Math.floor(Number(redeemPoints) || 0))
+          : 0;
+      const redeemDiscountDzd =
+        safeRedeemPoints * Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
+      const orderSummary = computeCartPayableSummary({
+        cart: cartLogic.cart,
+        globalDiscount: cartLogic.globalDiscount || 0,
+        promoDiscountDzd: cartLogic.total > 0 && !isDebtSettlement ? promoDiscountDzd : 0,
+        redeemDiscountDzd,
+        taxPolicy,
+        isReturnMode: isNetReturn,
+      });
+      const netSaleTarget =
+        cartLogic.total > 0 && !isDebtSettlement
+          ? fromCents(orderSummary.settledTotalCents)
+          : Math.abs(cartLogic.total);
+
       if (
         (cartLogic.paymentMethod === 'credit' ||
-          (cartLogic.paymentMethod === 'split' && cartLogic.total > totalPaid)) &&
+          (cartLogic.paymentMethod === 'split' && netSaleTarget > totalPaid)) &&
         !selectedCustomer
       ) {
         posSounds.playError();
         notify.warning('البيع الآجل أو المتبقي كدين يتطلب اختيار زبون.');
         return;
       }
+
+      if (
+        cartLogic.paymentMethod === 'cash' &&
+        advancePayment === 0 &&
+        cartLogic.total > 0 &&
+        !isDebtSettlement
+      ) {
+        advancePayment = netSaleTarget;
+      }
+
+      const effectivePaid =
+        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
+
+      const mathResult = calculateCheckout({
+        cartTotal: netSaleTarget,
+        amountPaid: effectivePaid,
+        hasCustomer: !!selectedCustomer,
+        paymentMethod: cartLogic.paymentMethod,
+        creditMarkupPct: cartLogic.creditMarkupPct,
+        customerDebt: selectedCustomer?.debt || 0,
+        customerCreditBalance: selectedCustomer?.creditBalance || 0,
+        isReturn: isNetReturn,
+      });
+
+      const rawRole = (
+        useStore.getState() as unknown as {
+          currentUser?: { role?: string | { name?: string } };
+        }
+      )?.currentUser?.role;
+      const currentRole = typeof rawRole === 'string' ? rawRole : rawRole?.name;
+      const isManagerOrAdmin = currentRole === 'admin' || currentRole === 'manager';
+
+      // Client-side pre-guard mirroring server blacklist & credit limit rules before Outbox enqueue
+      if (
+        !isTrainingMode &&
+        !isDebtSettlement &&
+        !isNetReturn &&
+        selectedCustomer &&
+        mathResult.newDebtFromSale > 0
+      ) {
+        if (selectedCustomer.blacklist) {
+          posSounds.playError();
+          notify.error('لا يمكن البيع بالدين لزبون مدرج في القائمة السوداء.');
+          return;
+        }
+        const creditLimit = Number(selectedCustomer.creditLimit ?? 0);
+        if (
+          creditLimit > 0 &&
+          mathResult.finalDebt > creditLimit &&
+          !(allowOverCreditLimit && isManagerOrAdmin)
+        ) {
+          posSounds.playError();
+          notify.error(
+            `تجاوز الزبون الحد الائتماني المسموح به (${creditLimit.toLocaleString('fr-DZ')} دج). الدين النهائي المتوقع: ${mathResult.finalDebt.toLocaleString('fr-DZ')} دج.`
+          );
+          return;
+        }
+      }
+
       if (isSubmittingRef.current) return;
       isSubmittingRef.current = true;
       setIsSubmitting(true);
@@ -109,32 +202,7 @@ export function useCheckoutSubmit({
       }
 
       const now = Date.now();
-      const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
-
-      const isNetReturn = cartLogic.total < 0;
-
-      if (
-        cartLogic.paymentMethod === 'cash' &&
-        advancePayment === 0 &&
-        cartLogic.total > 0 &&
-        !isDebtSettlement
-      ) {
-        advancePayment = Math.abs(cartLogic.total);
-      }
-
-      const effectivePaid =
-        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
-
-      const mathResult = calculateCheckout({
-        cartTotal: Math.abs(cartLogic.total),
-        amountPaid: effectivePaid,
-        hasCustomer: !!selectedCustomer,
-        paymentMethod: cartLogic.paymentMethod,
-        creditMarkupPct: cartLogic.creditMarkupPct,
-        customerDebt: selectedCustomer?.debt || 0,
-        customerCreditBalance: selectedCustomer?.creditBalance || 0,
-        isReturn: isNetReturn,
-      });
+      const newDocId = `DOC-${isNetReturn ? 'RET' : 'SALE'}-${now}-${uuid().slice(0, 6)}`;
 
       const finalAmount = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
 
@@ -155,27 +223,35 @@ export function useCheckoutSubmit({
           ? effectivePaid - mathResult.effectiveTotal
           : mathResult.surplusToCredit;
 
-      const newDoc = {
+      const settledDebtPaid = advancePayment + cardPaid;
+      const newDoc: ErpDocument & { clientDocId?: string } = {
         id: newDocId,
+        clientDocId: newDocId,
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
         date: new Date(now).toISOString(),
-        amount: isDebtSettlement ? advancePayment : finalAmount,
-        amountCents: toCents(isDebtSettlement ? advancePayment : finalAmount),
+        amount: isDebtSettlement ? settledDebtPaid : finalAmount,
+        amountCents: toCents(isDebtSettlement ? settledDebtPaid : finalAmount),
         cashier: cashierName,
-        markupAmount: mathResult.markupAmount,
-        markupAmountCents: toCents(mathResult.markupAmount),
-        markupPct: cartLogic.creditMarkupPct,
+        pendingSync: true,
+        metadata: selectedCustomer ? { customerId: selectedCustomer.id } : {},
         details: isDebtSettlement
           ? []
-          : cartLogic.cart.map((item: CartItem) => {
-              return {
+          : {
+              cart: cartLogic.cart.map((item: CartItem) => ({
                 id: item.id,
                 name: item.name,
                 qty: item.qty,
                 price: item.price || item.sellPrice || 0,
                 cost: item.buyPrice || 0,
-              };
-            }),
+              })),
+              discountCents: orderSummary.totalDiscountCents,
+              ...(orderSummary.totalTaxCents > 0
+                ? {
+                    taxAmountCents: orderSummary.totalTaxCents,
+                    taxAmount: fromCents(orderSummary.totalTaxCents),
+                  }
+                : {}),
+            },
       };
 
       const entries = buildLedgerEntries({
@@ -192,7 +268,39 @@ export function useCheckoutSubmit({
         usedCreditBalance,
         surplusToCredit,
         markupAmount: mathResult.markupAmount,
+        taxAmount: fromCents(orderSummary.totalTaxCents),
+      }).map(entry => ({
+        ...entry,
+        pendingSync: true,
+      }));
+
+      const nextProducts = updateInventoryAfterSale(
+        products,
+        cartLogic.cart,
+        isNetReturn
+      ) as Product[];
+      const origById = new Map(products.map(orig => [String(orig.id), orig]));
+      const changedProducts: Product[] = [];
+      const productRollbacks: Array<{ id: string | number; previousShopStock: number }> = [];
+      nextProducts.forEach(nextProd => {
+        const prevProd = origById.get(String(nextProd.id));
+        if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
+          changedProducts.push(nextProd);
+          if (prevProd) {
+            productRollbacks.push({
+              id: prevProd.id,
+              previousShopStock: Number(prevProd.shopStock ?? 0),
+            });
+          }
+        }
       });
+
+      const optimisticRollback = {
+        type: 'checkout_optimistic' as const,
+        clientDocId: newDocId,
+        previousCustomer: selectedCustomer ? { ...selectedCustomer } : null,
+        productRollbacks,
+      };
 
       try {
         const idempotencyKey = cartSessionId || crypto.randomUUID();
@@ -201,14 +309,18 @@ export function useCheckoutSubmit({
             endpoint: '/api/returns/quick',
             method: 'POST',
             payload: {
+              clientDocId: newDocId,
               cart: cartLogic.cart.map((i: CartItem) => ({
                 id: i.id,
                 qty: Math.abs(Number(i.qty) || 0),
                 isScale: i.isScale,
                 isWholesale: i.isWholesale,
                 isSemiWholesale: i.isSemiWholesale,
-                isManualPrice: i.isManualPrice,
+                isManualPrice: Boolean(i.isManualPrice),
                 unitType: i.unitType,
+                ...(i.packBarcode
+                  ? { packBarcode: i.packBarcode, packLabel: i.packLabel, packUnits: i.packUnits }
+                  : {}),
                 price: i.price,
                 priceCents: Math.round((i.price || 0) * 100),
               })),
@@ -216,28 +328,44 @@ export function useCheckoutSubmit({
               paymentMethod: cartLogic.paymentMethod,
               customerId: selectedCustomer?.id ?? null,
               idempotencyKey,
-              clientTotal: Math.abs(cartLogic.total),
-              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              clientTotal: Math.abs(netSaleTarget),
+              clientTotalCents: toCents(Math.abs(netSaleTarget)),
               globalDiscount: cartLogic.globalDiscount || 0,
-              globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+              globalDiscountCents: toCents(cartLogic.globalDiscount || 0),
+              ...(supervisorPin ? { supervisorPin } : {}),
             },
             idempotencyKey,
+            rollback: optimisticRollback,
           });
         } else {
           await enqueue({
             endpoint: '/api/checkout',
             method: 'POST',
             payload: {
-              cart: cartLogic.cart.map((i: CartItem) => ({
-                id: i.id,
-                qty: i.qty,
-                isWholesale: i.isWholesale,
-                isSemiWholesale: i.isSemiWholesale,
-                isManualPrice: i.isManualPrice,
-                unitType: i.unitType,
-                price: i.price,
-                priceCents: Math.round((i.price || 0) * 100),
-              })),
+              clientDocId: newDocId,
+              cart: cartLogic.cart.map((i: CartItem) => {
+                const sendClientPrice = Boolean(
+                  i.isManualPrice || i.isScale || i.barcode === '999999999' || i.packBarcode
+                );
+                return {
+                  id: i.id,
+                  qty: i.qty,
+                  barcode: i.barcode,
+                  isScale: Boolean(i.isScale),
+                  isWholesale: Boolean(i.isWholesale),
+                  isSemiWholesale: Boolean(i.isSemiWholesale),
+                  isManualPrice: Boolean(i.isManualPrice),
+                  unitType: i.unitType,
+                  ...(sendClientPrice
+                    ? {
+                        price: i.price,
+                        priceCents: Math.round((i.price || 0) * 100),
+                      }
+                    : {}),
+                  ...(i.packBarcode ? { packBarcode: i.packBarcode } : {}),
+                  ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
+                };
+              }),
               paymentMethod: cartLogic.paymentMethod,
               customerId: selectedCustomer?.id ?? null,
               amountPaid: advancePayment,
@@ -246,30 +374,24 @@ export function useCheckoutSubmit({
               cardPaidCents: Math.round((cardPaid || 0) * 100),
               addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
               idempotencyKey,
-              clientTotal: Math.abs(cartLogic.total),
-              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              clientTotal: netSaleTarget,
+              clientTotalCents: toCents(netSaleTarget),
               globalDiscount: cartLogic.globalDiscount || 0,
               globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+              ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
+              ...(allowOverCreditLimit && isManagerOrAdmin ? { allowOverCreditLimit: true } : {}),
               creditMarkupPct: cartLogic.creditMarkupPct,
             },
             idempotencyKey,
+            rollback: optimisticRollback,
           });
         }
 
         setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
         setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
 
-        const nextProducts = updateInventoryAfterSale(
-          products,
-          cartLogic.cart,
-          cartLogic.isReturnMode
-        ) as Product[];
-        const origById = new Map(products.map(orig => [String(orig.id), orig]));
-        nextProducts.forEach(nextProd => {
-          const prevProd = origById.get(String(nextProd.id));
-          if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
-            upsertProduct(nextProd);
-          }
+        changedProducts.forEach(nextProd => {
+          upsertProduct(nextProd);
         });
 
         if (selectedCustomer) {
@@ -279,7 +401,12 @@ export function useCheckoutSubmit({
             cartLogic.isReturnMode,
             newDebtFromSale,
             usedCreditBalance,
-            surplusToCredit
+            surplusToCredit,
+            {
+              redeemPoints: safeRedeemPoints,
+              earnDzdPerPoint: loyaltyPolicy?.earnDzdPerPoint ?? 100,
+              loyaltyEnabled: loyaltyPolicy?.loyaltyEnabled ?? true,
+            }
           );
           setCustomers((prev: Customer[]) =>
             prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
@@ -320,6 +447,12 @@ export function useCheckoutSubmit({
           barcode: item.barcode,
         }));
 
+        const receiptTaxRate =
+          taxPolicy?.tvaEnabled && (taxPolicy?.taxPercent || 0) > 0 ? taxPolicy.taxPercent : 0;
+        const finalCents = toCents(Math.abs(finalAmount));
+        const receiptTaxCents = orderSummary.totalTaxCents;
+        const receiptDiscountCents = orderSummary.totalDiscountCents;
+
         const receiptData: ReceiptData = {
           invoiceNumber: newDocId,
           date: new Date(now),
@@ -327,9 +460,10 @@ export function useCheckoutSubmit({
           customerName: selectedCustomer?.name,
           customerPhone: selectedCustomer?.phone,
           items: receiptItems,
-          subtotalCents: toCents(Math.abs(cartLogic.total) + (cartLogic.globalDiscount || 0)),
-          discountCents: toCents(cartLogic.globalDiscount || 0),
-          totalCents: toCents(Math.abs(finalAmount)),
+          subtotalCents: orderSummary.subtotalCents,
+          discountCents: receiptDiscountCents,
+          ...(receiptTaxCents > 0 ? { taxCents: receiptTaxCents, taxPercent: receiptTaxRate } : {}),
+          totalCents: finalCents,
           payments: {
             cashCents: toCents(advancePayment || 0),
             cardCents: toCents(cardPaid || 0),
@@ -392,6 +526,11 @@ export function useCheckoutSubmit({
           notify.error(
             `المخزون غير كافٍ لـ "${apiErr.productName}" — المتوفر: ${apiErr.available}`
           );
+        } else if (
+          apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
+          apiErr?.code === 'INVALID_SUPERVISOR_PIN'
+        ) {
+          notify.error('رمز المشرف (PIN) مطلوب أو غير صحيح لإتمام المرتجع');
         } else {
           notify.error('فشل إتمام العملية. حاول مرة أخرى.');
         }
@@ -418,6 +557,9 @@ export function useCheckoutSubmit({
       setResetSignal,
       setCartSessionId,
       setShowSuccessToast,
+      promoDiscountDzd,
+      loyaltyPolicy,
+      taxPolicy,
     ]
   );
 }
