@@ -81,11 +81,23 @@ export const createInventorySlice: StateCreator<
     const dbUpdates: Product[] = [];
 
     changedProducts.forEach((changed: Partial<Product>) => {
-      if (!changed) return;
-      const parsedProduct = parseProduct(changed) as Product;
-      if (delSet.has(String(parsedProduct.id))) return;
+      if (!changed || changed.id === undefined || changed.id === null) return;
+      const changedId = String(changed.id);
+      if (delSet.has(changedId)) return;
 
-      const index = newProducts.findIndex((p: Product) => p.id === parsedProduct.id);
+      const index = newProducts.findIndex((p: Product) => String(p.id) === changedId);
+      const existing = index !== -1 ? newProducts[index] : undefined;
+      // Preserve existing product fields when callers (e.g. rollbacks/deltas) pass partial patches
+      const mergedInput = existing
+        ? {
+            ...existing,
+            ...Object.fromEntries(
+              Object.entries(changed).filter(([, value]) => value !== undefined)
+            ),
+          }
+        : changed;
+      const parsedProduct = parseProduct(mergedInput) as Product;
+
       if (index !== -1) {
         newProducts[index] = parsedProduct;
       } else {

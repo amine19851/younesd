@@ -33,17 +33,20 @@ function isPortAvailable(port) {
   });
 }
 
-async function resolveAvailableBackendPort(preferredPort = 3000, maxAttempts = 20) {
-  for (let offset = 0; offset <= maxAttempts; offset++) {
-    const candidate = preferredPort + offset;
-    if (await isPortAvailable(candidate)) {
-      if (offset > 0) {
-        console.warn(`[electron] Port ${preferredPort} busy, using fallback port ${candidate}`);
-      }
-      return candidate;
+async function ensureFixedBackendPortAvailable(
+  port = BACKEND_PORT,
+  maxAttempts = 12,
+  delayMs = 250
+) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (await isPortAvailable(port)) {
+      return true;
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise(resolve => setTimeout(resolve, delayMs));
     }
   }
-  return preferredPort;
+  return false;
 }
 
 function getAllowedAppOrigins() {
@@ -243,7 +246,7 @@ function applyWindowSecurityGuards(win) {
   }
 }
 
-async function createWindow() {
+async function createWindow({ portBlocked = false } = {}) {
   const iconPath = path.join(__dirname, 'public', 'icons', 'icon-512.png');
 
   mainWindow = new BrowserWindow({
@@ -302,6 +305,20 @@ async function createWindow() {
     await waitForServer(BACKEND_PORT, 20);
     mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools();
+  } else if (portBlocked) {
+    const logPath = path.join(app.getPath('userData'), 'logs', 'backend.log');
+    const errHtml = `<!doctype html>
+<html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="text-align:center;max-width:560px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
+    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ المنفذ ${BACKEND_PORT} محجوز حالياً</h1>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.7;margin-bottom:16px;">رفض التطبيق الانتقال إلى منفذ بديل لحماية عمليات البيع المحفوظة دون اتصال (Outbox). قد تكون هناك نسخة سابقة من SuperPOS لا تزال تغلق أو برنامج آخر يستخدم المنفذ ${BACKEND_PORT}. أغلق البرنامج الشاغل ثم أعد تشغيل SuperPOS.</p>
+    <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
+      <strong>Log file:</strong><br/>${logPath}
+    </div>
+    <button onclick="window.close()" style="padding:12px 28px;background:#dc2626;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:bold;">إغلاق النافذة</button>
+  </div>
+</html>`;
+    mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errHtml)}`);
   } else {
     // Wait for the local backend to be healthy before loading
     const serverReady = await waitForServer(BACKEND_PORT);
@@ -774,19 +791,29 @@ if (!gotTheLock) {
       }
     };
 
-    const bootDesktop = () => {
+    const bootDesktop = (options = {}) => {
+      if (options.portBlocked) {
+        createWindow({ portBlocked: true });
+        return;
+      }
       startBackend();
       createWindow();
       startUpdater();
     };
 
     if (!process.env.PORT && app.isPackaged) {
-      void resolveAvailableBackendPort(BACKEND_PORT)
-        .then(resolved => {
-          BACKEND_PORT = resolved;
+      void ensureFixedBackendPortAvailable(BACKEND_PORT)
+        .then(available => {
+          if (!available) {
+            console.error(
+              `[electron] Port ${BACKEND_PORT} is already in use; refusing fallback port to preserve offline Outbox origin.`
+            );
+            bootDesktop({ portBlocked: true });
+            return;
+          }
+          bootDesktop();
         })
-        .catch(() => {})
-        .finally(bootDesktop);
+        .catch(() => bootDesktop());
     } else {
       bootDesktop();
     }

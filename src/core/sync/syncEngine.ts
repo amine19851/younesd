@@ -429,7 +429,11 @@ class SyncEngine {
           previousDocument?: unknown;
           clientDocId?: string;
           previousCustomer?: Customer | null;
-          productRollbacks?: Array<{ id: string | number; previousShopStock: number }>;
+          productRollbacks?: Array<{
+            id: string | number;
+            previousShopStock: number;
+            previousProduct?: Partial<Product>;
+          }>;
         }
       | undefined;
     if (!rollback) return;
@@ -482,14 +486,43 @@ class SyncEngine {
       }
       if (Array.isArray(productRollbacks) && productRollbacks.length > 0) {
         if (typeof state.updateProductsDelta === 'function') {
-          await state
-            .updateProductsDelta(
-              productRollbacks.map(r => ({
-                id: resolveEntityId(r.id),
+          const restoredProducts: Partial<Product>[] = [];
+          for (const r of productRollbacks) {
+            const resolvedId = resolveEntityId(r.id);
+            const inMemory = Array.isArray(state.products)
+              ? state.products.find(
+                  p => String(p.id) === String(resolvedId) || String(p.id) === String(r.id)
+                )
+              : undefined;
+            const inDexie =
+              !inMemory && typeof db.products?.get === 'function'
+                ? ((await db.products.get(resolvedId as never).catch(() => undefined)) ??
+                  (resolvedId !== r.id
+                    ? await db.products.get(r.id as never).catch(() => undefined)
+                    : undefined))
+                : undefined;
+            const baseProduct =
+              r.previousProduct &&
+              typeof r.previousProduct === 'object' &&
+              (r.previousProduct.name || r.previousProduct.barcode)
+                ? r.previousProduct
+                : inMemory || inDexie;
+
+            if (baseProduct) {
+              restoredProducts.push({
+                ...baseProduct,
+                id: resolvedId,
                 shopStock: r.previousShopStock,
-              })) as Partial<Product>[]
-            )
-            .catch(() => {});
+              });
+            } else {
+              logger.warn(
+                `[SYNC] Skipping stock rollback for product ${String(resolvedId)}: base record missing from snapshot/store/Dexie`
+              );
+            }
+          }
+          if (restoredProducts.length > 0) {
+            await state.updateProductsDelta(restoredProducts).catch(() => {});
+          }
         }
       }
     }

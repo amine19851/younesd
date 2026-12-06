@@ -10,6 +10,8 @@ const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService')
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
 
+const MAX_PUSH_EVENTS_PER_BATCH = 500;
+
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
  */
@@ -89,6 +91,19 @@ router.post(['/push', '/sync/push'], (req, res) => {
 
     if (!verifyDeviceToken(device, req)) {
       return res.status(401).json({ error: 'Invalid or missing device credentials' });
+    }
+
+    if (events.length > MAX_PUSH_EVENTS_PER_BATCH) {
+      return res.status(400).json({
+        error: `Batch size exceeds limit of ${MAX_PUSH_EVENTS_PER_BATCH} events`,
+        code: 'BATCH_LIMIT_EXCEEDED',
+        maxBatchSize: MAX_PUSH_EVENTS_PER_BATCH,
+      });
+    }
+    if (events.some(ev => !ev || typeof ev !== 'object' || Array.isArray(ev))) {
+      return res
+        .status(400)
+        .json({ error: 'Invalid event entry in payload', code: 'INVALID_EVENT_PAYLOAD' });
     }
 
     let insertedCount = 0;

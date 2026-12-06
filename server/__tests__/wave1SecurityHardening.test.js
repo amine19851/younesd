@@ -486,4 +486,45 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
     expect(Array.isArray(logs)).toBe(true);
     expect(logs.length).toBeGreaterThan(0);
   });
+
+  it('11. socketService does not bypass Socket.IO or /api/live-ticker auth when NODE_ENV=test outside VITEST', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevVitest = process.env.VITEST;
+    process.env.NODE_ENV = 'test';
+    delete process.env.VITEST;
+    try {
+      await new Promise((resolve, reject) => {
+        const client = Client(baseUrl, {
+          auth: { role: 'admin' },
+          transports: ['websocket'],
+          reconnection: false,
+        });
+        client.on('connect', () => {
+          client.disconnect();
+          reject(new Error('Should not allow unauthenticated Socket.IO connection without VITEST'));
+        });
+        client.on('connect_error', err => {
+          expect(err.message).toMatch(/Authentication token required/i);
+          client.disconnect();
+          resolve();
+        });
+      });
+
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/api/live-ticker`);
+        ws.on('unexpected-response', (_req, res) => {
+          expect(res.statusCode).toBe(401);
+          resolve();
+        });
+        ws.on('open', () => {
+          ws.close();
+          reject(new Error('Should not allow unauthenticated /api/live-ticker WS without VITEST'));
+        });
+        ws.on('error', () => resolve());
+      });
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevVitest !== undefined) process.env.VITEST = prevVitest;
+    }
+  });
 });

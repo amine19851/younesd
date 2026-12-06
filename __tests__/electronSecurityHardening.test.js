@@ -216,4 +216,112 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
     permHandler({ getURL: () => 'https://evil.example/' }, 'geolocation', permDenyCb);
     expect(permDenyCb).toHaveBeenCalledWith(false);
   });
+
+  it('refuses port fallback (3001) in packaged mode when port 3000 is busy to protect Outbox origin', async () => {
+    const electronMainPath = path.resolve(process.cwd(), 'electron-main.cjs');
+    const mainRequire = createRequire(electronMainPath);
+    const code = fs.readFileSync(electronMainPath, 'utf8');
+
+    const loadedUrls = [];
+    const spawnSpy = vi.fn();
+
+    class MockBrowserWindow {
+      constructor() {
+        this.webContents = {
+          openDevTools: vi.fn(),
+          setWindowOpenHandler: vi.fn(),
+          on: vi.fn(),
+          session: {
+            clearStorageData: vi.fn(() => Promise.resolve()),
+          },
+        };
+      }
+      loadURL = vi.fn(u => loadedUrls.push(u));
+      once = vi.fn();
+      on = vi.fn();
+      show = vi.fn();
+      maximize = vi.fn();
+      isDestroyed = () => false;
+      static getAllWindows() {
+        return [];
+      }
+    }
+
+    const busyNetMock = {
+      createServer: () => {
+        const handlers = {};
+        return {
+          unref: vi.fn(),
+          once: (evt, cb) => {
+            handlers[evt] = cb;
+          },
+          listen: () => {
+            if (handlers.error) handlers.error(new Error('EADDRINUSE'));
+          },
+          close: cb => {
+            if (cb) cb();
+          },
+        };
+      },
+    };
+
+    const errorConsoleSpy = vi.fn();
+    const sandbox = {
+      require: id => {
+        if (id === 'electron') {
+          return {
+            app: {
+              isPackaged: true,
+              getPath: () => tempDir,
+              requestSingleInstanceLock: () => true,
+              whenReady: () => Promise.resolve(),
+              on: vi.fn(),
+              quit: vi.fn(),
+            },
+            BrowserWindow: MockBrowserWindow,
+            ipcMain: { on: vi.fn() },
+            safeStorage: mockSafeStorage,
+            shell: { openExternal: vi.fn() },
+            session: {
+              defaultSession: { setPermissionRequestHandler: vi.fn() },
+            },
+          };
+        }
+        if (id === 'net') return busyNetMock;
+        if (id === 'child_process') return { spawn: spawnSpy, execFileSync: vi.fn() };
+        if (id === 'electron-updater') throw new Error('not installed');
+        if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
+        return require(id);
+      },
+      process: {
+        ...process,
+        env: {}, // do not override PORT so packaged boot must check port 3000
+        resourcesPath: tempDir,
+      },
+      __dirname: process.cwd(),
+      __filename: electronMainPath,
+      console: { ...console, error: errorConsoleSpy },
+      setTimeout: (fn, _ms) => setTimeout(fn, 0),
+      clearTimeout,
+      Buffer,
+      URL,
+      Promise,
+      encodeURIComponent,
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 5));
+    }
+
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(loadedUrls).toHaveLength(1);
+    expect(loadedUrls[0]).toMatch(/^data:text\/html;charset=utf-8,/);
+    const decoded = decodeURIComponent(loadedUrls[0].split(',')[1]);
+    expect(decoded).toContain('3000');
+    expect(decoded).toContain('Outbox');
+    expect(errorConsoleSpy).toHaveBeenCalledWith(expect.stringContaining('refusing fallback port'));
+  });
 });

@@ -3,6 +3,7 @@ import { useStore } from '../useStore';
 import { Supplier } from '../../data/procurementTypes';
 import { Product } from '../../shared/types';
 import { enqueue } from '../../db/outbox';
+import { syncEngine } from '../../core/sync/syncEngine';
 
 vi.mock('../../db/database', () => ({
   db: {
@@ -349,5 +350,92 @@ describe('useStore', () => {
     await removeProduct('prod1');
     products = useStore.getState().products;
     expect(products.length).toBe(0);
+  });
+
+  it('updateProductsDelta merges partial patches without wiping name, barcode, or prices', async () => {
+    useStore.setState({
+      products: [
+        {
+          id: 55,
+          name: 'حليب كامل الدسم',
+          barcode: '613005500',
+          category: 'ألبان',
+          shopStock: 12,
+          warehouseStock: 30,
+          minStock: 5,
+          buyPrice: 90,
+          buyPriceCents: 9000,
+          sellPrice: 120,
+          sellPriceCents: 12000,
+          salesHistory: [],
+          expiryBatches: [{ batchNo: 'L1', expiryDate: '2026-12-31', qty: 12 }],
+          metadata: {},
+        },
+      ],
+    });
+
+    await useStore.getState().updateProductsDelta([
+      {
+        id: '55' as unknown as number,
+        shopStock: 15,
+        name: undefined,
+      },
+    ]);
+
+    const updated = useStore.getState().products.find(p => String(p.id) === '55');
+    expect(updated).toBeDefined();
+    expect(updated?.shopStock).toBe(15);
+    expect(updated?.name).toBe('حليب كامل الدسم');
+    expect(updated?.barcode).toBe('613005500');
+    expect(updated?.sellPrice).toBe(120);
+    expect(updated?.sellPriceCents).toBe(12000);
+    expect(updated?.buyPriceCents).toBe(9000);
+    expect(updated?.expiryBatches).toHaveLength(1);
+  });
+
+  it('syncEngine.rollbackOutboxItem restores shopStock while preserving product identity fields', async () => {
+    const fullProduct: Product = {
+      id: 77,
+      name: 'قهوة ممتازة',
+      barcode: '613007700',
+      category: 'مشروبات',
+      shopStock: 8,
+      warehouseStock: 20,
+      minStock: 2,
+      buyPrice: 400,
+      buyPriceCents: 40000,
+      sellPrice: 550,
+      sellPriceCents: 55000,
+      salesHistory: [],
+      expiryBatches: [],
+      metadata: {},
+    };
+
+    // Case A: legacy rollback payload containing only id and previousShopStock
+    useStore.setState({ products: [{ ...fullProduct, shopStock: 5 }] });
+    await syncEngine.rollbackOutboxItem({
+      rollback: {
+        type: 'checkout_optimistic',
+        productRollbacks: [{ id: 77, previousShopStock: 8 }],
+      },
+    });
+    const afterLegacyRollback = useStore.getState().products.find(p => String(p.id) === '77');
+    expect(afterLegacyRollback?.shopStock).toBe(8);
+    expect(afterLegacyRollback?.name).toBe('قهوة ممتازة');
+    expect(afterLegacyRollback?.barcode).toBe('613007700');
+    expect(afterLegacyRollback?.sellPriceCents).toBe(55000);
+
+    // Case B: rollback after reload when store is empty, using embedded previousProduct snapshot
+    useStore.setState({ products: [] });
+    await syncEngine.rollbackOutboxItem({
+      rollback: {
+        type: 'checkout_optimistic',
+        productRollbacks: [{ id: 77, previousShopStock: 10, previousProduct: fullProduct }],
+      },
+    });
+    const afterSnapshotRollback = useStore.getState().products.find(p => String(p.id) === '77');
+    expect(afterSnapshotRollback?.shopStock).toBe(10);
+    expect(afterSnapshotRollback?.name).toBe('قهوة ممتازة');
+    expect(afterSnapshotRollback?.sellPrice).toBe(550);
   });
 });
