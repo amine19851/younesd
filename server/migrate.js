@@ -6,7 +6,44 @@ function isTestEnvironment() {
   return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
 }
 
-function createPreMigrationSnapshot(db, fromVersion, toVersion, backupsDirOption) {
+function prunePreMigrationSnapshots(targetBackupsDir, keepCount = 5) {
+  if (!fs.existsSync(targetBackupsDir) || !Number.isInteger(keepCount) || keepCount < 1) {
+    return 0;
+  }
+  const snapshots = fs
+    .readdirSync(targetBackupsDir)
+    .filter(f => /^pre-migration-v\d+-to-v\d+-.*\.db$/.test(f))
+    .map(name => {
+      const fullPath = path.join(targetBackupsDir, name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.statSync(fullPath).mtimeMs;
+      } catch {
+        mtimeMs = 0;
+      }
+      return { name, fullPath, mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+
+  let removed = 0;
+  for (const stale of snapshots.slice(keepCount)) {
+    try {
+      fs.unlinkSync(stale.fullPath);
+      removed += 1;
+    } catch {
+      /* non-fatal if another handle holds file temporarily */
+    }
+  }
+  return removed;
+}
+
+function createPreMigrationSnapshot(
+  db,
+  fromVersion,
+  toVersion,
+  backupsDirOption,
+  maxSnapshots = 5
+) {
   const targetBackupsDir = backupsDirOption || require('./config/paths').backupsDir;
   if (!fs.existsSync(targetBackupsDir)) {
     fs.mkdirSync(targetBackupsDir, { recursive: true });
@@ -19,29 +56,42 @@ function createPreMigrationSnapshot(db, fromVersion, toVersion, backupsDirOption
   );
   const partialPath = `${destPath}.partial`;
 
-  if (fs.existsSync(partialPath)) {
-    try {
-      fs.unlinkSync(partialPath);
-    } catch {
-      /* ignore */
+  const cleanupPartial = () => {
+    for (const candidate of [partialPath, `${partialPath}-wal`, `${partialPath}-shm`]) {
+      if (fs.existsSync(candidate)) {
+        try {
+          fs.unlinkSync(candidate);
+        } catch {
+          /* ignore */
+        }
+      }
     }
-  }
+  };
 
-  db.prepare('VACUUM INTO ?').run(partialPath);
+  cleanupPartial();
 
-  const Database = require('better-sqlite3');
-  const checkDb = new Database(partialPath, { readonly: true });
   try {
-    const res = checkDb.pragma('integrity_check', { simple: true });
-    const integrity = res?.integrity_check ?? res;
-    if (integrity !== 'ok') {
-      throw new Error(`PRE_MIGRATION_BACKUP_CORRUPT: ${integrity}`);
+    db.prepare('VACUUM INTO ?').run(partialPath);
+
+    const Database = require('better-sqlite3');
+    const checkDb = new Database(partialPath, { readonly: true });
+    try {
+      const res = checkDb.pragma('integrity_check', { simple: true });
+      const integrity = res?.integrity_check ?? res;
+      if (integrity !== 'ok') {
+        throw new Error(`PRE_MIGRATION_BACKUP_CORRUPT: ${integrity}`);
+      }
+    } finally {
+      checkDb.close();
     }
-  } finally {
-    checkDb.close();
+
+    fs.renameSync(partialPath, destPath);
+  } catch (err) {
+    cleanupPartial();
+    throw err;
   }
 
-  fs.renameSync(partialPath, destPath);
+  prunePreMigrationSnapshots(targetBackupsDir, maxSnapshots);
   return destPath;
 }
 
@@ -116,7 +166,8 @@ function runMigrations(db, opts = {}) {
         db,
         maxAppliedVersion,
         targetVersion,
-        opts.backupsDir
+        opts.backupsDir,
+        opts.maxPreMigrationSnapshots
       );
       db._lastPreMigrationBackup = preMigrationBackupPath;
     }
@@ -173,4 +224,4 @@ function runMigrations(db, opts = {}) {
   };
 }
 
-module.exports = { runMigrations, createPreMigrationSnapshot };
+module.exports = { runMigrations, createPreMigrationSnapshot, prunePreMigrationSnapshots };

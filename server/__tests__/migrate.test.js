@@ -3,7 +3,11 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { runMigrations } from '../migrate.js';
+import {
+  runMigrations,
+  createPreMigrationSnapshot,
+  prunePreMigrationSnapshots,
+} from '../migrate.js';
 
 describe('SQLite Migration Runner', () => {
   let tempDir;
@@ -181,5 +185,74 @@ describe('SQLite Migration Runner', () => {
     snapDb.close();
 
     db5.close();
+  });
+
+  it('T6: createPreMigrationSnapshot removes leftover .partial file on error (e.g. failure during VACUUM INTO)', () => {
+    const snapDir = path.join(tempDir, 't6-partial-cleanup');
+    fs.mkdirSync(snapDir, { recursive: true });
+    const failingDb = {
+      prepare() {
+        return {
+          run(partialPath) {
+            fs.writeFileSync(partialPath, 'incomplete-partial-data');
+            throw new Error('ENOSPC: no space left on device');
+          },
+        };
+      },
+    };
+
+    expect(() => createPreMigrationSnapshot(failingDb, 1, 2, snapDir)).toThrow(/ENOSPC/);
+    const leftovers = fs.readdirSync(snapDir);
+    expect(leftovers).toEqual([]);
+  });
+
+  it('T7: prunePreMigrationSnapshots keeps only latest maxSnapshots pre-migration backups', () => {
+    const rotDir = path.join(tempDir, 't7-rotation');
+    fs.mkdirSync(rotDir, { recursive: true });
+
+    for (let i = 1; i <= 4; i++) {
+      const f = path.join(
+        rotDir,
+        `pre-migration-v${i}-to-v${i + 1}-2026-12-0${i}T00-00-00-000Z.db`
+      );
+      fs.writeFileSync(f, `snap-${i}`);
+      const t = new Date(2026, 11, i, 12, 0, 0);
+      fs.utimesSync(f, t, t);
+    }
+
+    const removed = prunePreMigrationSnapshots(rotDir, 2);
+    expect(removed).toBe(2);
+    const remaining = fs.readdirSync(rotDir).sort();
+    expect(remaining).toHaveLength(2);
+    expect(remaining[0]).toContain('v3-to-v4');
+    expect(remaining[1]).toContain('v4-to-v5');
+  });
+
+  it('T8: server/migrations contains valid non-empty SQL files and no unexpected duplicate numeric prefixes', () => {
+    const migrationsDir = path.join(__dirname, '..', 'migrations');
+    const files = fs
+      .readdirSync(migrationsDir)
+      .filter(f => f.endsWith('.sql'))
+      .sort();
+    const byPrefix = new Map();
+    for (const f of files) {
+      const m = f.match(/^(\d{4})_([a-z0-9_]+)\.sql$/);
+      expect(m, `Invalid filename: ${f}`).not.toBeNull();
+      const content = fs.readFileSync(path.join(migrationsDir, f), 'utf8').trim();
+      expect(content.length, `Empty migration: ${f}`).toBeGreaterThan(0);
+      const prefix = m[1];
+      if (!byPrefix.has(prefix)) byPrefix.set(prefix, []);
+      byPrefix.get(prefix).push(f);
+    }
+    for (const [prefix, list] of byPrefix.entries()) {
+      if (prefix === '0040') {
+        expect(list).toEqual([
+          '0040_phase3_mobile_count_barcodes.sql',
+          '0040_return_document_indexes.sql',
+        ]);
+      } else {
+        expect(list, `Duplicate prefix ${prefix}`).toHaveLength(1);
+      }
+    }
   });
 });

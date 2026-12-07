@@ -153,13 +153,13 @@ describe('guard-git.mjs commit mode', () => {
     git(['checkout', 'main']);
   });
 
-  // Documents GUARD-DETACHED-OPEN-01: on a detached HEAD the guard currently
-  // ALLOWS the commit, because rev-parse --abbrev-ref HEAD returns "HEAD".
-  // CI checkouts are always detached. Recorded, not fixed, in this channel.
-  it('currently allows a commit on a detached HEAD', () => {
+  // Enforces GUARD-DETACHED-BLOCK-01: detached HEAD commits are blocked locally
+  // just like protected branch commits, preventing orphaned history.
+  it('blocks a commit on a detached HEAD', () => {
     git(['checkout', '--detach']);
     const r = runGuard('commit', '');
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(1);
+    expect(String(r.stderr)).toContain('[pro-guard] BLOCKED');
     git(['checkout', 'main']);
   });
 });
