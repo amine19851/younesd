@@ -28,56 +28,68 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
+  private isChunkLoadError(error: Pick<Error, 'message'> | null | undefined): boolean {
+    const errorMsg = error?.message || '';
+    return (
+      errorMsg.includes('Failed to fetch dynamically imported module') ||
+      errorMsg.includes('Importing a module script failed') ||
+      errorMsg.includes('error loading dynamically imported module')
+    );
+  }
+
+  private async clearCachesAndReload(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const tasks: Array<Promise<unknown>> = [];
+
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        typeof navigator.serviceWorker?.getRegistrations === 'function'
+      ) {
+        tasks.push(
+          navigator.serviceWorker
+            .getRegistrations()
+            .then(regs => Promise.allSettled(regs.map(r => r.unregister())))
+        );
+      }
+    } catch {
+      // ignore serviceWorker enumeration failures before reload
+    }
+
+    try {
+      if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+        tasks.push(caches.keys().then(keys => Promise.allSettled(keys.map(k => caches.delete(k)))));
+      }
+    } catch {
+      // ignore Cache Storage enumeration failures before reload
+    }
+
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+
+    window.location.reload();
+  }
+
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Log error to logger
     logger.error('Uncaught error:', error, errorInfo);
 
-    const errorMsg = error?.message || '';
-    const isChunkError =
-      errorMsg.includes('Failed to fetch dynamically imported module') ||
-      errorMsg.includes('Importing a module script failed') ||
-      errorMsg.includes('error loading dynamically imported module');
-
-    if (isChunkError && typeof window !== 'undefined') {
+    if (this.isChunkLoadError(error) && typeof window !== 'undefined') {
       const key = 'superpos_chunk_err_boundary_reload';
       const last = sessionStorage.getItem(key);
       const now = Date.now();
       if (!last || now - parseInt(last, 10) > 10000) {
         sessionStorage.setItem(key, String(now));
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(regs => {
-            for (const r of regs) r.unregister();
-          });
-        }
-        if (typeof caches !== 'undefined') {
-          caches.keys().then(keys => {
-            for (const k of keys) caches.delete(k);
-          });
-        }
-        window.location.reload();
+        void this.clearCachesAndReload();
       }
     }
   }
 
   private handleRetry = () => {
-    const errorMsg = this.state.error?.message || '';
-    const isChunkError =
-      errorMsg.includes('Failed to fetch dynamically imported module') ||
-      errorMsg.includes('Importing a module script failed') ||
-      errorMsg.includes('error loading dynamically imported module');
-
-    if (isChunkError && typeof window !== 'undefined') {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then(regs => {
-          for (const r of regs) r.unregister();
-        });
-      }
-      if (typeof caches !== 'undefined') {
-        caches.keys().then(keys => {
-          for (const k of keys) caches.delete(k);
-        });
-      }
-      window.location.reload();
+    if (this.isChunkLoadError(this.state.error) && typeof window !== 'undefined') {
+      void this.clearCachesAndReload();
       return;
     }
 

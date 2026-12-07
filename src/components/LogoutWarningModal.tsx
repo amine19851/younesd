@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Lock, ShieldAlert, X, Loader2 } from 'lucide-react';
-import { API_BASE } from '../api/client';
+import { AuthAPI } from '../api/client';
+import { getErrorStatus } from '../shared/utils/offlineMutation';
 
 export interface LogoutWarningModalProps {
   isOpen: boolean;
@@ -34,17 +35,16 @@ export function LogoutWarningModal({
 
     try {
       // Reuse existing server PIN authentication mechanism (POST /api/auth/login-owner)
-      const res = await fetch(`${API_BASE}/api/auth/login-owner`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ pin }),
-      });
-
-      if (res.ok) {
-        onConfirm();
-      } else {
-        const body = await res.json().catch(() => ({}));
+      await AuthAPI.loginOwner(pin);
+      onConfirm();
+    } catch (err) {
+      const status = getErrorStatus(err);
+      if (typeof status === 'number' && status > 0) {
+        const rawPayload =
+          err && typeof err === 'object' && 'payload' in err
+            ? (err as { payload?: { code?: string } | null }).payload
+            : null;
+        const body = typeof rawPayload === 'object' && rawPayload !== null ? rawPayload : {};
         if (body.code === 'TOO_MANY_ATTEMPTS') {
           setError(
             lang === 'ar'
@@ -56,15 +56,15 @@ export function LogoutWarningModal({
             lang === 'ar' ? 'الرمز السري للمالك غير صحيح' : 'Code PIN propriétaire incorrect'
           );
         }
+      } else {
+        // Server unreachable over network — enable offline fallback typed confirmation
+        setIsServerOffline(true);
+        setError(
+          lang === 'ar'
+            ? 'الخادم غير متصل — لا يمكن التحقق من الرمز السري عن بُعد'
+            : 'Serveur inaccessible — vérification PIN impossible hors ligne'
+        );
       }
-    } catch {
-      // Server unreachable over network — enable offline fallback typed confirmation
-      setIsServerOffline(true);
-      setError(
-        lang === 'ar'
-          ? 'الخادم غير متصل — لا يمكن التحقق من الرمز السري عن بُعد'
-          : 'Serveur inaccessible — vérification PIN impossible hors ligne'
-      );
     } finally {
       setIsVerifying(false);
     }

@@ -55,6 +55,7 @@ import { db } from '../../../db/database';
 import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
+import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import HeldCartsPanel from './HeldCartsPanel';
 import { UnsentSalesBadge } from '../../../components/UnsentSalesBadge';
 import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
@@ -82,6 +83,31 @@ const ClockDisplay = React.memo(function ClockDisplay() {
 
 const isCustomer = (value: unknown): value is Customer => {
   return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
+};
+
+const computeCustomerDebtAfterPayment = (customer: Customer, amountCents: number): Customer => {
+  const currentDebtCents =
+    customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+  let creditBalanceCents =
+    customer.creditBalanceCents ??
+    (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+  let newDebtCents = currentDebtCents;
+  if (amountCents > currentDebtCents) {
+    creditBalanceCents += amountCents - currentDebtCents;
+    newDebtCents = 0;
+  } else {
+    newDebtCents -= amountCents;
+  }
+
+  return {
+    ...customer,
+    debt: newDebtCents / 100,
+    currentDebt: newDebtCents / 100,
+    currentDebtCents: newDebtCents,
+    creditBalance: creditBalanceCents / 100,
+    creditBalanceCents,
+  };
 };
 
 export default function POSModule({
@@ -517,9 +543,18 @@ export default function POSModule({
     [allowNegativeStock, cartLogic, products]
   );
 
+  const handleUpdateQtyImplRef = useRef(handleUpdateQty);
   useEffect(() => {
-    cartLogicRef.current = { ...cartLogic, handleUpdateQty };
-  }, [cartLogic, handleUpdateQty]);
+    handleUpdateQtyImplRef.current = handleUpdateQty;
+  }, [handleUpdateQty]);
+
+  const stableUpdateQty = useCallback((cartItemId: string, newQty: number) => {
+    handleUpdateQtyImplRef.current(cartItemId, newQty);
+  }, []);
+
+  useEffect(() => {
+    cartLogicRef.current = { ...cartLogic, handleUpdateQty: stableUpdateQty };
+  }, [cartLogic, stableUpdateQty]);
   useEffect(() => {
     activeCartItemIdRef.current = activeCartItemId;
   }, [activeCartItemId]);
@@ -579,62 +614,77 @@ export default function POSModule({
       if (!customer) throw new Error('الزبون غير موجود');
       const idempotencyKey = customIdempotencyKey || uuid();
       const amountCents = Math.round(amount * 100);
+      const updatedCustomer = computeCustomerDebtAfterPayment(customer, amountCents);
 
-      try {
-        const payRes = await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
-
-        const currentDebtCents =
-          customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-        let creditBalanceCents =
-          customer.creditBalanceCents ??
-          (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
-
-        let newDebtCents = currentDebtCents;
-        if (amountCents > currentDebtCents) {
-          creditBalanceCents += amountCents - currentDebtCents;
-          newDebtCents = 0;
-        } else {
-          newDebtCents -= amountCents;
-        }
-
-        const updatedCustomer: Customer = {
-          ...customer,
-          debt: newDebtCents / 100,
-          currentDebt: newDebtCents / 100,
-          currentDebtCents: newDebtCents,
-          creditBalance: creditBalanceCents / 100,
-          creditBalanceCents: creditBalanceCents,
-        };
-
+      const applyLocalPaymentUpdate = async (documentId?: string, queuedOffline = false) => {
         await setCustomers((prev: Customer[]) =>
           prev.map((c: Customer) => (c.id === customerId ? updatedCustomer : c))
         );
         await db.customers.put(updatedCustomer);
 
         posSounds.playSuccess();
-        notify.success(
-          `تم بنجاح سداد مبلغ ${amount.toLocaleString('en-US')} دج من دين الزبون ${customer.name}`
-        );
+        if (queuedOffline) {
+          notify.info(
+            `تم تسجيل سداد ${amount.toLocaleString('en-US')} دج محلياً للزبون ${customer.name} — ستتم المزامنة عند توفر السيرفر.`
+          );
+        } else {
+          notify.success(
+            `تم بنجاح سداد مبلغ ${amount.toLocaleString('en-US')} دج من دين الزبون ${customer.name}`
+          );
+        }
         setIsDebtPaymentModalOpen(false);
 
         const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
         if (storeSettings.autoOpenDrawer !== false) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }
-        return {
-          documentId:
-            payRes && payRes.document && 'id' in payRes.document
-              ? String((payRes.document as { id: string | number }).id)
-              : undefined,
-        };
+        return { documentId };
+      };
+
+      const queueOfflineDebtPayment = async () => {
+        const clientDocId = `tmp_pay_${idempotencyKey}`;
+        await enqueue({
+          endpoint: `/api/customers/${customerId}/payment`,
+          method: 'POST',
+          payload: {
+            amount,
+            amountCents,
+            paymentMethod: 'cash',
+            idempotencyKey,
+            clientDocId,
+          },
+          idempotencyKey,
+          rollback: {
+            type: 'checkout_optimistic',
+            clientDocId,
+            previousCustomer: customer,
+          },
+        });
+        return applyLocalPaymentUpdate(clientDocId, true);
+      };
+
+      if (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        return queueOfflineDebtPayment();
+      }
+
+      try {
+        const payRes = await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
+        const docId =
+          payRes && payRes.document && 'id' in payRes.document
+            ? String((payRes.document as { id: string | number }).id)
+            : undefined;
+        return applyLocalPaymentUpdate(docId, false);
       } catch (err) {
+        if (isTransientNetworkError(err)) {
+          return queueOfflineDebtPayment();
+        }
         logger.error('Error confirming debt payment from POS:', err);
         posSounds.playError();
         notify.error('فشل تسجيل الدفعة في الخادم. حاول مرة أخرى.');
         throw err;
       }
     },
-    [customers, setCustomers]
+    [customers, setCustomers, isOnline]
   );
 
   const handleReprintLastReceiptRef = useRef(handleReprintLastReceipt);
@@ -687,9 +737,9 @@ export default function POSModule({
     onOpenCashDrawerRef: handleOpenCashDrawerRef,
   });
 
-  const handleOpenCustomerSelect = () => {
+  const handleOpenCustomerSelect = useCallback(() => {
     setIsCustomerModalOpen(true);
-  };
+  }, []);
 
   const handleSelectCustomer = useCallback((customer: Customer) => {
     setSelectedCustomerId(customer.id);
@@ -879,6 +929,43 @@ export default function POSModule({
 
   const handleAddCustomer = useCallback(
     async (newCust: Omit<Customer, 'id'>): Promise<boolean> => {
+      const queueOfflineCustomerCreate = async () => {
+        const idempotencyKey = uuid();
+        const tmpId = `tmp_${uuid()}`;
+        const optimisticCustomer: Customer = {
+          ...newCust,
+          id: tmpId,
+          debt: newCust.debt ?? 0,
+          currentDebt: newCust.currentDebt ?? newCust.debt ?? 0,
+          currentDebtCents:
+            newCust.currentDebtCents ??
+            Math.round((newCust.currentDebt ?? newCust.debt ?? 0) * 100),
+        };
+        await enqueue({
+          endpoint: '/api/customers',
+          method: 'POST',
+          payload: { ...newCust, id: tmpId, idempotencyKey },
+          idempotencyKey,
+          rollback: {
+            type: 'customer_create_optimistic',
+            clientCustomerId: tmpId,
+          },
+        });
+        await setCustomers((prev: Customer[]) => {
+          if (prev.some(c => c.id === optimisticCustomer.id)) return prev;
+          return [...prev, optimisticCustomer];
+        });
+        await db.customers.put(optimisticCustomer);
+        handleSelectCustomer(optimisticCustomer);
+        posSounds.playSuccess();
+        notify.info('تم تسجيل الزبون محلياً — ستتم المزامنة عند توفر السيرفر.');
+        return true;
+      };
+
+      if (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        return queueOfflineCustomerCreate();
+      }
+
       try {
         const result = await CustomersAPI.create(newCust);
         if (result.success && isCustomer(result.customer)) {
@@ -895,19 +982,25 @@ export default function POSModule({
           throw new Error('فشل تسجيل الزبون في السيرفر');
         }
       } catch (err) {
+        if (isTransientNetworkError(err)) {
+          return queueOfflineCustomerCreate();
+        }
         logger.error('❌ Error adding customer:', err);
         posSounds.playError();
         notify.error('حدث خطأ أثناء حفظ الزبون في قاعدة البيانات بالسيرفر!');
         return false;
       }
     },
-    [setCustomers, handleSelectCustomer]
+    [setCustomers, handleSelectCustomer, isOnline]
   );
 
-  const handleClearCustomer = () => {
+  const { setPaymentMethod: setCartPaymentMethod, setIsReturnMode: setCartIsReturnMode } =
+    cartLogic;
+
+  const handleClearCustomer = useCallback(() => {
     setSelectedCustomerId(null);
-    cartLogic.setPaymentMethod('cash');
-  };
+    setCartPaymentMethod('cash');
+  }, [setCartPaymentMethod]);
 
   const handleProductSelect = useCallback(
     (
@@ -977,6 +1070,44 @@ export default function POSModule({
     [allowNegativeStock, cartLogic, products]
   );
 
+  const handleProductSelectImplRef = useRef(handleProductSelect);
+  useEffect(() => {
+    handleProductSelectImplRef.current = handleProductSelect;
+  }, [handleProductSelect]);
+
+  const stableOnProductSelect = useCallback(
+    (
+      product: Product,
+      qty: number,
+      isScale: boolean,
+      customPrice?: number,
+      options?: CartAddOptions
+    ) => {
+      handleProductSelectImplRef.current(product, qty, isScale, customPrice, options);
+    },
+    []
+  );
+
+  const handleOpenDebtPayment = useCallback(() => {
+    setIsDebtPaymentModalOpen(true);
+  }, []);
+
+  const handleToggleReturnMode = useCallback(() => {
+    setCartIsReturnMode((prev: boolean) => !prev);
+  }, [setCartIsReturnMode]);
+
+  const handleDirectCashSale = useCallback(() => {
+    void handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+  }, []);
+
+  const handleOpenCheckout = useCallback(() => {
+    setIsCheckoutOpen(true);
+  }, []);
+
+  const handleOpenCashflow = useCallback(() => {
+    setIsCashflowOpen(true);
+  }, []);
+
   return (
     <div
       data-testid="pos-screen"
@@ -995,10 +1126,10 @@ export default function POSModule({
             cart={cartLogic.cart}
             activePriceTier={cartLogic.activePriceTier}
             onApplyPriceTier={cartLogic.applyCartPriceTier}
-            onOpenDebtPayment={() => setIsDebtPaymentModalOpen(true)}
+            onOpenDebtPayment={handleOpenDebtPayment}
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
-            updateQty={handleUpdateQty}
+            updateQty={stableUpdateQty}
             updatePrice={cartLogic.updatePrice}
             removeFromCart={cartLogic.removeFromCart}
             selectedCustomer={selectedCustomer}
@@ -1010,14 +1141,12 @@ export default function POSModule({
             globalDiscount={cartLogic.globalDiscount}
             setGlobalDiscount={cartLogic.setGlobalDiscount}
             isReturnMode={cartLogic.isReturnMode}
-            onToggleReturnMode={() => cartLogic.setIsReturnMode((prev: boolean) => !prev)}
+            onToggleReturnMode={handleToggleReturnMode}
             toggleItemPriceMode={cartLogic.toggleItemPriceMode}
-            onConfirmSale={() =>
-              handleConfirmSale({ sendWhatsApp: false, addChangeToCredit: false })
-            } // الدفع المباشر
-            onOpenCheckout={() => setIsCheckoutOpen(true)}
+            onConfirmSale={handleDirectCashSale} // الدفع المباشر
+            onOpenCheckout={handleOpenCheckout}
             onOpenHold={handleHoldSale}
-            onOpenCashflow={() => setIsCashflowOpen(true)}
+            onOpenCashflow={handleOpenCashflow}
             activeCartItemId={activeCartItemId}
             setActiveCartItemId={setActiveCartItemId}
             reorderCart={cartLogic.reorderCart}
@@ -1258,7 +1387,7 @@ export default function POSModule({
             <ProductGrid
               products={products}
               categories={categories}
-              onProductSelect={handleProductSelect}
+              onProductSelect={stableOnProductSelect}
               allowNegativeStock={allowNegativeStock}
               resetSignal={resetSignal}
               cart={cartLogic.cart}

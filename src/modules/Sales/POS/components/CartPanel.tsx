@@ -356,734 +356,738 @@ interface CartPanelProps {
   onToggleExpandCart?: () => void;
 }
 
-export const CartPanel: React.FC<CartPanelProps> = ({
-  cart,
-  total,
-  updateQty,
-  updatePrice,
-  removeFromCart,
-  selectedCustomer,
-  onClearCustomer,
-  onOpenCustomerSelect,
-  paymentMethod = 'cash',
-  setPaymentMethod,
-  onConfirmSale,
-  onOpenCheckout,
-  onOpenHold,
-  clearCart,
-  globalDiscount,
-  setGlobalDiscount,
-  activeCartItemId,
-  setActiveCartItemId,
-  isReturnMode,
-  onToggleReturnMode,
-  toggleItemPriceMode,
-  isDiscountOpen,
-  setIsDiscountOpen,
-  activePriceTier,
-  onApplyPriceTier,
-  onOpenDebtPayment,
-  isSubmitting = false,
-  promoDiscountDzd = 0,
-  taxPolicy = null,
-  isCartExpanded = false,
-  onToggleExpandCart,
-}) => {
-  const { config: displayConfig } = useDisplaySettings();
-  const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
-  const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
-  const setDiscountNumpadOpen = setIsDiscountOpen || setLocalDiscountOpen;
-  const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
-  const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
-  const [cartDensity, setCartDensity] = useState<CartRowDensity>(() => {
-    try {
-      const saved = localStorage.getItem(CART_DENSITY_STORAGE_KEY);
-      if (saved === 'compact' || saved === 'comfortable') return saved;
-    } catch {
-      // ignore storage failures
-    }
-    return displayConfig.gridDensity === 'comfortable' ? 'comfortable' : 'compact';
-  });
-  const [canScrollUp, setCanScrollUp] = useState(false);
-  const [canScrollDown, setCanScrollDown] = useState(false);
-
-  const ledgerScrollRef = useRef<HTMLDivElement | null>(null);
-  const prevCartHeadKeyRef = useRef<string>('');
-
-  const isCompact = cartDensity === 'compact';
-
-  const handleToggleCartDensity = useCallback(() => {
-    setCartDensity(prev => {
-      const next: CartRowDensity = prev === 'compact' ? 'comfortable' : 'compact';
+export const CartPanel: React.FC<CartPanelProps> = React.memo(
+  ({
+    cart,
+    total,
+    updateQty,
+    updatePrice,
+    removeFromCart,
+    selectedCustomer,
+    onClearCustomer,
+    onOpenCustomerSelect,
+    paymentMethod = 'cash',
+    setPaymentMethod,
+    onConfirmSale,
+    onOpenCheckout,
+    onOpenHold,
+    clearCart,
+    globalDiscount,
+    setGlobalDiscount,
+    activeCartItemId,
+    setActiveCartItemId,
+    isReturnMode,
+    onToggleReturnMode,
+    toggleItemPriceMode,
+    isDiscountOpen,
+    setIsDiscountOpen,
+    activePriceTier,
+    onApplyPriceTier,
+    onOpenDebtPayment,
+    isSubmitting = false,
+    promoDiscountDzd = 0,
+    taxPolicy = null,
+    isCartExpanded = false,
+    onToggleExpandCart,
+  }) => {
+    const { config: displayConfig } = useDisplaySettings();
+    const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
+    const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
+    const setDiscountNumpadOpen = setIsDiscountOpen || setLocalDiscountOpen;
+    const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
+    const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
+    const [cartDensity, setCartDensity] = useState<CartRowDensity>(() => {
       try {
-        localStorage.setItem(CART_DENSITY_STORAGE_KEY, next);
+        const saved = localStorage.getItem(CART_DENSITY_STORAGE_KEY);
+        if (saved === 'compact' || saved === 'comfortable') return saved;
       } catch {
         // ignore storage failures
       }
-      return next;
+      return displayConfig.gridDensity === 'comfortable' ? 'comfortable' : 'compact';
     });
-  }, []);
+    const [canScrollUp, setCanScrollUp] = useState(false);
+    const [canScrollDown, setCanScrollDown] = useState(false);
 
-  const updateScrollIndicators = useCallback(() => {
-    const el = ledgerScrollRef.current;
-    if (!el) return;
-    const threshold = 6;
-    setCanScrollUp(el.scrollTop > threshold);
-    setCanScrollDown(el.scrollHeight - el.clientHeight - el.scrollTop > threshold);
-  }, []);
+    const ledgerScrollRef = useRef<HTMLDivElement | null>(null);
+    const prevCartHeadKeyRef = useRef<string>('');
 
-  // Auto-scroll to top whenever a new item is scanned/added to the front of the cart
-  useEffect(() => {
-    const headKey = `${cart.length}:${cart[0]?.cartItemId ?? ''}:${cart[0]?.qty ?? ''}`;
-    const el = ledgerScrollRef.current;
-    if (el && prevCartHeadKeyRef.current && prevCartHeadKeyRef.current !== headKey) {
-      if (el.scrollTop > 16) {
-        if (typeof el.scrollTo === 'function') {
-          el.scrollTo({ top: 0, behavior: 'smooth' });
-        } else {
-          el.scrollTop = 0;
+    const isCompact = cartDensity === 'compact';
+
+    const handleToggleCartDensity = useCallback(() => {
+      setCartDensity(prev => {
+        const next: CartRowDensity = prev === 'compact' ? 'comfortable' : 'compact';
+        try {
+          localStorage.setItem(CART_DENSITY_STORAGE_KEY, next);
+        } catch {
+          // ignore storage failures
+        }
+        return next;
+      });
+    }, []);
+
+    const updateScrollIndicators = useCallback(() => {
+      const el = ledgerScrollRef.current;
+      if (!el) return;
+      const threshold = 6;
+      setCanScrollUp(el.scrollTop > threshold);
+      setCanScrollDown(el.scrollHeight - el.clientHeight - el.scrollTop > threshold);
+    }, []);
+
+    // Auto-scroll to top whenever a new item is scanned/added to the front of the cart
+    useEffect(() => {
+      const headKey = `${cart.length}:${cart[0]?.cartItemId ?? ''}:${cart[0]?.qty ?? ''}`;
+      const el = ledgerScrollRef.current;
+      if (el && prevCartHeadKeyRef.current && prevCartHeadKeyRef.current !== headKey) {
+        if (el.scrollTop > 16) {
+          if (typeof el.scrollTo === 'function') {
+            el.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            el.scrollTop = 0;
+          }
         }
       }
-    }
-    prevCartHeadKeyRef.current = headKey;
-    updateScrollIndicators();
-  }, [cart, updateScrollIndicators]);
+      prevCartHeadKeyRef.current = headKey;
+      updateScrollIndicators();
+    }, [cart, updateScrollIndicators]);
 
-  // Keep active keyboard-selected item visible inside viewport
-  useEffect(() => {
-    if (!activeCartItemId || !ledgerScrollRef.current) return;
-    const escapedId =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(activeCartItemId)
-        : activeCartItemId.replace(/"/g, '\\"');
-    const rowEl = ledgerScrollRef.current.querySelector<HTMLElement>(
-      `[data-cart-item-id="${escapedId}"]`
-    );
-    if (rowEl && typeof rowEl.scrollIntoView === 'function') {
-      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-    updateScrollIndicators();
-  }, [activeCartItemId, updateScrollIndicators]);
+    // Keep active keyboard-selected item visible inside viewport
+    useEffect(() => {
+      if (!activeCartItemId || !ledgerScrollRef.current) return;
+      const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(activeCartItemId)
+          : activeCartItemId.replace(/"/g, '\\"');
+      const rowEl = ledgerScrollRef.current.querySelector<HTMLElement>(
+        `[data-cart-item-id="${escapedId}"]`
+      );
+      if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+        rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+      updateScrollIndicators();
+    }, [activeCartItemId, updateScrollIndicators]);
 
-  // Re-evaluate scroll cues when window resizes or density changes
-  useEffect(() => {
-    updateScrollIndicators();
-    const handleResize = () => updateScrollIndicators();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [cartDensity, updateScrollIndicators]);
+    // Re-evaluate scroll cues when window resizes or density changes
+    useEffect(() => {
+      updateScrollIndicators();
+      const handleResize = () => updateScrollIndicators();
+      window.addEventListener('resize', handleResize);
+      return () => window.removeEventListener('resize', handleResize);
+    }, [cartDensity, updateScrollIndicators]);
 
-  const isEmpty = cart.length === 0;
-  const custDebt = toInt(selectedCustomer?.debt ?? selectedCustomer?.currentDebt ?? 0);
-  const custCredit = toInt(selectedCustomer?.creditBalance ?? 0);
-  const custName = selectedCustomer?.name ?? '';
-  const custPhone = selectedCustomer?.phone ?? '';
-  const totalPieces = cart.reduce((s, it) => s + (it.isScale ? 1 : Math.abs(toInt(it.qty))), 0);
+    const isEmpty = cart.length === 0;
+    const custDebt = toInt(selectedCustomer?.debt ?? selectedCustomer?.currentDebt ?? 0);
+    const custCredit = toInt(selectedCustomer?.creditBalance ?? 0);
+    const custName = selectedCustomer?.name ?? '';
+    const custPhone = selectedCustomer?.phone ?? '';
+    const totalPieces = cart.reduce((s, it) => s + (it.isScale ? 1 : Math.abs(toInt(it.qty))), 0);
 
-  const handleClearWithConfirm = async () => {
-    if (isEmpty) return;
-    if (cart.length > 1) {
-      const confirmed = await notify.confirm('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟');
-      if (!confirmed) return;
-    }
-    posSounds.playRemove();
-    clearCart();
-    notify.info('تم إفراغ السلة');
-  };
-
-  // Single dominant action label aligned identically with Enter shortcut behavior
-  const primaryAction = (() => {
-    if (isReturnMode) {
-      return {
-        label: 'إتمام الإرجاع',
-        shortcutHint: '↵ Enter',
-        icon: RotateCcw,
-        color: 'from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-red-500/20',
-        onClick: () => {
-          setPaymentMethod('cash');
-          onConfirmSale();
-        },
-      };
-    }
-    if (paymentMethod === 'credit') {
-      return {
-        label: 'تسجيل بيع آجل',
-        shortcutHint: '↵ Enter',
-        icon: Wallet,
-        color:
-          'from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 shadow-amber-500/20',
-        onClick: onOpenCheckout,
-      };
-    }
-    if (paymentMethod === 'split') {
-      return {
-        label: 'دفع مفصّل / مختلط',
-        shortcutHint: '↵ Enter',
-        icon: Wallet,
-        color:
-          'from-violet-700 to-indigo-600 hover:from-violet-800 hover:to-indigo-700 shadow-violet-500/20',
-        onClick: onOpenCheckout,
-      };
-    }
-    return {
-      label: 'دفع نقدي فوري',
-      shortcutHint: '↵ Enter',
-      icon: Banknote,
-      color:
-        'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
-      onClick: onConfirmSale,
+    const handleClearWithConfirm = async () => {
+      if (isEmpty) return;
+      if (cart.length > 1) {
+        const confirmed = await notify.confirm('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟');
+        if (!confirmed) return;
+      }
+      posSounds.playRemove();
+      clearCart();
+      notify.info('تم إفراغ السلة');
     };
-  })();
 
-  return (
-    <div
-      id="cart-panel"
-      tabIndex={0}
-      onKeyDown={e => {
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          document.getElementById('pos-product-search')?.focus();
-        }
-      }}
-      className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none"
-      dir="rtl"
-    >
-      {/* ── ZONE 1: Top Compact Customer, Mode & Layout Controls (36px) ── */}
-      <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-1.5 shadow-xs">
-        {isReturnMode ? (
-          <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
-            <div className="flex items-center gap-1.5">
-              <RotateCcw size={13} className="animate-spin" />
-              <span>⚠️ وضع الإرجاع نشط</span>
-            </div>
-            {onToggleReturnMode && (
-              <button
-                onClick={onToggleReturnMode}
-                className="bg-white/20 hover:bg-white/30 text-white text-[10px] px-2 py-0.5 rounded transition-colors"
-                title="إلغاء وضع الإرجاع"
-                aria-label="إلغاء وضع الإرجاع"
-              >
-                إلغاء الإرجاع
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="flex-1 min-w-0 flex items-center gap-2">
-            {!selectedCustomer ? (
-              <button
-                onClick={onOpenCustomerSelect}
-                aria-label="اختيار زبون عادي (F5)"
-                className="flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors"
-              >
-                <UserPlus size={13} className="shrink-0" />
-                <span>زبون عادي</span>
-                <kbd className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-400 px-1 rounded shrink-0">
-                  F5
-                </kbd>
-              </button>
-            ) : (
-              <div className="flex-1 flex items-center justify-between gap-2 bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-extrabold text-xs truncate">{custName}</span>
-                  {custPhone && (
-                    <span
-                      className="text-[10px] text-indigo-200 font-mono truncate max-w-[96px] shrink-0 hidden sm:inline"
-                      dir="ltr"
-                    >
-                      ({custPhone})
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {custDebt > 0 && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
-                        دين: {formatDZDPlain(custDebt)}
-                      </span>
-                      {onOpenDebtPayment && (
-                        <button
-                          type="button"
-                          onClick={e => {
-                            e.stopPropagation();
-                            onOpenDebtPayment();
-                          }}
-                          title="سداد دفعة من الدين الآن"
-                          aria-label="سداد دفعة من الدين"
-                          className="text-[10px] font-black bg-emerald-500 hover:bg-emerald-400 text-white px-1.5 py-0.5 rounded shadow-xs transition-colors"
-                        >
-                          سداد
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {custCredit > 0 && (
-                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
-                      رصيد: {formatDZDPlain(custCredit)}
-                    </span>
-                  )}
-                  <button
-                    onClick={onClearCustomer}
-                    className="text-white/80 hover:text-white p-0.5 shrink-0"
-                    title="إلغاء تحديد الزبون"
-                    aria-label="إلغاء تحديد الزبون"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
+    // Single dominant action label aligned identically with Enter shortcut behavior
+    const primaryAction = (() => {
+      if (isReturnMode) {
+        return {
+          label: 'إتمام الإرجاع',
+          shortcutHint: '↵ Enter',
+          icon: RotateCcw,
+          color: 'from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-red-500/20',
+          onClick: () => {
+            setPaymentMethod('cash');
+            onConfirmSale();
+          },
+        };
+      }
+      if (paymentMethod === 'credit') {
+        return {
+          label: 'تسجيل بيع آجل',
+          shortcutHint: '↵ Enter',
+          icon: Wallet,
+          color:
+            'from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 shadow-amber-500/20',
+          onClick: onOpenCheckout,
+        };
+      }
+      if (paymentMethod === 'split') {
+        return {
+          label: 'دفع مفصّل / مختلط',
+          shortcutHint: '↵ Enter',
+          icon: Wallet,
+          color:
+            'from-violet-700 to-indigo-600 hover:from-violet-800 hover:to-indigo-700 shadow-violet-500/20',
+          onClick: onOpenCheckout,
+        };
+      }
+      return {
+        label: 'دفع نقدي فوري',
+        shortcutHint: '↵ Enter',
+        icon: Banknote,
+        color:
+          'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
+        onClick: onConfirmSale,
+      };
+    })();
+
+    return (
+      <div
+        id="cart-panel"
+        tabIndex={0}
+        onKeyDown={e => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            document.getElementById('pos-product-search')?.focus();
+          }
+        }}
+        className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none"
+        dir="rtl"
+      >
+        {/* ── ZONE 1: Top Compact Customer, Mode & Layout Controls (36px) ── */}
+        <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-1.5 shadow-xs">
+          {isReturnMode ? (
+            <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
+              <div className="flex items-center gap-1.5">
+                <RotateCcw size={13} className="animate-spin" />
+                <span>⚠️ وضع الإرجاع نشط</span>
               </div>
-            )}
-            <button
-              onClick={onToggleReturnMode || onOpenCheckout}
-              aria-label="تفعيل وضع الإرجاع (F3)"
-              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2 text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 transition-colors border border-slate-200 dark:border-slate-700 shrink-0 whitespace-nowrap"
-            >
-              <RotateCcw size={12} />
-              <span>إرجاع</span>
-              <kbd className="text-[9px] font-mono bg-white dark:bg-slate-900 text-slate-400 px-1 rounded">
-                F3
-              </kbd>
-            </button>
-          </div>
-        )}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            data-testid="cart-density-toggle"
-            onClick={handleToggleCartDensity}
-            title={
-              isCompact
-                ? 'التبديل للعرض المريح (أسطر أكبر)'
-                : 'التبديل للعرض المضغوط (إظهار منتجات أكثر)'
-            }
-            aria-label={isCompact ? 'تبديل كثافة السلة إلى مريح' : 'تبديل كثافة السلة إلى مضغوط'}
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 border border-slate-200 dark:border-slate-700 transition-colors shrink-0"
-          >
-            {isCompact ? <Rows3 size={13} /> : <Rows2 size={13} />}
-          </button>
-          {onToggleExpandCart && (
-            <button
-              type="button"
-              data-testid="cart-expand-toggle"
-              onClick={onToggleExpandCart}
-              title={
-                isCartExpanded ? 'إعادة عرض السلة للافتراضي' : 'توسيع عرض السلة للفواتير الطويلة'
-              }
-              aria-label={isCartExpanded ? 'تقليص عرض السلة' : 'توسيع عرض السلة'}
-              className={`w-7 h-7 flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
-                isCartExpanded
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              {isCartExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ── ZONE 1.5: Ultra-Slim Price Tier Quick Switcher (24px) ───── */}
-      {onApplyPriceTier && (
-        <div className="bg-slate-100/90 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-0.5 shrink-0 flex items-center justify-between text-[11px] select-none">
-          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-            مستوى التسعير:
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onApplyPriceTier('retail')}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
-                activePriceTier === 'retail' || !activePriceTier
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              تجزئة
-            </button>
-            <button
-              type="button"
-              onClick={() => onApplyPriceTier('semi_wholesale')}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
-                activePriceTier === 'semi_wholesale'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              نصف جملة
-            </button>
-            <button
-              type="button"
-              onClick={() => onApplyPriceTier('wholesale')}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
-                activePriceTier === 'wholesale'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              جملة
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── ZONE 2: Ultra-Slim Table Header (22px) ─────────────────── */}
-      <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
-        <div className="w-5 shrink-0 text-center">#</div>
-        <div className="flex-1 min-w-0 pr-1.5">السلعة</div>
-        <div className="w-24 sm:w-28 shrink-0 text-center">الكمية</div>
-        <div className="w-[74px] sm:w-20 shrink-0 text-left pl-1">المجموع</div>
-        <div className="w-7 shrink-0 text-center"></div>
-      </div>
-
-      {/* ── ZONE 3: High-Density Items Ledger (Auto-scroll + Scroll Cues) ─ */}
-      <div className="relative flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
-        {canScrollUp && (
-          <button
-            type="button"
-            data-testid="cart-scroll-top-cue"
-            onClick={() => ledgerScrollRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' })}
-            className="absolute top-1.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900/85 dark:bg-slate-700/90 text-white text-[10px] font-bold shadow-md hover:bg-indigo-600 transition-colors"
-          >
-            <ChevronUp size={12} />
-            <span>أصناف بالأعلى</span>
-          </button>
-        )}
-
-        <div
-          ref={ledgerScrollRef}
-          data-testid="cart-items-ledger"
-          onScroll={updateScrollIndicators}
-          className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900"
-        >
-          <AnimatePresence initial={false}>
-            {cart.map((item, index) => {
-              const itemQty = toInt(item.qty);
-              const itemPrice = Math.round((item.price ?? 0) * 100) / 100;
-              const lineTotal = item.isScale
-                ? Math.round(itemPrice * Math.abs(item.qty) * 100) / 100
-                : Math.round(itemPrice * itemQty * 100) / 100;
-              const isNegative = itemQty < 0 || item.qty < 0;
-
-              return (
-                <CartItemRow
-                  key={item.cartItemId}
-                  index={index}
-                  item={item}
-                  isActive={activeCartItemId === item.cartItemId}
-                  isNegative={isNegative}
-                  isCompact={isCompact}
-                  itemQty={itemQty}
-                  itemPrice={itemPrice}
-                  lineTotal={lineTotal}
-                  setActiveCartItemId={setActiveCartItemId}
-                  setPriceEditItem={setPriceEditItem}
-                  setQtyEditItem={setQtyEditItem}
-                  removeFromCart={removeFromCart}
-                  updateQty={updateQty}
-                  toggleItemPriceMode={toggleItemPriceMode}
-                />
-              );
-            })}
-          </AnimatePresence>
-
-          {isEmpty && (
-            <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-2 py-12 select-none">
-              <ShoppingCart size={44} className="opacity-25 stroke-[1.5]" />
-              <p className="font-bold text-slate-500 text-sm">السلة فارغة</p>
-              <p className="text-xs text-slate-400">امسح باركود أو اختر من قائمة السلع</p>
-            </div>
-          )}
-        </div>
-
-        {canScrollDown && (
-          <button
-            type="button"
-            data-testid="cart-scroll-bottom-cue"
-            onClick={() => {
-              const el = ledgerScrollRef.current;
-              if (el) {
-                el.scrollTo?.({ top: el.scrollHeight, behavior: 'smooth' });
-              }
-            }}
-            className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900/85 dark:bg-slate-700/90 text-white text-[10px] font-bold shadow-md hover:bg-indigo-600 transition-colors"
-          >
-            <ChevronDown size={12} />
-            <span>المزيد من السلع بالأسفل</span>
-          </button>
-        )}
-      </div>
-
-      {/* ── ZONE 4: COMPACT DIGITAL TOTAL STRIP (~50px) ────────────── */}
-      {(() => {
-        const netSummary = computeCartPayableSummary({
-          cart,
-          globalDiscount,
-          promoDiscountDzd,
-          taxPolicy,
-          isReturnMode,
-        });
-        const activePromoDzd =
-          !isReturnMode && total > 0 ? fromCents(netSummary.promoDiscountCents) : 0;
-        const exclusiveTaxDzd =
-          !isReturnMode && total > 0 ? fromCents(netSummary.exclusiveAddedTaxCents) : 0;
-        const hasAdjustments = activePromoDzd > 0 || exclusiveTaxDzd > 0;
-        const displayTotalAmount =
-          cart.length > 0 && hasAdjustments
-            ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(netSummary.settledTotalCents)
-            : total;
-        return (
-          <div className="bg-slate-950 text-white px-3 py-1.5 shrink-0 shadow-lg border-t-2 border-emerald-500/40">
-            <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 font-bold mb-0.5">
-              <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="text-slate-300">
-                  {cart.length} أصناف · {totalPieces} قطعة
-                </span>
-              </span>
-              {(globalDiscount > 0 || activePromoDzd > 0 || exclusiveTaxDzd > 0) && (
-                <div className="flex items-center gap-1 flex-wrap">
-                  {globalDiscount > 0 && (
-                    <span className="text-amber-400 font-mono font-black bg-amber-400/10 px-1.5 py-0.2 rounded border border-amber-400/20">
-                      خصم: -{formatDZDPlain(globalDiscount)}
-                    </span>
-                  )}
-                  {activePromoDzd > 0 && (
-                    <span className="text-sky-300 font-mono font-black bg-sky-400/10 px-1.5 py-0.2 rounded border border-sky-400/20">
-                      عروض: -{formatDZDPlain(activePromoDzd)}
-                    </span>
-                  )}
-                  {exclusiveTaxDzd > 0 && (
-                    <span className="text-indigo-300 font-mono font-black bg-indigo-400/10 px-1.5 py-0.2 rounded border border-indigo-400/20">
-                      +TVA: {formatDZDPlain(exclusiveTaxDzd)}
-                    </span>
-                  )}
-                </div>
+              {onToggleReturnMode && (
+                <button
+                  onClick={onToggleReturnMode}
+                  className="bg-white/20 hover:bg-white/30 text-white text-[10px] px-2 py-0.5 rounded transition-colors"
+                  title="إلغاء وضع الإرجاع"
+                  aria-label="إلغاء وضع الإرجاع"
+                >
+                  إلغاء الإرجاع
+                </button>
               )}
             </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
-                {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
-              </span>
-              <div className="text-left font-mono tabular-nums shrink-0 leading-none">
-                <span
-                  className={`text-2xl sm:text-3xl font-black tracking-tight drop-shadow-[0_2px_8px_rgba(52,211,153,0.28)] ${
-                    isReturnMode
-                      ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
-                      : 'text-emerald-400'
-                  }`}
+          ) : (
+            <div className="flex-1 min-w-0 flex items-center gap-2">
+              {!selectedCustomer ? (
+                <button
+                  onClick={onOpenCustomerSelect}
+                  aria-label="اختيار زبون عادي (F5)"
+                  className="flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors"
                 >
-                  {formatDZDPlain(Math.abs(displayTotalAmount))}
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-slate-400 mr-1">د.ج</span>
-              </div>
+                  <UserPlus size={13} className="shrink-0" />
+                  <span>زبون عادي</span>
+                  <kbd className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-400 px-1 rounded shrink-0">
+                    F5
+                  </kbd>
+                </button>
+              ) : (
+                <div className="flex-1 flex items-center justify-between gap-2 bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-extrabold text-xs truncate">{custName}</span>
+                    {custPhone && (
+                      <span
+                        className="text-[10px] text-indigo-200 font-mono truncate max-w-[96px] shrink-0 hidden sm:inline"
+                        dir="ltr"
+                      >
+                        ({custPhone})
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {custDebt > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                          دين: {formatDZDPlain(custDebt)}
+                        </span>
+                        {onOpenDebtPayment && (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              onOpenDebtPayment();
+                            }}
+                            title="سداد دفعة من الدين الآن"
+                            aria-label="سداد دفعة من الدين"
+                            className="text-[10px] font-black bg-emerald-500 hover:bg-emerald-400 text-white px-1.5 py-0.5 rounded shadow-xs transition-colors"
+                          >
+                            سداد
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {custCredit > 0 && (
+                      <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                        رصيد: {formatDZDPlain(custCredit)}
+                      </span>
+                    )}
+                    <button
+                      onClick={onClearCustomer}
+                      className="text-white/80 hover:text-white p-0.5 shrink-0"
+                      title="إلغاء تحديد الزبون"
+                      aria-label="إلغاء تحديد الزبون"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              <button
+                onClick={onToggleReturnMode || onOpenCheckout}
+                aria-label="تفعيل وضع الإرجاع (F3)"
+                className="flex items-center justify-center gap-1 rounded-lg py-1 px-2 text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 transition-colors border border-slate-200 dark:border-slate-700 shrink-0 whitespace-nowrap"
+              >
+                <RotateCcw size={12} />
+                <span>إرجاع</span>
+                <kbd className="text-[9px] font-mono bg-white dark:bg-slate-900 text-slate-400 px-1 rounded">
+                  F3
+                </kbd>
+              </button>
             </div>
+          )}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="cart-density-toggle"
+              onClick={handleToggleCartDensity}
+              title={
+                isCompact
+                  ? 'التبديل للعرض المريح (أسطر أكبر)'
+                  : 'التبديل للعرض المضغوط (إظهار منتجات أكثر)'
+              }
+              aria-label={isCompact ? 'تبديل كثافة السلة إلى مريح' : 'تبديل كثافة السلة إلى مضغوط'}
+              className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 border border-slate-200 dark:border-slate-700 transition-colors shrink-0"
+            >
+              {isCompact ? <Rows3 size={13} /> : <Rows2 size={13} />}
+            </button>
+            {onToggleExpandCart && (
+              <button
+                type="button"
+                data-testid="cart-expand-toggle"
+                onClick={onToggleExpandCart}
+                title={
+                  isCartExpanded ? 'إعادة عرض السلة للافتراضي' : 'توسيع عرض السلة للفواتير الطويلة'
+                }
+                aria-label={isCartExpanded ? 'تقليص عرض السلة' : 'توسيع عرض السلة'}
+                className={`w-7 h-7 flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                  isCartExpanded
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {isCartExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
+            )}
           </div>
-        );
-      })()}
+        </div>
 
-      {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
-      <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
-        {!isReturnMode && (
-          <div
-            role="group"
-            aria-label="اختيار طريقة الدفع السريع"
-            className="flex items-center gap-1 flex-1 min-w-0"
-          >
-            <button
-              type="button"
-              data-testid="payment-method-cash"
-              aria-pressed={paymentMethod === 'cash'}
-              onClick={() => setPaymentMethod('cash')}
-              className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-                paymentMethod === 'cash'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-400'
-              }`}
-            >
-              <Banknote size={12} className="shrink-0" />
-              <span>نقدي</span>
-            </button>
-            <button
-              type="button"
-              data-testid="payment-method-credit"
-              aria-pressed={paymentMethod === 'credit'}
-              onClick={() => setPaymentMethod('credit')}
-              className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-                paymentMethod === 'credit'
-                  ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-400'
-              }`}
-            >
-              <Wallet size={12} className="shrink-0" />
-              <span>آجل</span>
-            </button>
-            <button
-              type="button"
-              data-testid="payment-method-detailed"
-              disabled={isEmpty}
-              onClick={onOpenCheckout}
-              aria-label="دفع مفصّل (F4)"
-              className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-                paymentMethod === 'split'
-                  ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-violet-50 dark:hover:bg-violet-950/40 hover:text-violet-700 dark:hover:text-violet-400'
-              }`}
-            >
-              <span>دفع مفصّل</span>
-              <kbd className="hidden sm:inline text-[9px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1 rounded border border-slate-200 dark:border-slate-700 font-bold">
-                F4
-              </kbd>
-            </button>
+        {/* ── ZONE 1.5: Ultra-Slim Price Tier Quick Switcher (24px) ───── */}
+        {onApplyPriceTier && (
+          <div className="bg-slate-100/90 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-0.5 shrink-0 flex items-center justify-between text-[11px] select-none">
+            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              مستوى التسعير:
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onApplyPriceTier('retail')}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                  activePriceTier === 'retail' || !activePriceTier
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                تجزئة
+              </button>
+              <button
+                type="button"
+                onClick={() => onApplyPriceTier('semi_wholesale')}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                  activePriceTier === 'semi_wholesale'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                نصف جملة
+              </button>
+              <button
+                type="button"
+                onClick={() => onApplyPriceTier('wholesale')}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                  activePriceTier === 'wholesale'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                جملة
+              </button>
+            </div>
           </div>
         )}
 
-        {!isReturnMode && <div className="w-px h-5 bg-slate-300 dark:bg-slate-700 shrink-0" />}
+        {/* ── ZONE 2: Ultra-Slim Table Header (22px) ─────────────────── */}
+        <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
+          <div className="w-5 shrink-0 text-center">#</div>
+          <div className="flex-1 min-w-0 pr-1.5">السلعة</div>
+          <div className="w-24 sm:w-28 shrink-0 text-center">الكمية</div>
+          <div className="w-[74px] sm:w-20 shrink-0 text-left pl-1">المجموع</div>
+          <div className="w-7 shrink-0 text-center"></div>
+        </div>
 
-        <div className={`flex items-center gap-1 shrink-0 ${isReturnMode ? 'flex-1' : ''}`}>
-          {globalDiscount > 0 ? (
+        {/* ── ZONE 3: High-Density Items Ledger (Auto-scroll + Scroll Cues) ─ */}
+        <div className="relative flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
+          {canScrollUp && (
             <button
-              onClick={() => setGlobalDiscount(0)}
-              title="إلغاء الخصم"
-              aria-label="إلغاء الخصم"
-              className="h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg border border-emerald-200/70 dark:border-emerald-800/60 transition-colors whitespace-nowrap"
+              type="button"
+              data-testid="cart-scroll-top-cue"
+              onClick={() => ledgerScrollRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' })}
+              className="absolute top-1.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900/85 dark:bg-slate-700/90 text-white text-[10px] font-bold shadow-md hover:bg-indigo-600 transition-colors"
             >
-              <Tag size={12} />
-              <span>-{formatDZDPlain(globalDiscount)}</span>
-              <X size={10} />
+              <ChevronUp size={12} />
+              <span>أصناف بالأعلى</span>
             </button>
-          ) : (
+          )}
+
+          <div
+            ref={ledgerScrollRef}
+            data-testid="cart-items-ledger"
+            onScroll={updateScrollIndicators}
+            className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900"
+          >
+            <AnimatePresence initial={false}>
+              {cart.map((item, index) => {
+                const itemQty = toInt(item.qty);
+                const itemPrice = Math.round((item.price ?? 0) * 100) / 100;
+                const lineTotal = item.isScale
+                  ? Math.round(itemPrice * Math.abs(item.qty) * 100) / 100
+                  : Math.round(itemPrice * itemQty * 100) / 100;
+                const isNegative = itemQty < 0 || item.qty < 0;
+
+                return (
+                  <CartItemRow
+                    key={item.cartItemId}
+                    index={index}
+                    item={item}
+                    isActive={activeCartItemId === item.cartItemId}
+                    isNegative={isNegative}
+                    isCompact={isCompact}
+                    itemQty={itemQty}
+                    itemPrice={itemPrice}
+                    lineTotal={lineTotal}
+                    setActiveCartItemId={setActiveCartItemId}
+                    setPriceEditItem={setPriceEditItem}
+                    setQtyEditItem={setQtyEditItem}
+                    removeFromCart={removeFromCart}
+                    updateQty={updateQty}
+                    toggleItemPriceMode={toggleItemPriceMode}
+                  />
+                );
+              })}
+            </AnimatePresence>
+
+            {isEmpty && (
+              <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-2 py-12 select-none">
+                <ShoppingCart size={44} className="opacity-25 stroke-[1.5]" />
+                <p className="font-bold text-slate-500 text-sm">السلة فارغة</p>
+                <p className="text-xs text-slate-400">امسح باركود أو اختر من قائمة السلع</p>
+              </div>
+            )}
+          </div>
+
+          {canScrollDown && (
             <button
-              onClick={() => setDiscountNumpadOpen(true)}
+              type="button"
+              data-testid="cart-scroll-bottom-cue"
+              onClick={() => {
+                const el = ledgerScrollRef.current;
+                if (el) {
+                  el.scrollTo?.({ top: el.scrollHeight, behavior: 'smooth' });
+                }
+              }}
+              className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900/85 dark:bg-slate-700/90 text-white text-[10px] font-bold shadow-md hover:bg-indigo-600 transition-colors"
+            >
+              <ChevronDown size={12} />
+              <span>المزيد من السلع بالأسفل</span>
+            </button>
+          )}
+        </div>
+
+        {/* ── ZONE 4: COMPACT DIGITAL TOTAL STRIP (~50px) ────────────── */}
+        {(() => {
+          const netSummary = computeCartPayableSummary({
+            cart,
+            globalDiscount,
+            promoDiscountDzd,
+            taxPolicy,
+            isReturnMode,
+          });
+          const activePromoDzd =
+            !isReturnMode && total > 0 ? fromCents(netSummary.promoDiscountCents) : 0;
+          const exclusiveTaxDzd =
+            !isReturnMode && total > 0 ? fromCents(netSummary.exclusiveAddedTaxCents) : 0;
+          const hasAdjustments = activePromoDzd > 0 || exclusiveTaxDzd > 0;
+          const displayTotalAmount =
+            cart.length > 0 && hasAdjustments
+              ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(netSummary.settledTotalCents)
+              : total;
+          return (
+            <div className="bg-slate-950 text-white px-3 py-1.5 shrink-0 shadow-lg border-t-2 border-emerald-500/40">
+              <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 font-bold mb-0.5">
+                <span className="flex items-center gap-1 whitespace-nowrap">
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <span className="text-slate-300">
+                    {cart.length} أصناف · {totalPieces} قطعة
+                  </span>
+                </span>
+                {(globalDiscount > 0 || activePromoDzd > 0 || exclusiveTaxDzd > 0) && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {globalDiscount > 0 && (
+                      <span className="text-amber-400 font-mono font-black bg-amber-400/10 px-1.5 py-0.2 rounded border border-amber-400/20">
+                        خصم: -{formatDZDPlain(globalDiscount)}
+                      </span>
+                    )}
+                    {activePromoDzd > 0 && (
+                      <span className="text-sky-300 font-mono font-black bg-sky-400/10 px-1.5 py-0.2 rounded border border-sky-400/20">
+                        عروض: -{formatDZDPlain(activePromoDzd)}
+                      </span>
+                    )}
+                    {exclusiveTaxDzd > 0 && (
+                      <span className="text-indigo-300 font-mono font-black bg-indigo-400/10 px-1.5 py-0.2 rounded border border-indigo-400/20">
+                        +TVA: {formatDZDPlain(exclusiveTaxDzd)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
+                  {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
+                </span>
+                <div className="text-left font-mono tabular-nums shrink-0 leading-none">
+                  <span
+                    className={`text-2xl sm:text-3xl font-black tracking-tight drop-shadow-[0_2px_8px_rgba(52,211,153,0.28)] ${
+                      isReturnMode
+                        ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {formatDZDPlain(Math.abs(displayTotalAmount))}
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-400 mr-1">د.ج</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
+        <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
+          {!isReturnMode && (
+            <div
+              role="group"
+              aria-label="اختيار طريقة الدفع السريع"
+              className="flex items-center gap-1 flex-1 min-w-0"
+            >
+              <button
+                type="button"
+                data-testid="payment-method-cash"
+                aria-pressed={paymentMethod === 'cash'}
+                onClick={() => setPaymentMethod('cash')}
+                className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                  paymentMethod === 'cash'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-400'
+                }`}
+              >
+                <Banknote size={12} className="shrink-0" />
+                <span>نقدي</span>
+              </button>
+              <button
+                type="button"
+                data-testid="payment-method-credit"
+                aria-pressed={paymentMethod === 'credit'}
+                onClick={() => setPaymentMethod('credit')}
+                className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                  paymentMethod === 'credit'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-400'
+                }`}
+              >
+                <Wallet size={12} className="shrink-0" />
+                <span>آجل</span>
+              </button>
+              <button
+                type="button"
+                data-testid="payment-method-detailed"
+                disabled={isEmpty}
+                onClick={onOpenCheckout}
+                aria-label="دفع مفصّل (F4)"
+                className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                  paymentMethod === 'split'
+                    ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-violet-50 dark:hover:bg-violet-950/40 hover:text-violet-700 dark:hover:text-violet-400'
+                }`}
+              >
+                <span>دفع مفصّل</span>
+                <kbd className="hidden sm:inline text-[9px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1 rounded border border-slate-200 dark:border-slate-700 font-bold">
+                  F4
+                </kbd>
+              </button>
+            </div>
+          )}
+
+          {!isReturnMode && <div className="w-px h-5 bg-slate-300 dark:bg-slate-700 shrink-0" />}
+
+          <div className={`flex items-center gap-1 shrink-0 ${isReturnMode ? 'flex-1' : ''}`}>
+            {globalDiscount > 0 ? (
+              <button
+                onClick={() => setGlobalDiscount(0)}
+                title="إلغاء الخصم"
+                aria-label="إلغاء الخصم"
+                className="h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg border border-emerald-200/70 dark:border-emerald-800/60 transition-colors whitespace-nowrap"
+              >
+                <Tag size={12} />
+                <span>-{formatDZDPlain(globalDiscount)}</span>
+                <X size={10} />
+              </button>
+            ) : (
+              <button
+                onClick={() => setDiscountNumpadOpen(true)}
+                disabled={isEmpty}
+                title="إضافة خصم على الفاتورة (F6)"
+                aria-label="إضافة خصم على الفاتورة (F6)"
+                className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-lg border border-indigo-200/70 dark:border-indigo-800/60 disabled:opacity-40 transition-colors whitespace-nowrap ${
+                  isReturnMode ? 'flex-1' : ''
+                }`}
+              >
+                <Tag size={12} />
+                <span className="hidden xl:inline">خصم</span>
+              </button>
+            )}
+
+            <button
+              onClick={onOpenHold}
               disabled={isEmpty}
-              title="إضافة خصم على الفاتورة (F6)"
-              aria-label="إضافة خصم على الفاتورة (F6)"
-              className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-lg border border-indigo-200/70 dark:border-indigo-800/60 disabled:opacity-40 transition-colors whitespace-nowrap ${
+              title="تعليق السلة الحالية (F8)"
+              aria-label="تعليق السلة الحالية (F8)"
+              className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg border border-amber-200/70 dark:border-amber-800/60 disabled:opacity-40 transition-colors whitespace-nowrap ${
                 isReturnMode ? 'flex-1' : ''
               }`}
             >
-              <Tag size={12} />
-              <span className="hidden xl:inline">خصم</span>
+              <PauseCircle size={12} />
+              <span className="hidden xl:inline">تعليق</span>
             </button>
-          )}
 
-          <button
-            onClick={onOpenHold}
-            disabled={isEmpty}
-            title="تعليق السلة الحالية (F8)"
-            aria-label="تعليق السلة الحالية (F8)"
-            className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg border border-amber-200/70 dark:border-amber-800/60 disabled:opacity-40 transition-colors whitespace-nowrap ${
-              isReturnMode ? 'flex-1' : ''
-            }`}
-          >
-            <PauseCircle size={12} />
-            <span className="hidden xl:inline">تعليق</span>
-          </button>
+            <button
+              onClick={handleClearWithConfirm}
+              disabled={isEmpty || isSubmitting}
+              title="إفراغ السلة (Esc)"
+              aria-label="إفراغ السلة (Esc)"
+              className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-900/50 rounded-lg border border-rose-200/70 disabled:opacity-40 transition-colors whitespace-nowrap ${
+                isReturnMode ? 'flex-1' : ''
+              }`}
+            >
+              <Trash2 size={12} />
+              <span className="hidden xl:inline">إفراغ</span>
+            </button>
+          </div>
+        </div>
 
+        {/* ── ZONE 6: SLEEK DOMINANT CHECKOUT BUTTON (~52px) ─────────── */}
+        <div className="bg-white dark:bg-slate-900 px-2.5 py-1.5 shrink-0 border-t border-slate-200 dark:border-slate-800">
           <button
-            onClick={handleClearWithConfirm}
+            data-testid="checkout-btn"
             disabled={isEmpty || isSubmitting}
-            title="إفراغ السلة (Esc)"
-            aria-label="إفراغ السلة (Esc)"
-            className={`h-7 px-2 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-900/50 rounded-lg border border-rose-200/70 disabled:opacity-40 transition-colors whitespace-nowrap ${
-              isReturnMode ? 'flex-1' : ''
-            }`}
+            onClick={primaryAction.onClick}
+            aria-label={
+              isSubmitting
+                ? 'جاري معالجة البيع...'
+                : `${primaryAction.label} (${primaryAction.shortcutHint})`
+            }
+            className={`w-full h-10 sm:h-11 flex items-center justify-between px-4 rounded-xl font-black text-sm sm:text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
           >
-            <Trash2 size={12} />
-            <span className="hidden xl:inline">إفراغ</span>
+            <div className="flex items-center gap-2">
+              {isSubmitting ? (
+                <>
+                  <Loader2 size={18} className="shrink-0 animate-spin" />
+                  <span className="tracking-wide">جاري معالجة البيع...</span>
+                </>
+              ) : (
+                <>
+                  <primaryAction.icon size={18} className="shrink-0" />
+                  <span className="tracking-wide">{primaryAction.label}</span>
+                </>
+              )}
+            </div>
+            {!isSubmitting && (
+              <kbd className="font-mono text-[11px] sm:text-xs bg-black/30 px-2 py-0.5 rounded-lg text-white font-bold border border-white/20 shadow-inner">
+                {primaryAction.shortcutHint}
+              </kbd>
+            )}
           </button>
         </div>
-      </div>
 
-      {/* ── ZONE 6: SLEEK DOMINANT CHECKOUT BUTTON (~52px) ─────────── */}
-      <div className="bg-white dark:bg-slate-900 px-2.5 py-1.5 shrink-0 border-t border-slate-200 dark:border-slate-800">
-        <button
-          data-testid="checkout-btn"
-          disabled={isEmpty || isSubmitting}
-          onClick={primaryAction.onClick}
-          aria-label={
-            isSubmitting
-              ? 'جاري معالجة البيع...'
-              : `${primaryAction.label} (${primaryAction.shortcutHint})`
-          }
-          className={`w-full h-10 sm:h-11 flex items-center justify-between px-4 rounded-xl font-black text-sm sm:text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
-        >
-          <div className="flex items-center gap-2">
-            {isSubmitting ? (
-              <>
-                <Loader2 size={18} className="shrink-0 animate-spin" />
-                <span className="tracking-wide">جاري معالجة البيع...</span>
-              </>
-            ) : (
-              <>
-                <primaryAction.icon size={18} className="shrink-0" />
-                <span className="tracking-wide">{primaryAction.label}</span>
-              </>
-            )}
-          </div>
-          {!isSubmitting && (
-            <kbd className="font-mono text-[11px] sm:text-xs bg-black/30 px-2 py-0.5 rounded-lg text-white font-bold border border-white/20 shadow-inner">
-              {primaryAction.shortcutHint}
-            </kbd>
-          )}
-        </button>
-      </div>
-
-      {/* ── Modals (Safe & Tested) ─────────────────────────────────── */}
-      <NumpadModal
-        isOpen={discountNumpadOpen}
-        onClose={() => setDiscountNumpadOpen(false)}
-        title="تعديل الخصم (دج)"
-        isPrice={true}
-        initialValue={globalDiscount}
-        presets={[50, 100, 200, 500, 1000]}
-        presetUnit="دج"
-        onConfirm={(val: number) => setGlobalDiscount(Math.round(val * 100) / 100)}
-      />
-      {qtyEditItem && (
+        {/* ── Modals (Safe & Tested) ─────────────────────────────────── */}
         <NumpadModal
-          isOpen={true}
-          onClose={() => setQtyEditItem(null)}
-          title={qtyEditItem.isScale ? 'تعديل الوزن (كغ)' : 'تعديل الكمية'}
-          isPrice={Boolean(qtyEditItem.isScale)}
-          initialValue={
-            qtyEditItem.isScale ? Math.abs(qtyEditItem.qty) : Math.abs(toInt(qtyEditItem.qty))
-          }
-          onConfirm={(val: number) => {
-            const finalVal = qtyEditItem.isScale ? Math.round(val * 1000) / 1000 : toInt(val);
-            if (finalVal > 0) {
-              const sign = qtyEditItem.qty < 0 || isReturnMode ? -1 : 1;
-              updateQty(qtyEditItem.cartItemId, sign * finalVal);
-            } else {
-              removeFromCart(qtyEditItem.cartItemId);
-            }
-            setQtyEditItem(null);
-          }}
-        />
-      )}
-      {priceEditItem && (
-        <NumpadModal
-          isOpen={true}
-          onClose={() => setPriceEditItem(null)}
-          title="تعديل السعر (دج)"
+          isOpen={discountNumpadOpen}
+          onClose={() => setDiscountNumpadOpen(false)}
+          title="تعديل الخصم (دج)"
           isPrice={true}
-          initialValue={priceEditItem.price}
-          onConfirm={(val: number) => {
-            const enteredCents = Math.round(val * 100);
-            const buyCents = Math.round((priceEditItem.buyPrice ?? 0) * 100);
-            if (buyCents > 0 && enteredCents < buyCents) {
-              notify.warning(
-                `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
-              );
-              setPriceEditItem(null);
-              return;
-            }
-            const priceDinar = Math.round(val * 100) / 100;
-            updatePrice(priceEditItem.cartItemId, priceDinar);
-            setPriceEditItem(null);
-          }}
+          initialValue={globalDiscount}
+          presets={[50, 100, 200, 500, 1000]}
+          presetUnit="دج"
+          onConfirm={(val: number) => setGlobalDiscount(Math.round(val * 100) / 100)}
         />
-      )}
-    </div>
-  );
-};
+        {qtyEditItem && (
+          <NumpadModal
+            isOpen={true}
+            onClose={() => setQtyEditItem(null)}
+            title={qtyEditItem.isScale ? 'تعديل الوزن (كغ)' : 'تعديل الكمية'}
+            isPrice={Boolean(qtyEditItem.isScale)}
+            initialValue={
+              qtyEditItem.isScale ? Math.abs(qtyEditItem.qty) : Math.abs(toInt(qtyEditItem.qty))
+            }
+            onConfirm={(val: number) => {
+              const finalVal = qtyEditItem.isScale ? Math.round(val * 1000) / 1000 : toInt(val);
+              if (finalVal > 0) {
+                const sign = qtyEditItem.qty < 0 || isReturnMode ? -1 : 1;
+                updateQty(qtyEditItem.cartItemId, sign * finalVal);
+              } else {
+                removeFromCart(qtyEditItem.cartItemId);
+              }
+              setQtyEditItem(null);
+            }}
+          />
+        )}
+        {priceEditItem && (
+          <NumpadModal
+            isOpen={true}
+            onClose={() => setPriceEditItem(null)}
+            title="تعديل السعر (دج)"
+            isPrice={true}
+            initialValue={priceEditItem.price}
+            onConfirm={(val: number) => {
+              const enteredCents = Math.round(val * 100);
+              const buyCents = Math.round((priceEditItem.buyPrice ?? 0) * 100);
+              if (buyCents > 0 && enteredCents < buyCents) {
+                notify.warning(
+                  `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
+                );
+                setPriceEditItem(null);
+                return;
+              }
+              const priceDinar = Math.round(val * 100) / 100;
+              updatePrice(priceEditItem.cartItemId, priceDinar);
+              setPriceEditItem(null);
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+);
+
+CartPanel.displayName = 'CartPanel';
 
 export default CartPanel;

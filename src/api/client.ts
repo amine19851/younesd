@@ -30,11 +30,17 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token.replace(/^"|"$/g, '').trim()}` } : {};
 }
 
+export type ApiFetchOptions = RequestInit & {
+  timeoutMs?: number;
+  retries?: number;
+  skipAuthLogout?: boolean;
+};
+
 export async function apiFetch<T = unknown>(
   path: string,
-  options: RequestInit & { timeoutMs?: number; retries?: number } = {}
+  options: ApiFetchOptions = {}
 ): Promise<T> {
-  const { timeoutMs = 15000, retries = 1, headers, ...rest } = options;
+  const { timeoutMs = 15000, retries = 1, skipAuthLogout = false, headers, ...rest } = options;
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const method = rest.method?.toUpperCase() || 'GET';
   const customHeaders: Record<string, string> = {
@@ -70,27 +76,36 @@ export async function apiFetch<T = unknown>(
         headers: customHeaders,
         credentials: 'include',
       });
-      const contentType = res.headers.get('content-type') ?? '';
-      const isJson = contentType.includes('application/json');
-      const text = await res.text();
+      const status = typeof res.status === 'number' ? res.status : res.ok ? 200 : 500;
+      const hasHeadersGet = typeof res.headers?.get === 'function';
+      const contentType = hasHeadersGet ? (res.headers.get('content-type') ?? '') : '';
+      const hasTextFn = typeof res.text === 'function';
+      const hasJsonFn = typeof res.json === 'function';
+      const isJson =
+        contentType.includes('application/json') ||
+        ((!hasHeadersGet || (!contentType && !hasTextFn)) && hasJsonFn);
+      let text = '';
       // Only parse JSON when the server actually returns JSON — prevents "Unexpected token '<'" on HTML error pages
-      const data: unknown =
-        isJson && text
-          ? (() => {
-              try {
-                return JSON.parse(text);
-              } catch {
-                return null;
-              }
-            })()
-          : null;
+      let data: unknown = null;
+      if (hasTextFn) {
+        text = await res.text();
+        if (isJson && text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = null;
+          }
+        }
+      } else if (isJson && hasJsonFn) {
+        data = await res.json().catch(() => null);
+      }
       const errorMessage =
         typeof data === 'object' && data !== null && 'error' in data
-          ? ((data as ApiErrorPayload).error ?? `HTTP ${res.status}`)
-          : `HTTP ${res.status}`;
+          ? ((data as ApiErrorPayload).error ?? `HTTP ${status}`)
+          : `HTTP ${status}`;
 
       if (!res.ok) {
-        if (res.status === 401) {
+        if (status === 401 && !skipAuthLogout) {
           clearApiToken();
           if (typeof window !== 'undefined') {
             const isIdleTimeout = errorMessage === 'SESSION_IDLE_TIMEOUT';
@@ -101,7 +116,7 @@ export async function apiFetch<T = unknown>(
             );
           }
         }
-        throw new AppError(errorMessage, res.status, data ?? text);
+        throw new AppError(errorMessage, status, data ?? (text || null));
       }
       return (isJson ? data : text) as T;
     } catch (err) {
@@ -123,7 +138,7 @@ export async function apiFetch<T = unknown>(
 // ─── الدوال القديمة للتوافقية (Wrappers) ─────────────────────
 
 export const ProductsAPI = {
-  getAll: (options?: RequestInit) => apiFetch<Product[]>('/api/products', options),
+  getAll: (options?: ApiFetchOptions) => apiFetch<Product[]>('/api/products', options),
 
   create: (p: unknown) =>
     apiFetch<{ success: boolean; product: Product }>('/api/products', {
@@ -198,7 +213,7 @@ export const InventoryAPI = {
 };
 
 export const CustomersAPI = {
-  getAll: (options?: RequestInit) => apiFetch<Customer[]>('/api/customers', options),
+  getAll: (options?: ApiFetchOptions) => apiFetch<Customer[]>('/api/customers', options),
   getById: (id: string | number, options?: RequestInit) =>
     apiFetch<{ success: boolean; customer: Customer }>(`/api/customers/${id}`, options),
 
@@ -297,14 +312,17 @@ export function cancelInvoiceApi(
 }
 
 export const DocumentsAPI = {
-  getAll: (params?: {
-    limit?: number;
-    type?: string;
-    status?: string;
-    from?: string;
-    to?: string;
-    search?: string;
-  }) => {
+  getAll: (
+    params?: {
+      limit?: number;
+      type?: string;
+      status?: string;
+      from?: string;
+      to?: string;
+      search?: string;
+    },
+    options?: ApiFetchOptions
+  ) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.type) qs.set('type', params.type);
@@ -313,7 +331,7 @@ export const DocumentsAPI = {
     if (params?.to) qs.set('to', params.to);
     if (params?.search) qs.set('search', params.search);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<ErpDocument[]>(`/api/documents${suffix}`);
+    return apiFetch<ErpDocument[]>(`/api/documents${suffix}`, options);
   },
   getById: async (id: string): Promise<ErpDocument> => {
     try {
@@ -665,6 +683,13 @@ export type PreUpdateCheckResponse = {
 };
 
 export const SystemAPI = {
+  health: (options?: ApiFetchOptions) =>
+    apiFetch<{ ok?: boolean; serverTime?: string }>('/api/health', {
+      retries: 0,
+      timeoutMs: 2000,
+      skipAuthLogout: true,
+      ...options,
+    }),
   getBackupStatus: () =>
     apiFetch<BackupStatus>('/api/system/backup-status', { retries: 0, timeoutMs: 5000 }),
   getPreUpdateCheck: () =>
@@ -758,14 +783,18 @@ export const MobileAPI = {
 };
 
 export const PurchaseOrdersAPI = {
-  getAll: (params?: { status?: string; supplierId?: string; limit?: number }) => {
+  getAll: (
+    params?: { status?: string; supplierId?: string; limit?: number },
+    options?: ApiFetchOptions
+  ) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
     if (params?.supplierId) qs.set('supplierId', params.supplierId);
     if (params?.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ success: boolean; purchaseOrders: unknown[] }>(
-      `/api/purchase-orders${suffix}`
+      `/api/purchase-orders${suffix}`,
+      options
     );
   },
   create: (body: Record<string, unknown>) =>
@@ -781,13 +810,14 @@ export const PurchaseOrdersAPI = {
 };
 
 export const SupplierInvoicesAPI = {
-  getAll: (params?: { supplierId?: string; limit?: number }) => {
+  getAll: (params?: { supplierId?: string; limit?: number }, options?: ApiFetchOptions) => {
     const qs = new URLSearchParams();
     if (params?.supplierId) qs.set('supplierId', params.supplierId);
     if (params?.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ success: boolean; supplierInvoices: unknown[] }>(
-      `/api/supplier-invoices${suffix}`
+      `/api/supplier-invoices${suffix}`,
+      options
     );
   },
   create: (body: Record<string, unknown>) =>
@@ -800,4 +830,89 @@ export const SupplierInvoicesAPI = {
       `/api/supplier-invoices/${encodeURIComponent(id)}/payment`,
       { method: 'POST', body: JSON.stringify(body) }
     ),
+};
+
+export const AuthAPI = {
+  getUsers: () =>
+    apiFetch<Array<{ id: number; fullName: string }>>('/api/auth/users', {
+      retries: 0,
+      skipAuthLogout: true,
+    }),
+  getOwner: () =>
+    apiFetch<{ ok: boolean; owner?: { id: number; fullName: string } }>('/api/auth/owner', {
+      retries: 0,
+      skipAuthLogout: true,
+    }),
+  loginPin: <T = unknown>(userId: number, pin: string) =>
+    apiFetch<T>('/api/auth/login-pin', {
+      method: 'POST',
+      retries: 0,
+      skipAuthLogout: true,
+      body: JSON.stringify({ userId, pin }),
+    }),
+  loginOwner: <T = unknown>(pin: string) =>
+    apiFetch<T>('/api/auth/login-owner', {
+      method: 'POST',
+      retries: 0,
+      skipAuthLogout: true,
+      body: JSON.stringify({ pin }),
+    }),
+  recoverOwner: <T = unknown>(recoveryCode: string, newPin: string) =>
+    apiFetch<T>('/api/auth/recovery/recover', {
+      method: 'POST',
+      retries: 0,
+      skipAuthLogout: true,
+      body: JSON.stringify({ recoveryCode, newPin }),
+    }),
+  changePin: (currentPin: string, newPin: string) =>
+    apiFetch<{ ok?: boolean; code?: string; retryAfterMs?: number }>('/api/auth/change-pin', {
+      method: 'POST',
+      retries: 0,
+      skipAuthLogout: true,
+      body: JSON.stringify({ currentPin, newPin }),
+    }),
+  logout: () =>
+    apiFetch<unknown>('/api/auth/logout', {
+      method: 'POST',
+      retries: 0,
+      skipAuthLogout: true,
+    }),
+  getSession: <T = unknown>() =>
+    apiFetch<T>('/api/auth/session', {
+      retries: 0,
+      skipAuthLogout: true,
+    }),
+};
+
+export const SyncAPI = {
+  fetchPage: (path: string, params: URLSearchParams, options?: ApiFetchOptions) =>
+    apiFetch<Record<string, unknown>>(`${path}?${params.toString()}`, {
+      retries: 0,
+      skipAuthLogout: true,
+      ...options,
+    }),
+};
+
+export const SuppliersAPI = {
+  getAll: (options?: ApiFetchOptions) =>
+    apiFetch<{ suppliers?: unknown[] }>('/api/suppliers', {
+      retries: 0,
+      ...options,
+    }),
+};
+
+export const TreasuryAPI = {
+  getAssets: (options?: ApiFetchOptions) =>
+    apiFetch<{ assets?: unknown[] }>('/api/assets', { retries: 0, ...options }),
+  getLoans: (options?: ApiFetchOptions) =>
+    apiFetch<{ loans?: unknown[] }>('/api/loans', { retries: 0, ...options }),
+  getExpenses: (options?: ApiFetchOptions) =>
+    apiFetch<{ expenses?: unknown[] }>('/api/expenses', { retries: 0, ...options }),
+  getExpenseTemplates: (options?: ApiFetchOptions) =>
+    apiFetch<{ templates?: unknown[] }>('/api/expense-templates', { retries: 0, ...options }),
+};
+
+export const LedgerAPI = {
+  getAll: (options?: ApiFetchOptions) =>
+    apiFetch<unknown[]>('/api/ledger', { retries: 0, ...options }),
 };
