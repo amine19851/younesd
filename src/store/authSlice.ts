@@ -1,5 +1,7 @@
 import type { StateCreator } from 'zustand';
 import { resumeBlockedItems } from '../db/outbox';
+import { AuthAPI } from '../api/client';
+import { getErrorStatus } from '../shared/utils/offlineMutation';
 
 export type Role = { id: number; name: string; permissions: string[] };
 export type CurrentUser = {
@@ -25,15 +27,20 @@ export type AuthSlice = {
   hasPermission: (permission: string) => boolean;
 };
 
-/** يقرأ جسم الخطأ بأمان: الاستجابة غير JSON (502، جسم فارغ) لا يجب أن تتحول إلى استثناء. */
-async function readFailure(
-  res: Response
-): Promise<{ ok: false; code?: string; retryAfterMs?: number }> {
-  const body = (await res.json().catch(() => null)) as {
-    code?: string;
-    retryAfterMs?: number;
-  } | null;
-  return { ok: false, code: body?.code ?? `HTTP_${res.status}`, retryAfterMs: body?.retryAfterMs };
+/** يحوّل أخطاء HTTP من client إلى نتيجة فشل مصادقة موحدة مع ترك أخطاء الشبكة لإعادة التمرير. */
+function toAuthFailure(err: unknown): { ok: false; code?: string; retryAfterMs?: number } | null {
+  const status = getErrorStatus(err);
+  if (typeof status !== 'number' || status <= 0) {
+    return null;
+  }
+  const payload =
+    err && typeof err === 'object' && 'payload' in err
+      ? ((err as { payload?: { code?: string; retryAfterMs?: number } | null }).payload ?? null)
+      : null;
+  const code = typeof payload === 'object' && payload !== null ? payload.code : undefined;
+  const retryAfterMs =
+    typeof payload === 'object' && payload !== null ? payload.retryAfterMs : undefined;
+  return { ok: false, code: code ?? `HTTP_${status}`, retryAfterMs };
 }
 
 /**
@@ -47,75 +54,61 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
   currentUser: null,
 
   loginWithPin: async (userId, pin) => {
-    const res = await fetch('/api/auth/login-pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ userId, pin }),
-    });
-    if (!res.ok) {
-      return await readFailure(res);
+    try {
+      const body = await AuthAPI.loginPin<{ user: CurrentUser }>(userId, pin);
+      set({ currentUser: body.user });
+      if (!body.user.mustChangeCredentials) {
+        resumeBlockedItems().catch(console.error);
+      }
+      return { ok: true };
+    } catch (err) {
+      const failure = toAuthFailure(err);
+      if (failure) return failure;
+      throw err;
     }
-    const body = (await res.json()) as { user: CurrentUser };
-    set({ currentUser: body.user });
-    if (!body.user.mustChangeCredentials) {
-      resumeBlockedItems().catch(console.error);
-    }
-    return { ok: true };
   },
 
   loginOwner: async pin => {
-    const res = await fetch('/api/auth/login-owner', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ pin }),
-    });
-    if (!res.ok) {
-      return await readFailure(res);
+    try {
+      const body = await AuthAPI.loginOwner<{ user: CurrentUser }>(pin);
+      set({ currentUser: body.user });
+      if (!body.user.mustChangeCredentials) {
+        resumeBlockedItems().catch(console.error);
+      }
+      return { ok: true };
+    } catch (err) {
+      const failure = toAuthFailure(err);
+      if (failure) return failure;
+      throw err;
     }
-    const body = (await res.json()) as { user: CurrentUser };
-    set({ currentUser: body.user });
-    if (!body.user.mustChangeCredentials) {
-      resumeBlockedItems().catch(console.error);
-    }
-    return { ok: true };
   },
 
   recoverOwner: async (recoveryCode, newPin) => {
-    const res = await fetch('/api/auth/recovery/recover', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ recoveryCode, newPin }),
-    });
-    if (!res.ok) {
-      return await readFailure(res);
+    try {
+      const body = await AuthAPI.recoverOwner<{ user: CurrentUser }>(recoveryCode, newPin);
+      set({ currentUser: body.user });
+      if (!body.user.mustChangeCredentials) {
+        resumeBlockedItems().catch(console.error);
+      }
+      return { ok: true };
+    } catch (err) {
+      const failure = toAuthFailure(err);
+      if (failure) return failure;
+      throw err;
     }
-    const body = (await res.json()) as { user: CurrentUser };
-    set({ currentUser: body.user });
-    if (!body.user.mustChangeCredentials) {
-      resumeBlockedItems().catch(console.error);
-    }
-    return { ok: true };
   },
 
   logout: async () => {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    await AuthAPI.logout();
     set({ currentUser: null });
   },
 
   fetchSession: async () => {
     try {
-      const res = await fetch('/api/auth/session', { credentials: 'include' });
-      if (res.ok) {
-        const body = (await res.json()) as { user: CurrentUser };
-        set({ currentUser: body.user });
-        if (!body.user.mustChangeCredentials) {
-          resumeBlockedItems().catch(console.error);
-        }
-      } else {
-        set({ currentUser: null });
+      const body = await AuthAPI.getSession<{ user: CurrentUser }>();
+      set({ currentUser: body.user });
+      if (!body.user.mustChangeCredentials) {
+        resumeBlockedItems().catch(console.error);
       }
     } catch {
       set({ currentUser: null });
