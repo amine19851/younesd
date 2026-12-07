@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -23,7 +23,15 @@ export default function ReviewScreen() {
   const { scannedItems, clearSyncedItems, updateQuantity, removeItem } =
     useInventoryStore();
   const { isConfigured, serverUrl, apiToken, deviceId } = useSettingsStore();
-  const { findProduct, pullCatalog, isLoading: isCatalogLoading } = useCatalogStore();
+  const {
+    findProduct,
+    pullCatalog,
+    isLoading: isCatalogLoading,
+    syncCursorSince,
+    productsByBarcode,
+  } = useCatalogStore();
+  const hasCachedCatalog =
+    Boolean(syncCursorSince) && Object.keys(productsByBarcode).length > 0;
 
   const [isPushing, setIsPushing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'all' | 'unsynced' | 'synced'>('all');
@@ -58,14 +66,26 @@ export default function ReviewScreen() {
     }
   };
 
-  const handlePullCatalog = async () => {
+  const handlePullCatalog = async (fullSync = false) => {
     if (!serverUrl || !apiToken) {
       Alert.alert('تنبيه', 'يرجى إعداد الخادم والرمز في الإعدادات أولاً.');
       return;
     }
-    const res = await pullCatalog(serverUrl, apiToken, deviceId || 'device-expo-mobile');
+    const res = await pullCatalog(serverUrl, apiToken, deviceId || 'device-expo-mobile', {
+      fullSync,
+    });
     if (res.success) {
-      Alert.alert('تحديث الكتالوج', `تم بنجاح سحب وتحديث ${res.count} صنف من الخادم.`);
+      const mode = useCatalogStore.getState().lastSyncMode;
+      if (mode === 'delta') {
+        Alert.alert(
+          'تحديث الكتالوج السريع',
+          res.count > 0
+            ? `تم تحديث ${res.count} صنف عبر المزامنة التفاضلية.`
+            : 'الكتالوج محدث بالفعل؛ لا توجد تغييرات جديدة منذ آخر سحب.'
+        );
+      } else {
+        Alert.alert('تحديث الكتالوج', `تم بنجاح سحب وتحديث ${res.count} صنف بالكامل من الخادم.`);
+      }
     } else {
       Alert.alert('خطأ', res.error || 'فشل سحب الكتالوج');
     }
@@ -152,17 +172,35 @@ export default function ReviewScreen() {
               borderColor: palette.primarySoftBorder,
             },
           ]}
-          onPress={handlePullCatalog}
+          onPress={() => handlePullCatalog(false)}
           disabled={isCatalogLoading}
         >
           {isCatalogLoading ? (
             <ActivityIndicator size="small" color={palette.primary} />
           ) : (
             <Text style={[styles.pullBtnText, { color: palette.primarySoftText }]}>
-              🔄 سحب الكتالوج من الخادم
+              {hasCachedCatalog ? '⚡ تحديث الكتالوج (سريع)' : '🔄 سحب الكتالوج من الخادم'}
             </Text>
           )}
         </TouchableOpacity>
+
+        {hasCachedCatalog && (
+          <TouchableOpacity
+            style={[
+              styles.fullSyncBtn,
+              {
+                backgroundColor: palette.surfaceMuted,
+                borderColor: palette.border,
+              },
+            ]}
+            onPress={() => handlePullCatalog(true)}
+            disabled={isCatalogLoading}
+          >
+            <Text style={[styles.fullSyncBtnText, { color: palette.textSecondary }]}>
+              ♻️ مزامنة كاملة
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Stats and Filter Tabs */}
@@ -282,6 +320,10 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   topBar: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
     marginBottom: 10,
     alignItems: 'center',
   },
@@ -297,6 +339,19 @@ const styles = StyleSheet.create({
     color: '#4338ca',
     fontWeight: '700',
     fontSize: 13,
+  },
+  fullSyncBtn: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  fullSyncBtnText: {
+    color: '#334155',
+    fontWeight: '600',
+    fontSize: 12,
   },
   stats: {
     flexDirection: 'row-reverse',

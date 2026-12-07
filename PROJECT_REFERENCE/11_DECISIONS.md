@@ -1124,3 +1124,30 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 6. **Out of Scope & Invariant Boundaries:**
    Zero changes to cancellation or voiding policies (`'ملغاة'`, `isVoided`), returns policies, inventory/stock ledger queries, financial arithmetic formulas (`server/money.js`), schema migrations, or production data. No real or production databases were altered.
+
+---
+
+## ADR-MOBILE-BUILD-01 — Adopt Expo React Native (`mobile/`) with EAS APK Builds & Delta Catalog Sync
+
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Supersedes / Clarifies:** Resolves item F of `ADR-BUILD-02` (Capacitor vs. Expo selection) and supersedes legacy Capacitor placeholder notes in `PROJECT_REFERENCE/06_FRONTEND_MOBILE.md`.
+- **Scope:** Companion mobile scanner/OCR/inventory client under `mobile/` (`P2-MOB-01`).
+
+### Context
+
+1. Item F of `ADR-BUILD-02` requires recording an explicit ADR choosing the native Android wrapper and build pipeline before shipping APK/native build configuration.
+2. The production companion mobile app inside the repository (`mobile/`) is already implemented in **Expo SDK 57 + React Native 0.86 + Expo Router + TypeScript**, using `expo-camera` (in `src/app/index.tsx`, `src/app/ocr.tsx`, `src/app/settings.tsx`) and `expo-secure-store`.
+3. Audit (`P2-MOB-01`) revealed three gaps blocking native APK readiness and mobile sync efficiency:
+   - `"expo-camera"` was missing from `expo.plugins` in `mobile/app.json`, leaving native Android/iOS camera permissions unconfigured during `expo prebuild` / EAS builds.
+   - `mobile/eas.json` was missing, preventing standardized internal APK and store AAB builds.
+   - `useCatalogStore.pullCatalog()` always started from `nextSince = ''`, re-downloading the full catalog on every tap instead of resuming via SQLite `updated_at` cursors (`since`).
+
+### Decision
+
+1. **Standardized Runtime (`Expo` over legacy Capacitor):** Officially adopt **Expo React Native (`mobile/`)** with **EAS Build** (`mobile/eas.json`) as the sole supported companion Android app stack in this repository.
+2. **Camera Plugin Configuration (`mobile/app.json`):** Register `expo-camera` in `expo.plugins` with an Arabic permission rationale and `recordAudioAndroid: false` (scanner/OCR/QR workflows do not record audio, minimizing requested Android permissions).
+3. **EAS Build Profiles (`mobile/eas.json`):** Provide `development`, `preview` (`android.buildType: "apk"` for direct sideloading on store devices), and `production` (`android.buildType: "app-bundle"`). No root `package.json` dependency changes or unapproved auto-updater packages are introduced.
+4. **Server-Timestamp Delta Catalog Sync (`catalogStore.ts` + `review.tsx`):**
+   - Store the server's SQLite `updated_at` cursor (`syncCursorSince`, format `YYYY-MM-DD HH:mm:ss` from `nextCursor.since` / `serverTime`) separately from the display timestamp (`lastUpdated` ISO string) so string comparisons on the server (`COALESCE(updated_at, '') > ?`) never mix `' '` vs `'T'` ISO separators.
+   - Subsequent `pullCatalog()` calls automatically perform incremental (`delta`) sync merged into the local barcode index and pruned by `deletedIds`/`deletedBarcodes`, while keeping an explicit **Full Sync** action (`{ fullSync: true }`) available in `review.tsx`.

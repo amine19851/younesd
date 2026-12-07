@@ -65,7 +65,7 @@
 - **المسارات والتدفق:**
   - `POST /api/mobile/register` (`admin`): يولد توكن جهاز يخزن مجزّأً بـ `SHA-256` في `mobile_devices.auth_token_hash` ويُتحقق منه عبر `crypto.timingSafeEqual`.
   - `POST /api/mobile/push` و`/api/mobile/sync/push`: يستقبل دفعات جرد من الهاتف بحد أقصى `MAX_PUSH_EVENTS_PER_BATCH = 500` لكل طلب، ويطبقها داخل معاملة في `sync_events` ويصدر إشعار `mobile_counts_updated`.
-  - `GET /api/mobile/pull`: سحب تفاضلي للكتالوج بالأسعار الصحيحة (`sellPriceCents`, `wholesalePriceCents`) ومعاملات `(since, last_id, limit)`.
+  - `GET /api/mobile/pull`: سحب تفاضلي للكتالوج بالأسعار الصحيحة (`sellPriceCents`, `wholesalePriceCents`) ومعاملات `(since, last_id, limit)`؛ يحتفظ `catalogStore.ts` بمؤشر الخادم (`syncCursorSince` بصيغة `YYYY-MM-DD HH:mm:ss`) للتحديثات السريعة مع زر مزامنة كاملة (`fullSync: true`).
   - `POST /api/mobile/live-scan`: تمرير قراءة الباركود الفورية إلى الحدث `phone_scan_barcode`.
   - `POST /api/mobile/counts/bulk-approve` و`POST /api/mobile/counts/:id/approve`: يخضعان معاً لحارس تاريخ الإقفال `lockDateGuard` وفحص تضارب الحركات اللاحقة (`STALE_MOBILE_COUNT`) مع تحديث `shopStock`، `inventory_adjustments`، و`stock_ledger` و`ledger` ذرياً.
   - `POST /api/mobile/counts/:id/reject`: رفض العدّ دون أثر مخزني أو دفتري.
