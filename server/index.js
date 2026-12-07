@@ -412,6 +412,7 @@ if (process.env.NODE_ENV !== 'test') {
     log: console.log,
     logError: console.error,
     exit: process.exit,
+    offsiteTimeoutMs: 20000,
   });
 
   process.on('SIGINT', () => shutdown('SIGINT'));

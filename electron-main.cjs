@@ -3,6 +3,7 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
@@ -124,12 +125,72 @@ function resolveNodeAndServerPaths() {
   return { nodeExecutable: 'node', serverDir: localServerDir };
 }
 
-function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } = {}) {
+function getMaxMigrationVersion(migrationsDir) {
+  if (!migrationsDir || !fs.existsSync(migrationsDir)) return 0;
+  let highest = 0;
+  for (const fileName of fs.readdirSync(migrationsDir)) {
+    const match = fileName.match(/^(\d+)_/);
+    if (match) {
+      const version = parseInt(match[1], 10);
+      if (version > highest) highest = version;
+    }
+  }
+  return highest;
+}
+
+function hashFileSha256(filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function verifyBackupManifestSha256(backupFilePath, plainSqlitePath) {
+  const directManifestPath = `${backupFilePath}.manifest.json`;
+  const strippedManifestPath = `${backupFilePath.replace(/\.(spbak|enc)$/i, '')}.manifest.json`;
+  const manifestPath = fs.existsSync(directManifestPath)
+    ? directManifestPath
+    : fs.existsSync(strippedManifestPath)
+      ? strippedManifestPath
+      : null;
+  if (!manifestPath) return;
+
+  let manifestData;
+  try {
+    manifestData = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    throw new Error(
+      'BACKUP_MANIFEST_INVALID: تعذر قراءة ملف بصمة النسخة الاحتياطية (.manifest.json)'
+    );
+  }
+
+  if (manifestData && typeof manifestData.sha256 === 'string' && manifestData.sha256.trim()) {
+    const actualSha256 = hashFileSha256(plainSqlitePath);
+    if (actualSha256 !== manifestData.sha256.trim()) {
+      throw new Error(
+        `BACKUP_MANIFEST_MISMATCH: بصمة التحقق للنسخة الاحتياطية لا تطابق ملف الـ manifest (${actualSha256} != ${manifestData.sha256.trim()})`
+      );
+    }
+  }
+}
+
+function verifySqliteFileWithNode(
+  targetFilePath,
+  { checkForeignKeys = false, maxMigrationVersion = 0 } = {}
+) {
   const { nodeExecutable, serverDir } = resolveNodeAndServerPaths();
   const serverPkgPath = path.join(serverDir, 'package.json');
   const verifyScript = `
     const { createRequire } = require('module');
-    const [dbPath, pkgPath, checkFk] = process.argv.slice(1);
+    const [dbPath, pkgPath, checkFk, maxVerStr] = process.argv.slice(1);
     const serverRequire = createRequire(pkgPath);
     const Database = serverRequire('better-sqlite3');
     const testDb = new Database(dbPath, { readonly: true });
@@ -146,6 +207,15 @@ function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } =
           process.exit(12);
         }
       }
+      const maxVer = Number(maxVerStr || 0);
+      if (Number.isFinite(maxVer) && maxVer > 0) {
+        const versionRes = testDb.pragma('user_version', { simple: true });
+        const backupVersion = Number(versionRes?.user_version ?? versionRes ?? 0);
+        if (backupVersion > maxVer) {
+          console.error('BACKUP_NEWER_THAN_CODE:' + backupVersion + '>' + maxVer);
+          process.exit(13);
+        }
+      }
     } finally {
       testDb.close();
     }
@@ -154,7 +224,14 @@ function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } =
   try {
     execFileSync(
       nodeExecutable,
-      ['-e', verifyScript, targetFilePath, serverPkgPath, checkForeignKeys ? '1' : '0'],
+      [
+        '-e',
+        verifyScript,
+        targetFilePath,
+        serverPkgPath,
+        checkForeignKeys ? '1' : '0',
+        String(maxMigrationVersion || 0),
+      ],
       { encoding: 'utf8', timeout: 15000 }
     );
   } catch (err) {
@@ -168,9 +245,77 @@ function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } =
     if (err && err.status === 12) {
       throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
     }
+    if (err && err.status === 13) {
+      throw new Error(
+        'BACKUP_NEWER_THAN_CODE: هذه النسخة الاحتياطية من إصدار أحدث من التطبيق الحالي؛ حدّث البرنامج أولاً قبل الاستعادة'
+      );
+    }
     throw new Error(
       `تعذر فحص قاعدة البيانات عبر Node: ${err && err.message ? err.message : String(err)}`
     );
+  }
+}
+
+function checkpointSqliteWalWithNode(targetFilePath) {
+  if (!targetFilePath || !fs.existsSync(targetFilePath)) return;
+  const { nodeExecutable, serverDir } = resolveNodeAndServerPaths();
+  const serverPkgPath = path.join(serverDir, 'package.json');
+  const checkpointScript = `
+    const { createRequire } = require('module');
+    const [dbPath, pkgPath] = process.argv.slice(1);
+    const serverRequire = createRequire(pkgPath);
+    const Database = serverRequire('better-sqlite3');
+    const liveDb = new Database(dbPath);
+    try {
+      liveDb.pragma('wal_checkpoint(TRUNCATE)');
+    } finally {
+      liveDb.close();
+    }
+  `;
+  try {
+    execFileSync(nodeExecutable, ['-e', checkpointScript, targetFilePath, serverPkgPath], {
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+  } catch {
+    /* best effort; caller also preserves raw -wal/-shm files alongside safetyBackup */
+  }
+}
+
+function createPreRestoreSafetySnapshot(targetDb, dbDir) {
+  if (!fs.existsSync(targetDb)) return null;
+  checkpointSqliteWalWithNode(targetDb);
+  const safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
+  fs.copyFileSync(targetDb, safetyBackup);
+  for (const suffix of ['-wal', '-shm']) {
+    if (fs.existsSync(targetDb + suffix)) {
+      try {
+        fs.copyFileSync(targetDb + suffix, safetyBackup + suffix);
+      } catch {
+        /* ignore sidecar copy error */
+      }
+    }
+  }
+  return safetyBackup;
+}
+
+function restorePreRestoreSafetySnapshot(safetyBackup, targetDb) {
+  if (!safetyBackup || !fs.existsSync(safetyBackup)) return;
+  try {
+    fs.copyFileSync(safetyBackup, targetDb);
+    for (const suffix of ['-wal', '-shm']) {
+      try {
+        if (fs.existsSync(safetyBackup + suffix)) {
+          fs.copyFileSync(safetyBackup + suffix, targetDb + suffix);
+        } else if (fs.existsSync(targetDb + suffix)) {
+          fs.unlinkSync(targetDb + suffix);
+        }
+      } catch {
+        /* ignore sidecar rollback failure */
+      }
+    }
+  } catch {
+    /* ignore rollback failure */
   }
 }
 
@@ -435,8 +580,15 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     }
 
     try {
-      // Verify backup integrity with the bundled Node + server better-sqlite3 before touching live DB
-      verifySqliteFileWithNode(effectiveBackupPath, { checkForeignKeys: true });
+      // Verify backup integrity, schema version, and manifest SHA-256 before touching live DB
+      const maxMigrationVersion = getMaxMigrationVersion(
+        path.join(resolvedServerDir, 'migrations')
+      );
+      verifySqliteFileWithNode(effectiveBackupPath, {
+        checkForeignKeys: true,
+        maxMigrationVersion,
+      });
+      verifyBackupManifestSha256(backupFilePath, effectiveBackupPath);
 
       // Stop backend server
       await stopBackendGracefully();
@@ -446,14 +598,10 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
       const targetDb = path.join(dbDir, 'database.sqlite');
 
-      // Create an automatic safety backup of current live DB before overwriting
-      let safetyBackup = null;
-      if (fs.existsSync(targetDb)) {
-        safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
-        fs.copyFileSync(targetDb, safetyBackup);
-      }
+      // Checkpoint WAL and capture pre-restore safety snapshot (DB + -wal/-shm) before overwriting
+      const safetyBackup = createPreRestoreSafetySnapshot(targetDb, dbDir);
 
-      // Copy backup atomically over live DB and rollback on post-copy verification failure
+      // Copy backup over live DB and rollback cleanly on post-copy verification failure
       try {
         fs.copyFileSync(effectiveBackupPath, targetDb);
         for (const suffix of ['-wal', '-shm']) {
@@ -468,20 +616,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
         verifySqliteFileWithNode(targetDb, { checkForeignKeys: false });
       } catch (restoreErr) {
-        if (safetyBackup && fs.existsSync(safetyBackup)) {
-          try {
-            fs.copyFileSync(safetyBackup, targetDb);
-            for (const suffix of ['-wal', '-shm']) {
-              try {
-                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
-              } catch {
-                /* ignore */
-              }
-            }
-          } catch {
-            /* ignore rollback failure */
-          }
-        }
+        restorePreRestoreSafetySnapshot(safetyBackup, targetDb);
         throw restoreErr;
       }
 
@@ -503,20 +638,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
           decryptFileFn: decryptBackupFile,
         });
       } catch (companionErr) {
-        if (safetyBackup && fs.existsSync(safetyBackup)) {
-          try {
-            fs.copyFileSync(safetyBackup, targetDb);
-            for (const suffix of ['-wal', '-shm']) {
-              try {
-                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
-              } catch {
-                /* ignore */
-              }
-            }
-          } catch {
-            /* ignore DB rollback failure */
-          }
-        }
+        restorePreRestoreSafetySnapshot(safetyBackup, targetDb);
         throw companionErr;
       }
 

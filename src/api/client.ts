@@ -632,6 +632,7 @@ export type BackupStatus = {
   cloudConfigured?: boolean;
   lastCloudSyncAt?: string | null;
   lastCloudError?: string | null;
+  lastCloudErrorAt?: string | null;
   localAgeHours: number | null;
   offsiteAgeHours: number | null;
   localStale: boolean;
