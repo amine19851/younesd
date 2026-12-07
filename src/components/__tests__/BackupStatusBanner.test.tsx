@@ -421,4 +421,72 @@ describe('BackupStatusBanner Component', () => {
     expect(allTexts).not.toContain('SHA256');
     expect(allTexts).not.toContain('UNKNOWN_SERVER_ERROR');
   });
+
+  it('surfaces unresolved cloud S3 errors cleanly in amber banner without leaking raw error text', async () => {
+    expect(
+      getBackupBannerState({
+        ...{
+          lastBackupAt: '2026-10-01T00:00:00Z',
+          lastOffsiteCopyAt: '2026-10-01T00:00:00Z',
+          lastOffsiteError: null,
+          lastOffsiteErrorAt: null,
+          offsiteConfigured: true,
+          cloudConfigured: true,
+          lastCloudSyncAt: '2026-10-01T00:00:00Z',
+          lastCloudError: 'CLOUD_S3_UPLOAD_TIMEOUT: secret-bucket.r2.dev',
+          lastCloudErrorAt: '2026-10-02T00:00:00Z',
+          localAgeHours: 1,
+          offsiteAgeHours: 1,
+          localStale: false,
+          offsiteStale: false,
+          offsiteMissing: false,
+        },
+      })
+    ).toEqual({ level: 'amber', code: 'CLOUD_ERROR' });
+
+    expect(
+      getBackupBannerState({
+        lastBackupAt: '2026-10-01T00:00:00Z',
+        lastOffsiteCopyAt: '2026-10-01T00:00:00Z',
+        lastOffsiteError: null,
+        lastOffsiteErrorAt: null,
+        offsiteConfigured: true,
+        cloudConfigured: true,
+        lastCloudSyncAt: '2026-10-03T00:00:00Z',
+        lastCloudError: 'OLD_CLOUD_ERROR',
+        lastCloudErrorAt: '2026-10-02T00:00:00Z',
+        localAgeHours: 1,
+        offsiteAgeHours: 1,
+        localStale: false,
+        offsiteStale: false,
+        offsiteMissing: false,
+      })
+    ).toEqual({ level: 'none', code: null });
+
+    mockGetBackupStatus.mockResolvedValueOnce({
+      lastBackupAt: '2026-10-01T00:00:00Z',
+      lastOffsiteCopyAt: '2026-10-01T00:00:00Z',
+      lastOffsiteError: null,
+      lastOffsiteErrorAt: null,
+      offsiteConfigured: true,
+      cloudConfigured: true,
+      lastCloudSyncAt: null,
+      lastCloudError: 'CLOUD_S3_UPLOAD_TIMEOUT: https://private.r2.dev',
+      lastCloudErrorAt: '2026-10-02T00:00:00Z',
+      localAgeHours: 1,
+      offsiteAgeHours: 1,
+      localStale: false,
+      offsiteStale: false,
+      offsiteMissing: false,
+    });
+
+    await act(async () => {
+      render(<BackupStatusBanner lang="ar" />);
+    });
+
+    const banner = screen.getByRole('status');
+    expect(banner.textContent).toContain('فشل الرفع السحابي للنسخة الاحتياطية');
+    expect(banner.textContent).not.toContain('CLOUD_S3_UPLOAD_TIMEOUT');
+    expect(banner.textContent).not.toContain('private.r2.dev');
+  });
 });

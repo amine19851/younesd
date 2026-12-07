@@ -8,6 +8,7 @@ import http from 'http';
 import { describe, test, expect, afterAll, vi } from 'vitest';
 import { fileURLToPath } from 'url';
 import { restoreBackup } from '../services/backupService';
+import { encryptBackupFile } from '../services/backupCrypto';
 import { runRestoreCli } from '../scripts/restore-backup';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -448,5 +449,96 @@ describe('Restore CLI', () => {
     expect(fs.existsSync(path.join(uploadsRoot, 'attachments', 'stale.jpg'))).toBe(false);
     expect(fs.readFileSync(path.join(uploadsRoot, 'prod-202.png'), 'utf8')).toBe('restored-prod');
     expect(fs.existsSync(path.join(uploadsRoot, 'old-prod.png'))).toBe(false);
+  });
+
+  test('T11 CLI restore supports encrypted .spbak backups, checks manifest sha256 on plaintext, and decrypts companion assets', async () => {
+    const dir = createTempDir();
+    const livePath = setupDummyDB(dir, 'database.sqlite', 5);
+    const uploadsRoot = path.join(dir, 'uploads');
+    fs.mkdirSync(path.join(uploadsRoot, 'attachments'), { recursive: true });
+    fs.writeFileSync(path.join(uploadsRoot, 'attachments', 'old-att.txt'), 'stale');
+
+    const plainSrc = path.join(dir, 'plain-src.db');
+    createBackup(setupDummyDB(dir, 'temp_enc_src.sqlite', 3), plainSrc);
+    const plainManifest = JSON.parse(fs.readFileSync(plainSrc + '.manifest.json', 'utf8'));
+
+    const spbakPath = path.join(dir, 'superpos-2026-12-07-120000.db.spbak');
+    await encryptBackupFile(plainSrc, spbakPath, 'StrongCliPass#8');
+    fs.writeFileSync(
+      path.join(dir, 'superpos-2026-12-07-120000.db.manifest.json'),
+      JSON.stringify({ ...plainManifest, encrypted: true, cipher: 'aes-256-gcm' })
+    );
+
+    const encAttDir = path.join(dir, 'superpos-2026-12-07-120000.db.attachments');
+    fs.mkdirSync(encAttDir, { recursive: true });
+    const rawAtt = path.join(dir, 'raw-att.txt');
+    fs.writeFileSync(rawAtt, 'decrypted-invoice-attachment', 'utf8');
+    await encryptBackupFile(rawAtt, path.join(encAttDir, 'inv-99.txt.spbak'), 'StrongCliPass#8');
+
+    const origSha = crypto.createHash('sha256').update(fs.readFileSync(livePath)).digest('hex');
+
+    // Missing passphrase -> fail cleanly without modifying target DB
+    const missingIo = captureIo();
+    const missingRes = await runRestoreCli(
+      {
+        from: spbakPath,
+        target: livePath,
+        uploadsDir: uploadsRoot,
+        yes: true,
+        skipHealthProbe: true,
+      },
+      missingIo
+    );
+    expect(missingRes.exitCode).toBe(1);
+    expect(missingRes.code).toBe('ENCRYPTED_BACKUP_PASSWORD_REQUIRED');
+    expect(crypto.createHash('sha256').update(fs.readFileSync(livePath)).digest('hex')).toBe(
+      origSha
+    );
+
+    // Wrong passphrase -> BACKUP_DECRYPT_FAILED
+    const wrongIo = captureIo();
+    const wrongRes = await runRestoreCli(
+      {
+        from: spbakPath,
+        target: livePath,
+        uploadsDir: uploadsRoot,
+        passphrase: 'WrongPassword#8',
+        yes: true,
+        skipHealthProbe: true,
+      },
+      wrongIo
+    );
+    expect(wrongRes.exitCode).toBe(1);
+    expect(wrongRes.code).toBe('BACKUP_DECRYPT_FAILED');
+    expect(crypto.createHash('sha256').update(fs.readFileSync(livePath)).digest('hex')).toBe(
+      origSha
+    );
+
+    // Valid passphrase -> decrypts DB & attachments cleanly
+    const okIo = captureIo();
+    const okRes = await runRestoreCli(
+      {
+        from: spbakPath,
+        target: livePath,
+        uploadsDir: uploadsRoot,
+        passphrase: 'StrongCliPass#8',
+        yes: true,
+        skipHealthProbe: true,
+      },
+      okIo
+    );
+    expect(okRes.exitCode).toBe(0);
+    expect(okRes.code).toBe('OK');
+
+    const restoredDb = new Database(livePath, { readonly: true });
+    try {
+      expect(restoredDb.prepare('SELECT COUNT(*) as c FROM dummy').get().c).toBe(3);
+    } finally {
+      restoredDb.close();
+    }
+    expect(fs.readFileSync(path.join(uploadsRoot, 'attachments', 'inv-99.txt'), 'utf8')).toBe(
+      'decrypted-invoice-attachment'
+    );
+    expect(fs.existsSync(path.join(uploadsRoot, 'attachments', 'old-att.txt'))).toBe(false);
   });
 });

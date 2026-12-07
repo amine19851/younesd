@@ -183,6 +183,7 @@ export default function BackupSettings() {
   const [pendingRestoreFile, setPendingRestoreFile] = useState<string | null>(null);
   const [restorePassphrase, setRestorePassphrase] = useState('');
   const [restoreNeedsPassphrase, setRestoreNeedsPassphrase] = useState(false);
+  const [acknowledgeUnsentRestore, setAcknowledgeUnsentRestore] = useState(false);
 
   const handleRestoreDatabase = async () => {
     const electronApi = (
@@ -213,6 +214,7 @@ export default function BackupSettings() {
       if (!selectedFile) return;
       setRestorePassphrase('');
       setRestoreNeedsPassphrase(/\.(spbak|enc)$/i.test(selectedFile));
+      setAcknowledgeUnsentRestore(false);
       setPendingRestoreFile(selectedFile);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'تعذر اختيار ملف النسخة الاحتياطية';
@@ -222,6 +224,12 @@ export default function BackupSettings() {
 
   const handleConfirmRestore = async () => {
     if (!pendingRestoreFile) return;
+    if (unsentCount > 0 && !acknowledgeUnsentRestore) {
+      toast.error(
+        `يوجد ${unsentCount} عمليات معلقة في صندوق الإرسال المحلي — يرجى مزامنتها أو تأكيد المتابعة صراحةً`
+      );
+      return;
+    }
     const electronApi = (
       window as unknown as {
         electron?: {
@@ -248,6 +256,7 @@ export default function BackupSettings() {
         setPendingRestoreFile(null);
         setRestorePassphrase('');
         setRestoreNeedsPassphrase(false);
+        setAcknowledgeUnsentRestore(false);
       } else {
         throw new Error(res?.error || 'فشلت عملية الاستعادة');
       }
@@ -288,8 +297,13 @@ export default function BackupSettings() {
     e.preventDefault();
     if (isSavingOffsite) return;
 
-    if (encryptionEnabled && !hasSavedEncryptionPass && encryptionPassword.trim().length < 4) {
-      toast.error('كلمة مرور تشفير النسخ الاحتياطي يجب أن لا تقل عن 4 أحرف');
+    const trimmedEncPass = encryptionPassword.trim();
+    if (
+      encryptionEnabled &&
+      ((!hasSavedEncryptionPass && trimmedEncPass.length < 8) ||
+        (trimmedEncPass.length > 0 && trimmedEncPass.length < 8))
+    ) {
+      toast.error('كلمة مرور تشفير النسخ الاحتياطي يجب أن لا تقل عن 8 أحرف');
       return;
     }
 
@@ -834,7 +848,7 @@ export default function BackupSettings() {
                   placeholder={
                     hasSavedEncryptionPass
                       ? 'اتركه فارغاً للإبقاء على كلمة المرور الحالية...'
-                      : 'أدخل كلمة مرور قوية (4 أحرف على الأقل)...'
+                      : 'أدخل كلمة مرور قوية (8 أحرف على الأقل)...'
                   }
                   className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
                 />
@@ -937,7 +951,12 @@ export default function BackupSettings() {
       {/* Confirm Database Restore Modal */}
       <Modal
         isOpen={!!pendingRestoreFile}
-        onClose={() => !isRestoring && setPendingRestoreFile(null)}
+        onClose={() => {
+          if (!isRestoring) {
+            setPendingRestoreFile(null);
+            setAcknowledgeUnsentRestore(false);
+          }
+        }}
         title="تأكيد استعادة قاعدة البيانات"
       >
         <div dir="rtl" className="space-y-4 p-4">
@@ -949,6 +968,35 @@ export default function BackupSettings() {
             </p>
             <p>وسيتم إعادة تشغيل الخادم وتحديث الواجهة تلقائياً بعد الانتهاء.</p>
           </div>
+
+          {unsentCount > 0 && (
+            <div
+              data-testid="restore-unsent-outbox-warning"
+              className="p-3.5 bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-800 dark:text-red-300 space-y-2.5 leading-relaxed"
+            >
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                <span>
+                  تحذير: يوجد {unsentCount} عملية معلقة في صندوق الإرسال المحلي (Outbox) لم تتم
+                  مزامنتها بعد!
+                </span>
+              </p>
+              <p>
+                يُنصح بشدة بمزامنة هذه العمليات مع الخادم قبل الاستعادة لتجنب تعارض البيانات أو
+                فقدانها.
+              </p>
+              <label className="flex items-start gap-2 cursor-pointer font-bold pt-1">
+                <input
+                  type="checkbox"
+                  data-testid="restore-acknowledge-unsent-checkbox"
+                  checked={acknowledgeUnsentRestore}
+                  onChange={e => setAcknowledgeUnsentRestore(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-red-600 focus:ring-red-500 border-red-300"
+                />
+                <span>أقرّ بوجود عمليات محلية غير متزامنة وأرغب بالمتابعة في الاستعادة الآن</span>
+              </label>
+            </div>
+          )}
 
           {restoreNeedsPassphrase && (
             <div>
@@ -970,14 +1018,17 @@ export default function BackupSettings() {
             <button
               type="button"
               disabled={isRestoring}
-              onClick={() => setPendingRestoreFile(null)}
+              onClick={() => {
+                setPendingRestoreFile(null);
+                setAcknowledgeUnsentRestore(false);
+              }}
               className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               إلغاء
             </button>
             <button
               type="button"
-              disabled={isRestoring}
+              disabled={isRestoring || (unsentCount > 0 && !acknowledgeUnsentRestore)}
               onClick={() => void handleConfirmRestore()}
               data-testid="confirm-restore-backup-btn"
               className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"

@@ -6,7 +6,8 @@ import { BackupStatus } from '../api/client';
 
 export function getBackupBannerState(status: BackupStatus | null): {
   level: 'none' | 'red' | 'amber' | 'info';
-  code: 'LOCAL_STALE' | 'OFFSITE_ERROR' | 'OFFSITE_STALE' | 'OFFSITE_MISSING' | null;
+  code:
+    'LOCAL_STALE' | 'OFFSITE_ERROR' | 'CLOUD_ERROR' | 'OFFSITE_STALE' | 'OFFSITE_MISSING' | null;
   hours?: number;
   days?: number;
   reason?: 'NOT_FOUND' | 'INVALID' | 'CORRUPTED' | 'OTHER';
@@ -36,6 +37,18 @@ export function getBackupBannerState(status: BackupStatus | null): {
       level: 'amber',
       code: 'OFFSITE_ERROR',
       reason,
+    };
+  }
+
+  if (
+    status.cloudConfigured &&
+    status.lastCloudError &&
+    (!status.lastCloudSyncAt ||
+      (status.lastCloudErrorAt != null && status.lastCloudErrorAt > status.lastCloudSyncAt))
+  ) {
+    return {
+      level: 'amber',
+      code: 'CLOUD_ERROR',
     };
   }
 
@@ -86,6 +99,8 @@ export function BackupStatusBanner({ lang }: { lang: 'ar' | 'fr' }) {
     else if (state.reason === 'INVALID') text = t.offsiteErrorInvalid;
     else if (state.reason === 'CORRUPTED') text = t.offsiteErrorCorrupted;
     else text = t.offsiteErrorOther;
+  } else if (state.code === 'CLOUD_ERROR') {
+    text = t.cloudError;
   } else if (state.code === 'OFFSITE_STALE') {
     text =
       state.days !== undefined

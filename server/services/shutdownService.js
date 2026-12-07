@@ -6,7 +6,7 @@ function createShutdownHandler({
   log,
   logError,
   exit,
-  offsiteTimeoutMs = 60000,
+  offsiteTimeoutMs = 20000,
 }) {
   let shuttingDown = false;
 
