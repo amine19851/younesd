@@ -75,7 +75,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
         .prepare(
           `
         SELECT
-          COALESCE(SUM(COALESCE(d.amountCents, ROUND(d.amount * 100))), 0) AS totalCents,
+          COALESCE(SUM(COALESCE(d.amountCents, 0)), 0) AS totalCents,
           COUNT(d.id) AS count
         FROM documents d
         WHERE d.type = 'sale'
@@ -91,7 +91,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
           `
         SELECT
           COUNT(d.id) AS returnsCount,
-          COALESCE(SUM(ABS(COALESCE(d.amountCents, ROUND(d.amount * 100)))), 0) AS returnsTotalCents
+          COALESCE(SUM(ABS(COALESCE(d.amountCents, 0))), 0) AS returnsTotalCents
         FROM documents d
         WHERE d.type = 'return'
           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')

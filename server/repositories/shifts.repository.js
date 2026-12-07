@@ -104,7 +104,7 @@ class ShiftsRepository {
   sumCashMovementsForShift(shiftId) {
     const row = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, 0) - COALESCE(l.creditCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
@@ -121,7 +121,7 @@ class ShiftsRepository {
   sumSalesForShift(shiftId) {
     const row = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(amountCents, ROUND(amount*100))), 0) as total FROM documents
+        `SELECT COALESCE(SUM(COALESCE(amountCents, 0)), 0) as total FROM documents
          WHERE type = 'sale' AND status = 'posted'
            AND json_valid(metadata) = 1
            AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1
@@ -182,7 +182,7 @@ class ShiftsRepository {
     // 1. مبيعات نقدية صافية (صافي المدين - الدائن لحساب النقد في فواتير البيع)
     const cashSalesRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, 0) - COALESCE(l.creditCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
@@ -198,7 +198,7 @@ class ShiftsRepository {
     // 2. تحصيل ديون الزبائن نقداً
     const custPayRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, 0) - COALESCE(l.creditCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
@@ -220,7 +220,7 @@ class ShiftsRepository {
     // 4. دفعات الموردين المسحوبة من الصندوق
     const supPayRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100)) - COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, 0) - COALESCE(l.debitCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
@@ -237,20 +237,20 @@ class ShiftsRepository {
     // 5. مصاريف ونثريات الصندوق التشغيلية فقط (استبعاد التحويلات للخزنة/البنك/رأس المال واستبعاد events.cashOut)
     const expRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND (d.type = 'cashflow' OR d.type = 'expense')
            AND json_valid(d.metadata) = 1
            AND (json_extract(d.metadata, '$.supplierId') IS NULL)
-           AND COALESCE(l.creditCents, ROUND(l.credit*100)) > 0
+           AND COALESCE(l.creditCents, 0) > 0
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND NOT EXISTS (
              SELECT 1 FROM ledger l2
              WHERE l2.documentRef = d.id
-               AND COALESCE(l2.debitCents, ROUND(l2.debit*100)) > 0
+               AND COALESCE(l2.debitCents, 0) > 0
                AND LOWER(l2.account) IN ('safe', 'bank', 'equity', 'owner equity', 'drawings')
            )
            AND json_extract(d.metadata, '$.shiftId') = ?`
@@ -263,7 +263,7 @@ class ShiftsRepository {
     // 6. مرجوعات مبيعات نقدية للزبائن
     const retRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100)) - COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, 0) - COALESCE(l.debitCents, 0)), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'

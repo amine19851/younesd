@@ -481,7 +481,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
 });
 
 // POST /api/mobile/counts/:id/approve — approve pending count and apply inventory adjustment
-router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) => {
+router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const forceApprove = req.body?.force === true;
