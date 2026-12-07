@@ -10,7 +10,8 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
-import { API_BASE } from '../api/client';
+import { AuthAPI } from '../api/client';
+import { getErrorStatus } from '../shared/utils/offlineMutation';
 import toast from 'react-hot-toast';
 import {
   extractDigitFromKeyEvent,
@@ -117,24 +118,16 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
 
     const fetchOwnerAndUsers = async () => {
       try {
-        const [usersRes, ownerRes] = await Promise.all([
-          fetch(`${API_BASE}/api/auth/users`).catch(() => null),
-          fetch(`${API_BASE}/api/auth/owner`).catch(() => null),
+        const [usersData, ownerData] = await Promise.all([
+          AuthAPI.getUsers().catch(() => null),
+          AuthAPI.getOwner().catch(() => null),
         ]);
 
         if (!mounted) return;
 
-        let usersList: UserInfo[] | null = null;
-        if (usersRes && usersRes.ok) {
-          const data = await usersRes.json().catch(() => null);
-          if (Array.isArray(data)) usersList = data;
-        }
-
-        let ownerInfo: OwnerInfo | null = null;
-        if (ownerRes && ownerRes.ok) {
-          const ownerData = await ownerRes.json().catch(() => null);
-          if (ownerData && ownerData.ok && ownerData.owner) ownerInfo = ownerData.owner;
-        }
+        let usersList: UserInfo[] | null = Array.isArray(usersData) ? usersData : null;
+        const ownerInfo: OwnerInfo | null =
+          ownerData && ownerData.ok && ownerData.owner ? ownerData.owner : null;
 
         if (!mounted) return;
 
@@ -362,16 +355,22 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
       if (recoverOwner) {
         res = await recoverOwner(cleanCode, recoveryPin);
       } else {
-        const rawRes = await fetch(`${API_BASE}/api/auth/recovery/recover`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ recoveryCode: recoveryCode.trim(), newPin: recoveryPin }),
-        });
-        const body = await rawRes.json();
-        res = rawRes.ok
-          ? { ok: true }
-          : { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+        try {
+          await AuthAPI.recoverOwner(recoveryCode.trim(), recoveryPin);
+          res = { ok: true };
+        } catch (recoverErr) {
+          const status = getErrorStatus(recoverErr);
+          if (typeof status !== 'number' || status <= 0) {
+            throw recoverErr;
+          }
+          const rawPayload =
+            recoverErr && typeof recoverErr === 'object' && 'payload' in recoverErr
+              ? (recoverErr as { payload?: { code?: string; retryAfterMs?: number } | null })
+                  .payload
+              : null;
+          const payload = typeof rawPayload === 'object' && rawPayload !== null ? rawPayload : {};
+          res = { ok: false, code: payload.code, retryAfterMs: payload.retryAfterMs };
+        }
       }
 
       if (res.ok) {
