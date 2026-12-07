@@ -108,8 +108,8 @@ module.exports = {
         .prepare(
           `
         SELECT documentRef, 
-               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as d_cents,
-               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as c_cents
+               SUM(COALESCE(debitCents, 0)) as d_cents,
+               SUM(COALESCE(creditCents, 0)) as c_cents
         FROM ledger
         WHERE documentRef IS NOT NULL AND documentRef != ''
         GROUP BY documentRef
@@ -452,8 +452,8 @@ module.exports = {
               SELECT 1 FROM ledger
               WHERE documentRef = documents.id
               GROUP BY account
-              HAVING SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) !=
-                     SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER)))
+              HAVING SUM(COALESCE(debitCents, 0)) !=
+                     SUM(COALESCE(creditCents, 0))
             )
           )
       `
@@ -492,8 +492,8 @@ module.exports = {
         .prepare(
           `
         SELECT account, 
-               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as d_cents,
-               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as c_cents
+               SUM(COALESCE(debitCents, 0)) as d_cents,
+               SUM(COALESCE(creditCents, 0)) as c_cents
         FROM ledger
         GROUP BY account
       `
@@ -647,13 +647,13 @@ module.exports = {
         }
         const glRow = db
           .prepare(
-            `SELECT COALESCE(SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER)) - COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))), 0) as glCents
+            `SELECT COALESCE(SUM(COALESCE(debitCents, 0) - COALESCE(creditCents, 0)), 0) as glCents
              FROM ledger WHERE account = 'Inventory'`
           )
           .get();
         const stockRow = db
           .prepare(
-            `SELECT COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
+            `SELECT COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, 0)) AS INTEGER)), 0) as stockValueCents
              FROM products
              WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
                AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`

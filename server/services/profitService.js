@@ -158,7 +158,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       try {
         const arRow = targetDb
           .prepare(
-            "SELECT COALESCE(debitCents, CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER)) AS arCents FROM ledger WHERE documentRef = ? AND LOWER(account) = 'accountsreceivable' AND (debitCents > 0 OR debit > 0) LIMIT 1"
+            "SELECT COALESCE(debitCents, 0) AS arCents FROM ledger WHERE documentRef = ? AND LOWER(account) = 'accountsreceivable' AND debitCents > 0 LIMIT 1"
           )
           .get(row.id);
         creditAmountCents = arRow ? Math.max(0, Number(arRow.arCents || 0)) : 0;
