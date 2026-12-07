@@ -10,7 +10,21 @@ import { parseSettings } from '../modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from '../db/reconcile';
 import { db } from '../db/database';
 import { flushOutbox } from '../db/outbox';
-import { getApiBase, getApiToken } from '../api/client';
+import {
+  getApiBase,
+  getApiToken,
+  type ApiFetchOptions,
+  SystemAPI,
+  SyncAPI,
+  TreasuryAPI,
+  SuppliersAPI,
+  PurchaseOrdersAPI,
+  SupplierInvoicesAPI,
+  ProductsAPI,
+  CustomersAPI,
+  DocumentsAPI,
+  LedgerAPI,
+} from '../api/client';
 import toast from 'react-hot-toast';
 
 type TreasuryBootstrap = {
@@ -42,8 +56,15 @@ type SyncCursor = { since?: string; lastId?: string | number };
 
 const MAX_SYNC_PAGES = 50;
 
+async function safeOptionalRequest<T>(promise: Promise<T>): Promise<T | null> {
+  try {
+    return await promise;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchSyncResourcePages<T>(
-  baseUrl: string,
   path: string,
   initialSince: string,
   headers: HeadersInit,
@@ -60,12 +81,13 @@ async function fetchSyncResourcePages<T>(
     if (cursorLastId !== '' && cursorLastId !== 0) {
       params.set('last_id', String(cursorLastId));
     }
-    const res = await fetch(`${baseUrl}${path}?${params.toString()}`, {
-      headers,
-      credentials: 'include',
-    });
-    if (!res?.ok) break;
-    const data = (await res.json()) as Record<string, unknown>;
+    let data: Record<string, unknown>;
+    try {
+      data = await SyncAPI.fetchPage(path, params, { headers });
+    } catch {
+      break;
+    }
+    if (!data || typeof data !== 'object') break;
     if (typeof data.serverTime === 'string' && data.serverTime) {
       latestServerTime = data.serverTime;
     }
@@ -127,18 +149,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     const runDeltaSyncCatchup = async (headers: HeadersInit) => {
       if (!lastSyncCursor) return;
-      const baseUrl = getApiBase();
       const [prodDelta, suppDelta, custDelta, docDelta, ledDelta] = await Promise.all([
-        fetchSyncResourcePages<Product>(
-          baseUrl,
-          '/api/sync/products',
-          lastSyncCursor,
-          headers,
-          'products'
-        ),
+        fetchSyncResourcePages<Product>('/api/sync/products', lastSyncCursor, headers, 'products'),
         !isCashierOnly
           ? fetchSyncResourcePages<Supplier>(
-              baseUrl,
               '/api/sync/suppliers',
               lastSyncCursor,
               headers,
@@ -146,7 +160,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             )
           : Promise.resolve(null),
         fetchSyncResourcePages<Customer>(
-          baseUrl,
           '/api/sync/customers',
           lastSyncCursor,
           headers,
@@ -154,7 +167,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         ),
         !isCashierOnly
           ? fetchSyncResourcePages<ErpDocument>(
-              baseUrl,
               '/api/sync/documents',
               lastSyncCursor,
               headers,
@@ -163,7 +175,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           : Promise.resolve(null),
         isAdminOnly
           ? fetchSyncResourcePages<LedgerEntry>(
-              baseUrl,
               '/api/sync/ledger',
               lastSyncCursor,
               headers,
@@ -206,10 +217,8 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       headers: HeadersInit
     ): Promise<boolean> => {
       if (!lastSyncCursor) return false;
-      const baseUrl = getApiBase();
       if (resource === 'products') {
         const delta = await fetchSyncResourcePages<Product>(
-          baseUrl,
           '/api/sync/products',
           lastSyncCursor,
           headers,
@@ -223,7 +232,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       }
       if (resource === 'customers') {
         const delta = await fetchSyncResourcePages<Customer>(
-          baseUrl,
           '/api/sync/customers',
           lastSyncCursor,
           headers,
@@ -236,7 +244,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         return true;
       }
       const delta = await fetchSyncResourcePages<ErpDocument>(
-        baseUrl,
         '/api/sync/documents',
         lastSyncCursor,
         headers,
@@ -271,77 +278,64 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       try {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+        const requestOpts: ApiFetchOptions = { headers, retries: 0, skipAuthLogout: true };
 
         if (lastSyncCursor) {
           await runDeltaSyncCatchup(headers);
         } else {
-          let healthServerTime: string | undefined;
-          const healthRes = await fetch(getApiBase() + '/api/health', {
-            headers,
-            credentials: 'include',
-          }).catch(() => null);
-          if (healthRes && healthRes.ok) {
-            const hData = (await healthRes.json().catch(() => null)) as {
-              serverTime?: string;
-            } | null;
-            if (hData?.serverTime) healthServerTime = hData.serverTime;
-          }
+          const hData = await safeOptionalRequest(SystemAPI.health(requestOpts));
           lastSyncCursor =
-            healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
+            hData?.serverTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
         }
 
         if (isCashierOnly || hasBootstrappedSession) return;
         hasBootstrappedSession = true;
 
-        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes] = await Promise.all([
-          fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/purchase-orders', {
-            headers,
-            credentials: 'include',
-          }).catch(() => null),
-          fetch(getApiBase() + '/api/supplier-invoices', {
-            headers,
-            credentials: 'include',
-          }).catch(() => null),
-        ]);
+        const [assetsPayload, loansPayload, expPayload, tplPayload, suppData, poData, invData] =
+          await Promise.all([
+            safeOptionalRequest(
+              TreasuryAPI.getAssets(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getLoans(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getExpenses(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getExpenseTemplates(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(SuppliersAPI.getAll(requestOpts)) as Promise<{
+              suppliers?: Supplier[];
+            } | null>,
+            safeOptionalRequest(PurchaseOrdersAPI.getAll(undefined, requestOpts)) as Promise<{
+              purchaseOrders?: PurchaseOrder[];
+            } | null>,
+            safeOptionalRequest(SupplierInvoicesAPI.getAll(undefined, requestOpts)) as Promise<{
+              supplierInvoices?: SupplierInvoice[];
+            } | null>,
+          ]);
 
-        if (assetsRes.ok) {
-          const payload = (await assetsRes.json()) as TreasuryBootstrap;
-          setFixedAssets(payload.assets || []);
+        if (assetsPayload) {
+          setFixedAssets(assetsPayload.assets || []);
         }
-        if (loansRes.ok) {
-          const payload = (await loansRes.json()) as TreasuryBootstrap;
-          setLoans(payload.loans || []);
+        if (loansPayload) {
+          setLoans(loansPayload.loans || []);
         }
-        if (expRes.ok) {
-          const payload = (await expRes.json()) as TreasuryBootstrap;
-          setExpenses(payload.expenses || []);
+        if (expPayload) {
+          setExpenses(expPayload.expenses || []);
         }
-        if (tplRes.ok) {
-          const payload = (await tplRes.json()) as TreasuryBootstrap;
-          setExpenseTemplates(payload.templates || []);
+        if (tplPayload) {
+          setExpenseTemplates(tplPayload.templates || []);
         }
-        if (suppRes.ok) {
-          const data = (await suppRes.json()) as { suppliers?: Supplier[] };
-          if (data && Array.isArray(data.suppliers)) {
-            setSuppliers(data.suppliers);
-          }
+        if (suppData && Array.isArray(suppData.suppliers)) {
+          setSuppliers(suppData.suppliers);
         }
-        if (poRes && poRes.ok) {
-          const data = (await poRes.json()) as { purchaseOrders?: PurchaseOrder[] };
-          if (data && Array.isArray(data.purchaseOrders)) {
-            await setPurchaseOrders(data.purchaseOrders);
-          }
+        if (poData && Array.isArray(poData.purchaseOrders)) {
+          await setPurchaseOrders(poData.purchaseOrders);
         }
-        if (invRes && invRes.ok) {
-          const data = (await invRes.json()) as { supplierInvoices?: SupplierInvoice[] };
-          if (data && Array.isArray(data.supplierInvoices)) {
-            await setSupplierInvoices(data.supplierInvoices);
-          }
+        if (invData && Array.isArray(invData.supplierInvoices)) {
+          await setSupplierInvoices(invData.supplierInvoices);
         }
       } catch (e: unknown) {
         logger.error('Failed to fetch initial treasury/suppliers data', e);
@@ -354,51 +348,42 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         void flushOutbox();
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+        const requestOpts: ApiFetchOptions = { headers, retries: 0, skipAuthLogout: true };
 
         if (lastSyncCursor) {
           await runDeltaSyncCatchup(headers);
         } else {
-          const [healthRes, prodRes, suppRes, custRes, docRes] = await Promise.all([
-            fetch(getApiBase() + '/api/health', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
-            fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
+          const [hData, products, suppData, custData, docsPayload] = await Promise.all([
+            safeOptionalRequest(SystemAPI.health(requestOpts)),
+            safeOptionalRequest(ProductsAPI.getAll(requestOpts)),
             !isCashierOnly
-              ? fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' })
+              ? (safeOptionalRequest(SuppliersAPI.getAll(requestOpts)) as Promise<{
+                  suppliers?: Supplier[];
+                } | null>)
               : Promise.resolve(null),
-            fetch(getApiBase() + '/api/customers', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
+            safeOptionalRequest(CustomersAPI.getAll(requestOpts)) as Promise<
+              Customer[] | { customers?: Customer[] } | null
+            >,
             !isCashierOnly
-              ? fetch(getApiBase() + '/api/documents', { headers, credentials: 'include' }).catch(
-                  () => null
-                )
+              ? (safeOptionalRequest(DocumentsAPI.getAll(undefined, requestOpts)) as Promise<
+                  ErpDocument[] | { documents?: ErpDocument[] } | null
+                >)
               : Promise.resolve(null),
           ]);
-          if (healthRes && healthRes.ok) {
-            const hData = (await healthRes.json().catch(() => null)) as {
-              serverTime?: string;
-            } | null;
-            if (hData?.serverTime) lastSyncCursor = hData.serverTime;
-          }
+          if (hData?.serverTime) lastSyncCursor = hData.serverTime;
           if (!lastSyncCursor) {
             lastSyncCursor = new Date().toISOString().replace('T', ' ').substring(0, 19);
           }
-          if (prodRes.ok) {
-            const products = (await prodRes.json()) as Product[];
+          if (products) {
             const rec = await reconcileProducts(products);
             if (rec.success) {
               await setProducts(rec.items ?? products.map(parseProduct), { persist: false });
             }
           }
-          if (suppRes && suppRes.ok) {
-            const data = (await suppRes.json()) as { suppliers?: Supplier[] };
-            if (data && Array.isArray(data.suppliers)) {
-              await setSuppliers(data.suppliers);
-            }
+          if (suppData && Array.isArray(suppData.suppliers)) {
+            await setSuppliers(suppData.suppliers);
           }
-          if (custRes && custRes.ok) {
-            const custData = (await custRes.json()) as Customer[] | { customers?: Customer[] };
+          if (custData) {
             const custList = Array.isArray(custData)
               ? custData
               : Array.isArray(custData?.customers)
@@ -410,9 +395,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
               await setCustomers(recCust.items ?? parsedCust);
             }
           }
-          if (docRes && docRes.ok) {
-            const docsPayload = (await docRes.json()) as
-              ErpDocument[] | { documents?: ErpDocument[] };
+          if (docsPayload) {
             const docList = Array.isArray(docsPayload)
               ? docsPayload
               : Array.isArray(docsPayload?.documents)
@@ -424,36 +407,31 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
         // Phase-4: Refresh treasury entities (assets, loans, expenses, templates) on reconnect for non-cashier users
         if (!isCashierOnly) {
-          const [assetsRes, loansRes, expRes, tplRes] = await Promise.all([
-            fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
-            fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
-            fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
-            fetch(getApiBase() + '/api/expense-templates', {
-              headers,
-              credentials: 'include',
-            }).catch(() => null),
+          const [assetsPayload, loansPayload, expPayload, tplPayload] = await Promise.all([
+            safeOptionalRequest(
+              TreasuryAPI.getAssets(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getLoans(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getExpenses(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
+            safeOptionalRequest(
+              TreasuryAPI.getExpenseTemplates(requestOpts)
+            ) as Promise<TreasuryBootstrap | null>,
           ]);
-          if (assetsRes && assetsRes.ok) {
-            const payload = (await assetsRes.json().catch(() => null)) as TreasuryBootstrap | null;
-            if (payload && Array.isArray(payload.assets)) setFixedAssets(payload.assets);
+          if (assetsPayload && Array.isArray(assetsPayload.assets)) {
+            setFixedAssets(assetsPayload.assets);
           }
-          if (loansRes && loansRes.ok) {
-            const payload = (await loansRes.json().catch(() => null)) as TreasuryBootstrap | null;
-            if (payload && Array.isArray(payload.loans)) setLoans(payload.loans);
+          if (loansPayload && Array.isArray(loansPayload.loans)) {
+            setLoans(loansPayload.loans);
           }
-          if (expRes && expRes.ok) {
-            const payload = (await expRes.json().catch(() => null)) as TreasuryBootstrap | null;
-            if (payload && Array.isArray(payload.expenses)) setExpenses(payload.expenses);
+          if (expPayload && Array.isArray(expPayload.expenses)) {
+            setExpenses(expPayload.expenses);
           }
-          if (tplRes && tplRes.ok) {
-            const payload = (await tplRes.json().catch(() => null)) as TreasuryBootstrap | null;
-            if (payload && Array.isArray(payload.templates)) setExpenseTemplates(payload.templates);
+          if (tplPayload && Array.isArray(tplPayload.templates)) {
+            setExpenseTemplates(tplPayload.templates);
           }
         }
       } catch (err) {
@@ -487,12 +465,12 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           if (await pullIncrementalResource('products', headers)) {
             return;
           }
-          const res = await fetch(getApiBase() + '/api/products', {
+          const products = await ProductsAPI.getAll({
             headers,
-            credentials: 'include',
+            retries: 0,
+            skipAuthLogout: true,
           });
-          if (res.ok) {
-            const products = (await res.json()) as Product[];
+          if (Array.isArray(products)) {
             const rec = await reconcileProducts(products);
             if (rec.success) {
               await setProducts(rec.items ?? products.map(parseProduct), { persist: false });
@@ -532,13 +510,11 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           if (await pullIncrementalResource('customers', headers)) {
             return;
           }
-          const res = await fetch(getApiBase() + '/api/customers', {
+          list = await CustomersAPI.getAll({
             headers,
-            credentials: 'include',
+            retries: 0,
+            skipAuthLogout: true,
           });
-          if (res.ok) {
-            list = (await res.json()) as Customer[];
-          }
         }
         if (Array.isArray(list)) {
           const rec = await reconcileCustomers(list);
@@ -591,16 +567,14 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             scheduleSyncTrigger();
             return;
           }
-          const res = await fetch(getApiBase() + '/api/documents', {
+          const docs = await DocumentsAPI.getAll(undefined, {
             headers,
-            credentials: 'include',
+            retries: 0,
+            skipAuthLogout: true,
           });
-          if (res.ok) {
-            const docs = (await res.json()) as ErpDocument[];
-            if (Array.isArray(docs)) {
-              const { mergeWithPendingDocuments } = await import('../core/sync/pendingOverlay');
-              await setDocuments(await mergeWithPendingDocuments(docs));
-            }
+          if (Array.isArray(docs)) {
+            const { mergeWithPendingDocuments } = await import('../core/sync/pendingOverlay');
+            await setDocuments(await mergeWithPendingDocuments(docs));
           }
         } catch {
           /* ignore */
@@ -700,16 +674,14 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
-          const res = await fetch(getApiBase() + '/api/ledger', {
+          const ledgerRows = (await LedgerAPI.getAll({
             headers,
-            credentials: 'include',
-          });
-          if (res.ok) {
-            const ledgerRows = (await res.json()) as LedgerEntry[];
-            if (Array.isArray(ledgerRows)) {
-              const { mergeWithPendingLedger } = await import('../core/sync/pendingOverlay');
-              await setLedger(await mergeWithPendingLedger(ledgerRows));
-            }
+            retries: 0,
+            skipAuthLogout: true,
+          })) as LedgerEntry[];
+          if (Array.isArray(ledgerRows)) {
+            const { mergeWithPendingLedger } = await import('../core/sync/pendingOverlay');
+            await setLedger(await mergeWithPendingLedger(ledgerRows));
           }
         } catch {
           /* ignore */
@@ -764,12 +736,12 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         } else if (!isCashierOnly) {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
-          void fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' })
-            .then(r => (r.ok ? r.json() : null))
-            .then((payload: TreasuryBootstrap | null) => {
-              if (payload && Array.isArray(payload.assets)) setFixedAssets(payload.assets);
-            })
-            .catch(() => {});
+          void safeOptionalRequest(
+            TreasuryAPI.getAssets({ headers, retries: 0, skipAuthLogout: true })
+          ).then(payload => {
+            const typed = payload as TreasuryBootstrap | null;
+            if (typed && Array.isArray(typed.assets)) setFixedAssets(typed.assets);
+          });
         }
       } else if (type === 'expense_template_deleted') {
         const deletedId = String((data as { id?: string | number })?.id ?? '');
