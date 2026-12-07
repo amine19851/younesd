@@ -1123,7 +1123,7 @@ router.get('/inventory/sessions', requireRole('admin', 'manager'), (req, res) =>
     let sql = `SELECT sessionId, created_by,
           MIN(created_at) AS started_at,
           COUNT(*) AS itemCount,
-          SUM(COALESCE(valueDiffCents, CAST(ROUND(valueDiff * 100) AS INTEGER))) AS totalValueDiffCents
+          SUM(COALESCE(valueDiffCents, 0)) AS totalValueDiffCents
         FROM inventory_adjustments
         WHERE sessionId IS NOT NULL`;
     const params = [];

@@ -178,15 +178,10 @@ router.get(
       });
     }
 
-    const { hasColumn } = require('../services/inventoryAdjustmentLedger');
-    const hasCents = hasColumn(db, 'ledger', 'debitCents');
-    const sumExpr = hasCents
-      ? 'SUM(COALESCE(debitCents, CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER)) - COALESCE(creditCents, CAST(ROUND(COALESCE(credit, 0) * 100) AS INTEGER)))'
-      : 'SUM(CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER) - CAST(ROUND(COALESCE(credit, 0) * 100) AS INTEGER))';
-
     const rows = db
       .prepare(
-        `SELECT LOWER(account) AS account, CAST(COALESCE(${sumExpr}, 0) AS INTEGER) AS balanceCents
+        `SELECT LOWER(account) AS account,
+                CAST(COALESCE(SUM(COALESCE(debitCents, 0) - COALESCE(creditCents, 0)), 0) AS INTEGER) AS balanceCents
          FROM ledger
          GROUP BY LOWER(account)`
       )
