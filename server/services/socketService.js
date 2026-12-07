@@ -196,7 +196,7 @@ function initRealtime(server) {
   });
 
   io.use((socket, next) => {
-    if (process.env.NODE_ENV === 'test') {
+    if (process.env.NODE_ENV === 'test' && Boolean(process.env.VITEST)) {
       if (
         socket.handshake.auth?.isCustomerDisplay === true ||
         socket.handshake.query?.role === 'customer_display'
@@ -322,7 +322,7 @@ function initRealtime(server) {
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url, `http://${request.headers.host}`).pathname;
     if (pathname === '/api/live-ticker') {
-      if (process.env.NODE_ENV !== 'test') {
+      if (!(process.env.NODE_ENV === 'test' && Boolean(process.env.VITEST))) {
         const searchParams = new URL(request.url, `http://${request.headers.host}`).searchParams;
         const token = searchParams.get('token');
         let wsUser = null;

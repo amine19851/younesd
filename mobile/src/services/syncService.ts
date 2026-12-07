@@ -23,6 +23,8 @@ export type PhoneOcrResult = {
   message: string;
 };
 
+export const MOBILE_PUSH_BATCH_SIZE = 500;
+
 export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
   const settings = useSettingsStore.getState();
   const serverUrl = settings.serverUrl?.trim();
@@ -45,44 +47,50 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
     return { ok: true, syncedCount: 0 };
   }
 
+  let totalSynced = 0;
   try {
-    const response = await fetchWithTimeout(API_URL, {
-      method: 'POST',
-      headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
-      body: JSON.stringify({
-        device_id: settings.deviceId || 'device-expo-mobile',
-        events: unsyncedItems.map(item => ({
-          event_id: item.id || `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-          entity_type: 'inventory_count',
-          entity_id: item.barcode,
-          action: 'INSERT',
-          payload: { counted: item.quantity },
-          created_at:
-            item.timestamp && Number.isFinite(Date.parse(item.timestamp))
-              ? Math.floor(Date.parse(item.timestamp) / 1000)
-              : Math.floor(Date.now() / 1000),
-        })),
-      }),
-    });
+    for (let offset = 0; offset < unsyncedItems.length; offset += MOBILE_PUSH_BATCH_SIZE) {
+      const batch = unsyncedItems.slice(offset, offset + MOBILE_PUSH_BATCH_SIZE);
+      const response = await fetchWithTimeout(API_URL, {
+        method: 'POST',
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+        body: JSON.stringify({
+          device_id: settings.deviceId || 'device-expo-mobile',
+          events: batch.map(item => ({
+            event_id: item.id || `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            entity_type: 'inventory_count',
+            entity_id: item.barcode,
+            action: 'INSERT',
+            payload: { counted: item.quantity },
+            created_at:
+              item.timestamp && Number.isFinite(Date.parse(item.timestamp))
+                ? Math.floor(Date.parse(item.timestamp) / 1000)
+                : Math.floor(Date.now() / 1000),
+          })),
+        }),
+      });
 
-    if (response.ok) {
-      const syncedIds = unsyncedItems.map(item => item.id);
-      state.markAsSynced(syncedIds);
-      console.log('Synced successfully!');
-      return { ok: true, syncedCount: syncedIds.length };
-    } else {
-      console.error('Sync failed with status:', response.status);
-      return {
-        ok: false,
-        syncedCount: 0,
-        error: `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
-      };
+      if (!response.ok) {
+        console.error('Sync failed with status:', response.status);
+        return {
+          ok: false,
+          syncedCount: totalSynced,
+          error: `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
+        };
+      }
+
+      const batchIds = batch.map(item => item.id);
+      state.markAsSynced(batchIds);
+      totalSynced += batchIds.length;
     }
+
+    console.log('Synced successfully!');
+    return { ok: true, syncedCount: totalSynced };
   } catch (error) {
     console.error('Sync failed:', error);
     return {
       ok: false,
-      syncedCount: 0,
+      syncedCount: totalSynced,
       error: error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة',
     };
   }

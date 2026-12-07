@@ -281,7 +281,11 @@ export function useCheckoutSubmit({
       ) as Product[];
       const origById = new Map(products.map(orig => [String(orig.id), orig]));
       const changedProducts: Product[] = [];
-      const productRollbacks: Array<{ id: string | number; previousShopStock: number }> = [];
+      const productRollbacks: Array<{
+        id: string | number;
+        previousShopStock: number;
+        previousProduct?: Product;
+      }> = [];
       nextProducts.forEach(nextProd => {
         const prevProd = origById.get(String(nextProd.id));
         if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
@@ -290,6 +294,7 @@ export function useCheckoutSubmit({
             productRollbacks.push({
               id: prevProd.id,
               previousShopStock: Number(prevProd.shopStock ?? 0),
+              previousProduct: { ...prevProd },
             });
           }
         }

@@ -107,4 +107,34 @@ describe('Mobile Sync API (Hub-and-Spoke)', () => {
     // It should NOT expose the current stock! (Blind count)
     expect(p.shopStock).toBeUndefined();
   });
+
+  it('rejects oversized push batches (> 500 events) and non-object event entries', async () => {
+    const rawToken = 'batch-limit-token';
+    db.prepare(
+      'INSERT INTO mobile_devices (device_id, device_name, auth_token_hash, is_active, created_at) VALUES (?, ?, ?, 1, ?)'
+    ).run('device-batch', 'Batch Scanner', hashToken(rawToken), Math.floor(Date.now() / 1000));
+
+    const oversized = Array.from({ length: 501 }, (_, idx) => ({
+      event_id: `evt-over-${idx}`,
+      entity_type: 'inventory_count',
+      entity_id: '123456',
+      action: 'INSERT',
+      payload: { counted: 1 },
+    }));
+
+    const overRes = await request(app)
+      .post('/api/mobile/push')
+      .set('x-device-token', rawToken)
+      .send({ device_id: 'device-batch', events: oversized });
+    expect(overRes.status).toBe(400);
+    expect(overRes.body.code).toBe('BATCH_LIMIT_EXCEEDED');
+    expect(overRes.body.maxBatchSize).toBe(500);
+
+    const invalidEntryRes = await request(app)
+      .post('/api/mobile/push')
+      .set('x-device-token', rawToken)
+      .send({ device_id: 'device-batch', events: [null] });
+    expect(invalidEntryRes.status).toBe(400);
+    expect(invalidEntryRes.body.code).toBe('INVALID_EVENT_PAYLOAD');
+  });
 });

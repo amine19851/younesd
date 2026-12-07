@@ -383,6 +383,44 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(false);
     });
 
+    it('chunks pushUnsyncedItems into batches of 500 and preserves partial progress on batch failure', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'mobile-batch-tok',
+        deviceId: 'scanner-batch',
+      });
+
+      const items = Array.from({ length: 502 }, (_, idx) => ({
+        id: `scan-batch-${idx}`,
+        barcode: `BC-${idx}`,
+        quantity: 1,
+        timestamp: '2026-12-07T00:00:00.000Z',
+        isSynced: false,
+      }));
+      useInventoryStore.setState({ scannedItems: items });
+
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true })
+        .mockResolvedValueOnce({ ok: false, status: 502 });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const partialFail = await pushUnsyncedItems();
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body)).events).toHaveLength(500);
+      expect(JSON.parse(String(mockFetch.mock.calls[1]?.[1]?.body)).events).toHaveLength(2);
+      expect(partialFail.ok).toBe(false);
+      expect(partialFail.syncedCount).toBe(500);
+      expect(useInventoryStore.getState().scannedItems.filter(i => i.isSynced)).toHaveLength(500);
+
+      // Retry pushes only the remaining 2 items
+      mockFetch.mockResolvedValueOnce({ ok: true });
+      const retrySuccess = await pushUnsyncedItems();
+      expect(retrySuccess).toEqual({ ok: true, syncedCount: 2 });
+      expect(JSON.parse(String(mockFetch.mock.calls[2]?.[1]?.body)).events).toHaveLength(2);
+      expect(useInventoryStore.getState().scannedItems.every(i => i.isSynced)).toBe(true);
+    });
+
     it('sends live barcode scans and handles found, unknown, unconfigured and network error states', async () => {
       const emptyScan = await sendLiveBarcodeScan('   ');
       expect(emptyScan.ok).toBe(false);
