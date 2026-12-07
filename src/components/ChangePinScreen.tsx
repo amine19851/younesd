@@ -3,7 +3,8 @@ import { motion } from 'framer-motion';
 import { KeyRound, AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
-import { API_BASE } from '../api/client';
+import { AuthAPI } from '../api/client';
+import { getErrorStatus } from '../shared/utils/offlineMutation';
 import {
   extractDigitFromKeyEvent,
   isSubmitKeyEvent,
@@ -58,23 +59,29 @@ export default function ChangePinScreen({
       setError('');
 
       try {
-        const res = await fetch(`${API_BASE}/api/auth/change-pin`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ currentPin, newPin }),
-        });
+        await AuthAPI.changePin(currentPin, newPin);
+        toast.success('تم تغيير الرمز السري بنجاح');
 
-        const body = (await res.json().catch(() => ({}))) as {
-          code?: string;
-          retryAfterMs?: number;
-        };
-        if (res.status === 401) {
+        // Update local state to remove the block
+        const currentUser = useStore.getState().currentUser;
+        if (currentUser) {
+          useStore.setState({ currentUser: { ...currentUser, mustChangeCredentials: false } });
+        }
+
+        onSuccess();
+      } catch (err) {
+        const status = getErrorStatus(err);
+        if (status === 401) {
           toast.error('انتهت الجلسة. سجّل الدخول من جديد');
           await useStore.getState().logout();
           return;
         }
-        if (!res.ok) {
+        if (typeof status === 'number' && status > 0) {
+          const rawPayload =
+            err && typeof err === 'object' && 'payload' in err
+              ? (err as { payload?: { code?: string; retryAfterMs?: number } | null }).payload
+              : null;
+          const body = typeof rawPayload === 'object' && rawPayload !== null ? rawPayload : {};
           if (body.code === 'TOO_MANY_ATTEMPTS') {
             const secs = Math.ceil((body.retryAfterMs || 0) / 1000);
             setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
@@ -126,18 +133,8 @@ export default function ChangePinScreen({
             setConfirmPin('');
           }
         } else {
-          toast.success('تم تغيير الرمز السري بنجاح');
-
-          // Update local state to remove the block
-          const currentUser = useStore.getState().currentUser;
-          if (currentUser) {
-            useStore.setState({ currentUser: { ...currentUser, mustChangeCredentials: false } });
-          }
-
-          onSuccess();
+          setError('حدث خطأ في الاتصال');
         }
-      } catch {
-        setError('حدث خطأ في الاتصال');
       } finally {
         submittingRef.current = false;
         setLoading(false);
