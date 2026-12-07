@@ -283,6 +283,16 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           });
         }
       }
+      if (key === 'offsiteEncryptionPassword') {
+        const trimmedPass = value === null || value === undefined ? '' : String(value).trim();
+        if (trimmedPass.length > 0 && trimmedPass.length < 8) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_BACKUP_PASSPHRASE',
+            error: 'كلمة مرور تشفير النسخ الاحتياطي يجب أن لا تقل عن 8 أحرف',
+          });
+        }
+      }
       if (key === 'lockDate') {
         const str = value === null || value === undefined ? '' : String(value).trim();
         if (str !== '') {

@@ -256,6 +256,7 @@ export interface TranslationSchema {
     offsiteErrorInvalid: string;
     offsiteErrorCorrupted: string;
     offsiteErrorOther: string;
+    cloudError: string;
     offsiteStaleWithDays: string;
     offsiteStaleNever: string;
     offsiteMissing: string;
@@ -530,6 +531,8 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       offsiteErrorInvalid: 'فشل النسخ الخارجي: مسار النسخ الخارجي غير صالح.',
       offsiteErrorCorrupted: 'فشل النسخ الخارجي: حدث تلف أثناء النسخ، أعد المحاولة.',
       offsiteErrorOther: 'فشل النسخ الخارجي. راجع سجل الخادم.',
+      cloudError:
+        'فشل الرفع السحابي للنسخة الاحتياطية (S3/R2). تحقق من الإعدادات والاتصال أو راجع سجل الخادم.',
       offsiteStaleWithDays: 'تحذير: آخر نسخة خارجية منذ {days} يوماً. بدّل القرص أو تحقق منه.',
       offsiteStaleNever: 'تحذير: لم تتم أي نسخة خارجية بعد.',
       offsiteMissing: 'النسخ الخارجي (USB) غير مُعدّ بعد.',
@@ -805,6 +808,8 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       offsiteErrorCorrupted:
         'Échec copie externe : Corruption détectée lors de la copie, réessayez.',
       offsiteErrorOther: 'Échec copie externe. Consultez le journal du serveur.',
+      cloudError:
+        'Échec du téléversement cloud de la sauvegarde (S3/R2). Vérifiez la configuration ou consultez le journal du serveur.',
       offsiteStaleWithDays:
         'Attention : Dernière copie externe il y a {days} jours. Changez ou vérifiez la clé USB.',
       offsiteStaleNever: 'Attention : Aucune copie externe effectuée.',
