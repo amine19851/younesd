@@ -18,6 +18,9 @@ import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
 import { useDisplaySettings, type GridDensity } from '../../../../shared/utils/displaySettings';
+import { enqueue } from '../../../../db/outbox';
+import { uuid } from '../../../../lib/uuid';
+import { isTransientNetworkError } from '../../../../shared/utils/offlineMutation';
 
 import { QuickEditProductModal } from './QuickEditProductModal';
 import { QuickAddProductModal } from './QuickAddProductModal';
@@ -276,129 +279,107 @@ export interface ProductGridProps {
 
 export type ProductSortOption = 'default' | 'name-asc' | 'price-asc' | 'price-desc' | 'stock-desc';
 
-export const ProductGrid = ({
-  products,
-  categories,
-  cart = [],
-  onProductSelect,
-  allowNegativeStock: propAllowNegativeStock,
-  resetSignal,
-  isAnyModalOpen = false,
-}: ProductGridProps) => {
-  const storeAllowNegativeStock = useStore(
-    (state: AppState) => state.settings?.allowNegativeStock ?? false
-  );
-  const allowNegativeStock =
-    propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
-  const scaleWeightPrefixesRaw = useStore((state: AppState) => state.settings?.scaleWeightPrefixes);
-  const scalePricePrefixesRaw = useStore((state: AppState) => state.settings?.scalePricePrefixes);
-  const scaleValidateChecksum = useStore(
-    (state: AppState) => state.settings?.scaleValidateChecksum
-  );
-  const scaleOptions = useMemo<ParseBarcodeOptions>(() => {
-    const weightPrefixes =
-      typeof scaleWeightPrefixesRaw === 'string' && scaleWeightPrefixesRaw.trim()
-        ? scaleWeightPrefixesRaw
-            .split(',')
-            .map(s => s.trim())
-            .filter(Boolean)
-        : undefined;
-    const pricePrefixes =
-      typeof scalePricePrefixesRaw === 'string' && scalePricePrefixesRaw.trim()
-        ? scalePricePrefixesRaw
-            .split(',')
-            .map(s => s.trim())
-            .filter(Boolean)
-        : undefined;
-    return {
-      weightPrefixes,
-      pricePrefixes,
-      validateChecksum:
-        typeof scaleValidateChecksum === 'boolean' ? scaleValidateChecksum : undefined,
+export const ProductGrid = React.memo(
+  ({
+    products,
+    categories,
+    cart = [],
+    onProductSelect,
+    allowNegativeStock: propAllowNegativeStock,
+    resetSignal,
+    isAnyModalOpen = false,
+  }: ProductGridProps) => {
+    const storeAllowNegativeStock = useStore(
+      (state: AppState) => state.settings?.allowNegativeStock ?? false
+    );
+    const allowNegativeStock =
+      propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
+    const scaleWeightPrefixesRaw = useStore(
+      (state: AppState) => state.settings?.scaleWeightPrefixes
+    );
+    const scalePricePrefixesRaw = useStore((state: AppState) => state.settings?.scalePricePrefixes);
+    const scaleValidateChecksum = useStore(
+      (state: AppState) => state.settings?.scaleValidateChecksum
+    );
+    const scaleOptions = useMemo<ParseBarcodeOptions>(() => {
+      const weightPrefixes =
+        typeof scaleWeightPrefixesRaw === 'string' && scaleWeightPrefixesRaw.trim()
+          ? scaleWeightPrefixesRaw
+              .split(',')
+              .map(s => s.trim())
+              .filter(Boolean)
+          : undefined;
+      const pricePrefixes =
+        typeof scalePricePrefixesRaw === 'string' && scalePricePrefixesRaw.trim()
+          ? scalePricePrefixesRaw
+              .split(',')
+              .map(s => s.trim())
+              .filter(Boolean)
+          : undefined;
+      return {
+        weightPrefixes,
+        pricePrefixes,
+        validateChecksum:
+          typeof scaleValidateChecksum === 'boolean' ? scaleValidateChecksum : undefined,
+      };
+    }, [scaleWeightPrefixesRaw, scalePricePrefixesRaw, scaleValidateChecksum]);
+    const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+    const currentUser = useStore((state: AppState) => state.currentUser);
+    const canQuickEdit =
+      !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
+    const canQuickAdd = !currentUser?.role?.name || currentUser.role.name === 'admin';
+    const { config: displayConfig } = useDisplaySettings();
+
+    // searchQuery state removed for performance. using input ref instead.
+    const [debouncedQuery, setDebouncedQuery] = useState('');
+    const [selectedCategory, setSelectedCategory] = useState('الكل');
+    const [sortBy, setSortBy] = useState<ProductSortOption>('default');
+    const [displayLimit, setDisplayLimit] = useState(() => {
+      if (typeof window !== 'undefined' && window.innerWidth >= 1400) {
+        return 36;
+      }
+      return 25;
+    });
+    const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+    const [focusedIndex, setFocusedIndex] = useState(-1);
+    const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+    const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+    const [quickAddBarcode, setQuickAddBarcode] = useState('');
+    const [quickAddName, setQuickAddName] = useState('');
+
+    const searchInputRef = React.useRef<HTMLInputElement>(null);
+    const gridContainerRef = React.useRef<HTMLDivElement>(null);
+    const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+
+    const resolveScaleCustomPrice = (totalPrice?: number, qty?: number): number | undefined => {
+      if (totalPrice !== undefined && qty && qty > 0) {
+        return Math.round((totalPrice / qty) * 100) / 100;
+      }
+      return undefined;
     };
-  }, [scaleWeightPrefixesRaw, scalePricePrefixesRaw, scaleValidateChecksum]);
-  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
-  const currentUser = useStore((state: AppState) => state.currentUser);
-  const canQuickEdit =
-    !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
-  const canQuickAdd = !currentUser?.role?.name || currentUser.role.name === 'admin';
-  const { config: displayConfig } = useDisplaySettings();
 
-  // searchQuery state removed for performance. using input ref instead.
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('الكل');
-  const [sortBy, setSortBy] = useState<ProductSortOption>('default');
-  const [displayLimit, setDisplayLimit] = useState(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 1400) {
-      return 36;
-    }
-    return 25;
-  });
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [focusedIndex, setFocusedIndex] = useState(-1);
-  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
-  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
-  const [quickAddBarcode, setQuickAddBarcode] = useState('');
-  const [quickAddName, setQuickAddName] = useState('');
-
-  const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const gridContainerRef = React.useRef<HTMLDivElement>(null);
-  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
-
-  const resolveScaleCustomPrice = (totalPrice?: number, qty?: number): number | undefined => {
-    if (totalPrice !== undefined && qty && qty > 0) {
-      return Math.round((totalPrice / qty) * 100) / 100;
-    }
-    return undefined;
-  };
-
-  const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
-    const customPrice =
-      result.customPrice ?? resolveScaleCustomPrice(result.totalPrice, result.qty);
-    const options: CartAddOptions | undefined =
-      result.isWholesale || result.packLabel || result.packUnits || result.packBarcode
-        ? {
-            isWholesale: result.isWholesale,
-            packLabel: result.packLabel,
-            packUnits: result.packUnits,
-            packBarcode: result.packBarcode,
-          }
-        : undefined;
-    if (options) {
-      onProductSelect(result.product, result.qty, result.isScale, customPrice, options);
-    } else if (customPrice !== undefined) {
-      onProductSelect(result.product, result.qty, result.isScale, customPrice);
-    } else {
-      onProductSelect(result.product, result.qty, result.isScale);
-    }
-  };
-
-  const handleCameraScan = (scannedCode: string) => {
-    const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
-    if (result) {
-      selectResolvedProduct(result);
-      if (searchInputRef.current) searchInputRef.current.value = '';
-      setDebouncedQuery('');
-      setFocusedIndex(-1);
-    } else {
-      if (searchInputRef.current) {
-        searchInputRef.current.value = scannedCode;
+    const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
+      const customPrice =
+        result.customPrice ?? resolveScaleCustomPrice(result.totalPrice, result.qty);
+      const options: CartAddOptions | undefined =
+        result.isWholesale || result.packLabel || result.packUnits || result.packBarcode
+          ? {
+              isWholesale: result.isWholesale,
+              packLabel: result.packLabel,
+              packUnits: result.packUnits,
+              packBarcode: result.packBarcode,
+            }
+          : undefined;
+      if (options) {
+        onProductSelect(result.product, result.qty, result.isScale, customPrice, options);
+      } else if (customPrice !== undefined) {
+        onProductSelect(result.product, result.qty, result.isScale, customPrice);
+      } else {
+        onProductSelect(result.product, result.qty, result.isScale);
       }
-      setDebouncedQuery(scannedCode);
-    }
-  };
+    };
 
-  const scannerEnabled =
-    !isAnyModalOpen && !isCameraScannerOpen && !isQuickAddOpen && !editingProduct;
-
-  const resolveAndSelectBarcode = React.useCallback(
-    (scannedCode: string) => {
-      if (
-        typeof document !== 'undefined' &&
-        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
-      ) {
-        return;
-      }
+    const handleCameraScan = (scannedCode: string) => {
       const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
       if (result) {
         selectResolvedProduct(result);
@@ -406,782 +387,871 @@ export const ProductGrid = ({
         setDebouncedQuery('');
         setFocusedIndex(-1);
       } else {
-        posSounds.playError();
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
-        if (!canQuickAdd) {
-          notify.warning(`الباركود "${scannedCode}" غير مسجل — إضافة الأصناف متاحة للمدير فقط`);
-          return;
+        if (searchInputRef.current) {
+          searchInputRef.current.value = scannedCode;
         }
-        setQuickAddBarcode(scannedCode);
-        setQuickAddName('');
-        setIsQuickAddOpen(true);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [products, scaleOptions, canQuickAdd]
-  );
-
-  // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
-  useBarcodeScanner(scannedCode => {
-    resolveAndSelectBarcode(scannedCode);
-  }, scannerEnabled);
-
-  // Listen for live barcode scans forwarded from the Mobile Companion scanner
-  React.useEffect(() => {
-    if (!scannerEnabled) return;
-    const handlePhoneScan = (event: Event) => {
-      if (
-        typeof document !== 'undefined' &&
-        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
-      ) {
-        return;
-      }
-      type PhoneScanDetail = Product & {
-        notFound?: boolean;
-        scannedBarcode?: string;
-        scaleParsed?: { qty?: number; totalPrice?: number; isScale?: boolean; barcode?: string };
-        packParsed?: {
-          qty?: number;
-          isWholesale?: boolean;
-          packLabel?: string;
-          packUnits?: number;
-          packBarcode?: string;
-          customPrice?: number;
-        };
-      };
-      const detail = (event as CustomEvent<PhoneScanDetail | undefined>).detail;
-      if (!detail) return;
-      const rawScanned = detail.scannedBarcode || detail.barcode;
-      if (detail.id != null) {
-        const localMatch =
-          products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
-        if (detail.scaleParsed?.isScale && detail.scaleParsed.qty) {
-          selectResolvedProduct({
-            product: localMatch,
-            qty: detail.scaleParsed.qty,
-            isScale: true,
-            totalPrice: detail.scaleParsed.totalPrice,
-          });
-        } else if (detail.packParsed?.qty && detail.packParsed.qty > 0) {
-          selectResolvedProduct({
-            product: localMatch,
-            qty: detail.packParsed.qty,
-            isScale: false,
-            isWholesale: detail.packParsed.isWholesale,
-            packLabel: detail.packParsed.packLabel,
-            packUnits: detail.packParsed.packUnits,
-            packBarcode: detail.packParsed.packBarcode,
-            customPrice: detail.packParsed.customPrice,
-          });
-        } else if (rawScanned) {
-          const parsedScan = parseBarcodeOrScale(
-            rawScanned,
-            products.includes(localMatch) ? products : [localMatch, ...products],
-            scaleOptions
-          );
-          if (parsedScan && String(parsedScan.product.id) === String(localMatch.id)) {
-            selectResolvedProduct(parsedScan);
-          } else {
-            selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
-          }
-        } else {
-          selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
-        }
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
-        return;
-      }
-      if (detail.barcode) {
-        resolveAndSelectBarcode(detail.barcode);
+        setDebouncedQuery(scannedCode);
       }
     };
 
-    window.addEventListener('phone_scan_barcode', handlePhoneScan);
-    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scannerEnabled, products, scaleOptions, resolveAndSelectBarcode]);
+    const scannerEnabled =
+      !isAnyModalOpen && !isCameraScannerOpen && !isQuickAddOpen && !editingProduct;
+    const anyGridOrOuterModalOpen = !scannerEnabled;
+    const prevAnyModalOpenRef = React.useRef(anyGridOrOuterModalOpen);
 
-  // Manage debounce locally via ref
-  const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value;
-
-    // Normalize AZERTY barcode strings only when the entire input is pure top-row barcode symbols/digits
-    const normalizedVal = normalizeAzertyBarcodeInput(val);
-
-    if (normalizedVal !== val) {
-      val = normalizedVal;
-      e.target.value = normalizedVal;
-    }
-
-    const trimmed = val.trim();
-
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    debounceTimerRef.current = setTimeout(() => {
-      setDebouncedQuery(trimmed);
-    }, 300);
-  };
-
-  React.useEffect(() => {
-    // Intentional: Reset focused index when search query or category changes
-    setFocusedIndex(-1);
-  }, [debouncedQuery, selectedCategory]);
-
-  React.useEffect(() => {
-    if (resetSignal && resetSignal > 0) {
-      if (searchInputRef.current) {
-        searchInputRef.current.value = '';
-        searchInputRef.current.focus();
-      }
-      // Intentional: Sync debounced query state on external reset signal
-      setDebouncedQuery('');
-      setSelectedCategory('الكل');
-      setSortBy('default');
-    }
-  }, [resetSignal]);
-
-  const getColumnsCount = () => {
-    if (gridContainerRef.current && typeof window !== 'undefined') {
-      try {
-        const computed = window.getComputedStyle(gridContainerRef.current);
-        const templateCols = computed.gridTemplateColumns;
-        if (templateCols && templateCols.includes('px')) {
-          const count = templateCols.trim().split(/\s+/).length;
-          if (count > 0) return count;
+    React.useEffect(() => {
+      const wasOpen = prevAnyModalOpenRef.current;
+      prevAnyModalOpenRef.current = anyGridOrOuterModalOpen;
+      if (wasOpen && !anyGridOrOuterModalOpen) {
+        if (
+          typeof document === 'undefined' ||
+          !document.querySelector('[role="dialog"], [aria-modal="true"]')
+        ) {
+          searchInputRef.current?.focus();
         }
-      } catch {
-        // fallback
       }
-    }
-    const width =
-      (gridContainerRef.current?.clientWidth && gridContainerRef.current.clientWidth > 0
-        ? gridContainerRef.current.clientWidth
-        : 0) || (typeof window !== 'undefined' ? window.innerWidth : 1024);
-    const targetMin =
-      displayConfig.gridDensity === 'compact'
-        ? 122
-        : displayConfig.gridDensity === 'comfortable'
-          ? 180
-          : 148;
-    return Math.max(2, Math.floor((width + 12) / targetMin));
-  };
+    }, [anyGridOrOuterModalOpen]);
 
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    const columns = getColumnsCount();
-
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (filteredProducts.length === 0) return;
-      setFocusedIndex((prev: number) => {
-        if (prev === -1) return 0;
-        const next = prev + columns;
-        if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
-          setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
-        }
-        return next < filteredProducts.length ? next : prev;
-      });
-    } else if (e.key === 'ArrowUp') {
-      if (focusedIndex === -1) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setFocusedIndex((prev: number) => {
-        if (prev < columns) {
-          // Top row: return focus to search input caret
-          return -1;
-        }
-        return prev - columns;
-      });
-    } else if (e.key === 'ArrowLeft') {
-      // If cashier is typing in the input, do not intercept; allow moving text cursor
-      if (focusedIndex === -1) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      // RTL: left moves to next element
-      setFocusedIndex((prev: number) => {
-        const next = prev + 1;
-        if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
-          setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
-        }
-        return next < filteredProducts.length ? next : prev;
-      });
-    } else if (e.key === 'ArrowRight') {
-      // If cashier is typing in the input, do not intercept; allow moving text cursor
-      if (focusedIndex === -1) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      // RTL: right moves to previous element
-      setFocusedIndex((prev: number) => {
-        const next = prev - 1;
-        return next >= 0 ? next : 0;
-      });
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (focusedIndex >= 0) {
-        // Return focus from grid back to search input without clearing query
-        setFocusedIndex(-1);
-      } else {
-        // If already in search input, clear search query
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
-      }
-      setTimeout(() => searchInputRef.current?.focus(), 10);
-    } else if (e.key === 'Tab') {
-      // Prevent barcode scanner Tab suffix from stealing focus
-      e.preventDefault();
-      e.stopPropagation();
-      setTimeout(() => searchInputRef.current?.focus(), 10);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const currentQuery = e.currentTarget.value.trim();
-
-      // 1. Keyboard focused item in the grid
-      if (focusedIndex >= 0 && visibleProducts[focusedIndex]) {
-        const selectedProduct = visibleProducts[focusedIndex];
-        const isOutOfStock = selectedProduct.shopStock <= 0;
-        if (isOutOfStock && !allowNegativeStock) {
-          posSounds.playError();
-          notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+    const resolveAndSelectBarcode = React.useCallback(
+      (scannedCode: string) => {
+        if (
+          typeof document !== 'undefined' &&
+          Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+        ) {
           return;
         }
-        onProductSelect(selectedProduct, 1, false);
-        // KEEP focusedIndex active on this product so cashier can press Enter again for +1 quantity!
-        return;
-      }
-
-      // If search box is empty and no product focused, do nothing (never trigger checkout from input!)
-      if (currentQuery === '') {
-        return;
-      }
-
-      // 2. Barcode or scale resolution (including short AZERTY top-row barcodes on Enter)
-      const normalizedQuery = normalizeAzertyBarcodeInput(currentQuery, 3);
-      const result =
-        parseBarcodeOrScale(currentQuery, products, scaleOptions) ??
-        (normalizedQuery !== currentQuery
-          ? parseBarcodeOrScale(normalizedQuery, products, scaleOptions)
-          : null);
-      if (result) {
-        const isOutOfStock = result.product.shopStock <= 0;
-        if (isOutOfStock && !allowNegativeStock) {
+        const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
+        if (result) {
+          selectResolvedProduct(result);
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+        } else {
           posSounds.playError();
-          notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+          if (!canQuickAdd) {
+            notify.warning(`الباركود "${scannedCode}" غير مسجل — إضافة الأصناف متاحة للمدير فقط`);
+            return;
+          }
+          setQuickAddBarcode(scannedCode);
+          setQuickAddName('');
+          setIsQuickAddOpen(true);
+        }
+      },
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [products, scaleOptions, canQuickAdd]
+    );
+
+    // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
+    useBarcodeScanner(scannedCode => {
+      resolveAndSelectBarcode(scannedCode);
+    }, scannerEnabled);
+
+    // Listen for live barcode scans forwarded from the Mobile Companion scanner
+    React.useEffect(() => {
+      if (!scannerEnabled) return;
+      const handlePhoneScan = (event: Event) => {
+        if (
+          typeof document !== 'undefined' &&
+          Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+        ) {
           return;
         }
-        selectResolvedProduct(result);
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
-        return;
+        type PhoneScanDetail = Product & {
+          notFound?: boolean;
+          scannedBarcode?: string;
+          scaleParsed?: { qty?: number; totalPrice?: number; isScale?: boolean; barcode?: string };
+          packParsed?: {
+            qty?: number;
+            isWholesale?: boolean;
+            packLabel?: string;
+            packUnits?: number;
+            packBarcode?: string;
+            customPrice?: number;
+          };
+        };
+        const detail = (event as CustomEvent<PhoneScanDetail | undefined>).detail;
+        if (!detail) return;
+        const rawScanned = detail.scannedBarcode || detail.barcode;
+        if (detail.id != null) {
+          const localMatch =
+            products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
+          if (detail.scaleParsed?.isScale && detail.scaleParsed.qty) {
+            selectResolvedProduct({
+              product: localMatch,
+              qty: detail.scaleParsed.qty,
+              isScale: true,
+              totalPrice: detail.scaleParsed.totalPrice,
+            });
+          } else if (detail.packParsed?.qty && detail.packParsed.qty > 0) {
+            selectResolvedProduct({
+              product: localMatch,
+              qty: detail.packParsed.qty,
+              isScale: false,
+              isWholesale: detail.packParsed.isWholesale,
+              packLabel: detail.packParsed.packLabel,
+              packUnits: detail.packParsed.packUnits,
+              packBarcode: detail.packParsed.packBarcode,
+              customPrice: detail.packParsed.customPrice,
+            });
+          } else if (rawScanned) {
+            const parsedScan = parseBarcodeOrScale(
+              rawScanned,
+              products.includes(localMatch) ? products : [localMatch, ...products],
+              scaleOptions
+            );
+            if (parsedScan && String(parsedScan.product.id) === String(localMatch.id)) {
+              selectResolvedProduct(parsedScan);
+            } else {
+              selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+            }
+          } else {
+            selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+          }
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+          return;
+        }
+        if (detail.barcode) {
+          resolveAndSelectBarcode(detail.barcode);
+        }
+      };
+
+      window.addEventListener('phone_scan_barcode', handlePhoneScan);
+      return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scannerEnabled, products, scaleOptions, resolveAndSelectBarcode]);
+
+    // Manage debounce locally via ref
+    const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      let val = e.target.value;
+
+      // Normalize AZERTY barcode strings only when the entire input is pure top-row barcode symbols/digits
+      const normalizedVal = normalizeAzertyBarcodeInput(val);
+
+      if (normalizedVal !== val) {
+        val = normalizedVal;
+        e.target.value = normalizedVal;
       }
 
-      if (/^\d{8,}$/.test(normalizedQuery) || /^\d{8,}$/.test(currentQuery)) {
+      const trimmed = val.trim();
+
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        setDebouncedQuery(trimmed);
+      }, 300);
+    };
+
+    React.useEffect(() => {
+      // Intentional: Reset focused index when search query or category changes
+      setFocusedIndex(-1);
+    }, [debouncedQuery, selectedCategory]);
+
+    React.useEffect(() => {
+      if (resetSignal && resetSignal > 0) {
+        if (searchInputRef.current) {
+          searchInputRef.current.value = '';
+          searchInputRef.current.focus();
+        }
+        // Intentional: Sync debounced query state on external reset signal
+        setDebouncedQuery('');
+        setSelectedCategory('الكل');
+        setSortBy('default');
+      }
+    }, [resetSignal]);
+
+    const getColumnsCount = () => {
+      if (gridContainerRef.current && typeof window !== 'undefined') {
+        try {
+          const computed = window.getComputedStyle(gridContainerRef.current);
+          const templateCols = computed.gridTemplateColumns;
+          if (templateCols && templateCols.includes('px')) {
+            const count = templateCols.trim().split(/\s+/).length;
+            if (count > 0) return count;
+          }
+        } catch {
+          // fallback
+        }
+      }
+      const width =
+        (gridContainerRef.current?.clientWidth && gridContainerRef.current.clientWidth > 0
+          ? gridContainerRef.current.clientWidth
+          : 0) || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+      const targetMin =
+        displayConfig.gridDensity === 'compact'
+          ? 122
+          : displayConfig.gridDensity === 'comfortable'
+            ? 180
+            : 148;
+      return Math.max(2, Math.floor((width + 12) / targetMin));
+    };
+
+    const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+      const columns = getColumnsCount();
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (filteredProducts.length === 0) return;
+        setFocusedIndex((prev: number) => {
+          if (prev === -1) return 0;
+          const next = prev + columns;
+          if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
+            setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
+          }
+          return next < filteredProducts.length ? next : prev;
+        });
+      } else if (e.key === 'ArrowUp') {
+        if (focusedIndex === -1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setFocusedIndex((prev: number) => {
+          if (prev < columns) {
+            // Top row: return focus to search input caret
+            return -1;
+          }
+          return prev - columns;
+        });
+      } else if (e.key === 'ArrowLeft') {
+        // If cashier is typing in the input, do not intercept; allow moving text cursor
+        if (focusedIndex === -1) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        // RTL: left moves to next element
+        setFocusedIndex((prev: number) => {
+          const next = prev + 1;
+          if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
+            setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
+          }
+          return next < filteredProducts.length ? next : prev;
+        });
+      } else if (e.key === 'ArrowRight') {
+        // If cashier is typing in the input, do not intercept; allow moving text cursor
+        if (focusedIndex === -1) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        // RTL: right moves to previous element
+        setFocusedIndex((prev: number) => {
+          const next = prev - 1;
+          return next >= 0 ? next : 0;
+        });
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (focusedIndex >= 0) {
+          // Return focus from grid back to search input without clearing query
+          setFocusedIndex(-1);
+        } else {
+          // If already in search input, clear search query
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+        }
+        setTimeout(() => searchInputRef.current?.focus(), 10);
+      } else if (e.key === 'Tab') {
+        // Prevent barcode scanner Tab suffix from stealing focus
+        e.preventDefault();
+        e.stopPropagation();
+        setTimeout(() => searchInputRef.current?.focus(), 10);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const currentQuery = e.currentTarget.value.trim();
+
+        // 1. Keyboard focused item in the grid
+        if (focusedIndex >= 0 && visibleProducts[focusedIndex]) {
+          const selectedProduct = visibleProducts[focusedIndex];
+          const isOutOfStock = selectedProduct.shopStock <= 0;
+          if (isOutOfStock && !allowNegativeStock) {
+            posSounds.playError();
+            notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+            return;
+          }
+          onProductSelect(selectedProduct, 1, false);
+          // KEEP focusedIndex active on this product so cashier can press Enter again for +1 quantity!
+          return;
+        }
+
+        // If search box is empty and no product focused, do nothing (never trigger checkout from input!)
+        if (currentQuery === '') {
+          return;
+        }
+
+        // 2. Barcode or scale resolution (including short AZERTY top-row barcodes on Enter)
+        const normalizedQuery = normalizeAzertyBarcodeInput(currentQuery, 3);
+        const result =
+          parseBarcodeOrScale(currentQuery, products, scaleOptions) ??
+          (normalizedQuery !== currentQuery
+            ? parseBarcodeOrScale(normalizedQuery, products, scaleOptions)
+            : null);
+        if (result) {
+          const isOutOfStock = result.product.shopStock <= 0;
+          if (isOutOfStock && !allowNegativeStock) {
+            posSounds.playError();
+            notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
+            return;
+          }
+          selectResolvedProduct(result);
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+          return;
+        }
+
+        if (/^\d{8,}$/.test(normalizedQuery) || /^\d{8,}$/.test(currentQuery)) {
+          posSounds.playError();
+          notify.warning('لم يتم العثور على منتج بهذا الباركود أو رمز التحقق غير صالح');
+          return;
+        }
+
+        // 3. Exactly one matching product
+        if (visibleProducts.length === 1) {
+          const singleProduct = visibleProducts[0]!;
+          const isOutOfStock = singleProduct.shopStock <= 0;
+          if (isOutOfStock && !allowNegativeStock) {
+            posSounds.playError();
+            notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+            return;
+          }
+          onProductSelect(singleProduct, 1, false);
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+          return;
+        }
+
+        // 4. Multiple matching products: focus first product for rapid keyboard review
+        if (visibleProducts.length > 1) {
+          setFocusedIndex(0);
+          return;
+        }
+
+        // 5. No products match - trigger quick add (admin only) for unknown barcode or product name
         posSounds.playError();
-        notify.warning('لم يتم العثور على منتج بهذا الباركود أو رمز التحقق غير صالح');
-        return;
-      }
-
-      // 3. Exactly one matching product
-      if (visibleProducts.length === 1) {
-        const singleProduct = visibleProducts[0]!;
-        const isOutOfStock = singleProduct.shopStock <= 0;
-        if (isOutOfStock && !allowNegativeStock) {
-          posSounds.playError();
-          notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+        if (!canQuickAdd) {
+          notify.warning('لم يتم العثور على المنتج — إضافة الأصناف الجديدة متاحة للمدير فقط');
           return;
         }
-        onProductSelect(singleProduct, 1, false);
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
-        return;
+        if (/^\d{3,}$/.test(currentQuery)) {
+          setQuickAddBarcode(currentQuery);
+          setQuickAddName('');
+        } else {
+          setQuickAddBarcode('');
+          setQuickAddName(currentQuery);
+        }
+        setIsQuickAddOpen(true);
+      }
+    };
+
+    // Pre-index barcodes and search strings once per products change (keeps 10k filtering instant)
+    const indexedProducts = useMemo(() => {
+      return products.map((p: Product) => ({
+        product: p,
+        nameLower: p.name ? p.name.toLowerCase() : '',
+        barcode: p.barcode || '',
+        wholesaleBarcode: p.wholesaleBarcode || '',
+        additionalBarcodes: getAdditionalBarcodes(p),
+        packBarcodes: getPackTiers(p).map(t => t.barcode),
+      }));
+    }, [products]);
+
+    const filteredProducts = useMemo(() => {
+      const q = debouncedQuery.trim().toLowerCase();
+      const list: Product[] = [];
+      for (const entry of indexedProducts) {
+        const p = entry.product;
+        const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
+        if (!matchesCategory) continue;
+        if (!q) {
+          list.push(p);
+          continue;
+        }
+
+        if (entry.nameLower.includes(q)) {
+          list.push(p);
+          continue;
+        }
+        if (
+          entry.barcode.includes(debouncedQuery) ||
+          entry.wholesaleBarcode.includes(debouncedQuery)
+        ) {
+          list.push(p);
+          continue;
+        }
+        if (
+          entry.additionalBarcodes.some(b => b.includes(debouncedQuery)) ||
+          entry.packBarcodes.some(b => b.includes(debouncedQuery))
+        ) {
+          list.push(p);
+        }
       }
 
-      // 4. Multiple matching products: focus first product for rapid keyboard review
-      if (visibleProducts.length > 1) {
-        setFocusedIndex(0);
-        return;
+      if (sortBy === 'default') {
+        return list;
       }
 
-      // 5. No products match - trigger quick add (admin only) for unknown barcode or product name
-      posSounds.playError();
-      if (!canQuickAdd) {
-        notify.warning('لم يتم العثور على المنتج — إضافة الأصناف الجديدة متاحة للمدير فقط');
-        return;
+      const sorted = [...list];
+      switch (sortBy) {
+        case 'name-asc':
+          return sorted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+        case 'price-asc':
+          return sorted.sort(
+            (a, b) => (a.sellPrice ?? a.price ?? 0) - (b.sellPrice ?? b.price ?? 0)
+          );
+        case 'price-desc':
+          return sorted.sort(
+            (a, b) => (b.sellPrice ?? b.price ?? 0) - (a.sellPrice ?? a.price ?? 0)
+          );
+        case 'stock-desc':
+          return sorted.sort((a, b) => (b.shopStock ?? 0) - (a.shopStock ?? 0));
+        default:
+          return sorted;
       }
-      if (/^\d{3,}$/.test(currentQuery)) {
-        setQuickAddBarcode(currentQuery);
-        setQuickAddName('');
-      } else {
-        setQuickAddBarcode('');
-        setQuickAddName(currentQuery);
+    }, [indexedProducts, selectedCategory, debouncedQuery, sortBy]);
+
+    // Intentional: Manual memoization prevents expensive re-renders of the grid
+    const visibleProducts = useMemo(
+      () => filteredProducts.slice(0, displayLimit),
+      [filteredProducts, displayLimit]
+    );
+
+    const categoryCounts = useMemo(() => {
+      const counts = new Map<string, number>();
+      for (const p of products) {
+        if (p.category) {
+          counts.set(p.category, (counts.get(p.category) || 0) + 1);
+        }
       }
-      setIsQuickAddOpen(true);
-    }
-  };
+      return counts;
+    }, [products]);
 
-  // Pre-index barcodes and search strings once per products change (keeps 10k filtering instant)
-  const indexedProducts = useMemo(() => {
-    return products.map((p: Product) => ({
-      product: p,
-      nameLower: p.name ? p.name.toLowerCase() : '',
-      barcode: p.barcode || '',
-      wholesaleBarcode: p.wholesaleBarcode || '',
-      additionalBarcodes: getAdditionalBarcodes(p),
-      packBarcodes: getPackTiers(p).map(t => t.barcode),
-    }));
-  }, [products]);
-
-  const filteredProducts = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
-    const list: Product[] = [];
-    for (const entry of indexedProducts) {
-      const p = entry.product;
-      const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
-      if (!matchesCategory) continue;
-      if (!q) {
-        list.push(p);
-        continue;
+    const cartQtyById = useMemo(() => {
+      const map = new Map<string | number, number>();
+      for (const item of cart) {
+        map.set(item.id, (map.get(item.id) || 0) + item.qty);
       }
+      return map;
+    }, [cart]);
 
-      if (entry.nameLower.includes(q)) {
-        list.push(p);
-        continue;
-      }
-      if (
-        entry.barcode.includes(debouncedQuery) ||
-        entry.wholesaleBarcode.includes(debouncedQuery)
-      ) {
-        list.push(p);
-        continue;
-      }
-      if (
-        entry.additionalBarcodes.some(b => b.includes(debouncedQuery)) ||
-        entry.packBarcodes.some(b => b.includes(debouncedQuery))
-      ) {
-        list.push(p);
-      }
-    }
+    const gridColumnCount = useMemo(() => {
+      const targetMin =
+        displayConfig.gridDensity === 'compact'
+          ? 122
+          : displayConfig.gridDensity === 'comfortable'
+            ? 180
+            : 148;
+      const width = typeof window !== 'undefined' ? window.innerWidth * 0.6 : 720;
+      return Math.max(2, Math.floor((width + 12) / targetMin));
+    }, [displayConfig.gridDensity]);
 
-    if (sortBy === 'default') {
-      return list;
-    }
-
-    const sorted = [...list];
-    switch (sortBy) {
-      case 'name-asc':
-        return sorted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
-      case 'price-asc':
-        return sorted.sort((a, b) => (a.sellPrice ?? a.price ?? 0) - (b.sellPrice ?? b.price ?? 0));
-      case 'price-desc':
-        return sorted.sort((a, b) => (b.sellPrice ?? b.price ?? 0) - (a.sellPrice ?? a.price ?? 0));
-      case 'stock-desc':
-        return sorted.sort((a, b) => (b.shopStock ?? 0) - (a.shopStock ?? 0));
-      default:
-        return sorted;
-    }
-  }, [indexedProducts, selectedCategory, debouncedQuery, sortBy]);
-
-  // Intentional: Manual memoization prevents expensive re-renders of the grid
-  const visibleProducts = useMemo(
-    () => filteredProducts.slice(0, displayLimit),
-    [filteredProducts, displayLimit]
-  );
-
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of products) {
-      if (p.category) {
-        counts.set(p.category, (counts.get(p.category) || 0) + 1);
-      }
-    }
-    return counts;
-  }, [products]);
-
-  const cartQtyById = useMemo(() => {
-    const map = new Map<string | number, number>();
-    for (const item of cart) {
-      map.set(item.id, (map.get(item.id) || 0) + item.qty);
-    }
-    return map;
-  }, [cart]);
-
-  const gridColumnCount = useMemo(() => {
-    const targetMin =
+    const rowCount = Math.ceil(visibleProducts.length / gridColumnCount);
+    const rowHeightEstimate =
       displayConfig.gridDensity === 'compact'
-        ? 122
+        ? 148
         : displayConfig.gridDensity === 'comfortable'
-          ? 180
-          : 148;
-    const width = typeof window !== 'undefined' ? window.innerWidth * 0.6 : 720;
-    return Math.max(2, Math.floor((width + 12) / targetMin));
-  }, [displayConfig.gridDensity]);
+          ? 220
+          : 184;
 
-  const rowCount = Math.ceil(visibleProducts.length / gridColumnCount);
-  const rowHeightEstimate =
-    displayConfig.gridDensity === 'compact'
-      ? 148
-      : displayConfig.gridDensity === 'comfortable'
-        ? 220
-        : 184;
+    const rowVirtualizer = useVirtualizer({
+      count: rowCount,
+      getScrollElement: () => scrollContainerRef.current,
+      estimateSize: () => rowHeightEstimate,
+      overscan: 3,
+    });
 
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const rowVirtualizer = useVirtualizer({
-    count: rowCount,
-    getScrollElement: () => scrollContainerRef.current,
-    estimateSize: () => rowHeightEstimate,
-    overscan: 3,
-  });
+    const virtualRows = rowVirtualizer.getVirtualItems();
+    const shouldUseRowVirtualization =
+      visibleProducts.length >= 24 &&
+      (scrollContainerRef.current?.clientHeight ?? 0) > 0 &&
+      virtualRows.length > 0;
 
-  const virtualRows = rowVirtualizer.getVirtualItems();
-  const shouldUseRowVirtualization =
-    visibleProducts.length > 50 &&
-    (scrollContainerRef.current?.clientHeight ?? 0) > 0 &&
-    virtualRows.length > 0;
-
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (scrollHeight - scrollTop <= clientHeight + 100) {
-      if (displayLimit < filteredProducts.length) {
-        setDisplayLimit((prev: number) => Math.min(prev + 50, filteredProducts.length));
+    const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+      if (scrollHeight - scrollTop <= clientHeight + 100) {
+        if (displayLimit < filteredProducts.length) {
+          setDisplayLimit((prev: number) => Math.min(prev + 50, filteredProducts.length));
+        }
       }
-    }
-  };
+    };
 
-  const handleSaveEdit = async (updatedProduct: Product) => {
-    try {
-      const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
-      if (res?.success && res.product) {
-        upsertProduct(res.product);
+    const handleSaveEdit = async (updatedProduct: Product) => {
+      const previousProduct = products.find(p => String(p.id) === String(updatedProduct.id));
+      const queueOfflineEdit = async (payloadToQueue: Product & { forcePrice?: boolean }) => {
+        const idempotencyKey = uuid();
+        const sellChanged =
+          previousProduct && payloadToQueue.sellPrice !== previousProduct.sellPrice;
+        const buyChanged = previousProduct && payloadToQueue.buyPrice !== previousProduct.buyPrice;
+        const normalizedProduct: Product & { forcePrice?: boolean } = {
+          ...payloadToQueue,
+          sellPriceCents:
+            sellChanged || typeof payloadToQueue.sellPriceCents !== 'number'
+              ? Math.round((payloadToQueue.sellPrice ?? 0) * 100)
+              : payloadToQueue.sellPriceCents,
+          buyPriceCents:
+            buyChanged || typeof payloadToQueue.buyPriceCents !== 'number'
+              ? Math.round((payloadToQueue.buyPrice ?? 0) * 100)
+              : payloadToQueue.buyPriceCents,
+        };
+        await enqueue({
+          endpoint: `/api/products/${updatedProduct.id}`,
+          method: 'PUT',
+          payload: { ...normalizedProduct, idempotencyKey },
+          idempotencyKey,
+          rollback: previousProduct
+            ? { type: 'product_update_optimistic', previousProduct }
+            : undefined,
+        });
+        upsertProduct(normalizedProduct);
         setEditingProduct(null);
         posSounds.playSuccess();
+        notify.info('تم حفظ تعديل المنتج محلياً — ستتم المزامنة عند توفر السيرفر.');
+      };
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await queueOfflineEdit(updatedProduct);
+        return;
       }
-    } catch (err: unknown) {
-      if (
-        err instanceof Error &&
-        err.name === 'AppError' &&
-        (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
-      ) {
-        const confirmed = await notify.confirm(
-          'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
-        );
-        if (confirmed) {
-          try {
-            const resForce = await ProductsAPI.update(updatedProduct.id, {
-              ...updatedProduct,
-              forcePrice: true,
-            });
-            if (resForce?.success && resForce.product) {
-              upsertProduct(resForce.product);
-              setEditingProduct(null);
-              posSounds.playSuccess();
+
+      try {
+        const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
+        if (res?.success && res.product) {
+          upsertProduct(res.product);
+          setEditingProduct(null);
+          posSounds.playSuccess();
+        }
+      } catch (err: unknown) {
+        if (isTransientNetworkError(err)) {
+          await queueOfflineEdit(updatedProduct);
+          return;
+        }
+        if (
+          err instanceof Error &&
+          err.name === 'AppError' &&
+          (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
+        ) {
+          const confirmed = await notify.confirm(
+            'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
+          );
+          if (confirmed) {
+            const forcedPayload = { ...updatedProduct, forcePrice: true };
+            try {
+              const resForce = await ProductsAPI.update(updatedProduct.id, forcedPayload);
+              if (resForce?.success && resForce.product) {
+                upsertProduct(resForce.product);
+                setEditingProduct(null);
+                posSounds.playSuccess();
+              }
+            } catch (forceErr) {
+              if (isTransientNetworkError(forceErr)) {
+                await queueOfflineEdit(forcedPayload);
+                return;
+              }
+              console.error('Error updating product (forced):', forceErr);
+              notify.error('حدث خطأ أثناء التحديث.');
             }
-          } catch (forceErr) {
-            console.error('Error updating product (forced):', forceErr);
+          }
+        } else {
+          const isForbidden =
+            (err as { status?: number })?.status === 403 ||
+            (err instanceof Error && err.message?.includes('403')) ||
+            (err as { payload?: { error?: string } })?.payload?.error?.includes('permission');
+          if (isForbidden) {
+            notify.error('ليس لديك صلاحية لتعديل بيانات المنتج (مطلوب حساب مدير).');
+          } else {
+            console.error('Error updating product:', err);
             notify.error('حدث خطأ أثناء التحديث.');
           }
         }
-      } else {
-        const isForbidden =
-          (err as { status?: number })?.status === 403 ||
-          (err instanceof Error && err.message?.includes('403')) ||
-          (err as { payload?: { error?: string } })?.payload?.error?.includes('permission');
-        if (isForbidden) {
-          notify.error('ليس لديك صلاحية لتعديل بيانات المنتج (مطلوب حساب مدير).');
-        } else {
-          console.error('Error updating product:', err);
-          notify.error('حدث خطأ أثناء التحديث.');
-        }
       }
-    }
-  };
+    };
 
-  return (
-    <div className="flex flex-col h-full bg-slate-50/60 dark:bg-slate-950 relative">
-      {/* Quick Edit Modal */}
-      {editingProduct && (
-        <QuickEditProductModal
-          product={editingProduct}
-          onClose={() => setEditingProduct(null)}
-          onSave={handleSaveEdit}
-        />
-      )}
+    return (
+      <div className="flex flex-col h-full bg-slate-50/60 dark:bg-slate-950 relative">
+        {/* Quick Edit Modal */}
+        {editingProduct && (
+          <QuickEditProductModal
+            product={editingProduct}
+            onClose={() => setEditingProduct(null)}
+            onSave={handleSaveEdit}
+          />
+        )}
 
-      {/* Quick Add Modal for unknown barcode / product */}
-      {canQuickAdd && isQuickAddOpen && (
-        <QuickAddProductModal
-          isOpen={isQuickAddOpen}
-          initialBarcode={quickAddBarcode}
-          initialName={quickAddName}
-          onClose={() => {
-            setIsQuickAddOpen(false);
-            setQuickAddBarcode('');
-            setQuickAddName('');
-            setTimeout(() => searchInputRef.current?.focus(), 100);
-          }}
-          onSuccess={createdProduct => {
-            onProductSelect(createdProduct, 1, false);
-            if (searchInputRef.current) searchInputRef.current.value = '';
-            setDebouncedQuery('');
-            setFocusedIndex(-1);
-            setIsQuickAddOpen(false);
-            setQuickAddBarcode('');
-            setQuickAddName('');
-            setTimeout(() => searchInputRef.current?.focus(), 100);
-          }}
-        />
-      )}
-
-      {/* شريط البحث */}
-      <div className="px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
-        <div className="relative mb-1.5 flex items-center gap-1.5">
-          <div className="relative flex-1">
-            <input
-              autoFocus
-              id="pos-product-search"
-              ref={searchInputRef}
-              type="text"
-              defaultValue=""
-              onChange={handleInputChange}
-              onKeyDown={handleSearchKeyDown}
-              placeholder="ابحث بالاسم أو امسح الباركود..."
-              className="w-full h-9 pl-4 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
-            />
-            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
-              <Search className="w-3.5 h-3.5" />
-            </div>
-            {debouncedQuery && (
-              <button
-                onClick={() => {
-                  if (searchInputRef.current) searchInputRef.current.value = '';
-                  setDebouncedQuery('');
-                  setFocusedIndex(-1);
-                  setTimeout(() => searchInputRef.current?.focus(), 10);
-                }}
-                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
-              >
-                مسح
-              </button>
-            )}
-          </div>
-          <div className="relative shrink-0">
-            <select
-              aria-label="ترتيب المنتجات"
-              data-testid="product-sort-select"
-              value={sortBy}
-              onChange={e => setSortBy(e.target.value as ProductSortOption)}
-              className="h-9 px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold transition-all outline-none cursor-pointer"
-            >
-              <option value="default">الترتيب الافتراضي</option>
-              <option value="name-asc">أبجدياً (أ - ي)</option>
-              <option value="price-asc">السعر (الأقل أولاً)</option>
-              <option value="price-desc">السعر (الأعلى أولاً)</option>
-              <option value="stock-desc">المتوفر في المخزن</option>
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsCameraScannerOpen(true)}
-            title="مسح الباركود عبر كاميرا الجهاز"
-            className="h-9 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 flex items-center justify-center transition-all active:scale-95 shrink-0"
-          >
-            <Camera className="w-4 h-4" />
-          </button>
-        </div>
-
-        <BarcodeScannerModal
-          isOpen={isCameraScannerOpen}
-          onClose={() => setIsCameraScannerOpen(false)}
-          onScan={handleCameraScan}
-        />
-
-        {/* Categories Horizontal Scrollable Pills */}
-        <div
-          data-testid="category-pills-strip"
-          className="flex items-center gap-1.5 pb-1 pt-0.5 px-0.5 w-full overflow-x-auto custom-scrollbar"
-        >
-          <motion.button
-            whileTap={{ scale: 0.95 }}
-            onClick={() => {
-              setSelectedCategory('الكل');
-              setDisplayLimit(50);
+        {/* Quick Add Modal for unknown barcode / product */}
+        {canQuickAdd && isQuickAddOpen && (
+          <QuickAddProductModal
+            isOpen={isQuickAddOpen}
+            initialBarcode={quickAddBarcode}
+            initialName={quickAddName}
+            onClose={() => {
+              setIsQuickAddOpen(false);
+              setQuickAddBarcode('');
+              setQuickAddName('');
+              setTimeout(() => searchInputRef.current?.focus(), 100);
             }}
-            onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-            className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
-              selectedCategory === 'الكل'
-                ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-sm shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            <span className="text-center">الكل</span>
-            <span
-              className={`text-[9px] px-1.5 py-0.2 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
-            >
-              {products.length}
-            </span>
-          </motion.button>
+            onSuccess={createdProduct => {
+              onProductSelect(createdProduct, 1, false);
+              if (searchInputRef.current) searchInputRef.current.value = '';
+              setDebouncedQuery('');
+              setFocusedIndex(-1);
+              setIsQuickAddOpen(false);
+              setQuickAddBarcode('');
+              setQuickAddName('');
+              setTimeout(() => searchInputRef.current?.focus(), 100);
+            }}
+          />
+        )}
 
-          {categories.map((category: string) => {
-            const cnt = categoryCounts.get(category) || 0;
-            const isSelected = selectedCategory === category;
-
-            const gradientColors = [
-              'from-indigo-500 to-blue-600',
-              'from-emerald-500 to-teal-600',
-              'from-rose-500 to-pink-600',
-              'from-amber-500 to-orange-600',
-              'from-purple-500 to-fuchsia-600',
-            ];
-            const colorIdx = category.length % gradientColors.length;
-            const bgGradient = gradientColors[colorIdx];
-
-            return (
-              <motion.button
-                key={category}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => {
-                  setSelectedCategory(category);
-                  setDisplayLimit(50);
-                }}
-                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-                className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
-                  isSelected
-                    ? `bg-gradient-to-r ${bgGradient} text-white shadow-sm border-transparent`
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700 shadow-xs'
-                }`}
+        {/* شريط البحث */}
+        <div className="px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
+          <div className="relative mb-1.5 flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <input
+                autoFocus
+                id="pos-product-search"
+                ref={searchInputRef}
+                type="text"
+                defaultValue=""
+                onChange={handleInputChange}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="ابحث بالاسم أو امسح الباركود..."
+                className="w-full h-9 pl-4 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
+              />
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
+                <Search className="w-3.5 h-3.5" />
+              </div>
+              {debouncedQuery && (
+                <button
+                  onClick={() => {
+                    if (searchInputRef.current) searchInputRef.current.value = '';
+                    setDebouncedQuery('');
+                    setFocusedIndex(-1);
+                    setTimeout(() => searchInputRef.current?.focus(), 10);
+                  }}
+                  onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
+                >
+                  مسح
+                </button>
+              )}
+            </div>
+            <div className="relative shrink-0">
+              <select
+                aria-label="ترتيب المنتجات"
+                data-testid="product-sort-select"
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as ProductSortOption)}
+                className="h-9 px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold transition-all outline-none cursor-pointer"
               >
-                {isSelected && (
-                  <motion.div
-                    layoutId="category-active-bg"
-                    className="absolute inset-0 bg-black/10 mix-blend-overlay"
-                  />
-                )}
+                <option value="default">الترتيب الافتراضي</option>
+                <option value="name-asc">أبجدياً (أ - ي)</option>
+                <option value="price-asc">السعر (الأقل أولاً)</option>
+                <option value="price-desc">السعر (الأعلى أولاً)</option>
+                <option value="stock-desc">المتوفر في المخزن</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCameraScannerOpen(true)}
+              title="مسح الباركود عبر كاميرا الجهاز"
+              className="h-9 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 flex items-center justify-center transition-all active:scale-95 shrink-0"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+          </div>
 
-                <span className="relative z-10 text-center">{category}</span>
+          <BarcodeScannerModal
+            isOpen={isCameraScannerOpen}
+            onClose={() => setIsCameraScannerOpen(false)}
+            onScan={handleCameraScan}
+          />
 
-                <span
-                  className={`relative z-10 text-[9px] px-1.5 py-0.2 rounded font-bold transition-colors inline-block ${
-                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+          {/* Categories Horizontal Scrollable Pills */}
+          <div
+            data-testid="category-pills-strip"
+            className="flex items-center gap-1.5 pb-1 pt-0.5 px-0.5 w-full overflow-x-auto custom-scrollbar"
+          >
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              onClick={() => {
+                setSelectedCategory('الكل');
+                setDisplayLimit(50);
+              }}
+              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+              className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
+                selectedCategory === 'الكل'
+                  ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-sm shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <span className="text-center">الكل</span>
+              <span
+                className={`text-[9px] px-1.5 py-0.2 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
+              >
+                {products.length}
+              </span>
+            </motion.button>
+
+            {categories.map((category: string) => {
+              const cnt = categoryCounts.get(category) || 0;
+              const isSelected = selectedCategory === category;
+
+              const gradientColors = [
+                'from-indigo-500 to-blue-600',
+                'from-emerald-500 to-teal-600',
+                'from-rose-500 to-pink-600',
+                'from-amber-500 to-orange-600',
+                'from-purple-500 to-fuchsia-600',
+              ];
+              const colorIdx = category.length % gradientColors.length;
+              const bgGradient = gradientColors[colorIdx];
+
+              return (
+                <motion.button
+                  key={category}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => {
+                    setSelectedCategory(category);
+                    setDisplayLimit(50);
+                  }}
+                  onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+                  className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
+                    isSelected
+                      ? `bg-gradient-to-r ${bgGradient} text-white shadow-sm border-transparent`
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700 shadow-xs'
                   }`}
                 >
-                  {cnt}
-                </span>
-              </motion.button>
-            );
-          })}
+                  {isSelected && (
+                    <motion.div
+                      layoutId="category-active-bg"
+                      className="absolute inset-0 bg-black/10 mix-blend-overlay"
+                    />
+                  )}
+
+                  <span className="relative z-10 text-center">{category}</span>
+
+                  <span
+                    className={`relative z-10 text-[9px] px-1.5 py-0.2 rounded font-bold transition-colors inline-block ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {cnt}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* شبكة المنتجات (Lazy + Row Virtualization for Large Catalogs) */}
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 custom-scrollbar"
+          onScroll={handleScroll}
+        >
+          {shouldUseRowVirtualization ? (
+            <div
+              ref={gridContainerRef}
+              data-testid="product-grid-cells"
+              className="relative w-full"
+              style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+            >
+              {virtualRows.map(vRow => {
+                const startIdx = vRow.index * gridColumnCount;
+                const rowItems = visibleProducts.slice(startIdx, startIdx + gridColumnCount);
+                return (
+                  <div
+                    key={vRow.key}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${vRow.start}px)`,
+                      gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))`,
+                    }}
+                    className={
+                      displayConfig.gridDensity === 'compact'
+                        ? 'grid gap-2 pb-2'
+                        : displayConfig.gridDensity === 'comfortable'
+                          ? 'grid gap-4 pb-4'
+                          : 'grid gap-3 pb-3'
+                    }
+                  >
+                    {rowItems.map((product: Product, offset: number) => {
+                      const index = startIdx + offset;
+                      const qtyInCart = cartQtyById.get(product.id) ?? 0;
+                      return (
+                        <MemoizedProductCard
+                          key={product.id}
+                          product={product}
+                          price={product.sellPrice}
+                          inCartQty={qtyInCart}
+                          onAdd={onProductSelect}
+                          onEdit={canQuickEdit ? setEditingProduct : undefined}
+                          isFocused={index === focusedIndex}
+                          allowNegativeStock={allowNegativeStock}
+                          showImage={displayConfig.showProductImages}
+                          density={displayConfig.gridDensity}
+                        />
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              ref={gridContainerRef}
+              data-testid="product-grid-cells"
+              className={
+                displayConfig.gridDensity === 'compact'
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
+                  : displayConfig.gridDensity === 'comfortable'
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
+                    : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
+              }
+            >
+              {visibleProducts.map((product: Product, index: number) => {
+                const qtyInCart = cartQtyById.get(product.id) ?? 0;
+                return (
+                  <MemoizedProductCard
+                    key={product.id}
+                    product={product}
+                    price={product.sellPrice}
+                    inCartQty={qtyInCart}
+                    onAdd={onProductSelect}
+                    onEdit={canQuickEdit ? setEditingProduct : undefined}
+                    isFocused={index === focusedIndex}
+                    allowNegativeStock={allowNegativeStock}
+                    showImage={displayConfig.showProductImages}
+                    density={displayConfig.gridDensity}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {visibleProducts.length === 0 && (
+            <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-4 opacity-70">
+              <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center">
+                <Package className="w-12 h-12" />
+              </div>
+              <p className="text-lg font-bold">لا توجد منتجات مطابقة</p>
+            </div>
+          )}
         </div>
       </div>
+    );
+  }
+);
 
-      {/* شبكة المنتجات (Lazy + Row Virtualization for Large Catalogs) */}
-      <div
-        ref={scrollContainerRef}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 custom-scrollbar"
-        onScroll={handleScroll}
-      >
-        {shouldUseRowVirtualization ? (
-          <div
-            ref={gridContainerRef}
-            data-testid="product-grid-cells"
-            className="relative w-full"
-            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
-          >
-            {virtualRows.map(vRow => {
-              const startIdx = vRow.index * gridColumnCount;
-              const rowItems = visibleProducts.slice(startIdx, startIdx + gridColumnCount);
-              return (
-                <div
-                  key={vRow.key}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${vRow.start}px)`,
-                    gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))`,
-                  }}
-                  className={
-                    displayConfig.gridDensity === 'compact'
-                      ? 'grid gap-2 pb-2'
-                      : displayConfig.gridDensity === 'comfortable'
-                        ? 'grid gap-4 pb-4'
-                        : 'grid gap-3 pb-3'
-                  }
-                >
-                  {rowItems.map((product: Product, offset: number) => {
-                    const index = startIdx + offset;
-                    const qtyInCart = cartQtyById.get(product.id) ?? 0;
-                    return (
-                      <MemoizedProductCard
-                        key={product.id}
-                        product={product}
-                        price={product.sellPrice}
-                        inCartQty={qtyInCart}
-                        onAdd={onProductSelect}
-                        onEdit={canQuickEdit ? setEditingProduct : undefined}
-                        isFocused={index === focusedIndex}
-                        allowNegativeStock={allowNegativeStock}
-                        showImage={displayConfig.showProductImages}
-                        density={displayConfig.gridDensity}
-                      />
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div
-            ref={gridContainerRef}
-            data-testid="product-grid-cells"
-            className={
-              displayConfig.gridDensity === 'compact'
-                ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
-                : displayConfig.gridDensity === 'comfortable'
-                  ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
-                  : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
-            }
-          >
-            {visibleProducts.map((product: Product, index: number) => {
-              const qtyInCart = cartQtyById.get(product.id) ?? 0;
-              return (
-                <MemoizedProductCard
-                  key={product.id}
-                  product={product}
-                  price={product.sellPrice}
-                  inCartQty={qtyInCart}
-                  onAdd={onProductSelect}
-                  onEdit={canQuickEdit ? setEditingProduct : undefined}
-                  isFocused={index === focusedIndex}
-                  allowNegativeStock={allowNegativeStock}
-                  showImage={displayConfig.showProductImages}
-                  density={displayConfig.gridDensity}
-                />
-              );
-            })}
-          </div>
-        )}
-
-        {visibleProducts.length === 0 && (
-          <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-4 opacity-70">
-            <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center">
-              <Package className="w-12 h-12" />
-            </div>
-            <p className="text-lg font-bold">لا توجد منتجات مطابقة</p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
+ProductGrid.displayName = 'ProductGrid';
