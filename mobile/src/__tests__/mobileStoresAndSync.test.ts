@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
@@ -66,7 +68,13 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
     });
     await clearSecureToken();
     useInventoryStore.setState({ scannedItems: [] });
-    useCatalogStore.setState({ productsByBarcode: {}, lastUpdated: null, isLoading: false });
+    useCatalogStore.setState({
+      productsByBarcode: {},
+      lastUpdated: null,
+      syncCursorSince: null,
+      lastSyncMode: null,
+      isLoading: false,
+    });
     useSettingsStore.setState({ serverUrl: null, apiToken: null, deviceId: null });
   });
 
@@ -304,6 +312,153 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useCatalogStore.getState().findProduct('STALE-DEL-99')).toBeUndefined();
       expect(useCatalogStore.getState().findProduct('LIVE-01')?.name).toBe('منتج حالي 1');
       expect(useCatalogStore.getState().findProduct('LIVE-02')?.name).toBe('منتج حالي 2');
+    });
+
+    it('[P2-MOB-01] performs delta pull via server-timestamp syncCursorSince, merges updates, and prunes deletions', async () => {
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            serverTime: '2026-12-07 10:00:00',
+            hasMore: false,
+            nextCursor: { since: '2026-12-07 09:59:00', lastId: 2 },
+            data: {
+              products: [
+                {
+                  id: 1,
+                  barcode: 'P1-BC',
+                  name: 'حليب قديم',
+                  sellPriceCents: 12000,
+                  updated_at: '2026-12-07 09:58:00',
+                },
+                {
+                  id: 2,
+                  barcode: 'P2-BC',
+                  name: 'قهوة قديمة',
+                  sellPriceCents: 45000,
+                  updated_at: '2026-12-07 09:59:00',
+                },
+              ],
+            },
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            serverTime: '2026-12-07 10:05:00',
+            hasMore: false,
+            nextCursor: { since: '2026-12-07 10:04:00', lastId: 3 },
+            data: {
+              products: [
+                {
+                  id: 2,
+                  barcode: 'P2-BC',
+                  name: 'قهوة محدثة',
+                  sellPriceCents: 48000,
+                  updated_at: '2026-12-07 10:03:00',
+                },
+                {
+                  id: 3,
+                  barcode: 'P3-BC',
+                  name: 'شاي جديد',
+                  sellPriceCents: 22000,
+                  updated_at: '2026-12-07 10:04:00',
+                },
+              ],
+              deletedIds: [1],
+              deletedBarcodes: ['P1-BC'],
+            },
+          }),
+        });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const firstRes = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'tok-abc', 'dev-mobile-1');
+      expect(firstRes).toEqual({ success: true, count: 2 });
+      expect(useCatalogStore.getState().lastSyncMode).toBe('full');
+      expect(useCatalogStore.getState().syncCursorSince).toBe('2026-12-07 09:59:00');
+      expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain('since=');
+
+      const secondRes = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'tok-abc', 'dev-mobile-1');
+      expect(secondRes).toEqual({ success: true, count: 2 });
+      expect(useCatalogStore.getState().lastSyncMode).toBe('delta');
+      expect(useCatalogStore.getState().syncCursorSince).toBe('2026-12-07 10:04:00');
+
+      const secondUrl = new URL(String(mockFetch.mock.calls[1]?.[0]));
+      expect(secondUrl.searchParams.get('since')).toBe('2026-12-07 09:59:00');
+      expect(useCatalogStore.getState().findProduct('P1-BC')).toBeUndefined();
+      expect(useCatalogStore.getState().findProduct('P2-BC')?.name).toBe('قهوة محدثة');
+      expect(useCatalogStore.getState().findProduct('P2-BC')?.sellPriceCents).toBe(48000);
+      expect(useCatalogStore.getState().findProduct('P3-BC')?.name).toBe('شاي جديد');
+    });
+
+    it('[P2-MOB-01] forces full catalog replacement when fullSync: true is passed despite existing cursor', async () => {
+      useCatalogStore.setState({
+        productsByBarcode: {
+          'ORPHAN-1': { id: 99, barcode: 'ORPHAN-1', name: 'منتج يتيم', sellPriceCents: 1000 },
+        },
+        syncCursorSince: '2026-12-07 10:00:00',
+        lastUpdated: '2026-12-07T10:00:00.000Z',
+      });
+
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          serverTime: '2026-12-07 11:00:00',
+          hasMore: false,
+          nextCursor: { since: '2026-12-07 10:59:00', lastId: 5 },
+          data: {
+            products: [
+              { id: 5, barcode: 'FRESH-5', name: 'منتج رسمي', sellPriceCents: 5000 },
+            ],
+          },
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'tok-abc', 'dev-mobile-1', { fullSync: true });
+
+      expect(res).toEqual({ success: true, count: 1 });
+      const callUrl = new URL(String(mockFetch.mock.calls[0]?.[0]));
+      expect(callUrl.searchParams.has('since')).toBe(false);
+      expect(useCatalogStore.getState().lastSyncMode).toBe('full');
+      expect(useCatalogStore.getState().syncCursorSince).toBe('2026-12-07 10:59:00');
+      expect(useCatalogStore.getState().findProduct('ORPHAN-1')).toBeUndefined();
+      expect(useCatalogStore.getState().findProduct('FRESH-5')?.name).toBe('منتج رسمي');
+    });
+
+    it('[P2-MOB-01] configures expo-camera plugin in mobile/app.json, EAS APK profile in mobile/eas.json, and ADR-MOBILE-BUILD-01', () => {
+      const mobileRoot = path.resolve(__dirname, '..', '..');
+      const repoRoot = path.resolve(mobileRoot, '..');
+      const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
+      const plugins = appJson.expo?.plugins || [];
+      const cameraPlugin = plugins.find(
+        (p: unknown) =>
+          p === 'expo-camera' || (Array.isArray(p) && p[0] === 'expo-camera')
+      );
+      expect(cameraPlugin).toBeDefined();
+      if (Array.isArray(cameraPlugin)) {
+        expect(cameraPlugin[1]?.recordAudioAndroid).toBe(false);
+      }
+
+      const easJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'eas.json'), 'utf8'));
+      expect(easJson.build?.preview?.android?.buildType).toBe('apk');
+      expect(easJson.build?.production?.android?.buildType).toBe('app-bundle');
+
+      const decisions = fs.readFileSync(
+        path.join(repoRoot, 'PROJECT_REFERENCE', '11_DECISIONS.md'),
+        'utf8'
+      );
+      expect(decisions).toContain('ADR-MOBILE-BUILD-01');
     });
   });
 
