@@ -142,7 +142,7 @@ describe('Wave B: Encrypted Offsite Backup (AES-256-GCM) & Cloud S3/R2 Integrati
     } finally {
       verifyDb.close();
     }
-  });
+  }, 30_000); // Multi-pass scrypt key derivation + VACUUM INTO takes ~7s solo and can exceed 10s under parallel coverage load
 
   it('signs AWS Signature V4 requests and uploads backup payloads cleanly to S3/R2 endpoint', async () => {
     const dir = mkTmp('wb-s3-');
