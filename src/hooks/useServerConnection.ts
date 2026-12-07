@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { flushOutbox, usePendingOpsCount } from '../db/outbox';
-import { getApiBase } from '../api/client';
+import { apiFetch, SystemAPI } from '../api/client';
 
 type ConnectionSnapshot = {
   isOnline: boolean;
@@ -27,18 +27,17 @@ async function runHealthCheck() {
   if (checkInFlight) return checkInFlight;
   checkInFlight = (async () => {
     try {
-      const res = await fetch(`${getApiBase()}/api/health`, {
-        signal:
-          typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(2000)
-            : undefined,
-      });
+      if (typeof SystemAPI?.health === 'function') {
+        await SystemAPI.health();
+      } else {
+        await apiFetch('/api/health', { retries: 0, timeoutMs: 2000, skipAuthLogout: true });
+      }
       const wasOffline = !snapshot.isOnline;
-      if (snapshot.isOnline !== res.ok) {
-        snapshot = { ...snapshot, isOnline: res.ok };
+      if (!snapshot.isOnline) {
+        snapshot = { ...snapshot, isOnline: true };
         notifySubscribers();
       }
-      if (wasOffline && res.ok) {
+      if (wasOffline) {
         snapshot = { ...snapshot, isSyncing: true };
         notifySubscribers();
         await flushOutbox().catch(() => {});
