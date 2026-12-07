@@ -42,7 +42,7 @@
     "reset-admin-pin": "node server/scripts/reset-admin-pin.js",
     "integrity-check": "node server/scripts/integrity-check.js",
     "prepare:bin": "node scripts/prepare-desktop-bin.mjs",
-    "dist:win": "npm run build && node scripts/prepare-desktop-bin.mjs && electron-builder --win --publish never"
+    "dist:win": "npm run build && node scripts/prepare-desktop-bin.mjs && node scripts/build-desktop-win.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",

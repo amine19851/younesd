@@ -48,6 +48,13 @@ function isAncestor(oldSha, newSha) {
 
 function guardCommit() {
   const branch = currentBranch();
+  if (!branch || branch === 'HEAD') {
+    fail([
+      'الالتزام في وضع detached HEAD ممنوع.',
+      'أنشئ أو انتقل إلى فرع عمل قبل الالتزام:',
+      '  git switch -c fix/my-change',
+    ]);
+  }
   if (!PROTECTED_BRANCHES.includes(branch)) return;
   fail([
     `الالتزام مباشرة على الفرع المحمي "${branch}" ممنوع.`,

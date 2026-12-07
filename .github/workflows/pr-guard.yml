@@ -27,7 +27,7 @@ jobs:
           CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }} HEAD)
           PROTECTED_TOUCHED=false
           for file in $CHANGED_FILES; do
-            if [[ "$file" == "AGENTS.md" ]] || [[ "$file" == ".github/workflows/"* ]] || [[ "$file" == "quality-baseline.json" ]]; then
+            if [[ "$file" == "AGENTS.md" ]] || [[ "$file" == ".github/workflows/"* ]] || [[ "$file" == ".husky/"* ]] || [[ "$file" == "scripts/guard-"* ]] || [[ "$file" == "quality-baseline.json" ]]; then
               echo "Protected file touched: $file"
               PROTECTED_TOUCHED=true
             fi
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -e
           DIFF=$(git diff -U0 origin/${{ github.base_ref }} HEAD -- '*.test.*' '*.spec.*' '*/__tests__/*' 'e2e/*')
-          if echo "$DIFF" | grep -E '^\+.*(\.skip|\.only|xit\(|xdescribe\()'; then
+          if echo "$DIFF" | grep -E '^\+.*(\.(skip|only)[[:space:]]*\(|\b(xit|xdescribe)[[:space:]]*\()'; then
             echo "CRITICAL: Found added .skip, .only, xit, or xdescribe in test files."
             exit 1
           fi

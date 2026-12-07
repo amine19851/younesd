@@ -18,7 +18,7 @@ const EXCLUDED_FILES = [
   '0002_full_schema.sql',
   '0017_product_daily_sales.sql',
   '0020_document_items_shadow_ledger.sql',
-  '0029_cents_not_null.sql'
+  '0029_cents_not_null.sql',
 ];
 
 let hasViolation = false;
@@ -36,10 +36,10 @@ for (const file of files) {
       // Matches: `columnName REAL` or `"columnName" REAL`
       const tokens = line.trim().split(/\s+/);
       const typeIndex = tokens.findIndex(t => FLOAT_TYPE_PATTERN.test(t));
-      
+
       if (typeIndex > 0) {
         let columnName = tokens[typeIndex - 1].replace(/["'`,]/g, '');
-        
+
         // If it's a known safe quantity column, we allow it.
         // If it's a known money column, or we aren't sure but it's not quantity, we fail it.
         if (QUANTITY_SAFE_PATTERN.test(columnName)) {
@@ -48,9 +48,13 @@ for (const file of files) {
         }
 
         if (MONEY_NAME_PATTERN.test(columnName) || !QUANTITY_SAFE_PATTERN.test(columnName)) {
-          console.error(`❌ CRITICAL VIOLATION: Floating point column detected in ${file}:${index + 1}`);
+          console.error(
+            `❌ CRITICAL VIOLATION: Floating point column detected in ${file}:${index + 1}`
+          );
           console.error(`   Line: ${line.trim()}`);
-          console.error(`   Column "${columnName}" looks like it could be money, or is not explicitly a quantity. Use INTEGER (cents) instead.`);
+          console.error(
+            `   Column "${columnName}" looks like it could be money, or is not explicitly a quantity. Use INTEGER (cents) instead.`
+          );
           console.error(`   See AGENTS.md #Financial invariants`);
           hasViolation = true;
         }

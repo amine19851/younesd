@@ -260,7 +260,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-08-08T11:29:04+01:00",
+    "measuredAt": "2026-12-07T21:01:16.944Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -312,7 +312,17 @@
       "server/migrations/0034_wave1_identity_and_security.sql",
       "server/migrations/0035_wave2_financial_inventory_integrity.sql",
       "server/migrations/0036_wave3_cursor_sync_and_indexes.sql",
-      "server/migrations/0037_wave6_mobile_count_conflict.sql"
+      "server/migrations/0037_wave6_mobile_count_conflict.sql",
+      "server/migrations/0038_expenses_payment_source_and_recipient.sql",
+      "server/migrations/0039_shift_indexes_and_integrity.sql",
+      "server/migrations/0040_phase3_mobile_count_barcodes.sql",
+      "server/migrations/0040_return_document_indexes.sql",
+      "server/migrations/0041_ocr_attachments_and_supplier_aliases.sql",
+      "server/migrations/0042_supplier_extended_fields.sql",
+      "server/migrations/0043_wave4_ledger_product_indexes.sql",
+      "server/migrations/0044_loyalty_and_promotions.sql",
+      "server/migrations/0045_normalize_loans_receivable_account.sql",
+      "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -329,7 +339,9 @@
       "scripts/w3a0-schema-audit.mjs": "6b03e55732e9c6a8cfe0e7b779d94f431cce8244",
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
-    }
+    },
+    "latestMigrationFile": "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
+    "migratedSchemaFilesCount": 47
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -400,26 +412,26 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 0,
     "measuredTscErrors": 0,
-    "testFiles": 322,
-    "tests": 2019,
+    "testFiles": 385,
+    "tests": 2493,
     "testsSkipped": 0,
-    "coverageLines": 76.04,
-    "coverageStatements": 75.01,
-    "coverageFunctions": 68.81,
-    "coverageBranches": 63.44,
+    "coverageLines": 76.33,
+    "coverageStatements": 75.24,
+    "coverageFunctions": 69.56,
+    "coverageBranches": 64.64,
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-11-19T20:41:39Z",
+    "timestamp": "2026-12-07T21:01:16.944Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Measured locally via server npm run check (125 files / 863 tests) and npm run verify:ci:full (322 root files / 2019 tests, 1 mobile file / 11 tests, 8 e2e passed, build ok)",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-11-19T20:41:39Z",
+    "lastMeasuredAt": "2026-12-07T21:01:16.944Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "fix/wave7-ledger-sync-hardening",
+    "lastMeasuredSha": "445a04b",
     "note": "verify:ci:full passed cleanly (exit 0) on fix/wave7-ledger-sync-hardening (parent 037497b off main@a04d08b): server 125 files / 863 tests, root 322 files / 2019 tests, mobile 1 file / 11 tests, TSC=0, 8 e2e passed, vite build ok.",
     "e2eTestsPassed": 8,
-    "e2eDurationSeconds": 90.0,
+    "e2eDurationSeconds": 90,
     "ciBrowsers": "chromium only (npx playwright install --with-deps chromium)"
   },
   "rules": {
@@ -471,7 +483,8 @@
     {
       "id": "GUARD-UNTESTED-01",
       "detail": "no unit test covers scripts/guard-git.mjs",
-      "status": "OPEN"
+      "status": "FIXED_ON_MAIN",
+      "evidence": "scripts/__tests__/guardGit.test.ts (includes detached HEAD & push/commit guards)"
     },
     {
       "id": "PREPUSH-NARROWER-01",
@@ -520,7 +533,9 @@
     },
     {
       "id": "SYNC-MAP-MISSING-01",
-      "description": "SYNC_MAP.md is missing and needs to be created."
+      "description": "SYNC_MAP.md is missing and needs to be created.",
+      "status": "FIXED_ON_MAIN",
+      "evidence": "PROJECT_REFERENCE/SYNC_MAP.md created and synchronized from source modules"
     }
   ],
   "unmeasured": [

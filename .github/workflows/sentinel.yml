@@ -39,7 +39,7 @@ jobs:
       - name: '🧪 Gate: Run CI Ratchet'
         run: npm run verify:ci
         env:
-          JWT_SECRET: 'ci-sentinel-secret-key-123'
+          JWT_SECRET: 'test-ci-sentinel-secret-key-at-least-32-chars'
 
       - name: 📢 Report Sentinel Success
         if: success()

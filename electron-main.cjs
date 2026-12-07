@@ -693,24 +693,12 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     if (!isTrustedIpcSender(event)) {
       throw new Error('Unauthorized IPC sender');
     }
-    try {
-      const { autoUpdater } = require('electron-updater');
-      const res = await autoUpdater.checkForUpdates();
-      return {
-        supported: true,
-        updateAvailable: Boolean(
-          res?.updateInfo?.version && res.updateInfo.version !== app.getVersion()
-        ),
-        version: res?.updateInfo?.version || app.getVersion(),
-      };
-    } catch {
-      return {
-        supported: false,
-        updateAvailable: false,
-        version: app.getVersion(),
-        reason: 'ELECTRON_UPDATER_NOT_INSTALLED',
-      };
-    }
+    return {
+      supported: false,
+      updateAvailable: false,
+      version: app.getVersion(),
+      reason: 'ELECTRON_UPDATER_NOT_INSTALLED',
+    };
   });
 }
 
@@ -885,34 +873,6 @@ if (!gotTheLock) {
       });
     }
 
-    const startUpdater = () => {
-      try {
-        const { autoUpdater } = require('electron-updater');
-        autoUpdater.autoDownload = false;
-        autoUpdater.on('error', err => {
-          console.warn('[updater] error:', err?.message || err);
-        });
-        autoUpdater.on('update-available', info => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('fromMain', {
-              type: 'update-available',
-              version: info?.version || null,
-            });
-          }
-        });
-        autoUpdater.on('update-not-available', () => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('fromMain', {
-              type: 'update-not-available',
-            });
-          }
-        });
-        autoUpdater.checkForUpdatesAndNotify();
-      } catch {
-        // electron-updater is omitted in base packaging wave per ADR-BUILD-02
-      }
-    };
-
     const bootDesktop = (options = {}) => {
       if (options.portBlocked) {
         createWindow({ portBlocked: true });
@@ -920,7 +880,6 @@ if (!gotTheLock) {
       }
       startBackend();
       createWindow();
-      startUpdater();
     };
 
     if (!process.env.PORT && app.isPackaged) {
