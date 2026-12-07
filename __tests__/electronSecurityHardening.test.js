@@ -324,4 +324,190 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
     expect(decoded).toContain('Outbox');
     expect(errorConsoleSpy).toHaveBeenCalledWith(expect.stringContaining('refusing fallback port'));
   });
+
+  it('validates user_version, manifest sha256, and preserves WAL during database:restore IPC', async () => {
+    const electronMainPath = path.resolve(process.cwd(), 'electron-main.cjs');
+    const mainRequire = createRequire(electronMainPath);
+    const serverRequire = createRequire(path.join(process.cwd(), 'server', 'package.json'));
+    const Database = serverRequire('better-sqlite3');
+    const crypto = await import('crypto');
+    const childProcess = await import('child_process');
+    const code = fs.readFileSync(electronMainPath, 'utf8');
+
+    const ipcHandlers = {};
+    const spawnSpy = vi.fn(() => ({
+      stdout: null,
+      stderr: null,
+      on: vi.fn(),
+      once: vi.fn(),
+      kill: vi.fn(),
+      exitCode: null,
+      connected: false,
+    }));
+
+    const sandbox = {
+      require: id => {
+        if (id === 'electron') {
+          return {
+            app: {
+              isPackaged: true,
+              getPath: () => tempDir,
+              requestSingleInstanceLock: () => true,
+              whenReady: () => new Promise(() => {}),
+              on: vi.fn(),
+              quit: vi.fn(),
+            },
+            BrowserWindow: class {
+              constructor() {
+                this.webContents = {
+                  openDevTools: vi.fn(),
+                  setWindowOpenHandler: vi.fn(),
+                  on: vi.fn(),
+                  session: { clearStorageData: vi.fn(() => Promise.resolve()) },
+                };
+              }
+              loadURL = vi.fn();
+              once = vi.fn();
+              on = vi.fn();
+              show = vi.fn();
+              maximize = vi.fn();
+              reload = vi.fn();
+              isDestroyed = () => false;
+              static getAllWindows() {
+                return [];
+              }
+            },
+            ipcMain: {
+              on: vi.fn(),
+              handle: (ch, fn) => {
+                ipcHandlers[ch] = fn;
+              },
+            },
+            dialog: { showOpenDialog: vi.fn() },
+            safeStorage: mockSafeStorage,
+            shell: { openExternal: vi.fn() },
+            session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
+          };
+        }
+        if (id === 'child_process') {
+          return {
+            spawn: spawnSpy,
+            execFileSync: childProcess.execFileSync,
+          };
+        }
+        if (id === 'http') {
+          return {
+            get: vi.fn((_url, cb) => {
+              queueMicrotask(() => cb({ statusCode: 200 }));
+              return { on: vi.fn(), setTimeout: vi.fn(), destroy: vi.fn() };
+            }),
+          };
+        }
+        if (id === 'electron-updater') throw new Error('not installed');
+        if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
+        return require(id);
+      },
+      process: {
+        ...process,
+        env: { PORT: '3000' },
+        resourcesPath: tempDir,
+      },
+      __dirname: process.cwd(),
+      __filename: electronMainPath,
+      console,
+      setTimeout: (fn, _ms) => setTimeout(fn, 0),
+      clearTimeout,
+      Buffer,
+      URL,
+      Promise,
+      encodeURIComponent,
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+
+    const trustedEvent = { senderFrame: { url: 'http://127.0.0.1:3000/' } };
+    const restoreHandler = ipcHandlers['database:restore'];
+    expect(typeof restoreHandler).toBe('function');
+
+    // Create live DB in tempDir/data/database.sqlite with uncommitted WAL write
+    const liveDataDir = path.join(tempDir, 'data');
+    fs.mkdirSync(liveDataDir, { recursive: true });
+    const liveDbPath = path.join(liveDataDir, 'database.sqlite');
+    const liveDb = new Database(liveDbPath);
+    liveDb.pragma('journal_mode = WAL');
+    liveDb.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    liveDb.prepare('INSERT INTO items (label) VALUES (?)').run('base-row');
+    liveDb.pragma('wal_checkpoint(TRUNCATE)');
+    liveDb.prepare('INSERT INTO items (label) VALUES (?)').run('wal-uncheckpointed-row');
+    liveDb.close();
+
+    // 1. Reject backup newer than code migrations (user_version = 9999)
+    const newerBackupPath = path.join(tempDir, 'newer.db');
+    const newerDb = new Database(newerBackupPath);
+    newerDb.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    newerDb.pragma('user_version = 9999');
+    newerDb.close();
+    await expect(restoreHandler(trustedEvent, newerBackupPath)).rejects.toThrow(
+      /BACKUP_NEWER_THAN_CODE/
+    );
+
+    // 2. Reject backup with mismatched .manifest.json SHA-256
+    const badManifestBackupPath = path.join(tempDir, 'bad-manifest.db');
+    const okDb = new Database(badManifestBackupPath);
+    okDb.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    okDb.pragma('user_version = 1');
+    okDb.close();
+    fs.writeFileSync(
+      `${badManifestBackupPath}.manifest.json`,
+      JSON.stringify({ sha256: '0'.repeat(64) })
+    );
+    await expect(restoreHandler(trustedEvent, badManifestBackupPath)).rejects.toThrow(
+      /BACKUP_MANIFEST_MISMATCH/
+    );
+
+    // 3. Valid backup restore creates pre-restore snapshot with checkpointed WAL data intact and succeeds
+    const goodBackupPath = path.join(tempDir, 'good.db');
+    const goodDb = new Database(goodBackupPath);
+    goodDb.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    goodDb.prepare('INSERT INTO items (label) VALUES (?)').run('restored-row');
+    goodDb.pragma('user_version = 1');
+    goodDb.close();
+    const goodSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(goodBackupPath))
+      .digest('hex');
+    fs.writeFileSync(`${goodBackupPath}.manifest.json`, JSON.stringify({ sha256: goodSha }));
+
+    const restoreRes = await restoreHandler(trustedEvent, goodBackupPath);
+    expect(restoreRes).toEqual({ success: true });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+
+    const safetyFile = fs
+      .readdirSync(liveDataDir)
+      .find(f => f.startsWith('database-pre-restore-') && f.endsWith('.sqlite'));
+    expect(safetyFile).toBeTruthy();
+
+    const safetyDb = new Database(path.join(liveDataDir, safetyFile), { readonly: true });
+    try {
+      const labels = safetyDb
+        .prepare('SELECT label FROM items ORDER BY id')
+        .all()
+        .map(r => r.label);
+      expect(labels).toEqual(['base-row', 'wal-uncheckpointed-row']);
+    } finally {
+      safetyDb.close();
+    }
+
+    const activeDb = new Database(liveDbPath, { readonly: true });
+    try {
+      const activeLabels = activeDb
+        .prepare('SELECT label FROM items ORDER BY id')
+        .all()
+        .map(r => r.label);
+      expect(activeLabels).toEqual(['restored-row']);
+    } finally {
+      activeDb.close();
+    }
+  });
 });

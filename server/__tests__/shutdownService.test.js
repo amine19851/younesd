@@ -195,4 +195,31 @@ describe('Shutdown Service', () => {
     expect(exit).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('g. default offsiteTimeoutMs is 20000ms (strictly below Electron 45000ms force-kill timeout)', async () => {
+    const waitForOffsiteIdle = vi.fn(() => new Promise(() => {}));
+    const exit = vi.fn();
+    const onAfterBackup = vi.fn();
+    const log = vi.fn();
+
+    const handler = createShutdownHandler({
+      runBackup: vi.fn().mockResolvedValue(),
+      waitForOffsiteIdle,
+      stopAccepting: vi.fn(),
+      onAfterBackup,
+      log,
+      logError: vi.fn(),
+      exit,
+    });
+
+    const p = handler('SIGTERM');
+    await vi.advanceTimersByTimeAsync(19999);
+    expect(onAfterBackup).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await p;
+    expect(log).toHaveBeenCalledWith('[shutdown] offsite copy did not finish in time');
+    expect(onAfterBackup).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
 });
