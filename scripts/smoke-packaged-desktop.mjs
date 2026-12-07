@@ -180,6 +180,23 @@ export function scanForPayloadPollution(resourcesDir) {
   }
 
   recurse(unpackedDir);
+
+  const serverNmDir = path.join(unpackedDir, 'server', 'node_modules');
+  const forbiddenDevPackages = [
+    'vitest',
+    '@vitest',
+    'supertest',
+    'socket.io-client',
+    'playwright',
+    '@playwright',
+  ];
+  for (const pkg of forbiddenDevPackages) {
+    const candidate = path.join(serverNmDir, pkg);
+    if (fs.existsSync(candidate)) {
+      violations.push(path.relative(resourcesDir, candidate));
+    }
+  }
+
   return violations;
 }
 
