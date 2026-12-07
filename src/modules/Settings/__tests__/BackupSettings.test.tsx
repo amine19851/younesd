@@ -6,6 +6,14 @@ import BackupSettings from '../pages/BackupSettings';
 import { SystemAPI } from '../../../api/client';
 import toast from 'react-hot-toast';
 
+const { mockUseUnsentCount } = vi.hoisted(() => ({
+  mockUseUnsentCount: vi.fn(() => 0),
+}));
+
+vi.mock('../../../db/outbox', () => ({
+  useUnsentCount: mockUseUnsentCount,
+}));
+
 vi.mock('../../../api/client', () => ({
   SystemAPI: {
     createBackup: vi.fn(),
@@ -24,6 +32,7 @@ vi.mock('react-hot-toast', () => ({
 describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseUnsentCount.mockReturnValue(0);
   });
 
   afterEach(() => {
@@ -316,6 +325,49 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
         passphrase: 'SecretPass123',
       });
       expect(toast.success).toHaveBeenCalledWith('تمت استعادة قاعدة البيانات بنجاح!');
+    });
+  });
+
+  it('Enforces 8-char minimum encryption passphrase and guards restore when Outbox has unsent items', async () => {
+    mockUseUnsentCount.mockReturnValue(2);
+
+    const selectMock = vi.fn().mockResolvedValue('C:\\backups\\superpos-2026.db');
+    const restoreMock = vi.fn().mockResolvedValue({ success: true });
+    (
+      window as unknown as {
+        electron: { selectBackupFile: typeof selectMock; restoreBackup: typeof restoreMock };
+      }
+    ).electron = {
+      selectBackupFile: selectMock,
+      restoreBackup: restoreMock,
+    };
+
+    render(<BackupSettings />);
+
+    // 1. Validate 8-char minimum password on offsite encryption form
+    fireEvent.click(screen.getByTestId('offsite-encryption-switch'));
+    fireEvent.change(screen.getByTestId('offsite-encryption-password'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByTestId('save-offsite-settings-btn'));
+    expect(toast.error).toHaveBeenCalledWith(
+      'كلمة مرور تشفير النسخ الاحتياطي يجب أن لا تقل عن 8 أحرف'
+    );
+
+    // 2. Restore modal warns and keeps Confirm button disabled until acknowledged when unsentCount > 0
+    fireEvent.click(screen.getByTestId('restore-backup-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('restore-unsent-outbox-warning')).toBeInTheDocument();
+    });
+    const confirmBtn = screen.getByTestId('confirm-restore-backup-btn');
+    expect(confirmBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('restore-acknowledge-unsent-checkbox'));
+    expect(confirmBtn).not.toBeDisabled();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(restoreMock).toHaveBeenCalledWith('C:\\backups\\superpos-2026.db');
     });
   });
 });

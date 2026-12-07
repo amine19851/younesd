@@ -179,5 +179,46 @@ describe('Wave B: Encrypted Offsite Backup (AES-256-GCM) & Cloud S3/R2 Integrati
     expect(uploadRes.ok).toBe(true);
     expect(uploadRes.url).toBe('https://r2.example.com/my-bucket/superpos-backups/test.spbak');
     expect(mockFetch).toHaveBeenCalledOnce();
+    const [, fetchInit] = mockFetch.mock.calls[0];
+    expect(fetchInit.signal).toBeDefined();
+  });
+
+  it('aborts stalled S3/R2 uploads with CLOUD_S3_UPLOAD_TIMEOUT and validates >=8-char encryption passwords in POST /api/settings', async () => {
+    const dir = mkTmp('wb-s3-timeout-');
+    const filePath = path.join(dir, 'slow.spbak');
+    fs.writeFileSync(filePath, Buffer.from('slow-cloud-bytes'));
+
+    const stalledFetch = vi.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => {
+            const abortErr = new Error('The operation was aborted due to timeout');
+            abortErr.name = init.signal.reason?.name || 'TimeoutError';
+            reject(abortErr);
+          });
+        })
+    );
+
+    await expect(
+      uploadFileToS3Compatible(
+        filePath,
+        'superpos-backups/slow.spbak',
+        {
+          endpoint: 'https://r2.example.com',
+          bucket: 'my-bucket',
+          region: 'auto',
+          accessKeyId: 'AKID123',
+          secretAccessKey: 'SECRET456',
+        },
+        { fetchImpl: stalledFetch, timeoutMs: 25 }
+      )
+    ).rejects.toThrow(/CLOUD_S3_UPLOAD_TIMEOUT/);
+
+    const shortPassRes = await request(app).post('/api/settings').set('x-test-role', 'admin').send({
+      offsiteEncryptionEnabled: true,
+      offsiteEncryptionPassword: 'short4',
+    });
+    expect(shortPassRes.status).toBe(400);
+    expect(shortPassRes.body.code).toBe('INVALID_BACKUP_PASSPHRASE');
   });
 });
