@@ -21,8 +21,7 @@ const captured = vi.hoisted(() => ({
   latestQuickEditSave: null as null | ((p: Product) => Promise<void> | void),
   latestCustomerAdd: null as null | ((c: Omit<Customer, 'id'>) => Promise<boolean>),
   latestDebtPaymentConfirm: null as
-    | null
-    | ((customerId: string | number, amount: number, key?: string) => Promise<unknown>),
+    null | ((customerId: string | number, amount: number, key?: string) => Promise<unknown>),
   isOnlineValue: true,
 }));
 
