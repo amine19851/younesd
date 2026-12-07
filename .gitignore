@@ -101,3 +101,8 @@ run_retool_architect.bat
 !electron-secret-helper.cjs
 !scripts/smoke-packaged-desktop.mjs
 !scripts/check-security.mjs
+!scripts/guard-no-floats.mjs
+!scripts/prepush-fast.mjs
+!scripts/sync-state.mjs
+!scripts/build-desktop-win.mjs
+!scripts/guard-migrations.mjs
