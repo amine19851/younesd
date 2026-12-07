@@ -91,6 +91,8 @@ function signAwsV4Request({
   };
 }
 
+const DEFAULT_S3_UPLOAD_TIMEOUT_MS = 60000;
+
 /**
  * Uploads a single file to an S3-compatible bucket (AWS S3, Cloudflare R2, MinIO).
  * Uses path-style addressing (<endpoint>/<bucket>/<key>) for universal provider compatibility.
@@ -99,7 +101,7 @@ async function uploadFileToS3Compatible(
   localFilePath,
   objectKey,
   config,
-  { fetchImpl = globalThis.fetch } = {}
+  { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_S3_UPLOAD_TIMEOUT_MS } = {}
 ) {
   if (
     !config ||
@@ -143,14 +145,41 @@ async function uploadFileToS3Compatible(
     throw new Error('FETCH_UNAVAILABLE');
   }
 
-  const response = await fetchImpl(targetUrl, {
-    method: 'PUT',
-    headers: {
-      ...headers,
-      'Content-Length': String(bodyBuf.length),
-    },
-    body: bodyBuf,
-  });
+  const hasValidTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  let signal;
+  let fallbackController = null;
+  let fallbackTimer = null;
+  if (
+    hasValidTimeout &&
+    typeof AbortSignal !== 'undefined' &&
+    typeof AbortSignal.timeout === 'function'
+  ) {
+    signal = AbortSignal.timeout(timeoutMs);
+  } else if (hasValidTimeout && typeof AbortController !== 'undefined') {
+    fallbackController = new AbortController();
+    fallbackTimer = setTimeout(() => fallbackController.abort(), timeoutMs);
+    signal = fallbackController.signal;
+  }
+
+  let response;
+  try {
+    response = await fetchImpl(targetUrl, {
+      method: 'PUT',
+      headers: {
+        ...headers,
+        'Content-Length': String(bodyBuf.length),
+      },
+      body: bodyBuf,
+      ...(signal ? { signal } : {}),
+    });
+  } catch (err) {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      throw new Error(`CLOUD_S3_UPLOAD_TIMEOUT: Upload timed out after ${timeoutMs}ms`);
+    }
+    throw err;
+  } finally {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
+  }
 
   if (!response.ok) {
     const errText =
