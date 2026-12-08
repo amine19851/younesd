@@ -4,6 +4,8 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
+  ShieldCheck,
   X,
   Users,
   Package,
@@ -12,8 +14,17 @@ import {
 import toast from 'react-hot-toast';
 import * as XLSX from '@e965/xlsx';
 import { parseCSV } from '../../../shared/utils/csvParser';
-import { apiFetch, ProductsAPI, CustomersAPI } from '../../../api/client';
+import { apiFetch, ProductsAPI, CustomersAPI, SystemAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
+import {
+  DEFAULT_CUSTOMER_CREDIT_LIMIT,
+  DEFAULT_PRODUCT_MIN_STOCK,
+  formatImportUnitLabel,
+  isFractionalImportUnit,
+  normalizeImportSalePriceDinars,
+  normalizeImportUnitType,
+  parseImportBooleanFlag,
+} from '../utils/importPreviewHelpers';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 export const IMPORT_CHUNK_SIZE = 500;
@@ -48,12 +59,20 @@ interface PreviewRow {
   category?: string;
   cost?: number;
   stock?: number;
+  warehouseStock?: number;
+  unitType?: string;
+  isScale?: boolean;
+  minStock?: number;
   phone?: string;
   address?: string;
   debt?: number;
   creditLimit?: number;
   status: string;
   error?: string;
+}
+
+interface EvaluatedPreviewRow extends PreviewRow {
+  effectivePrice: number;
 }
 
 function parseLocalizedNumber(raw: unknown): number {
@@ -79,13 +98,17 @@ function parseLocalizedNumber(raw: unknown): number {
 }
 
 export default function ImportCenterSettings() {
+  const currentUser = useStore(state => state.currentUser);
   const existingProducts = useStore(state => state.products);
   const existingCustomers = useStore(state => state.customers);
   const settingsRoundTo5 = useStore(state => state.settings?.importRoundTo5);
   const saveSettings = useStore(state => state.saveSettings);
+  const isAdmin = (currentUser?.role?.name || '').toLowerCase() === 'admin';
   const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingLabel, setProcessingLabel] = useState<string>('');
+  const [backupBeforeImport, setBackupBeforeImport] = useState<boolean>(true);
   const [roundTo5Override, setRoundTo5Override] = useState<boolean | null>(null);
   const roundTo5 =
     roundTo5Override ?? (typeof settingsRoundTo5 === 'boolean' ? settingsRoundTo5 : true);
@@ -95,6 +118,71 @@ export default function ImportCenterSettings() {
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isSubmittingRef = useRef(false);
+
+  const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(() => {
+    return previewData.map(row => {
+      if (activeTab !== 'products') {
+        return { ...row, effectivePrice: row.price };
+      }
+      const effectivePrice =
+        Number.isFinite(row.price) && row.price > 0
+          ? roundTo5
+            ? normalizeImportSalePriceDinars(row.price)
+            : row.price
+          : 0;
+      if (row.status === 'valid' && row.cost !== undefined && effectivePrice < row.cost) {
+        return {
+          ...row,
+          effectivePrice,
+          status: 'error',
+          error: 'سعر البيع أقل من سعر التكلفة',
+        };
+      }
+      return {
+        ...row,
+        effectivePrice,
+      };
+    });
+  }, [activeTab, previewData, roundTo5]);
+
+  const validEvaluatedRows = useMemo(
+    () => evaluatedPreviewData.filter(d => d.status === 'valid'),
+    [evaluatedPreviewData]
+  );
+
+  const previewWarnings = useMemo(() => {
+    if (activeTab === 'products') {
+      let zeroCostPositiveStockCount = 0;
+      let roundedPriceCount = 0;
+      for (const r of validEvaluatedRows) {
+        const effectiveCost = r.cost ?? 0;
+        const totalStock = (r.stock ?? 0) + (r.warehouseStock ?? 0);
+        if (totalStock > 0 && effectiveCost <= 0) {
+          zeroCostPositiveStockCount++;
+        }
+        if (roundTo5 && r.effectivePrice !== r.price) {
+          roundedPriceCount++;
+        }
+      }
+      return {
+        zeroCostPositiveStockCount,
+        roundedPriceCount,
+        defaultCreditCount: 0,
+      };
+    }
+
+    let defaultCreditCount = 0;
+    for (const r of validEvaluatedRows) {
+      if (r.creditLimit === undefined) {
+        defaultCreditCount++;
+      }
+    }
+    return {
+      zeroCostPositiveStockCount: 0,
+      roundedPriceCount: 0,
+      defaultCreditCount,
+    };
+  }, [activeTab, roundTo5, validEvaluatedRows]);
 
   const existingBarcodeSet = useMemo(
     () => new Set(existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean)),
@@ -120,7 +208,9 @@ export default function ImportCenterSettings() {
       if (activeTab === 'products') {
         const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
         const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
-        const price = parseLocalizedNumber(row['price'] || row['سعر'] || row['السعر'] || '0');
+        const price = parseLocalizedNumber(
+          row['price'] || row['سعر'] || row['السعر'] || row['سعر البيع'] || '0'
+        );
         const category = (
           row['category'] ||
           row['التصنيف'] ||
@@ -128,19 +218,59 @@ export default function ImportCenterSettings() {
           row['الفئة'] ||
           ''
         ).trim();
-        const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'];
+        const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'] ?? row['الشراء'];
         const cost =
           rawCost !== undefined && String(rawCost).trim() !== ''
             ? parseLocalizedNumber(rawCost)
             : undefined;
-        const rawStock = row['stock'] ?? row['الكمية'] ?? row['المخزون'];
+        const rawStock =
+          row['stock'] ?? row['الكمية'] ?? row['المخزون'] ?? row['مخزون المحل'] ?? row['المحل'];
         const stock =
           rawStock !== undefined && String(rawStock).trim() !== ''
             ? parseLocalizedNumber(rawStock)
             : undefined;
+        const rawWarehouseStock =
+          row['warehousestock'] ??
+          row['مخزون المستودع'] ??
+          row['المستودع'] ??
+          row['المخزن'] ??
+          row['الكمية بالمستودع'];
+        const warehouseStock =
+          rawWarehouseStock !== undefined && String(rawWarehouseStock).trim() !== ''
+            ? parseLocalizedNumber(rawWarehouseStock)
+            : undefined;
+        const unitType = normalizeImportUnitType(
+          row['unittype'] ?? row['unit'] ?? row['الوحدة'] ?? row['نوع الوحدة']
+        );
+        const isScale = parseImportBooleanFlag(
+          row['isscale'] ??
+            row['scale'] ??
+            row['ميزان'] ??
+            row['بالوزن'] ??
+            row['قابل للتجزئة'] ??
+            row['منتج ميزان']
+        );
+        const rawMinStock = row['minstock'] ?? row['الحد الأدنى'] ?? row['حد التنبيه'];
+        const minStock =
+          rawMinStock !== undefined && String(rawMinStock).trim() !== ''
+            ? parseLocalizedNumber(rawMinStock)
+            : undefined;
 
         const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
         const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
+        const hasValidWarehouseStock =
+          warehouseStock === undefined || (Number.isFinite(warehouseStock) && warehouseStock >= 0);
+        const hasValidMinStock =
+          minStock === undefined ||
+          (Number.isFinite(minStock) && minStock >= 0 && Number.isInteger(minStock));
+        const allowsFraction = isFractionalImportUnit(unitType, isScale);
+        const effectiveShopStock = stock ?? 0;
+        const effectiveWarehouseStock = warehouseStock ?? 0;
+        const fractionalViolation =
+          !allowsFraction &&
+          hasValidStock &&
+          hasValidWarehouseStock &&
+          (!Number.isInteger(effectiveShopStock) || !Number.isInteger(effectiveWarehouseStock));
 
         let isValid =
           name.length > 0 &&
@@ -148,7 +278,10 @@ export default function ImportCenterSettings() {
           Number.isFinite(price) &&
           price > 0 &&
           hasValidCost &&
-          hasValidStock;
+          hasValidStock &&
+          hasValidWarehouseStock &&
+          hasValidMinStock &&
+          !fractionalViolation;
 
         let error: string | undefined = undefined;
         if (!name.length) {
@@ -163,8 +296,15 @@ export default function ImportCenterSettings() {
           error = 'الباركود موجود مسبقاً في المتجر';
         } else if (!Number.isFinite(price) || price <= 0) {
           error = 'السعر غير صالح';
-        } else if (!hasValidCost || !hasValidStock) {
+        } else if (
+          !hasValidCost ||
+          !hasValidStock ||
+          !hasValidWarehouseStock ||
+          !hasValidMinStock
+        ) {
           error = 'التكلفة أو المخزون غير صالحين';
+        } else if (fractionalViolation) {
+          error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
         }
 
         if (barcode.length > 0) {
@@ -179,6 +319,12 @@ export default function ImportCenterSettings() {
           ...(category ? { category } : {}),
           ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
           ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
+          ...(warehouseStock !== undefined && Number.isFinite(warehouseStock)
+            ? { warehouseStock }
+            : {}),
+          ...(unitType ? { unitType } : {}),
+          ...(isScale !== undefined ? { isScale } : {}),
+          ...(minStock !== undefined && Number.isFinite(minStock) ? { minStock } : {}),
           status: isValid ? 'valid' : 'error',
           error,
         };
@@ -305,6 +451,16 @@ export default function ImportCenterSettings() {
           'التصنيف',
           'تصنيف',
           'الفئة',
+          'unit',
+          'unittype',
+          'الوحدة',
+          'نوع الوحدة',
+          'scale',
+          'isscale',
+          'ميزان',
+          'بالوزن',
+          'قابل للتجزئة',
+          'منتج ميزان',
         ]);
 
         const normalizedRows = formattedJson.map((fmtRow, rowIdx) => {
@@ -433,7 +589,7 @@ export default function ImportCenterSettings() {
 
   const handleConfirmImport = async () => {
     if (isSubmittingRef.current || isProcessing) return;
-    const validRows = previewData.filter(d => d.status === 'valid');
+    const validRows = validEvaluatedRows;
     if (validRows.length === 0) {
       toast.error('لا توجد بيانات صالحة للاستيراد');
       return;
@@ -446,6 +602,7 @@ export default function ImportCenterSettings() {
 
     isSubmittingRef.current = true;
     setIsProcessing(true);
+    setProcessingLabel('');
     setImportErrors([]);
 
     let totalImported = 0;
@@ -456,6 +613,21 @@ export default function ImportCenterSettings() {
     const chunks = chunkItems(validRows, IMPORT_CHUNK_SIZE);
 
     try {
+      if (isAdmin && backupBeforeImport) {
+        setProcessingLabel('جاري إنشاء نسخة احتياطية ذرية قبل الاستيراد...');
+        try {
+          await SystemAPI.createBackup();
+        } catch (backupErr: unknown) {
+          const backupMsg = backupErr instanceof Error ? backupErr.message : 'تعذر إنشاء النسخة';
+          toast.error(
+            `فشل إنشاء النسخة الاحتياطية الاستباقية: ${backupMsg}. تم إيقاف الاستيراد حفاظاً على البيانات.`
+          );
+          return;
+        } finally {
+          setProcessingLabel('');
+        }
+      }
+
       const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
       const payloadKey = activeTab === 'products' ? 'products' : 'customers';
       let processedRows = 0;
@@ -479,6 +651,10 @@ export default function ImportCenterSettings() {
                 ...(r.category ? { category: r.category } : {}),
                 ...(r.cost !== undefined ? { cost: r.cost } : {}),
                 ...(r.stock !== undefined ? { stock: r.stock } : {}),
+                ...(r.warehouseStock !== undefined ? { warehouseStock: r.warehouseStock } : {}),
+                ...(r.unitType ? { unitType: r.unitType } : {}),
+                ...(r.isScale !== undefined ? { isScale: r.isScale } : {}),
+                ...(r.minStock !== undefined ? { minStock: r.minStock } : {}),
               }))
             : chunk.map(r => ({
                 row: r.row,
@@ -567,6 +743,7 @@ export default function ImportCenterSettings() {
     } finally {
       isSubmittingRef.current = false;
       setIsProcessing(false);
+      setProcessingLabel('');
       setImportProgress(null);
     }
   };
@@ -574,10 +751,10 @@ export default function ImportCenterSettings() {
   const downloadTemplate = (type: 'products' | 'customers') => {
     const isProducts = type === 'products';
     const csvContent = isProducts
-      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,التصنيف\n' +
-        'حليب كانديا 1 لتر,6130001001,150,130,50,ألبان وأجبان\n' +
-        'زيت إيليو 5 لتر,6130001002,650,600,30,مواد غذائية\n' +
-        'سكر بلوري 1 كغ,6130001003,95,85,100,مواد جافة\n'
+      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان\n' +
+        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا\n' +
+        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا\n' +
+        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم\n'
       : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
         'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
         'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
@@ -725,9 +902,11 @@ export default function ImportCenterSettings() {
             <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
               <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
               <p className="font-medium text-sm">
-                {importProgress
-                  ? `جاري استيراد الدفعة ${importProgress.currentChunk} من ${importProgress.totalChunks} (${importProgress.processedRows} / ${importProgress.totalRows} صف)...`
-                  : 'جاري قراءة الملف وتحليل البيانات...'}
+                {processingLabel
+                  ? processingLabel
+                  : importProgress
+                    ? `جاري استيراد الدفعة ${importProgress.currentChunk} من ${importProgress.totalChunks} (${importProgress.processedRows} / ${importProgress.totalRows} صف)...`
+                    : 'جاري قراءة الملف وتحليل البيانات...'}
               </p>
               {importProgress && importProgress.totalRows > 0 && (
                 <div className="w-full max-w-md mt-3">
@@ -781,7 +960,7 @@ export default function ImportCenterSettings() {
                     معاينة البيانات (Dry-Run)
                   </h3>
                   <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold px-2.5 py-1 rounded-full">
-                    {previewData.filter(d => d.status === 'valid').length} صف صالح
+                    {validEvaluatedRows.length} صف صالح
                   </span>
                 </div>
                 <div className="overflow-x-auto">
@@ -793,11 +972,18 @@ export default function ImportCenterSettings() {
                         <th className="px-4 py-3">
                           {activeTab === 'products' ? 'الباركود' : 'رقم الهاتف'}
                         </th>
-                        <th className="px-4 py-3">
-                          {activeTab === 'products' ? 'السعر' : 'العنوان'}
-                        </th>
-                        {activeTab === 'customers' && (
+                        {activeTab === 'products' ? (
                           <>
+                            <th className="px-4 py-3">التصنيف</th>
+                            <th className="px-4 py-3">التكلفة</th>
+                            <th className="px-4 py-3">سعر البيع</th>
+                            <th className="px-4 py-3">مخزون المحل</th>
+                            <th className="px-4 py-3">المستودع</th>
+                            <th className="px-4 py-3">الوحدة</th>
+                          </>
+                        ) : (
+                          <>
+                            <th className="px-4 py-3">العنوان</th>
                             <th className="px-4 py-3">الدين الافتتاحي</th>
                             <th className="px-4 py-3">سقف الائتمان</th>
                           </>
@@ -806,56 +992,244 @@ export default function ImportCenterSettings() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {previewData.map((row, idx) => (
-                        <tr
-                          key={idx}
-                          className={
-                            row.status === 'error'
-                              ? 'bg-red-50 dark:bg-red-950/30'
-                              : 'bg-white dark:bg-slate-900'
-                          }
-                        >
-                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
-                            {row.row}
-                          </td>
-                          <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">
-                            {row.name || '-'}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
-                            {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                            {activeTab === 'products' ? `${row.price} د.ج` : row.address || '-'}
-                          </td>
-                          {activeTab === 'customers' && (
-                            <>
-                              <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                                {row.debt !== undefined ? `${row.debt} د.ج` : '-'}
-                              </td>
-                              <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                                {row.creditLimit !== undefined ? `${row.creditLimit} د.ج` : '-'}
-                              </td>
-                            </>
-                          )}
-                          <td className="px-4 py-3">
-                            {row.status === 'error' ? (
-                              <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 text-xs font-bold">
-                                <AlertCircle className="w-4 h-4" />
-                                {row.error}
+                      {evaluatedPreviewData.map((row, idx) => {
+                        const effectiveCost = row.cost ?? 0;
+                        const effectiveShopStock = row.stock ?? 0;
+                        const effectiveWarehouseStock = row.warehouseStock ?? 0;
+                        const isZeroCostWarning =
+                          activeTab === 'products' &&
+                          row.status === 'valid' &&
+                          effectiveCost <= 0 &&
+                          effectiveShopStock + effectiveWarehouseStock > 0;
+                        const isRoundedUp =
+                          activeTab === 'products' &&
+                          roundTo5 &&
+                          row.effectivePrice > 0 &&
+                          row.effectivePrice !== row.price;
+
+                        return (
+                          <tr
+                            key={idx}
+                            className={
+                              row.status === 'error'
+                                ? 'bg-red-50 dark:bg-red-950/30'
+                                : 'bg-white dark:bg-slate-900'
+                            }
+                          >
+                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                              {row.row}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{row.name || '-'}</span>
+                                {activeTab === 'products' &&
+                                  isFractionalImportUnit(row.unitType, row.isScale) && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                                      ميزان
+                                    </span>
+                                  )}
                               </div>
+                            </td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
+                              {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
+                            </td>
+                            {activeTab === 'products' ? (
+                              <>
+                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span>{row.category || 'عام'}</span>
+                                    {!row.category && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={
+                                        isZeroCostWarning
+                                          ? 'font-bold text-amber-700 dark:text-amber-300'
+                                          : undefined
+                                      }
+                                    >
+                                      {effectiveCost} د.ج
+                                    </span>
+                                    {row.cost === undefined && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
+                                  <div className="flex flex-col">
+                                    <span className="font-bold">
+                                      {row.effectivePrice > 0
+                                        ? `${row.effectivePrice} د.ج`
+                                        : `${row.price} د.ج`}
+                                    </span>
+                                    {isRoundedUp && (
+                                      <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
+                                        خام: <span className="line-through">{row.price} د.ج</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{effectiveShopStock}</span>
+                                    {row.stock === undefined && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{effectiveWarehouseStock}</span>
+                                    {row.warehouseStock === undefined && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span>
+                                      {formatImportUnitLabel(
+                                        row.unitType || (row.isScale ? 'kilo' : undefined)
+                                      )}
+                                    </span>
+                                    {!row.unitType && !row.isScale && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                    {row.minStock === undefined && (
+                                      <span
+                                        className="text-[10px] text-slate-400"
+                                        title={`الحد الأدنى الافتراضي: ${DEFAULT_PRODUCT_MIN_STOCK}`}
+                                      >
+                                        (أدنى: {DEFAULT_PRODUCT_MIN_STOCK})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              </>
                             ) : (
-                              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
-                                <CheckCircle2 className="w-4 h-4" />
-                                صالح
-                              </div>
+                              <>
+                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                                  {row.address || '-'}
+                                </td>
+                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
+                                  <div className="flex items-center gap-1.5">
+                                    <span>
+                                      {row.debt !== undefined ? `${row.debt} د.ج` : '0 د.ج'}
+                                    </span>
+                                    {row.debt === undefined && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
+                                  <div className="flex items-center gap-1.5">
+                                    <span>
+                                      {row.creditLimit !== undefined
+                                        ? `${row.creditLimit} د.ج`
+                                        : `${DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
+                                    </span>
+                                    {row.creditLimit === undefined && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        افتراضي
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              </>
                             )}
-                          </td>
-                        </tr>
-                      ))}
+                            <td className="px-4 py-3">
+                              {row.status === 'error' ? (
+                                <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 text-xs font-bold">
+                                  <AlertCircle className="w-4 h-4" />
+                                  {row.error}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  صالح
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
+
+              {(previewWarnings.zeroCostPositiveStockCount > 0 ||
+                previewWarnings.roundedPriceCount > 0 ||
+                previewWarnings.defaultCreditCount > 0) && (
+                <div
+                  role="alert"
+                  className="space-y-2 p-3.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  {previewWarnings.zeroCostPositiveStockCount > 0 && (
+                    <div
+                      data-testid="zero-cost-preconfirm-warning"
+                      className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        تنبيه قبل التأكيد: {previewWarnings.zeroCostPositiveStockCount} منتجات
+                        بمخزون موجب وتكلفة 0 د.ج (افتراضي) — تأكد من إدخال التكلفة لتجنب تضخم هامش
+                        الربح.
+                      </span>
+                    </div>
+                  )}
+                  {previewWarnings.roundedPriceCount > 0 && (
+                    <p>
+                      • سيتم تقريب سعر البيع إلى أقرب 5 د.ج لعدد {previewWarnings.roundedPriceCount}{' '}
+                      منتجات كما هو معروض في عمود «سعر البيع».
+                    </p>
+                  )}
+                  {previewWarnings.defaultCreditCount > 0 && (
+                    <p>
+                      • سيتم اعتماد سقف الائتمان الافتراضي ({DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج)
+                      لعدد {previewWarnings.defaultCreditCount} زبائن لغيابه في الملف.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {isAdmin && (
+                <div className="flex items-center gap-2.5 p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl">
+                  <input
+                    id="backupBeforeImportCheckbox"
+                    type="checkbox"
+                    checked={backupBeforeImport}
+                    onChange={e => setBackupBeforeImport(e.target.checked)}
+                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 dark:border-slate-600"
+                  />
+                  <label
+                    htmlFor="backupBeforeImportCheckbox"
+                    className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer select-none"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      إنشاء نسخة احتياطية ذرية لقاعدة البيانات قبل بدء الاستيراد (حماية استباقية
+                      للتراجع الآمن)
+                    </span>
+                  </label>
+                </div>
+              )}
             </div>
           )}
 
@@ -871,7 +1245,7 @@ export default function ImportCenterSettings() {
             <button
               type="button"
               onClick={handleConfirmImport}
-              disabled={isProcessing || previewData.filter(d => d.status === 'valid').length === 0}
+              disabled={isProcessing || validEvaluatedRows.length === 0}
               className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-50"
             >
               تأكيد الاستيراد
