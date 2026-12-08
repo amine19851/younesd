@@ -25,6 +25,57 @@ const { isFractionalUnitType } = require('../checkoutGuards');
 const MAX_IMPORT_ROWS_PER_REQUEST = 1000;
 const DELTA_EMIT_LIMIT = 200;
 
+const UNIT_SYNONYMS = {
+  piece: 'piece',
+  pcs: 'piece',
+  unit: 'piece',
+  قطعة: 'piece',
+  حبة: 'piece',
+  وحدة: 'piece',
+  carton: 'carton',
+  pack: 'carton',
+  box: 'carton',
+  كرتون: 'carton',
+  علبة: 'carton',
+  باكي: 'carton',
+  كيس: 'carton',
+  kilo: 'kilo',
+  kg: 'kilo',
+  كيلو: 'kilo',
+  كغ: 'kilo',
+  كلغ: 'kilo',
+  weight: 'weight',
+  وزن: 'weight',
+  ميزان: 'weight',
+  g: 'g',
+  gram: 'g',
+  غرام: 'g',
+  غ: 'g',
+  liter: 'liter',
+  litre: 'liter',
+  l: 'liter',
+  لتر: 'liter',
+  ل: 'liter',
+  meter: 'meter',
+  m: 'meter',
+  متر: 'meter',
+};
+
+function parseImportScaleFlag(raw) {
+  if (raw === true || raw === 1) return true;
+  if (raw === false || raw === 0 || raw === undefined || raw === null) return false;
+  const s = String(raw).trim().toLowerCase();
+  return ['1', 'true', 'yes', 'y', 'نعم', 'صحيح', 'ميزان', 'وزن'].includes(s);
+}
+
+function normalizeImportedUnitType(rawUnit, scaleFlag) {
+  const s = rawUnit !== undefined && rawUnit !== null ? String(rawUnit).trim().toLowerCase() : '';
+  if (s) {
+    return UNIT_SYNONYMS[s] || s;
+  }
+  return scaleFlag ? 'kilo' : 'piece';
+}
+
 function resolveBatchMetadata({ entityType, importBatchId, idempotencyKey }) {
   const cleanBatchId =
     typeof importBatchId === 'string' && importBatchId.trim()
@@ -146,6 +197,7 @@ function executeProductsImport(
   const hasImportBatches = hasTable(db, 'import_batches');
   const hasProductBatchCol = hasColumn(db, 'products', 'import_batch_id');
   const hasProductUpdatedAt = hasColumn(db, 'products', 'updated_at');
+  const hasProductUnitTypeCol = hasColumn(db, 'products', 'unitType');
   const verifiedActorId = resolveExistingUserId(db, actorId);
 
   if (lookupKey && hasImportBatches) {
@@ -181,6 +233,7 @@ function executeProductsImport(
       let zeroCostCount = 0;
 
       const extraCols = [
+        ...(hasProductUnitTypeCol ? ['unitType'] : []),
         ...(hasProductBatchCol ? ['import_batch_id'] : []),
         ...(hasProductUpdatedAt ? ['updated_at'] : []),
       ];
@@ -192,8 +245,8 @@ function executeProductsImport(
             extraCols.length > 0 ? `, ${extraCols.join(', ')}` : ''
           }
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${
-          hasProductBatchCol ? ', ?' : ''
-        }${hasProductUpdatedAt ? ", datetime('now')" : ''})
+          hasProductUnitTypeCol ? ', ?' : ''
+        }${hasProductBatchCol ? ', ?' : ''}${hasProductUpdatedAt ? ", datetime('now')" : ''})
       `;
       const insertStmt = db.prepare(insertSql);
 
@@ -254,8 +307,9 @@ function executeProductsImport(
             continue;
           }
 
-          const allowsFraction =
-            p.isScale === true || p.isScale === 1 || isFractionalUnitType(p.unitType);
+          const scaleFlag = parseImportScaleFlag(p.isScale);
+          const resolvedUnitType = normalizeImportedUnitType(p.unitType, scaleFlag);
+          const allowsFraction = scaleFlag || isFractionalUnitType(resolvedUnitType);
           if (
             !allowsFraction &&
             (!Number.isInteger(shopStock) || !Number.isInteger(warehouseStock))
@@ -264,6 +318,15 @@ function executeProductsImport(
             errors.push(
               `السطر ${p.row || i + 1}: كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً`
             );
+            continue;
+          }
+
+          const hasExplicitMinStock =
+            p.minStock !== undefined && p.minStock !== null && p.minStock !== '';
+          const minStock = hasExplicitMinStock ? Number(p.minStock) : 10;
+          if (!Number.isFinite(minStock) || minStock < 0 || !Number.isInteger(minStock)) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: حد التنبيه الأدنى غير صالح`);
             continue;
           }
 
@@ -279,7 +342,7 @@ function executeProductsImport(
           }
 
           const totalQty = shopStock + warehouseStock;
-          const initialStatus = totalQty <= 0 ? 'out' : totalQty <= 10 ? 'low' : 'good';
+          const initialStatus = totalQty <= 0 ? 'out' : totalQty <= minStock ? 'low' : 'good';
 
           const params = [
             barcode,
@@ -291,9 +354,10 @@ function executeProductsImport(
             sellPriceCents,
             shopStock,
             warehouseStock,
-            10,
+            minStock,
             initialStatus,
             rowIdemKey,
+            ...(hasProductUnitTypeCol ? [resolvedUnitType] : []),
             ...(hasProductBatchCol ? [batchId] : []),
           ];
 
