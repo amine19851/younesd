@@ -1151,3 +1151,35 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 4. **Server-Timestamp Delta Catalog Sync (`catalogStore.ts` + `review.tsx`):**
    - Store the server's SQLite `updated_at` cursor (`syncCursorSince`, format `YYYY-MM-DD HH:mm:ss` from `nextCursor.since` / `serverTime`) separately from the display timestamp (`lastUpdated` ISO string) so string comparisons on the server (`COALESCE(updated_at, '') > ?`) never mix `' '` vs `'T'` ISO separators.
    - Subsequent `pullCatalog()` calls automatically perform incremental (`delta`) sync merged into the local barcode index and pruned by `deletedIds`/`deletedBarcodes`, while keeping an explicit **Full Sync** action (`{ fullSync: true }`) available in `review.tsx`.
+
+---
+
+## ADR-IMPORT-ORDER-01 — Prioritize Bulk Import Reliability (Waves A–C) Before Route Refactoring, with `500/1000` Row Batching and Deferred Rollback
+
+- **Date:** 2026-12-08
+- **Status:** Accepted (Owner approved: `"بدء"`)
+- **Supersedes / Clarifies:** Sequences Import Center Waves A -> B -> C ahead of `Wave 6C (P3-ROUTES-REFACTOR)` under `AGENTS.md` Hard Rule 9, and defers Wave D (`feat/import-batch-rollback`) behind `importBatchId` forensic traceability and Wave B's pre-import backup option.
+- **Scope:** `server/migrations/0047_import_batch_tracking.sql`, `server/services/importService.js`, `server/services/customerOpeningBalanceService.js`, `server/routes/importRoutes.js`, `src/modules/Settings/pages/ImportCenterSettings.tsx`.
+
+### Context
+
+1. Following the merge of `PR #378` (`Wave 6B: P3-QUALITY-TESTS`), all `P0`, `P1`, `P2`, and coverage-gate items from the post-`PR #371` roadmap landed on `main`. Remaining roadmap work consists of pure structural splitting (`Wave 6C: P3-ROUTES-REFACTOR`) and active functional/financial risks in the Bulk Import Center (`IMP-01`..`IMP-12`):
+   - **Duplicate Phoneless Customers & Double Opening Debt (`IMP-01`):** `POST /api/import/customers` only checks duplicate `phone`, has no transactional idempotency key, and creates new customer + `opening_balance` document/GL entries on every retry or double-submit.
+   - **No Batch Provenance (`IMP-02`):** Products and customers imported via bulk CSV/Excel carry no `import_batch_id`, and `importRoutes.js` contains inline business/ledger transaction logic (`AGENTS.md:127`).
+   - **Unbounded Synchronous Requests & Event Storms (`IMP-03`):** Neither `/api/import/products` nor `/api/import/customers` caps rows per request; a single large upload (up to 10MB client limit) risks exceeding Express `5mb` JSON limit (`413`), stalls Node/SQLite event loop on synchronous transactions, repeats schema `PRAGMA` probes inside row loops, and emits one `Socket.IO` `ledger_delta` message per customer opening balance document.
+2. Meanwhile, `posReturnsRoutes.js`, `treasuryRoutes.js`, `inventoryOpsRoutes.js`, and `purchaseRoutes.js` are already financially hardened (`Wave 4`) and heavily test-covered.
+
+### Decision
+
+1. **Execution Order (`Import Center A -> B -> C`, then surgical `Wave 6C`):** Execute Import Center Waves `A` (`fix/import-idempotency-and-batch-id`), `B` (`feat/import-preview-fidelity`), and `C` (`feat/import-large-files-and-error-report`) before splitting large stable route modules into `Wave 6C-1..4` one file per PR.
+2. **Client `500` / Server `1000` Row Batch Limits:**
+   - The server enforces `MAX_IMPORT_ROWS_PER_REQUEST = 1000` on `/api/import/products` and `/api/import/customers` (HTTP `400`, `code: 'IMPORT_ROW_LIMIT_EXCEEDED'`).
+   - `ImportCenterSettings.tsx` slices validated rows into `500`-row chunks (`IMPORT_CHUNK_SIZE = 500`), displays live batch progress, and submits each chunk sequentially with a shared `importBatchId` and per-chunk idempotency key (`${importBatchId}:chunk:${index}`). Keeping chunk sizes at `500` bounds single SQLite transactions well below UI/cashier contention latency and stays far below Express's `5mb` payload cap.
+3. **Atomic Transaction Idempotency & Batch Provenance (`0047_import_batch_tracking.sql`):**
+   - Extract bulk import logic from `server/routes/importRoutes.js` into `server/services/importService.js`.
+   - Record every keyed chunk atomically inside the same `db.transaction` in `import_batches` (`idempotency_key UNIQUE`), returning `{ success: true, duplicate: true, imported: 0, previousImported, ... }` on replay with zero new rows, documents, or ledger entries.
+   - Store `import_batch_id` on imported `products` and `customers` rows, `documents.metadata`, and `audit_logs`, while preserving `stock_ledger.voucher_ref = 'CSV_IMPORT'` for backwards compatibility with existing stock-ledger invariants.
+4. **Loop Performance & Socket.IO Backpressure:**
+   - Pre-check `documents` / `ledger` schema columns once per batch outside row loops via optional `schemaInfo` in `customerOpeningBalanceService.js`.
+   - When a customer import chunk creates `> 200` opening balance documents, emit bulk `documents_updated` / `ledger_updated` invalidations instead of N+1 `emitLedgerDelta` SQL queries and socket storms.
+5. **Defer Wave D (`Batch Rollback`) Beyond Wave B's Pre-Import Backup:** In compliance with `F5` (immutable ledger entries) and after eliminating duplicates in Wave A and preview surprises in Wave B, Wave D (`feat/import-batch-rollback`) stays deferred until after Wave B delivers a pre-import atomic backup safeguard and only if field usage demands conditional reversal via a dedicated ADR.
