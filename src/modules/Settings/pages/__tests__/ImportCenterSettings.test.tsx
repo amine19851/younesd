@@ -185,8 +185,159 @@ describe('ImportCenterSettings (AF-01)', () => {
     expect(calledUrl).toContain('/api/import/customers');
     expect(JSON.parse(calledInit?.body as string)).toEqual({
       customers: [{ row: 2, name: 'أحمد علي', phone: '0555123456', address: 'الجزائر' }],
+      importBatchId: expect.stringMatching(/^IMP-/),
     });
+    expect((calledInit?.headers as Record<string, string>)['Idempotency-Key']).toMatch(
+      /^IMP-.*:chunk:0$/
+    );
   });
+
+  it('chunks large imports (> 500 rows) sequentially with a shared importBatchId and resumes idempotently after partial failure', async () => {
+    render(<ImportCenterSettings />);
+
+    // Build 1050 customer rows -> expects 3 chunks (500, 500, 50)
+    const rows = Array.from({ length: 1050 }, (_, idx) => `زبون ${idx + 1},`);
+    const largeCsv = new File([`الاسم,رقم الهاتف\n${rows.join('\n')}`], 'large_customers.csv', {
+      type: 'text/csv',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /استيراد الزبائن/i }));
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [largeCsv], configurable: true });
+    fireEvent.change(input);
+
+    await waitFor(() => {
+      expect(screen.getByText('1050 صف صالح')).toBeInTheDocument();
+    });
+
+    const chunkCalls: Array<{ count: number; importBatchId: string; idemKey: string }> = [];
+    global.fetch = vi.fn().mockImplementation(async (url, init) => {
+      if (!String(url).includes('/api/import/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify([]),
+        };
+      }
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      const headers = (init?.headers || {}) as Record<string, string>;
+      chunkCalls.push({
+        count: parsed.customers.length,
+        importBatchId: parsed.importBatchId,
+        idemKey: headers['Idempotency-Key'] || '',
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({ imported: parsed.customers.length, skipped: 0, errors: [] }),
+      };
+    });
+
+    fireEvent.click(screen.getByText('تأكيد الاستيراد'));
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('تم استيراد 1050 بنجاح! تم تخطي 0');
+    });
+
+    // 3 POST chunks (+ optional store refresh calls if any)
+    expect(chunkCalls).toHaveLength(3);
+    expect(chunkCalls.map(c => c.count)).toEqual([500, 500, 50]);
+    const sharedBatchId = chunkCalls[0]!.importBatchId;
+    expect(sharedBatchId).toMatch(/^IMP-/);
+    expect(chunkCalls.every(c => c.importBatchId === sharedBatchId)).toBe(true);
+    expect(chunkCalls.map(c => c.idemKey)).toEqual([
+      `${sharedBatchId}:chunk:0`,
+      `${sharedBatchId}:chunk:1`,
+      `${sharedBatchId}:chunk:2`,
+    ]);
+
+    // Second scenario: 600 products fails on chunk 1, then retry reuses exact same batchId & keys
+    fireEvent.click(screen.getByRole('button', { name: /استيراد المنتجات/i }));
+    const prodRows = Array.from(
+      { length: 600 },
+      (_, idx) => `منتج ${idx + 1},B-${100000 + idx},120`
+    );
+    const prodCsv = new File([`الاسم,الباركود,السعر\n${prodRows.join('\n')}`], 'prods600.csv', {
+      type: 'text/csv',
+    });
+    const prodInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(prodInput, 'files', { value: [prodCsv], configurable: true });
+    fireEvent.change(prodInput);
+
+    await waitFor(() => {
+      expect(screen.getByText('600 صف صالح')).toBeInTheDocument();
+    });
+
+    let callNum = 0;
+    const retryMeta: Array<{ batchId: string; idemKey: string }> = [];
+    global.fetch = vi.fn().mockImplementation(async (url, init) => {
+      if (String(url).includes('/api/products') && !String(url).includes('/api/import/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify([]),
+        };
+      }
+      callNum++;
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      const headers = (init?.headers || {}) as Record<string, string>;
+      retryMeta.push({
+        batchId: parsed.importBatchId,
+        idemKey: headers['Idempotency-Key'] || '',
+      });
+      if (callNum === 2) {
+        return {
+          ok: false,
+          status: 500,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ error: 'انقطاع مؤقت' }),
+        };
+      }
+      if (callNum === 3) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () =>
+            JSON.stringify({
+              duplicate: true,
+              imported: 0,
+              previousImported: 500,
+              skipped: 0,
+              errors: [],
+            }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({ imported: parsed.products.length, skipped: 0, errors: [] }),
+      };
+    });
+
+    fireEvent.click(screen.getByText('تأكيد الاستيراد'));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('توقف الاستيراد عند الدفعة 2 من 2')
+      );
+    });
+
+    // Retry without re-uploading file -> MUST preserve batchId and replay chunk 0 then commit chunk 1
+    fireEvent.click(screen.getByText('تأكيد الاستيراد'));
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('تم استيراد 600 بنجاح! تم تخطي 0');
+    });
+
+    expect(retryMeta).toHaveLength(4);
+    expect(retryMeta[2]).toEqual(retryMeta[0]);
+    expect(retryMeta[3]).toEqual(retryMeta[1]);
+  }, 30000);
 
   it('triggers download when download template button is clicked', () => {
     render(<ImportCenterSettings />);

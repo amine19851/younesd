@@ -16,6 +16,29 @@ import { apiFetch, ProductsAPI, CustomersAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+export const IMPORT_CHUNK_SIZE = 500;
+
+interface ImportProgressState {
+  currentChunk: number;
+  totalChunks: number;
+  processedRows: number;
+  totalRows: number;
+}
+
+function createImportBatchId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `IMP-${crypto.randomUUID()}`;
+  }
+  return `IMP-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function chunkItems<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 interface PreviewRow {
   row: number;
@@ -67,8 +90,11 @@ export default function ImportCenterSettings() {
   const roundTo5 =
     roundTo5Override ?? (typeof settingsRoundTo5 === 'boolean' ? settingsRoundTo5 : true);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
+  const [importBatchId, setImportBatchId] = useState<string>('');
+  const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef(false);
 
   const existingBarcodeSet = useMemo(
     () => new Set(existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean)),
@@ -232,6 +258,8 @@ export default function ImportCenterSettings() {
     }
 
     setImportErrors([]);
+    setImportBatchId(createImportBatchId());
+    setImportProgress(null);
     setFile(selected);
     setIsProcessing(true);
 
@@ -361,98 +389,172 @@ export default function ImportCenterSettings() {
   const handleCancel = () => {
     setFile(null);
     setPreviewData([]);
+    setImportBatchId('');
+    setImportProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const refreshStoreAfterImport = async () => {
+    if (activeTab === 'products') {
+      try {
+        const prodRes = await ProductsAPI.getAll();
+        if (Array.isArray(prodRes)) {
+          const { reconcileProducts } = await import('../../../db/reconcile');
+          const { parseProduct } = await import('../../../shared/utils/parseProduct');
+          const reconciled = await reconcileProducts(prodRes);
+          if (reconciled.success) {
+            await useStore
+              .getState()
+              .setProducts(reconciled.items ?? prodRes.map(parseProduct), { persist: false });
+          }
+        }
+      } catch {
+        // best-effort reload
+      }
+      return;
+    }
+
+    try {
+      const custRes = await CustomersAPI.getAll();
+      if (Array.isArray(custRes)) {
+        const { reconcileCustomers } = await import('../../../db/reconcile');
+        const { parseCustomer } = await import('../../../shared/utils/parseProduct');
+        const reconciled = await reconcileCustomers(custRes);
+        if (reconciled.success) {
+          await useStore
+            .getState()
+            .setCustomers(reconciled.items ?? custRes.map(parseCustomer), { persist: false });
+        }
+      }
+    } catch {
+      // best-effort reload
+    }
+  };
+
   const handleConfirmImport = async () => {
+    if (isSubmittingRef.current || isProcessing) return;
+    const validRows = previewData.filter(d => d.status === 'valid');
+    if (validRows.length === 0) {
+      toast.error('لا توجد بيانات صالحة للاستيراد');
+      return;
+    }
+
+    const batchId = importBatchId || createImportBatchId();
+    if (!importBatchId) {
+      setImportBatchId(batchId);
+    }
+
+    isSubmittingRef.current = true;
     setIsProcessing(true);
     setImportErrors([]);
-    try {
-      const validRows = previewData.filter(d => d.status === 'valid');
-      if (validRows.length === 0) {
-        toast.error('لا توجد بيانات صالحة للاستيراد');
-        setIsProcessing(false);
-        return;
-      }
 
+    let totalImported = 0;
+    let totalSkipped = 0;
+    let totalZeroCost = 0;
+    let allDuplicate = true;
+    const serverErrors: string[] = [];
+    const chunks = chunkItems(validRows, IMPORT_CHUNK_SIZE);
+
+    try {
       const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
       const payloadKey = activeTab === 'products' ? 'products' : 'customers';
-      const payloadRows =
-        activeTab === 'products'
-          ? validRows.map(r => ({
-              row: r.row,
-              name: r.name,
-              barcode: r.barcode,
-              price: r.price,
-              ...(r.category ? { category: r.category } : {}),
-              ...(r.cost !== undefined ? { cost: r.cost } : {}),
-              ...(r.stock !== undefined ? { stock: r.stock } : {}),
-            }))
-          : validRows.map(r => ({
-              row: r.row,
-              name: r.name,
-              phone: r.phone || '',
-              ...(r.address ? { address: r.address } : {}),
-              ...(r.debt !== undefined ? { debt: r.debt } : {}),
-              ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
-            }));
+      let processedRows = 0;
 
-      const payloadBody =
-        activeTab === 'products'
-          ? { [payloadKey]: payloadRows, roundTo5 }
-          : { [payloadKey]: payloadRows };
+      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+        const chunk = chunks[chunkIndex]!;
+        setImportProgress({
+          currentChunk: chunkIndex + 1,
+          totalChunks: chunks.length,
+          processedRows,
+          totalRows: validRows.length,
+        });
 
-      const data = await apiFetch<{
-        imported?: number;
-        skipped?: number;
-        zeroCostCount?: number;
-        errors?: unknown[];
-      }>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(payloadBody),
-      });
+        const payloadRows =
+          activeTab === 'products'
+            ? chunk.map(r => ({
+                row: r.row,
+                name: r.name,
+                barcode: r.barcode,
+                price: r.price,
+                ...(r.category ? { category: r.category } : {}),
+                ...(r.cost !== undefined ? { cost: r.cost } : {}),
+                ...(r.stock !== undefined ? { stock: r.stock } : {}),
+              }))
+            : chunk.map(r => ({
+                row: r.row,
+                name: r.name,
+                phone: r.phone || '',
+                ...(r.address ? { address: r.address } : {}),
+                ...(r.debt !== undefined ? { debt: r.debt } : {}),
+                ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
+              }));
 
-      toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
-      if (activeTab === 'products' && Number(data.zeroCostCount || 0) > 0) {
-        toast(`⚠️ تنبيه: ${data.zeroCostCount} منتجات مستوردة بمخزون وتكلفة 0 د.ج`, {
+        const payloadBody =
+          activeTab === 'products'
+            ? { [payloadKey]: payloadRows, roundTo5, importBatchId: batchId }
+            : { [payloadKey]: payloadRows, importBatchId: batchId };
+
+        try {
+          const data = await apiFetch<{
+            imported?: number;
+            previousImported?: number;
+            duplicate?: boolean;
+            skipped?: number;
+            zeroCostCount?: number;
+            errors?: unknown[];
+          }>(endpoint, {
+            method: 'POST',
+            timeoutMs: 30000,
+            headers: {
+              'Idempotency-Key': `${batchId}:chunk:${chunkIndex}`,
+            },
+            body: JSON.stringify(payloadBody),
+          });
+
+          if (!data.duplicate) {
+            allDuplicate = false;
+          }
+          const chunkImported = data.duplicate
+            ? Number(data.previousImported ?? data.imported ?? 0)
+            : Number(data.imported ?? 0);
+          totalImported += chunkImported;
+          totalSkipped += Number(data.skipped ?? 0);
+          totalZeroCost += Number(data.zeroCostCount ?? 0);
+          if (Array.isArray(data.errors) && data.errors.length > 0) {
+            serverErrors.push(...data.errors.map(e => String(e)));
+          }
+          processedRows += chunk.length;
+        } catch (chunkErr: unknown) {
+          if (chunkIndex > 0) {
+            await refreshStoreAfterImport();
+          }
+          const msg =
+            chunkErr instanceof Error ? chunkErr.message : 'فشل الاستيراد، يرجى المحاولة لاحقاً';
+          if (chunkIndex > 0) {
+            if (serverErrors.length > 0) {
+              setImportErrors(serverErrors);
+            }
+            toast.error(
+              `توقف الاستيراد عند الدفعة ${chunkIndex + 1} من ${chunks.length}: ${msg}. يمكنك إعادة الضغط لاستكمال الدفعات المتبقية دون تكرار.`
+            );
+            return;
+          }
+          throw chunkErr;
+        }
+      }
+
+      if (allDuplicate) {
+        toast.success(`تم تنفيذ هذه الدفعة مسبقاً دون تكرار (${totalImported} سجل محفوظ)`);
+      } else {
+        toast.success(`تم استيراد ${totalImported} بنجاح! تم تخطي ${totalSkipped}`);
+      }
+      if (activeTab === 'products' && totalZeroCost > 0) {
+        toast(`⚠️ تنبيه: ${totalZeroCost} منتجات مستوردة بمخزون وتكلفة 0 د.ج`, {
           icon: '⚠️',
         });
       }
-      const serverErrors = Array.isArray(data.errors) ? data.errors.map(e => String(e)) : [];
 
-      if (activeTab === 'products') {
-        try {
-          const prodRes = await ProductsAPI.getAll();
-          if (Array.isArray(prodRes)) {
-            const { reconcileProducts } = await import('../../../db/reconcile');
-            const { parseProduct } = await import('../../../shared/utils/parseProduct');
-            const reconciled = await reconcileProducts(prodRes);
-            if (reconciled.success) {
-              await useStore
-                .getState()
-                .setProducts(reconciled.items ?? prodRes.map(parseProduct), { persist: false });
-            }
-          }
-        } catch {
-          // best-effort reload
-        }
-      } else {
-        try {
-          const custRes = await CustomersAPI.getAll();
-          if (Array.isArray(custRes)) {
-            const { reconcileCustomers } = await import('../../../db/reconcile');
-            const { parseCustomer } = await import('../../../shared/utils/parseProduct');
-            const reconciled = await reconcileCustomers(custRes);
-            if (reconciled.success) {
-              await useStore
-                .getState()
-                .setCustomers(reconciled.items ?? custRes.map(parseCustomer), { persist: false });
-            }
-          }
-        } catch {
-          // best-effort reload
-        }
-      }
+      await refreshStoreAfterImport();
 
       handleCancel();
       if (serverErrors.length > 0) {
@@ -463,7 +565,9 @@ export default function ImportCenterSettings() {
       const msg = err instanceof Error ? err.message : 'فشل الاستيراد، يرجى المحاولة لاحقاً';
       toast.error(msg);
     } finally {
+      isSubmittingRef.current = false;
       setIsProcessing(false);
+      setImportProgress(null);
     }
   };
 
@@ -610,7 +714,8 @@ export default function ImportCenterSettings() {
             </div>
             <button
               onClick={handleCancel}
-              className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"
+              disabled={isProcessing}
+              className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors disabled:opacity-40"
             >
               <X className="w-5 h-5" />
             </button>
@@ -619,7 +724,28 @@ export default function ImportCenterSettings() {
           {isProcessing ? (
             <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
               <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
-              <p className="font-medium text-sm">جاري قراءة الملف وتحليل البيانات...</p>
+              <p className="font-medium text-sm">
+                {importProgress
+                  ? `جاري استيراد الدفعة ${importProgress.currentChunk} من ${importProgress.totalChunks} (${importProgress.processedRows} / ${importProgress.totalRows} صف)...`
+                  : 'جاري قراءة الملف وتحليل البيانات...'}
+              </p>
+              {importProgress && importProgress.totalRows > 0 && (
+                <div className="w-full max-w-md mt-3">
+                  <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-600 transition-all duration-200"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (importProgress.currentChunk / importProgress.totalChunks) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
@@ -737,7 +863,8 @@ export default function ImportCenterSettings() {
             <button
               type="button"
               onClick={handleCancel}
-              className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              disabled={isProcessing}
+              className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
             >
               إلغاء
             </button>
