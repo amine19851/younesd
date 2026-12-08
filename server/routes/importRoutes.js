@@ -25,7 +25,7 @@ function resolveActor(req) {
  * Bulk import products
  */
 router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
-  const { products, roundTo5, importBatchId } = req.body || {};
+  const { products, roundTo5, importBatchId, importMeta } = req.body || {};
   const idempotencyKey = extractIdempotencyKey(req);
 
   try {
@@ -34,6 +34,7 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
       roundTo5,
       importBatchId,
       idempotencyKey,
+      importMeta,
       actor: resolveActor(req),
       actorId: req.user?.id ?? req.user?.uid ?? null,
       ip: req.ip,
@@ -61,7 +62,7 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
  * Bulk import customers
  */
 router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
-  const { customers, importBatchId } = req.body || {};
+  const { customers, importBatchId, importMeta } = req.body || {};
   const idempotencyKey = extractIdempotencyKey(req);
 
   try {
@@ -69,6 +70,7 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
       customers,
       importBatchId,
       idempotencyKey,
+      importMeta,
       actor: resolveActor(req),
       actorId: req.user?.id ?? req.user?.uid ?? null,
       ip: req.ip,

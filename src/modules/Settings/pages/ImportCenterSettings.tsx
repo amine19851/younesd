@@ -6,6 +6,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ShieldCheck,
+  WifiOff,
   X,
   Users,
   Package,
@@ -15,6 +16,7 @@ import toast from 'react-hot-toast';
 import * as XLSX from '@e965/xlsx';
 import { parseCSV } from '../../../shared/utils/csvParser';
 import { apiFetch, ProductsAPI, CustomersAPI, SystemAPI } from '../../../api/client';
+import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import { useStore } from '../../../store/useStore';
 import {
   DEFAULT_CUSTOMER_CREDIT_LIMIT,
@@ -25,6 +27,14 @@ import {
   normalizeImportUnitType,
   parseImportBooleanFlag,
 } from '../utils/importPreviewHelpers';
+import {
+  buildImportErrorsCsv,
+  computeFileSha256Hex,
+  normalizeServerImportErrors,
+  toImportReportErrorEntry,
+  type ImportReportErrorEntry,
+  type StructuredImportErrorDetail,
+} from '../utils/importErrorReport';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 export const IMPORT_CHUNK_SIZE = 500;
@@ -116,7 +126,10 @@ export default function ImportCenterSettings() {
   const [importBatchId, setImportBatchId] = useState<string>('');
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [reportErrorEntries, setReportErrorEntries] = useState<ImportReportErrorEntry[]>([]);
+  const [offlineErrorMessage, setOfflineErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileSha256Ref = useRef<{ file: File; sha256: string | null } | null>(null);
   const isSubmittingRef = useRef(false);
 
   const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(() => {
@@ -147,6 +160,11 @@ export default function ImportCenterSettings() {
 
   const validEvaluatedRows = useMemo(
     () => evaluatedPreviewData.filter(d => d.status === 'valid'),
+    [evaluatedPreviewData]
+  );
+
+  const invalidEvaluatedRows = useMemo(
+    () => evaluatedPreviewData.filter(d => d.status === 'error'),
     [evaluatedPreviewData]
   );
 
@@ -404,9 +422,17 @@ export default function ImportCenterSettings() {
     }
 
     setImportErrors([]);
+    setReportErrorEntries([]);
+    setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     setImportProgress(null);
     setFile(selected);
+    fileSha256Ref.current = { file: selected, sha256: null };
+    void computeFileSha256Hex(selected).then(hex => {
+      if (fileSha256Ref.current?.file === selected) {
+        fileSha256Ref.current.sha256 = hex;
+      }
+    });
     setIsProcessing(true);
 
     try {
@@ -544,9 +570,11 @@ export default function ImportCenterSettings() {
 
   const handleCancel = () => {
     setFile(null);
+    fileSha256Ref.current = null;
     setPreviewData([]);
     setImportBatchId('');
     setImportProgress(null);
+    setOfflineErrorMessage(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -604,13 +632,19 @@ export default function ImportCenterSettings() {
     setIsProcessing(true);
     setProcessingLabel('');
     setImportErrors([]);
+    setReportErrorEntries([]);
+    setOfflineErrorMessage(null);
 
     let totalImported = 0;
     let totalSkipped = 0;
     let totalZeroCost = 0;
     let allDuplicate = true;
     const serverErrors: string[] = [];
+    const serverErrorEntries: ImportReportErrorEntry[] = [];
     const chunks = chunkItems(validRows, IMPORT_CHUNK_SIZE);
+    const submittedRowsByNumber = new Map<number, ImportReportErrorEntry>(
+      validRows.map(r => [r.row, toImportReportErrorEntry(r, activeTab, 'server')])
+    );
 
     try {
       if (isAdmin && backupBeforeImport) {
@@ -618,6 +652,13 @@ export default function ImportCenterSettings() {
         try {
           await SystemAPI.createBackup();
         } catch (backupErr: unknown) {
+          if (isTransientNetworkError(backupErr)) {
+            const offlineBackupMsg =
+              'تعذّر الاتصال بالخادم (لا يوجد اتصال بالشبكة) أثناء إنشاء النسخة الاحتياطية. مركز الاستيراد الجماعي يعمل بالاتصال المباشر ولا يُحفظ في الطابور المحلي (Outbox).';
+            setOfflineErrorMessage(offlineBackupMsg);
+            toast.error(offlineBackupMsg);
+            return;
+          }
           const backupMsg = backupErr instanceof Error ? backupErr.message : 'تعذر إنشاء النسخة';
           toast.error(
             `فشل إنشاء النسخة الاحتياطية الاستباقية: ${backupMsg}. تم إيقاف الاستيراد حفاظاً على البيانات.`
@@ -627,6 +668,16 @@ export default function ImportCenterSettings() {
           setProcessingLabel('');
         }
       }
+
+      const resolvedSha256 =
+        file && fileSha256Ref.current?.file === file ? fileSha256Ref.current.sha256 : null;
+      const importMeta = file
+        ? {
+            fileName: file.name,
+            ...(resolvedSha256 ? { fileSha256: resolvedSha256 } : {}),
+            totalRows: validRows.length,
+          }
+        : undefined;
 
       const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
       const payloadKey = activeTab === 'products' ? 'products' : 'customers';
@@ -667,8 +718,17 @@ export default function ImportCenterSettings() {
 
         const payloadBody =
           activeTab === 'products'
-            ? { [payloadKey]: payloadRows, roundTo5, importBatchId: batchId }
-            : { [payloadKey]: payloadRows, importBatchId: batchId };
+            ? {
+                [payloadKey]: payloadRows,
+                roundTo5,
+                importBatchId: batchId,
+                ...(importMeta ? { importMeta } : {}),
+              }
+            : {
+                [payloadKey]: payloadRows,
+                importBatchId: batchId,
+                ...(importMeta ? { importMeta } : {}),
+              };
 
         try {
           const data = await apiFetch<{
@@ -678,6 +738,7 @@ export default function ImportCenterSettings() {
             skipped?: number;
             zeroCostCount?: number;
             errors?: unknown[];
+            errorDetails?: StructuredImportErrorDetail[];
           }>(endpoint, {
             method: 'POST',
             timeoutMs: 30000,
@@ -699,16 +760,40 @@ export default function ImportCenterSettings() {
           if (Array.isArray(data.errors) && data.errors.length > 0) {
             serverErrors.push(...data.errors.map(e => String(e)));
           }
+          const normalizedChunkErrors = normalizeServerImportErrors(
+            activeTab,
+            data.errorDetails,
+            data.errors,
+            submittedRowsByNumber
+          );
+          if (normalizedChunkErrors.length > 0) {
+            serverErrorEntries.push(...normalizedChunkErrors);
+          }
           processedRows += chunk.length;
         } catch (chunkErr: unknown) {
           if (chunkIndex > 0) {
             await refreshStoreAfterImport();
           }
+          const offlineHit = isTransientNetworkError(chunkErr);
           const msg =
             chunkErr instanceof Error ? chunkErr.message : 'فشل الاستيراد، يرجى المحاولة لاحقاً';
+          if (offlineHit) {
+            const offlineMsg =
+              chunkIndex > 0
+                ? `تعذّر الاتصال بالخادم (لا يوجد اتصال بالشبكة) عند الدفعة ${chunkIndex + 1} من ${chunks.length}. مركز الاستيراد الجماعي يعمل بالاتصال المباشر ولا يمر عبر الطابور المحلي (Outbox) — استعد الاتصال ثم اضغط «تأكيد الاستيراد» لاستئناف الدفعات المتبقية دون تكرار.`
+                : 'تعذّر الاتصال بالخادم (لا يوجد اتصال بالشبكة). مركز الاستيراد الجماعي يتطلب اتصالاً مباشراً بالخادم ولا يعمل عبر الطابور المحلي (Outbox) — تأكد من الشبكة ثم أعد المحاولة.';
+            setOfflineErrorMessage(offlineMsg);
+            if (serverErrors.length > 0) {
+              setImportErrors(serverErrors);
+              setReportErrorEntries(serverErrorEntries);
+            }
+            toast.error(offlineMsg);
+            return;
+          }
           if (chunkIndex > 0) {
             if (serverErrors.length > 0) {
               setImportErrors(serverErrors);
+              setReportErrorEntries(serverErrorEntries);
             }
             toast.error(
               `توقف الاستيراد عند الدفعة ${chunkIndex + 1} من ${chunks.length}: ${msg}. يمكنك إعادة الضغط لاستكمال الدفعات المتبقية دون تكرار.`
@@ -735,6 +820,7 @@ export default function ImportCenterSettings() {
       handleCancel();
       if (serverErrors.length > 0) {
         setImportErrors(serverErrors);
+        setReportErrorEntries(serverErrorEntries);
         toast.error(`يوجد ${serverErrors.length} صفوف تعذر استيرادها، راجع تفاصيل الأخطاء أدناه`);
       }
     } catch (err: unknown) {
@@ -746,6 +832,26 @@ export default function ImportCenterSettings() {
       setProcessingLabel('');
       setImportProgress(null);
     }
+  };
+
+  const triggerCsvDownload = (csvContent: string, filename: string) => {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadErrorsCsv = (entries: ImportReportErrorEntry[], filenameSuffix: string) => {
+    if (entries.length === 0) return;
+    const csvContent = buildImportErrorsCsv(activeTab, entries);
+    const filename = `superpos_${activeTab}_errors_${filenameSuffix}.csv`;
+    triggerCsvDownload(csvContent, filename);
+    toast.success(`تم تنزيل تقرير الأخطاء (${entries.length} صف)`);
   };
 
   const downloadTemplate = (type: 'products' | 'customers') => {
@@ -763,15 +869,7 @@ export default function ImportCenterSettings() {
     const filename = isProducts
       ? 'superpos_products_template.csv'
       : 'superpos_customers_template.csv';
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerCsvDownload(csvContent, filename);
     toast.success(`تم تنزيل نموذج ${isProducts ? 'المنتجات' : 'الزبائن'} بنجاح`);
   };
 
@@ -795,6 +893,7 @@ export default function ImportCenterSettings() {
           onClick={() => {
             setActiveTab('products');
             setImportErrors([]);
+            setReportErrorEntries([]);
             handleCancel();
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
@@ -813,6 +912,7 @@ export default function ImportCenterSettings() {
           onClick={() => {
             setActiveTab('customers');
             setImportErrors([]);
+            setReportErrorEntries([]);
             handleCancel();
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
@@ -955,13 +1055,38 @@ export default function ImportCenterSettings() {
                 </div>
               )}
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+                <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 flex-wrap">
                   <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">
                     معاينة البيانات (Dry-Run)
                   </h3>
-                  <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold px-2.5 py-1 rounded-full">
-                    {validEvaluatedRows.length} صف صالح
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {invalidEvaluatedRows.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="download-preview-errors-csv-btn"
+                        onClick={() =>
+                          downloadErrorsCsv(
+                            invalidEvaluatedRows.map(r =>
+                              toImportReportErrorEntry(
+                                r,
+                                activeTab,
+                                'preview',
+                                'PREVIEW_VALIDATION_ERROR'
+                              )
+                            ),
+                            'preview'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-200 text-xs font-bold transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        تنزيل الصفوف المرفوضة ({invalidEvaluatedRows.length})
+                      </button>
+                    )}
+                    <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold px-2.5 py-1 rounded-full">
+                      {validEvaluatedRows.length} صف صالح
+                    </span>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-right">
@@ -1254,20 +1379,59 @@ export default function ImportCenterSettings() {
         </div>
       )}
 
+      {offlineErrorMessage && (
+        <div
+          role="alert"
+          data-testid="import-offline-alert"
+          className="mt-6 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="flex-1 space-y-1">
+            <p className="font-bold text-sm text-amber-950 dark:text-amber-100">
+              انقطاع الاتصال بالخادم
+            </p>
+            <p>{offlineErrorMessage}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOfflineErrorMessage(null)}
+            className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
+
       {importErrors.length > 0 && (
         <div className="mt-6 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
             <h4 className="font-bold text-rose-800 dark:text-rose-300 text-sm flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               تفاصيل الصفوف التي تعذر استيرادها ({importErrors.length})
             </h4>
-            <button
-              type="button"
-              onClick={() => setImportErrors([])}
-              className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
-            >
-              إخفاء
-            </button>
+            <div className="flex items-center gap-3">
+              {reportErrorEntries.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="download-import-errors-csv-btn"
+                  onClick={() => downloadErrorsCsv(reportErrorEntries, 'server')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  تنزيل تقرير الأخطاء (CSV)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setImportErrors([]);
+                  setReportErrorEntries([]);
+                }}
+                className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
+              >
+                إخفاء
+              </button>
+            </div>
           </div>
           <ul className="list-disc list-inside text-xs text-rose-700 dark:text-rose-300 space-y-1 max-h-40 overflow-y-auto">
             {importErrors.map((errMsg, index) => (
