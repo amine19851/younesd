@@ -186,6 +186,10 @@ describe('ImportCenterSettings (AF-01)', () => {
     expect(JSON.parse(calledInit?.body as string)).toEqual({
       customers: [{ row: 2, name: 'أحمد علي', phone: '0555123456', address: 'الجزائر' }],
       importBatchId: expect.stringMatching(/^IMP-/),
+      importMeta: expect.objectContaining({
+        fileName: 'customers.csv',
+        totalRows: 1,
+      }),
     });
     expect((calledInit?.headers as Record<string, string>)['Idempotency-Key']).toMatch(
       /^IMP-.*:chunk:0$/

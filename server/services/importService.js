@@ -97,6 +97,59 @@ function resolveBatchMetadata({ entityType, importBatchId, idempotencyKey }) {
   return { batchId: cleanBatchId, lookupKey, persistKey };
 }
 
+function sanitizeImportMeta(rawMeta) {
+  if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+    return { fileName: null, fileSha256: null, totalRows: null };
+  }
+  let fileName = null;
+  if (typeof rawMeta.fileName === 'string') {
+    const rawBase = rawMeta.fileName.split(/[/\\]/).pop() || '';
+    const cleaned = Array.from(rawBase)
+      .filter(ch => {
+        const code = ch.charCodeAt(0);
+        return code >= 32 && code !== 127;
+      })
+      .join('')
+      .trim()
+      .slice(0, 180);
+    if (cleaned) fileName = cleaned;
+  }
+  let fileSha256 = null;
+  if (typeof rawMeta.fileSha256 === 'string') {
+    const hex = rawMeta.fileSha256.trim().toLowerCase();
+    if (/^[a-f0-9]{64}$/.test(hex)) fileSha256 = hex;
+  }
+  let totalRows = null;
+  if (rawMeta.totalRows !== undefined && rawMeta.totalRows !== null && rawMeta.totalRows !== '') {
+    const num = Number(rawMeta.totalRows);
+    if (Number.isInteger(num) && num >= 0 && num <= 1000000) {
+      totalRows = num;
+    }
+  }
+  return { fileName, fileSha256, totalRows };
+}
+
+function buildAuditMetaFields(sanitizedMeta) {
+  return {
+    ...(sanitizedMeta.fileName ? { fileName: sanitizedMeta.fileName } : {}),
+    ...(sanitizedMeta.fileSha256 ? { fileSha256: sanitizedMeta.fileSha256 } : {}),
+    ...(sanitizedMeta.totalRows !== null ? { totalRows: sanitizedMeta.totalRows } : {}),
+  };
+}
+
+function pushImportError(errors, errorDetails, entry) {
+  const rowNum = Number(entry.row) || 0;
+  errors.push(`السطر ${rowNum}: ${entry.message}`);
+  errorDetails.push({
+    row: rowNum,
+    code: entry.code || 'ROW_VALIDATION_ERROR',
+    message: entry.message,
+    ...(entry.name ? { name: entry.name } : {}),
+    ...(entry.barcode ? { barcode: entry.barcode } : {}),
+    ...(entry.phone ? { phone: entry.phone } : {}),
+  });
+}
+
 function buildDuplicateReplayPayload(snapshotRaw, fallbackBatchId) {
   let parsed = {};
   try {
@@ -115,6 +168,7 @@ function buildDuplicateReplayPayload(snapshotRaw, fallbackBatchId) {
     zeroCostCount: Number(parsed.zeroCostCount || 0),
     importBatchId: parsed.importBatchId || fallbackBatchId,
     errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+    errorDetails: Array.isArray(parsed.errorDetails) ? parsed.errorDetails : [],
   };
 }
 
@@ -166,6 +220,7 @@ function executeProductsImport(
     roundTo5,
     importBatchId = null,
     idempotencyKey = null,
+    importMeta = null,
     actor = 'system',
     actorId = null,
     ip = null,
@@ -193,6 +248,7 @@ function executeProductsImport(
     importBatchId,
     idempotencyKey,
   });
+  const sanitizedMeta = sanitizeImportMeta(importMeta);
 
   const hasImportBatches = hasTable(db, 'import_batches');
   const hasProductBatchCol = hasColumn(db, 'products', 'import_batch_id');
@@ -226,6 +282,7 @@ function executeProductsImport(
       let imported = 0;
       let skipped = 0;
       const errors = [];
+      const errorDetails = [];
       const createdProducts = [];
       const seenBarcodes = new Set();
       let totalImportValueCents = 0;
@@ -252,10 +309,10 @@ function executeProductsImport(
 
       for (let i = 0; i < prods.length; i++) {
         const p = prods[i] || {};
+        const rowNum = p.row || i + 1;
+        const cleanName = typeof p.name === 'string' ? p.name.trim() : String(p.name || '').trim();
+        const barcode = String(p.barcode || '').trim();
         try {
-          const cleanName =
-            typeof p.name === 'string' ? p.name.trim() : String(p.name || '').trim();
-          const barcode = String(p.barcode || '').trim();
           const category = String(p.category || 'عام').trim() || 'عام';
           if (
             !cleanName ||
@@ -265,20 +322,50 @@ function executeProductsImport(
             p.price === ''
           ) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: بيانات مفقودة`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'MISSING_REQUIRED_FIELDS',
+              message: 'بيانات مفقودة',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
-          if (seenBarcodes.has(barcode) || findProductByBarcode(db, barcode)) {
+          if (seenBarcodes.has(barcode)) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: الباركود ${barcode} موجود مسبقاً`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'DUPLICATE_BARCODE_IN_FILE',
+              message: `الباركود ${barcode} موجود مسبقاً`,
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          if (findProductByBarcode(db, barcode)) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'DUPLICATE_BARCODE_IN_STORE',
+              message: `الباركود ${barcode} موجود مسبقاً`,
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
           const rawPrice = Number(p.price);
           if (!Number.isFinite(rawPrice) || rawPrice <= 0) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: سعر البيع يجب أن يكون أكبر من 0`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_PRICE',
+              message: 'سعر البيع يجب أن يكون أكبر من 0',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
           const sellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
@@ -286,7 +373,13 @@ function executeProductsImport(
             p.cost !== undefined && p.cost !== '' && p.cost !== null ? Number(p.cost) : 0;
           if (!Number.isFinite(buyPrice) || buyPrice < 0) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: سعر التكلفة غير صالح`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_COST',
+              message: 'سعر التكلفة غير صالح',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
@@ -303,7 +396,13 @@ function executeProductsImport(
             warehouseStock < 0
           ) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: كمية المخزون لا يمكن أن تكون سالبة`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'NEGATIVE_STOCK',
+              message: 'كمية المخزون لا يمكن أن تكون سالبة',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
@@ -315,9 +414,13 @@ function executeProductsImport(
             (!Number.isInteger(shopStock) || !Number.isInteger(warehouseStock))
           ) {
             skipped++;
-            errors.push(
-              `السطر ${p.row || i + 1}: كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً`
-            );
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'FRACTIONAL_UNIT_STOCK',
+              message: 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
@@ -326,7 +429,13 @@ function executeProductsImport(
           const minStock = hasExplicitMinStock ? Number(p.minStock) : 10;
           if (!Number.isFinite(minStock) || minStock < 0 || !Number.isInteger(minStock)) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: حد التنبيه الأدنى غير صالح`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_MIN_STOCK',
+              message: 'حد التنبيه الأدنى غير صالح',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
@@ -337,7 +446,13 @@ function executeProductsImport(
           const priceCheck = validatePricing(buyPrice, { sellPrice });
           if (!priceCheck.valid) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: سعر البيع أقل من سعر التكلفة`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'PRICE_BELOW_COST',
+              message: 'سعر البيع أقل من سعر التكلفة',
+              name: cleanName,
+              barcode,
+            });
             continue;
           }
 
@@ -404,7 +519,13 @@ function executeProductsImport(
         } catch (err) {
           if (isStockLedgerError(err)) throw err;
           skipped++;
-          errors.push(`السطر ${p.row || i + 1}: ${err.message}`);
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'ROW_IMPORT_ERROR',
+            message: err.message,
+            name: cleanName,
+            barcode,
+          });
         }
       }
 
@@ -431,7 +552,13 @@ function executeProductsImport(
         'IMPORT_PRODUCTS',
         'products',
         null,
-        { imported, skipped, zeroCostCount, importBatchId: batchId },
+        {
+          imported,
+          skipped,
+          zeroCostCount,
+          importBatchId: batchId,
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
         ip
       );
 
@@ -441,6 +568,7 @@ function executeProductsImport(
         imported,
         skipped,
         errors,
+        errorDetails,
         createdProducts,
         adjustmentDocId,
         zeroCostCount,
@@ -522,6 +650,7 @@ function executeCustomersImport(
     customers,
     importBatchId = null,
     idempotencyKey = null,
+    importMeta = null,
     actor = 'system',
     actorId = null,
     ip = null,
@@ -547,6 +676,7 @@ function executeCustomersImport(
     importBatchId,
     idempotencyKey,
   });
+  const sanitizedMeta = sanitizeImportMeta(importMeta);
 
   const hasImportBatches = hasTable(db, 'import_batches');
   const hasCustomerBatchCol = hasColumn(db, 'customers', 'import_batch_id');
@@ -585,6 +715,7 @@ function executeCustomersImport(
       let imported = 0;
       let skipped = 0;
       const errors = [];
+      const errorDetails = [];
       const openingDocIds = [];
       const seenPhones = new Set();
 
@@ -602,18 +733,42 @@ function executeCustomersImport(
 
       for (let i = 0; i < custs.length; i++) {
         const c = custs[i] || {};
+        const rowNum = c.row || i + 1;
+        const cleanName = c.name ? String(c.name).trim() : '';
+        const phone = String(c.phone || c.barcode || '').trim();
         try {
-          if (!c.name) {
+          if (!cleanName) {
             skipped++;
-            errors.push(`السطر ${c.row || i + 1}: الاسم مفقود`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'MISSING_NAME',
+              message: 'الاسم مفقود',
+              phone,
+            });
             continue;
           }
 
-          const phone = String(c.phone || c.barcode || '').trim();
           if (phone) {
-            if (seenPhones.has(phone) || findPhoneStmt.get(phone)) {
+            if (seenPhones.has(phone)) {
               skipped++;
-              errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'DUPLICATE_PHONE_IN_FILE',
+                message: `الهاتف ${phone} موجود مسبقاً`,
+                name: cleanName,
+                phone,
+              });
+              continue;
+            }
+            if (findPhoneStmt.get(phone)) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'DUPLICATE_PHONE_IN_STORE',
+                message: `الهاتف ${phone} موجود مسبقاً`,
+                name: cleanName,
+                phone,
+              });
               continue;
             }
           }
@@ -624,12 +779,24 @@ function executeCustomersImport(
           const rawDebt = Number(c.debt ?? c.balance ?? 0);
           if (!Number.isFinite(creditLimit) || creditLimit < 0) {
             skipped++;
-            errors.push(`السطر ${c.row || i + 1}: سقف الائتمان غير صالح`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_CREDIT_LIMIT',
+              message: 'سقف الائتمان غير صالح',
+              name: cleanName,
+              phone,
+            });
             continue;
           }
           if (!Number.isFinite(rawDebt) || rawDebt < 0) {
             skipped++;
-            errors.push(`السطر ${c.row || i + 1}: مبلغ الدين لا يمكن أن يكون سالباً`);
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'NEGATIVE_DEBT',
+              message: 'مبلغ الدين لا يمكن أن يكون سالباً',
+              name: cleanName,
+              phone,
+            });
             continue;
           }
 
@@ -637,7 +804,6 @@ function executeCustomersImport(
           const rawDebtCents = toCents(rawDebt);
           const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
           const currentDebt = fromCents(wholeDebtCents);
-          const cleanName = String(c.name).trim();
 
           const params = [
             cleanName,
@@ -672,7 +838,13 @@ function executeCustomersImport(
           imported++;
         } catch (err) {
           skipped++;
-          errors.push(`السطر ${c.row || i + 1}: ${err.message}`);
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'ROW_IMPORT_ERROR',
+            message: err.message,
+            name: cleanName,
+            phone,
+          });
         }
       }
 
@@ -681,7 +853,12 @@ function executeCustomersImport(
         'IMPORT_CUSTOMERS',
         'customers',
         null,
-        { imported, skipped, importBatchId: batchId },
+        {
+          imported,
+          skipped,
+          importBatchId: batchId,
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
         ip
       );
 
@@ -691,6 +868,7 @@ function executeCustomersImport(
         imported,
         skipped,
         errors,
+        errorDetails,
       };
 
       if (hasImportBatches) {

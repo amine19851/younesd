@@ -736,7 +736,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
      | #   | File & Line                                         | Module / Route                                           | Operation                             | Location               | `qtyChange`                | `valuationRate` (Unit)                              | Inside Tx?         | DB Handle           | `voucherType`                           | `voucherRef`                 | `createdBy` Passed?         | `createdBy` Type    |
      | --- | --------------------------------------------------- | -------------------------------------------------------- | ------------------------------------- | ---------------------- | -------------------------- | --------------------------------------------------- | ------------------ | ------------------- | --------------------------------------- | ---------------------------- | --------------------------- | ------------------- |
-     | 1   | `server/routes/importRoutes.js:84`                  | Import Route (`POST /api/import/products`)               | Initial Stock CSV                     | (object)               | (object)                   | (object)                                            | `db.transaction()` | Global `db`         | `type: 'INITIAL'` (in obj)              | `'CSV_IMPORT'`               | No                          | `undefined`         |
+     | 1   | `server/routes/importRoutes.js:84`                  | Import Route (`POST /api/import/products`)               | Initial Stock CSV                     | `'shop'`               | `shopStock`                | `buyPrice` (Dinar REAL)                             | `db.transaction()` | Global `db`         | `type: 'INITIAL'` (in obj)              | `'CSV_IMPORT'`               | No                          | `undefined`         |
      | 2   | `server/routes/inventoryOpsRoutes.js:33`            | Inventory Ops (`POST /api/inventory/pack-unpack`)        | Pack Breakdown (`shop`)               | `'shop'`               | `shopDiff`                 | `oldProduct.buyPrice \|\| 0` (Dinar REAL)           | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Pack/Unpack'`              | No                          | `null` (omitted)    |
      | 3   | `server/routes/inventoryOpsRoutes.js:43`            | Inventory Ops (`POST /api/inventory/pack-unpack`)        | Pack Breakdown (`warehouse`)          | `'warehouse'`          | `warehouseDiff`            | `oldProduct.buyPrice \|\| 0` (Dinar REAL)           | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Pack/Unpack'`              | No                          | `null` (omitted)    |
      | 4   | `server/routes/inventoryOpsRoutes.js:168`           | Inventory Ops (`POST /api/inventory/adjust`)             | Manual Adjust (`shop`)                | `'shop'`               | `diffShop`                 | `fromCents(unitCost)` (Dinar REAL)                  | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `docRef`                     | Yes (`req.user?.username`)  | `string`            |
@@ -1183,3 +1183,30 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
    - Pre-check `documents` / `ledger` schema columns once per batch outside row loops via optional `schemaInfo` in `customerOpeningBalanceService.js`.
    - When a customer import chunk creates `> 200` opening balance documents, emit bulk `documents_updated` / `ledger_updated` invalidations instead of N+1 `emitLedgerDelta` SQL queries and socket storms.
 5. **Defer Wave D (`Batch Rollback`) Beyond Wave B's Pre-Import Backup:** In compliance with `F5` (immutable ledger entries) and after eliminating duplicates in Wave A and preview surprises in Wave B, Wave D (`feat/import-batch-rollback`) stays deferred until after Wave B delivers a pre-import atomic backup safeguard and only if field usage demands conditional reversal via a dedicated ADR.
+
+---
+
+## ADR-IMPORT-C-AND-6C-ORDER-01 — Split Wave C into C1–C3, Drop Redundant Backup Retention ADR, and Reorder Wave 6C Safest-First
+
+- **Date:** 2026-12-08
+- **Status:** Accepted (Owner approved `professional_improvement_plan_review.md`)
+- **Amends:** Refines `ADR-IMPORT-ORDER-01` execution granularity before starting `Wave C`, and sequences `Wave 6C (P3-ROUTES-REFACTOR)` by ascending financial/operational risk.
+
+### Context
+
+1. Following the merge of `Wave B` (`PR #380`, `main @ 11483b47`), bundling all remaining `IMP-08`..`IMP-12` items into one PR mixes unrelated changes (API error/audit contracts, Web Worker/pagination UI performance, and `.xlsx` column-mapping workflows). Conversely, splitting into four single-item PRs wastes full `verify:ci:full` gate cycles on small audit fields (`IMP-12`).
+2. Code inspection of `server/services/backupService.js` (`rotateBackups` + `selectBackupsToKeep`) verified that tiered backup retention (`minNewest = 8`, `daily = 7`, `weekly = 4`, `monthly = 6`) already runs automatically after every `createBackup()`, eliminating the need for a separate pre-import retention ADR.
+3. Code inspection of the four oversized backend route files (`purchaseRoutes.js` 1036L, `inventoryOpsRoutes.js` 1135L, `treasuryRoutes.js` 1155L, `posReturnsRoutes.js` 1871L) favors extracting lower-risk procurement/inventory routes before high-risk financial treasury and return/COGS/idempotency routes.
+
+### Decision
+
+1. **Wave C Sub-Waves (3 balanced PRs):**
+   - **Wave C1 (`feat/import-errors-audit-offline`):** `IMP-09` (`errorDetails` structured response + unified formula-safe CSV error export), `IMP-11` (explicit offline notice using shared `isTransientNetworkError`), `IMP-12` (optional `importMeta`: sanitized `fileName`, conditional `fileSha256`, `totalRows` recorded in `logAudit`).
+   - **Wave C2 (`perf/import-worker-and-pagination`):** `IMP-08` (benchmark 1k/5k/20k rows first, pure parser + optional Web Worker with synchronous test fallback, multi-sheet selector, preview pagination/error filter, `VitePWA` build check).
+   - **Wave C3 (`feat/import-xlsx-template-and-mapping`):** `IMP-10` (`.xlsx` template download + interactive column-mapping UI).
+2. **Safest-First Ordering for `Wave 6C` (`P3-ROUTES-REFACTOR`):**
+   - Execute purely as zero-behavior-change refactors with pre-existing + characterization tests passing first, strictly in order:
+     1. `purchaseRoutes.js` (Wave 6C-1)
+     2. `inventoryOpsRoutes.js` (Wave 6C-2)
+     3. `treasuryRoutes.js` (Wave 6C-3 — Financial Review required)
+     4. `posReturnsRoutes.js` (Wave 6C-4 — Financial Review & idempotency verification required)
