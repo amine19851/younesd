@@ -1,0 +1,696 @@
+const crypto = require('crypto');
+const dbModule = require('../db');
+const { logAudit } = require('./auditService');
+const {
+  normalizeSalePriceDinars,
+  validatePricing,
+  toCents,
+  fromCents,
+  addCents,
+  mulCents,
+} = require('../money');
+const { ceilToDinarCents } = require('../settlementRounding');
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
+const {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+  hasColumn,
+  resolveExistingUserId,
+} = require('./inventoryAdjustmentLedger');
+const { recordCustomerOpeningBalance } = require('./customerOpeningBalanceService');
+const { emitDocumentsDelta, emitLedgerDelta } = require('./realtimeDelta');
+const { findProductByBarcode } = require('./mobileCountService');
+const { isFractionalUnitType } = require('../checkoutGuards');
+
+const MAX_IMPORT_ROWS_PER_REQUEST = 1000;
+const DELTA_EMIT_LIMIT = 200;
+
+function resolveBatchMetadata({ entityType, importBatchId, idempotencyKey }) {
+  const cleanBatchId =
+    typeof importBatchId === 'string' && importBatchId.trim()
+      ? importBatchId.trim().slice(0, 128)
+      : `IMP-${crypto.randomUUID()}`;
+  const cleanKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim().slice(0, 256)
+      : null;
+
+  const hasExplicitBatch = typeof importBatchId === 'string' && importBatchId.trim().length > 0;
+  const lookupKey = cleanKey
+    ? `${entityType}:${cleanKey}`
+    : hasExplicitBatch
+      ? `${entityType}:batch:${cleanBatchId}`
+      : null;
+  const persistKey = lookupKey || `${entityType}:auto:${cleanBatchId}`;
+
+  return { batchId: cleanBatchId, lookupKey, persistKey };
+}
+
+function buildDuplicateReplayPayload(snapshotRaw, fallbackBatchId) {
+  let parsed = {};
+  try {
+    parsed = typeof snapshotRaw === 'string' ? JSON.parse(snapshotRaw) : snapshotRaw || {};
+  } catch {
+    parsed = {};
+  }
+
+  return {
+    ...parsed,
+    success: true,
+    duplicate: true,
+    imported: 0,
+    previousImported: Number(parsed.imported || 0),
+    skipped: Number(parsed.skipped || 0),
+    zeroCostCount: Number(parsed.zeroCostCount || 0),
+    importBatchId: parsed.importBatchId || fallbackBatchId,
+    errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+  };
+}
+
+function findExistingImportBatch(db, lookupKey) {
+  if (!lookupKey) return null;
+  return db
+    .prepare('SELECT response_snapshot FROM import_batches WHERE idempotency_key = ?')
+    .get(lookupKey);
+}
+
+function saveImportBatchRecord(
+  db,
+  {
+    entityType,
+    batchId,
+    idempotencyKey,
+    importedCount,
+    skippedCount,
+    zeroCostCount = 0,
+    adjustmentDocId = null,
+    responseBody,
+    actorId = null,
+  }
+) {
+  db.prepare(
+    `INSERT INTO import_batches (
+      id, entity_type, batch_id, idempotency_key,
+      imported_count, skipped_count, zero_cost_count,
+      adjustment_doc_id, response_snapshot, actor_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    crypto.randomUUID(),
+    entityType,
+    batchId,
+    idempotencyKey,
+    importedCount,
+    skippedCount,
+    zeroCostCount,
+    adjustmentDocId,
+    JSON.stringify(responseBody),
+    actorId
+  );
+}
+
+function executeProductsImport(
+  db,
+  {
+    products,
+    roundTo5,
+    importBatchId = null,
+    idempotencyKey = null,
+    actor = 'system',
+    actorId = null,
+    ip = null,
+    recordStockLedgerEntry = dbModule.recordStockLedgerEntry,
+  }
+) {
+  const shouldRoundTo5 = roundTo5 !== false;
+  if (!Array.isArray(products) || products.length === 0) {
+    return { status: 400, body: { error: 'مصفوفة المنتجات فارغة أو غير صالحة' } };
+  }
+  if (products.length > MAX_IMPORT_ROWS_PER_REQUEST) {
+    return {
+      status: 400,
+      body: {
+        error: `تجاوز الحد الأقصى المسموح به للدفعة (${MAX_IMPORT_ROWS_PER_REQUEST} صف في الطلب)`,
+        code: 'IMPORT_ROW_LIMIT_EXCEEDED',
+        maxRows: MAX_IMPORT_ROWS_PER_REQUEST,
+        receivedRows: products.length,
+      },
+    };
+  }
+
+  const { batchId, lookupKey, persistKey } = resolveBatchMetadata({
+    entityType: 'products',
+    importBatchId,
+    idempotencyKey,
+  });
+
+  const hasImportBatches = hasTable(db, 'import_batches');
+  const hasProductBatchCol = hasColumn(db, 'products', 'import_batch_id');
+  const hasProductUpdatedAt = hasColumn(db, 'products', 'updated_at');
+  const verifiedActorId = resolveExistingUserId(db, actorId);
+
+  if (lookupKey && hasImportBatches) {
+    const existing = findExistingImportBatch(db, lookupKey);
+    if (existing) {
+      return {
+        status: 200,
+        replay: true,
+        body: buildDuplicateReplayPayload(existing.response_snapshot, batchId),
+      };
+    }
+  }
+
+  try {
+    const outcome = db.transaction(prods => {
+      if (lookupKey && hasImportBatches) {
+        const insideExisting = findExistingImportBatch(db, lookupKey);
+        if (insideExisting) {
+          return {
+            replay: true,
+            body: buildDuplicateReplayPayload(insideExisting.response_snapshot, batchId),
+          };
+        }
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      const errors = [];
+      const createdProducts = [];
+      const seenBarcodes = new Set();
+      let totalImportValueCents = 0;
+      let adjustmentDocId = null;
+      let zeroCostCount = 0;
+
+      const extraCols = [
+        ...(hasProductBatchCol ? ['import_batch_id'] : []),
+        ...(hasProductUpdatedAt ? ['updated_at'] : []),
+      ];
+      const insertSql = `
+        INSERT INTO products (
+          barcode, name, category,
+          buyPrice, sellPrice, buyPriceCents, sellPriceCents,
+          shopStock, warehouseStock, minStock, status, idempotencyKey${
+            extraCols.length > 0 ? `, ${extraCols.join(', ')}` : ''
+          }
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${
+          hasProductBatchCol ? ', ?' : ''
+        }${hasProductUpdatedAt ? ", datetime('now')" : ''})
+      `;
+      const insertStmt = db.prepare(insertSql);
+
+      for (let i = 0; i < prods.length; i++) {
+        const p = prods[i] || {};
+        try {
+          const cleanName =
+            typeof p.name === 'string' ? p.name.trim() : String(p.name || '').trim();
+          const barcode = String(p.barcode || '').trim();
+          const category = String(p.category || 'عام').trim() || 'عام';
+          if (
+            !cleanName ||
+            !barcode ||
+            p.price === undefined ||
+            p.price === null ||
+            p.price === ''
+          ) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: بيانات مفقودة`);
+            continue;
+          }
+
+          if (seenBarcodes.has(barcode) || findProductByBarcode(db, barcode)) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: الباركود ${barcode} موجود مسبقاً`);
+            continue;
+          }
+
+          const rawPrice = Number(p.price);
+          if (!Number.isFinite(rawPrice) || rawPrice <= 0) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: سعر البيع يجب أن يكون أكبر من 0`);
+            continue;
+          }
+          const sellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
+          const buyPrice =
+            p.cost !== undefined && p.cost !== '' && p.cost !== null ? Number(p.cost) : 0;
+          if (!Number.isFinite(buyPrice) || buyPrice < 0) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: سعر التكلفة غير صالح`);
+            continue;
+          }
+
+          const shopStock =
+            p.stock !== undefined && p.stock !== '' && p.stock !== null ? Number(p.stock) : 0;
+          const warehouseStock =
+            p.warehouseStock !== undefined && p.warehouseStock !== '' && p.warehouseStock !== null
+              ? Number(p.warehouseStock)
+              : 0;
+          if (
+            !Number.isFinite(shopStock) ||
+            shopStock < 0 ||
+            !Number.isFinite(warehouseStock) ||
+            warehouseStock < 0
+          ) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: كمية المخزون لا يمكن أن تكون سالبة`);
+            continue;
+          }
+
+          const allowsFraction =
+            p.isScale === true || p.isScale === 1 || isFractionalUnitType(p.unitType);
+          if (
+            !allowsFraction &&
+            (!Number.isInteger(shopStock) || !Number.isInteger(warehouseStock))
+          ) {
+            skipped++;
+            errors.push(
+              `السطر ${p.row || i + 1}: كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً`
+            );
+            continue;
+          }
+
+          const sellPriceCents = toCents(sellPrice);
+          const buyPriceCents = toCents(buyPrice);
+          const rowIdemKey = crypto.randomUUID();
+
+          const priceCheck = validatePricing(buyPrice, { sellPrice });
+          if (!priceCheck.valid) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: سعر البيع أقل من سعر التكلفة`);
+            continue;
+          }
+
+          const totalQty = shopStock + warehouseStock;
+          const initialStatus = totalQty <= 0 ? 'out' : totalQty <= 10 ? 'low' : 'good';
+
+          const params = [
+            barcode,
+            cleanName,
+            category,
+            buyPrice,
+            sellPrice,
+            buyPriceCents,
+            sellPriceCents,
+            shopStock,
+            warehouseStock,
+            10,
+            initialStatus,
+            rowIdemKey,
+            ...(hasProductBatchCol ? [batchId] : []),
+          ];
+
+          const info = insertStmt.run(...params);
+          const newId = info.lastInsertRowid;
+          seenBarcodes.add(barcode);
+
+          if (shopStock > 0) {
+            recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'shop',
+              qtyChange: shopStock,
+              valuationRateCents: buyPriceCents,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: actor || 'system',
+            });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, shopStock)
+            );
+          }
+          if (warehouseStock > 0) {
+            recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'warehouse',
+              qtyChange: warehouseStock,
+              valuationRateCents: buyPriceCents,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: actor || 'system',
+            });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, warehouseStock)
+            );
+          }
+          if ((shopStock > 0 || warehouseStock > 0) && buyPriceCents <= 0) {
+            zeroCostCount++;
+          }
+
+          createdProducts.push({ id: newId, name: cleanName, barcode });
+          imported++;
+        } catch (err) {
+          if (isStockLedgerError(err)) throw err;
+          skipped++;
+          errors.push(`السطر ${p.row || i + 1}: ${err.message}`);
+        }
+      }
+
+      if (totalImportValueCents > 0) {
+        const docRes = recordInventoryVarianceDocAndLedger(db, {
+          rawValueCents: totalImportValueCents,
+          docPrefix: 'DOC-INV-CSV',
+          voucherType: 'CSV Import',
+          reference: 'CSV_IMPORT',
+          description: 'استيراد أرصدة افتتاحية للمنتجات',
+          metadata: {
+            importedCount: imported,
+            zeroCostCount,
+            voucherRef: 'CSV_IMPORT',
+            importBatchId: batchId,
+          },
+          actorId: verifiedActorId,
+        });
+        adjustmentDocId = docRes?.docId || null;
+      }
+
+      logAudit(
+        actor,
+        'IMPORT_PRODUCTS',
+        'products',
+        null,
+        { imported, skipped, zeroCostCount, importBatchId: batchId },
+        ip
+      );
+
+      const responseBody = {
+        success: true,
+        importBatchId: batchId,
+        imported,
+        skipped,
+        errors,
+        createdProducts,
+        adjustmentDocId,
+        zeroCostCount,
+      };
+
+      if (hasImportBatches) {
+        saveImportBatchRecord(db, {
+          entityType: 'products',
+          batchId,
+          idempotencyKey: persistKey,
+          importedCount: imported,
+          skippedCount: skipped,
+          zeroCostCount,
+          adjustmentDocId,
+          responseBody,
+          actorId: verifiedActorId,
+        });
+      }
+
+      return {
+        replay: false,
+        body: responseBody,
+        createdProducts,
+        adjustmentDocId,
+      };
+    })(products);
+
+    return { status: 200, ...outcome };
+  } catch (err) {
+    if (lookupKey && hasImportBatches && String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const concurrent = findExistingImportBatch(db, lookupKey);
+      if (concurrent) {
+        return {
+          status: 200,
+          replay: true,
+          body: buildDuplicateReplayPayload(concurrent.response_snapshot, batchId),
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+function emitProductsImportRealtime(io, db, outcome) {
+  if (!io || outcome.replay || !outcome.body) return;
+  const { imported, createdProducts, adjustmentDocId } = outcome.body;
+  if (imported > 0) {
+    if (
+      Array.isArray(createdProducts) &&
+      createdProducts.length > 0 &&
+      createdProducts.length <= DELTA_EMIT_LIMIT
+    ) {
+      const ids = createdProducts.map(p => p.id).filter(Boolean);
+      if (ids.length > 0) {
+        const placeholders = ids.map(() => '?').join(', ');
+        const rows = db.prepare(`SELECT * FROM products WHERE id IN (${placeholders})`).all(...ids);
+        if (rows.length > 0) {
+          io.emit('products_delta', rows);
+        } else {
+          io.emit('products_updated', { refresh: true });
+        }
+      } else {
+        io.emit('products_updated', { refresh: true });
+      }
+    } else {
+      io.emit('products_updated', { refresh: true });
+    }
+    io.emit('stock_ledger_updated', true);
+  }
+  if (adjustmentDocId) {
+    emitDocumentsDelta(io, db, [adjustmentDocId]);
+    emitLedgerDelta(io, db, adjustmentDocId);
+  }
+}
+
+function executeCustomersImport(
+  db,
+  {
+    customers,
+    importBatchId = null,
+    idempotencyKey = null,
+    actor = 'system',
+    actorId = null,
+    ip = null,
+  }
+) {
+  if (!Array.isArray(customers) || customers.length === 0) {
+    return { status: 400, body: { error: 'مصفوفة الزبائن فارغة أو غير صالحة' } };
+  }
+  if (customers.length > MAX_IMPORT_ROWS_PER_REQUEST) {
+    return {
+      status: 400,
+      body: {
+        error: `تجاوز الحد الأقصى المسموح به للدفعة (${MAX_IMPORT_ROWS_PER_REQUEST} صف في الطلب)`,
+        code: 'IMPORT_ROW_LIMIT_EXCEEDED',
+        maxRows: MAX_IMPORT_ROWS_PER_REQUEST,
+        receivedRows: customers.length,
+      },
+    };
+  }
+
+  const { batchId, lookupKey, persistKey } = resolveBatchMetadata({
+    entityType: 'customers',
+    importBatchId,
+    idempotencyKey,
+  });
+
+  const hasImportBatches = hasTable(db, 'import_batches');
+  const hasCustomerBatchCol = hasColumn(db, 'customers', 'import_batch_id');
+  const verifiedActorId = resolveExistingUserId(db, actorId);
+  const openingSchemaInfo = {
+    hasDocuments: hasTable(db, 'documents'),
+    hasLedger: hasTable(db, 'ledger'),
+    hasCashierUserId: hasColumn(db, 'documents', 'cashier_user_id'),
+    hasAmountCents: hasColumn(db, 'documents', 'amountCents'),
+    resolvedActorId: verifiedActorId,
+  };
+
+  if (lookupKey && hasImportBatches) {
+    const existing = findExistingImportBatch(db, lookupKey);
+    if (existing) {
+      return {
+        status: 200,
+        replay: true,
+        body: buildDuplicateReplayPayload(existing.response_snapshot, batchId),
+      };
+    }
+  }
+
+  try {
+    const outcome = db.transaction(custs => {
+      if (lookupKey && hasImportBatches) {
+        const insideExisting = findExistingImportBatch(db, lookupKey);
+        if (insideExisting) {
+          return {
+            replay: true,
+            body: buildDuplicateReplayPayload(insideExisting.response_snapshot, batchId),
+          };
+        }
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      const errors = [];
+      const openingDocIds = [];
+      const seenPhones = new Set();
+
+      const insertSql = `
+        INSERT INTO customers (
+          name, phone, address, creditLimit, creditLimitCents, currentDebt, currentDebtCents${
+            hasCustomerBatchCol ? ', import_batch_id' : ''
+          }
+        ) VALUES (?, ?, ?, ?, ?, ?, ?${hasCustomerBatchCol ? ', ?' : ''})
+      `;
+      const insertStmt = db.prepare(insertSql);
+      const findPhoneStmt = db.prepare(
+        "SELECT id FROM customers WHERE phone = ? AND (status IS NULL OR status != 'archived')"
+      );
+
+      for (let i = 0; i < custs.length; i++) {
+        const c = custs[i] || {};
+        try {
+          if (!c.name) {
+            skipped++;
+            errors.push(`السطر ${c.row || i + 1}: الاسم مفقود`);
+            continue;
+          }
+
+          const phone = String(c.phone || c.barcode || '').trim();
+          if (phone) {
+            if (seenPhones.has(phone) || findPhoneStmt.get(phone)) {
+              skipped++;
+              errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
+              continue;
+            }
+          }
+
+          const hasExplicitLimit =
+            c.creditLimit !== undefined && c.creditLimit !== null && c.creditLimit !== '';
+          const creditLimit = hasExplicitLimit ? Number(c.creditLimit) : 10000;
+          const rawDebt = Number(c.debt ?? c.balance ?? 0);
+          if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+            skipped++;
+            errors.push(`السطر ${c.row || i + 1}: سقف الائتمان غير صالح`);
+            continue;
+          }
+          if (!Number.isFinite(rawDebt) || rawDebt < 0) {
+            skipped++;
+            errors.push(`السطر ${c.row || i + 1}: مبلغ الدين لا يمكن أن يكون سالباً`);
+            continue;
+          }
+
+          const creditLimitCents = toCents(creditLimit);
+          const rawDebtCents = toCents(rawDebt);
+          const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
+          const currentDebt = fromCents(wholeDebtCents);
+          const cleanName = String(c.name).trim();
+
+          const params = [
+            cleanName,
+            phone,
+            c.address || '',
+            creditLimit,
+            creditLimitCents,
+            currentDebt,
+            wholeDebtCents,
+            ...(hasCustomerBatchCol ? [batchId] : []),
+          ];
+          const info = insertStmt.run(...params);
+          if (phone) {
+            seenPhones.add(phone);
+          }
+
+          if (wholeDebtCents > 0) {
+            const openingDoc = recordCustomerOpeningBalance(db, {
+              customerId: info.lastInsertRowid,
+              customerName: cleanName,
+              openingDebtCents: wholeDebtCents,
+              actorId: verifiedActorId,
+              source: 'Customer CSV Opening Balance',
+              importBatchId: batchId,
+              schemaInfo: openingSchemaInfo,
+            });
+            if (openingDoc?.docId) {
+              openingDocIds.push(openingDoc.docId);
+            }
+          }
+
+          imported++;
+        } catch (err) {
+          skipped++;
+          errors.push(`السطر ${c.row || i + 1}: ${err.message}`);
+        }
+      }
+
+      logAudit(
+        actor,
+        'IMPORT_CUSTOMERS',
+        'customers',
+        null,
+        { imported, skipped, importBatchId: batchId },
+        ip
+      );
+
+      const responseBody = {
+        success: true,
+        importBatchId: batchId,
+        imported,
+        skipped,
+        errors,
+      };
+
+      if (hasImportBatches) {
+        saveImportBatchRecord(db, {
+          entityType: 'customers',
+          batchId,
+          idempotencyKey: persistKey,
+          importedCount: imported,
+          skippedCount: skipped,
+          zeroCostCount: 0,
+          adjustmentDocId: null,
+          responseBody,
+          actorId: verifiedActorId,
+        });
+      }
+
+      return {
+        replay: false,
+        body: responseBody,
+        openingDocIds,
+      };
+    })(customers);
+
+    return { status: 200, ...outcome };
+  } catch (err) {
+    if (lookupKey && hasImportBatches && String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const concurrent = findExistingImportBatch(db, lookupKey);
+      if (concurrent) {
+        return {
+          status: 200,
+          replay: true,
+          body: buildDuplicateReplayPayload(concurrent.response_snapshot, batchId),
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+function emitCustomersImportRealtime(io, db, outcome) {
+  if (!io || outcome.replay || !outcome.body) return;
+  const openingDocIds = outcome.openingDocIds || [];
+  if (openingDocIds.length > 0) {
+    if (openingDocIds.length <= DELTA_EMIT_LIMIT) {
+      emitDocumentsDelta(io, db, openingDocIds);
+      const placeholders = openingDocIds.map(() => '?').join(', ');
+      const ledgerRows = db
+        .prepare(`SELECT * FROM ledger WHERE documentRef IN (${placeholders})`)
+        .all(...openingDocIds);
+      emitLedgerDelta(io, ledgerRows);
+    } else {
+      io.emit('documents_updated', { refresh: true });
+      io.emit('ledger_updated', { refresh: true });
+    }
+  }
+  if (outcome.body.imported > 0) {
+    io.emit('customers_updated', { refresh: true });
+  }
+}
+
+module.exports = {
+  MAX_IMPORT_ROWS_PER_REQUEST,
+  executeProductsImport,
+  emitProductsImportRealtime,
+  executeCustomersImport,
+  emitCustomersImportRealtime,
+};
