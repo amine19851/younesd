@@ -100,7 +100,7 @@ describe('ImportCenterSettings - Wave C1 Error Report, Explicit Offline Notice &
     expect(csvText).toContain('PREVIEW_VALIDATION_ERROR');
     expect(csvText).toContain('الباركود مفقود');
     // Formula-injection neutralization check: leading '=' must be prefixed with single quote
-    expect(csvText).toContain("\"'=HYPERLINK");
+    expect(csvText).toContain('"\'=HYPERLINK');
     expect(toast.success).toHaveBeenCalledWith('تم تنزيل تقرير الأخطاء (1 صف)');
   });
 
