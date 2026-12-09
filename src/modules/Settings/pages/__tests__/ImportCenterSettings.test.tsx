@@ -341,7 +341,7 @@ describe('ImportCenterSettings (AF-01)', () => {
     expect(retryMeta).toHaveLength(4);
     expect(retryMeta[2]).toEqual(retryMeta[0]);
     expect(retryMeta[3]).toEqual(retryMeta[1]);
-  }, 90000);
+  }, 25000);
 
   it('triggers download when download template button is clicked', () => {
     render(<ImportCenterSettings />);

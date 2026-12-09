@@ -1,0 +1,527 @@
+import * as XLSX from '@e965/xlsx';
+import { parseCSV } from '../../../shared/utils/csvParser';
+import {
+  isFractionalImportUnit,
+  normalizeImportSalePriceDinars,
+  normalizeImportUnitType,
+  parseImportBooleanFlag,
+} from './importPreviewHelpers';
+
+export type ImportEntityType = 'products' | 'customers';
+
+export interface PreviewRow {
+  row: number;
+  name: string;
+  barcode: string;
+  price: number;
+  category?: string;
+  cost?: number;
+  stock?: number;
+  warehouseStock?: number;
+  unitType?: string;
+  isScale?: boolean;
+  minStock?: number;
+  phone?: string;
+  address?: string;
+  debt?: number;
+  creditLimit?: number;
+  status: string;
+  error?: string;
+}
+
+export interface EvaluatedPreviewRow extends PreviewRow {
+  effectivePrice: number;
+}
+
+export interface ParseImportPayload {
+  kind: 'csv' | 'excel';
+  text?: string;
+  buffer?: ArrayBuffer;
+  activeTab: ImportEntityType;
+  sheetName?: string;
+  existingBarcodes: string[];
+  existingPhones: string[];
+}
+
+export interface ParsedImportDataset {
+  sheetNames: string[];
+  selectedSheet: string;
+  rows: PreviewRow[];
+}
+
+export interface ImportWorkerRequest {
+  id: number;
+  payload: ParseImportPayload;
+}
+
+export interface ImportWorkerResponse {
+  id: number;
+  ok: boolean;
+  result?: ParsedImportDataset;
+  error?: string;
+}
+
+const TEXT_PRESERVED_KEYS = new Set([
+  'barcode',
+  'باركود',
+  'الباركود',
+  'phone',
+  'هاتف',
+  'رقم الهاتف',
+  'name',
+  'اسم',
+  'الاسم',
+  'address',
+  'عنوان',
+  'العنوان',
+  'category',
+  'التصنيف',
+  'تصنيف',
+  'الفئة',
+  'unit',
+  'unittype',
+  'الوحدة',
+  'نوع الوحدة',
+  'scale',
+  'isscale',
+  'ميزان',
+  'بالوزن',
+  'قابل للتجزئة',
+  'منتج ميزان',
+]);
+
+export function parseLocalizedNumber(raw: unknown): number {
+  if (typeof raw === 'number') return raw;
+  const s = String(raw ?? '')
+    .trim()
+    .replace(/\u00a0/g, '')
+    .replace(/\s+/g, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    // Whichever separator appears last is decimal; the other is thousands separator
+    if (lastComma > lastDot) {
+      return Number(s.replace(/\./g, '').replace(',', '.'));
+    }
+    return Number(s.replace(/,/g, ''));
+  }
+  if (lastComma !== -1) {
+    return Number(s.replace(',', '.'));
+  }
+  return Number(s);
+}
+
+function formatExcelCellForImport(
+  keyLower: string,
+  cell: XLSX.CellObject | undefined
+): { value: string; hasContent: boolean } {
+  if (!cell || cell.t === 'z') {
+    return { value: '', hasContent: false };
+  }
+
+  const rawVal = cell.v;
+  let cellStr: string;
+  if (TEXT_PRESERVED_KEYS.has(keyLower)) {
+    const fmtStr = String(cell.w !== undefined ? cell.w : XLSX.utils.format_cell(cell)).trim();
+    // Guard against scientific notation fallback if Excel cell was formatted as General number >11 digits
+    if (typeof rawVal === 'number' && Number.isSafeInteger(rawVal) && /e\+/i.test(fmtStr)) {
+      cellStr = String(rawVal);
+    } else {
+      cellStr = fmtStr;
+    }
+  } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+    cellStr = String(rawVal);
+  } else {
+    const fmtVal = cell.w !== undefined ? cell.w : XLSX.utils.format_cell(cell);
+    cellStr = String(fmtVal ?? rawVal ?? '').trim();
+  }
+
+  return { value: cellStr, hasContent: cellStr !== '' };
+}
+
+/**
+ * Extracts normalized `{ [lowercaseHeader]: string }` records from an Excel worksheet in a
+ * single cell pass, using SheetJS dense array storage (`!data`) when available to avoid V8
+ * dictionary object overhead on 5k-20k+ row sheets.
+ */
+export function extractWorksheetNormalizedRows(
+  worksheet: XLSX.WorkSheet
+): Record<string, string>[] {
+  const ref = worksheet['!ref'];
+  const denseData = (worksheet as XLSX.WorkSheet & { '!data'?: (XLSX.CellObject | undefined)[][] })[
+    '!data'
+  ];
+
+  if (Array.isArray(denseData)) {
+    if (denseData.length <= 1) return [];
+    const range = ref ? XLSX.utils.decode_range(ref) : null;
+    const headerRowIndex = range ? range.s.r : 0;
+    const endRowIndex = range ? Math.min(range.e.r, denseData.length - 1) : denseData.length - 1;
+    if (endRowIndex <= headerRowIndex) return [];
+
+    const headerRow = denseData[headerRowIndex];
+    if (!headerRow) return [];
+
+    const columns: Array<{ col: number; key: string }> = [];
+    for (let c = 0; c < headerRow.length; c++) {
+      const headerCell = headerRow[c];
+      if (!headerCell || headerCell.t === 'z') continue;
+      const rawHeader =
+        headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
+      const keyLower = String(rawHeader ?? '')
+        .trim()
+        .toLowerCase();
+      if (keyLower) {
+        columns.push({ col: c, key: keyLower });
+      }
+    }
+    if (columns.length === 0) return [];
+
+    const rows: Record<string, string>[] = [];
+    for (let r = headerRowIndex + 1; r <= endRowIndex; r++) {
+      const denseRow = denseData[r];
+      if (!denseRow) continue;
+      const cleanObj: Record<string, string> = {};
+      let hasValue = false;
+
+      for (let i = 0; i < columns.length; i++) {
+        const colInfo = columns[i]!;
+        const { value, hasContent } = formatExcelCellForImport(colInfo.key, denseRow[colInfo.col]);
+        if (hasContent) hasValue = true;
+        cleanObj[colInfo.key] = value;
+      }
+
+      if (hasValue) {
+        rows.push(cleanObj);
+      }
+    }
+    return rows;
+  }
+
+  if (!ref) return [];
+
+  const range = XLSX.utils.decode_range(ref);
+  if (range.e.r <= range.s.r) return [];
+
+  const columns: Array<{ colLetter: string; key: string }> = [];
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const colLetter = XLSX.utils.encode_col(c);
+    const headerCell = worksheet[`${colLetter}${range.s.r + 1}`] as XLSX.CellObject | undefined;
+    if (!headerCell || headerCell.t === 'z') continue;
+    const rawHeader =
+      headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
+    const keyLower = String(rawHeader ?? '')
+      .trim()
+      .toLowerCase();
+    if (keyLower) {
+      columns.push({ colLetter, key: keyLower });
+    }
+  }
+
+  if (columns.length === 0) return [];
+
+  const rows: Record<string, string>[] = [];
+  for (let r = range.s.r + 1; r <= range.e.r; r++) {
+    const cleanObj: Record<string, string> = {};
+    let hasValue = false;
+    const rowNumberLabel = String(r + 1);
+
+    for (let i = 0; i < columns.length; i++) {
+      const colInfo = columns[i]!;
+      const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
+        | XLSX.CellObject
+        | undefined;
+      const { value, hasContent } = formatExcelCellForImport(colInfo.key, cell);
+      if (hasContent) hasValue = true;
+      cleanObj[colInfo.key] = value;
+    }
+
+    if (hasValue) {
+      rows.push(cleanObj);
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Normalizes and validates parsed spreadsheet records against active import rules and store duplicates.
+ */
+export function parseRawImportRows(
+  parsed: Record<string, string>[],
+  activeTab: ImportEntityType,
+  existingBarcodeSet: ReadonlySet<string>,
+  existingPhoneSet: ReadonlySet<string>
+): PreviewRow[] {
+  const seenBarcodes = new Set<string>();
+  const seenPhones = new Set<string>();
+
+  return parsed.map((row, idx) => {
+    if (activeTab === 'products') {
+      const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+      const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
+      const price = parseLocalizedNumber(
+        row['price'] || row['سعر'] || row['السعر'] || row['سعر البيع'] || '0'
+      );
+      const category = (
+        row['category'] ||
+        row['التصنيف'] ||
+        row['تصنيف'] ||
+        row['الفئة'] ||
+        ''
+      ).trim();
+      const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'] ?? row['الشراء'];
+      const cost =
+        rawCost !== undefined && String(rawCost).trim() !== ''
+          ? parseLocalizedNumber(rawCost)
+          : undefined;
+      const rawStock =
+        row['stock'] ?? row['الكمية'] ?? row['المخزون'] ?? row['مخزون المحل'] ?? row['المحل'];
+      const stock =
+        rawStock !== undefined && String(rawStock).trim() !== ''
+          ? parseLocalizedNumber(rawStock)
+          : undefined;
+      const rawWarehouseStock =
+        row['warehousestock'] ??
+        row['مخزون المستودع'] ??
+        row['المستودع'] ??
+        row['المخزن'] ??
+        row['الكمية بالمستودع'];
+      const warehouseStock =
+        rawWarehouseStock !== undefined && String(rawWarehouseStock).trim() !== ''
+          ? parseLocalizedNumber(rawWarehouseStock)
+          : undefined;
+      const unitType = normalizeImportUnitType(
+        row['unittype'] ?? row['unit'] ?? row['الوحدة'] ?? row['نوع الوحدة']
+      );
+      const isScale = parseImportBooleanFlag(
+        row['isscale'] ??
+          row['scale'] ??
+          row['ميزان'] ??
+          row['بالوزن'] ??
+          row['قابل للتجزئة'] ??
+          row['منتج ميزان']
+      );
+      const rawMinStock = row['minstock'] ?? row['الحد الأدنى'] ?? row['حد التنبيه'];
+      const minStock =
+        rawMinStock !== undefined && String(rawMinStock).trim() !== ''
+          ? parseLocalizedNumber(rawMinStock)
+          : undefined;
+
+      const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
+      const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
+      const hasValidWarehouseStock =
+        warehouseStock === undefined || (Number.isFinite(warehouseStock) && warehouseStock >= 0);
+      const hasValidMinStock =
+        minStock === undefined ||
+        (Number.isFinite(minStock) && minStock >= 0 && Number.isInteger(minStock));
+      const allowsFraction = isFractionalImportUnit(unitType, isScale);
+      const effectiveShopStock = stock ?? 0;
+      const effectiveWarehouseStock = warehouseStock ?? 0;
+      const fractionalViolation =
+        !allowsFraction &&
+        hasValidStock &&
+        hasValidWarehouseStock &&
+        (!Number.isInteger(effectiveShopStock) || !Number.isInteger(effectiveWarehouseStock));
+
+      let isValid =
+        name.length > 0 &&
+        barcode.length > 0 &&
+        Number.isFinite(price) &&
+        price > 0 &&
+        hasValidCost &&
+        hasValidStock &&
+        hasValidWarehouseStock &&
+        hasValidMinStock &&
+        !fractionalViolation;
+
+      let error: string | undefined = undefined;
+      if (!name.length) {
+        error = 'اسم المنتج مفقود';
+      } else if (!barcode.length) {
+        error = 'الباركود مفقود';
+      } else if (seenBarcodes.has(barcode)) {
+        isValid = false;
+        error = 'الباركود مكرر داخل نفس الملف';
+      } else if (existingBarcodeSet.has(barcode)) {
+        isValid = false;
+        error = 'الباركود موجود مسبقاً في المتجر';
+      } else if (!Number.isFinite(price) || price <= 0) {
+        error = 'السعر غير صالح';
+      } else if (!hasValidCost || !hasValidStock || !hasValidWarehouseStock || !hasValidMinStock) {
+        error = 'التكلفة أو المخزون غير صالحين';
+      } else if (fractionalViolation) {
+        error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
+      }
+
+      if (barcode.length > 0) {
+        seenBarcodes.add(barcode);
+      }
+
+      return {
+        row: idx + 2,
+        name,
+        barcode,
+        price: Number.isFinite(price) ? price : 0,
+        ...(category ? { category } : {}),
+        ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
+        ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
+        ...(warehouseStock !== undefined && Number.isFinite(warehouseStock)
+          ? { warehouseStock }
+          : {}),
+        ...(unitType ? { unitType } : {}),
+        ...(isScale !== undefined ? { isScale } : {}),
+        ...(minStock !== undefined && Number.isFinite(minStock) ? { minStock } : {}),
+        status: isValid ? 'valid' : 'error',
+        error,
+      };
+    }
+
+    const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+    const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
+    const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
+    const rawDebt =
+      row['debt'] ??
+      row['دين'] ??
+      row['الدين'] ??
+      row['الدين الافتتاحي'] ??
+      row['الرصيد'] ??
+      row['الرصيد الافتتاحي'];
+    const debt =
+      rawDebt !== undefined && String(rawDebt).trim() !== ''
+        ? parseLocalizedNumber(rawDebt)
+        : undefined;
+    const rawCredit =
+      row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'] ?? row['الحد الائتماني'];
+    const creditLimit =
+      rawCredit !== undefined && String(rawCredit).trim() !== ''
+        ? parseLocalizedNumber(rawCredit)
+        : undefined;
+
+    const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
+    const hasValidCredit =
+      creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
+
+    let isValid = name.length > 0 && hasValidDebt && hasValidCredit;
+    let error: string | undefined = undefined;
+
+    if (!name.length) {
+      error = 'الاسم مفقود';
+    } else if (!hasValidDebt || !hasValidCredit) {
+      error = 'قيمة الدين أو سقف الائتمان غير صالحة';
+    } else if (phone && seenPhones.has(phone)) {
+      isValid = false;
+      error = 'رقم الهاتف مكرر داخل نفس الملف';
+    } else if (phone && existingPhoneSet.has(phone)) {
+      isValid = false;
+      error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
+    }
+
+    if (phone) {
+      seenPhones.add(phone);
+    }
+
+    return {
+      row: idx + 2,
+      name,
+      barcode: phone,
+      price: 0,
+      phone,
+      address,
+      ...(debt !== undefined && Number.isFinite(debt) ? { debt } : {}),
+      ...(creditLimit !== undefined && Number.isFinite(creditLimit) ? { creditLimit } : {}),
+      status: isValid ? 'valid' : 'error',
+      error,
+    };
+  });
+}
+
+/**
+ * Pure entry point executed both inside the import Web Worker and synchronously in fallback mode.
+ */
+export function parseImportPayload(payload: ParseImportPayload): ParsedImportDataset {
+  const existingBarcodeSet = new Set(payload.existingBarcodes);
+  const existingPhoneSet = new Set(payload.existingPhones);
+
+  if (payload.kind === 'csv') {
+    const parsed = parseCSV(payload.text ?? '');
+    return {
+      sheetNames: [],
+      selectedSheet: '',
+      rows: parseRawImportRows(parsed, payload.activeTab, existingBarcodeSet, existingPhoneSet),
+    };
+  }
+
+  if (!payload.buffer) {
+    throw new Error('تعذر قراءة محتوى ملف Excel');
+  }
+
+  const workbook = XLSX.read(payload.buffer, { type: 'array', dense: true });
+  const sheetNames = workbook.SheetNames || [];
+  if (sheetNames.length === 0) {
+    throw new Error('ملف Excel فارغ ولا يحتوي على أي صفحة بيانات');
+  }
+
+  const targetSheet =
+    payload.sheetName && sheetNames.includes(payload.sheetName)
+      ? payload.sheetName
+      : sheetNames[0]!;
+  const worksheet = workbook.Sheets[targetSheet];
+
+  if (!worksheet) {
+    if (sheetNames.length > 1) {
+      return {
+        sheetNames,
+        selectedSheet: targetSheet,
+        rows: [],
+      };
+    }
+    throw new Error('صفحة البيانات في ملف Excel غير صالحة أو فارغة');
+  }
+
+  const normalizedRows = extractWorksheetNormalizedRows(worksheet);
+  return {
+    sheetNames,
+    selectedSheet: targetSheet,
+    rows: parseRawImportRows(
+      normalizedRows,
+      payload.activeTab,
+      existingBarcodeSet,
+      existingPhoneSet
+    ),
+  };
+}
+
+/**
+ * Recomputes effective rounded price and cost>=price validation reactively without re-parsing the file.
+ */
+export function evaluatePreviewRows(
+  previewData: PreviewRow[],
+  activeTab: ImportEntityType,
+  roundTo5: boolean
+): EvaluatedPreviewRow[] {
+  return previewData.map(row => {
+    if (activeTab !== 'products') {
+      return { ...row, effectivePrice: row.price };
+    }
+    const effectivePrice =
+      Number.isFinite(row.price) && row.price > 0
+        ? roundTo5
+          ? normalizeImportSalePriceDinars(row.price)
+          : row.price
+        : 0;
+    if (row.status === 'valid' && row.cost !== undefined && effectivePrice < row.cost) {
+      return {
+        ...row,
+        effectivePrice,
+        status: 'error',
+        error: 'سعر البيع أقل من سعر التكلفة',
+      };
+    }
+    return {
+      ...row,
+      effectivePrice,
+    };
+  });
+}

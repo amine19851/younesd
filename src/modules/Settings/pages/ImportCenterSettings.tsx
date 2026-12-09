@@ -2,10 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import {
   UploadCloud,
   FileSpreadsheet,
-  CheckCircle2,
   AlertCircle,
-  AlertTriangle,
-  ShieldCheck,
   WifiOff,
   X,
   Users,
@@ -13,20 +10,9 @@ import {
   Download,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import * as XLSX from '@e965/xlsx';
-import { parseCSV } from '../../../shared/utils/csvParser';
 import { apiFetch, ProductsAPI, CustomersAPI, SystemAPI } from '../../../api/client';
 import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import { useStore } from '../../../store/useStore';
-import {
-  DEFAULT_CUSTOMER_CREDIT_LIMIT,
-  DEFAULT_PRODUCT_MIN_STOCK,
-  formatImportUnitLabel,
-  isFractionalImportUnit,
-  normalizeImportSalePriceDinars,
-  normalizeImportUnitType,
-  parseImportBooleanFlag,
-} from '../utils/importPreviewHelpers';
 import {
   buildImportErrorsCsv,
   computeFileSha256Hex,
@@ -35,6 +21,13 @@ import {
   type ImportReportErrorEntry,
   type StructuredImportErrorDetail,
 } from '../utils/importErrorReport';
+import {
+  evaluatePreviewRows,
+  type EvaluatedPreviewRow,
+  type PreviewRow,
+} from '../utils/importFileParser';
+import { parseImportFileAsync } from '../utils/importParserClient';
+import ImportPreviewSection, { type PreviewStatusFilter } from '../components/ImportPreviewSection';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 export const IMPORT_CHUNK_SIZE = 500;
@@ -61,52 +54,6 @@ function chunkItems<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
-interface PreviewRow {
-  row: number;
-  name: string;
-  barcode: string;
-  price: number;
-  category?: string;
-  cost?: number;
-  stock?: number;
-  warehouseStock?: number;
-  unitType?: string;
-  isScale?: boolean;
-  minStock?: number;
-  phone?: string;
-  address?: string;
-  debt?: number;
-  creditLimit?: number;
-  status: string;
-  error?: string;
-}
-
-interface EvaluatedPreviewRow extends PreviewRow {
-  effectivePrice: number;
-}
-
-function parseLocalizedNumber(raw: unknown): number {
-  if (typeof raw === 'number') return raw;
-  const s = String(raw ?? '')
-    .trim()
-    .replace(/\u00a0/g, '')
-    .replace(/\s+/g, '');
-  if (!s) return NaN;
-  const lastComma = s.lastIndexOf(',');
-  const lastDot = s.lastIndexOf('.');
-  if (lastComma !== -1 && lastDot !== -1) {
-    // Whichever separator appears last is decimal; the other is thousands separator
-    if (lastComma > lastDot) {
-      return Number(s.replace(/\./g, '').replace(',', '.'));
-    }
-    return Number(s.replace(/,/g, ''));
-  }
-  if (lastComma !== -1) {
-    return Number(s.replace(',', '.'));
-  }
-  return Number(s);
-}
-
 export default function ImportCenterSettings() {
   const currentUser = useStore(state => state.currentUser);
   const existingProducts = useStore(state => state.products);
@@ -123,6 +70,11 @@ export default function ImportCenterSettings() {
   const roundTo5 =
     roundTo5Override ?? (typeof settingsRoundTo5 === 'boolean' ? settingsRoundTo5 : true);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
+  const [sheetNames, setSheetNames] = useState<string[]>([]);
+  const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<PreviewStatusFilter>('all');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [importBatchId, setImportBatchId] = useState<string>('');
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
@@ -130,33 +82,13 @@ export default function ImportCenterSettings() {
   const [offlineErrorMessage, setOfflineErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileSha256Ref = useRef<{ file: File; sha256: string | null } | null>(null);
+  const parseRequestIdRef = useRef(0);
   const isSubmittingRef = useRef(false);
 
-  const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(() => {
-    return previewData.map(row => {
-      if (activeTab !== 'products') {
-        return { ...row, effectivePrice: row.price };
-      }
-      const effectivePrice =
-        Number.isFinite(row.price) && row.price > 0
-          ? roundTo5
-            ? normalizeImportSalePriceDinars(row.price)
-            : row.price
-          : 0;
-      if (row.status === 'valid' && row.cost !== undefined && effectivePrice < row.cost) {
-        return {
-          ...row,
-          effectivePrice,
-          status: 'error',
-          error: 'سعر البيع أقل من سعر التكلفة',
-        };
-      }
-      return {
-        ...row,
-        effectivePrice,
-      };
-    });
-  }, [activeTab, previewData, roundTo5]);
+  const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(
+    () => evaluatePreviewRows(previewData, activeTab, roundTo5),
+    [activeTab, previewData, roundTo5]
+  );
 
   const validEvaluatedRows = useMemo(
     () => evaluatedPreviewData.filter(d => d.status === 'valid'),
@@ -202,215 +134,78 @@ export default function ImportCenterSettings() {
     };
   }, [activeTab, roundTo5, validEvaluatedRows]);
 
-  const existingBarcodeSet = useMemo(
-    () => new Set(existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean)),
+  const existingBarcodes = useMemo(
+    () => existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean),
     [existingProducts]
   );
 
-  const existingPhoneSet = useMemo(
+  const existingPhones = useMemo(
     () =>
-      new Set(
-        (existingCustomers || [])
-          .filter(c => (c as { status?: string }).status !== 'archived')
-          .map(c => (c.phone || '').trim())
-          .filter(Boolean)
-      ),
+      (existingCustomers || [])
+        .filter(c => (c as { status?: string }).status !== 'archived')
+        .map(c => (c.phone || '').trim())
+        .filter(Boolean),
     [existingCustomers]
   );
 
-  const parseRawRows = (parsed: Record<string, string>[]): PreviewRow[] => {
-    const seenBarcodes = new Set<string>();
-    const seenPhones = new Set<string>();
+  const runParseForFile = async (
+    selected: File,
+    kind: 'csv' | 'excel',
+    requestedSheet?: string
+  ) => {
+    const requestId = ++parseRequestIdRef.current;
+    setIsProcessing(true);
+    setProcessingLabel(
+      kind === 'excel' ? 'جاري قراءة ورقة Excel وتحليل البيانات في الخلفية...' : ''
+    );
 
-    return parsed.map((row, idx) => {
-      if (activeTab === 'products') {
-        const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-        const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
-        const price = parseLocalizedNumber(
-          row['price'] || row['سعر'] || row['السعر'] || row['سعر البيع'] || '0'
-        );
-        const category = (
-          row['category'] ||
-          row['التصنيف'] ||
-          row['تصنيف'] ||
-          row['الفئة'] ||
-          ''
-        ).trim();
-        const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'] ?? row['الشراء'];
-        const cost =
-          rawCost !== undefined && String(rawCost).trim() !== ''
-            ? parseLocalizedNumber(rawCost)
-            : undefined;
-        const rawStock =
-          row['stock'] ?? row['الكمية'] ?? row['المخزون'] ?? row['مخزون المحل'] ?? row['المحل'];
-        const stock =
-          rawStock !== undefined && String(rawStock).trim() !== ''
-            ? parseLocalizedNumber(rawStock)
-            : undefined;
-        const rawWarehouseStock =
-          row['warehousestock'] ??
-          row['مخزون المستودع'] ??
-          row['المستودع'] ??
-          row['المخزن'] ??
-          row['الكمية بالمستودع'];
-        const warehouseStock =
-          rawWarehouseStock !== undefined && String(rawWarehouseStock).trim() !== ''
-            ? parseLocalizedNumber(rawWarehouseStock)
-            : undefined;
-        const unitType = normalizeImportUnitType(
-          row['unittype'] ?? row['unit'] ?? row['الوحدة'] ?? row['نوع الوحدة']
-        );
-        const isScale = parseImportBooleanFlag(
-          row['isscale'] ??
-            row['scale'] ??
-            row['ميزان'] ??
-            row['بالوزن'] ??
-            row['قابل للتجزئة'] ??
-            row['منتج ميزان']
-        );
-        const rawMinStock = row['minstock'] ?? row['الحد الأدنى'] ?? row['حد التنبيه'];
-        const minStock =
-          rawMinStock !== undefined && String(rawMinStock).trim() !== ''
-            ? parseLocalizedNumber(rawMinStock)
-            : undefined;
+    try {
+      const parsed = await parseImportFileAsync({
+        file: selected,
+        kind,
+        activeTab,
+        sheetName: requestedSheet,
+        existingBarcodes,
+        existingPhones,
+      });
+      if (requestId !== parseRequestIdRef.current) return;
 
-        const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
-        const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
-        const hasValidWarehouseStock =
-          warehouseStock === undefined || (Number.isFinite(warehouseStock) && warehouseStock >= 0);
-        const hasValidMinStock =
-          minStock === undefined ||
-          (Number.isFinite(minStock) && minStock >= 0 && Number.isInteger(minStock));
-        const allowsFraction = isFractionalImportUnit(unitType, isScale);
-        const effectiveShopStock = stock ?? 0;
-        const effectiveWarehouseStock = warehouseStock ?? 0;
-        const fractionalViolation =
-          !allowsFraction &&
-          hasValidStock &&
-          hasValidWarehouseStock &&
-          (!Number.isInteger(effectiveShopStock) || !Number.isInteger(effectiveWarehouseStock));
+      setSheetNames(parsed.sheetNames);
+      setSelectedSheet(parsed.selectedSheet);
+      setPreviewData(parsed.rows);
+      setStatusFilter('all');
+      setCurrentPage(1);
 
-        let isValid =
-          name.length > 0 &&
-          barcode.length > 0 &&
-          Number.isFinite(price) &&
-          price > 0 &&
-          hasValidCost &&
-          hasValidStock &&
-          hasValidWarehouseStock &&
-          hasValidMinStock &&
-          !fractionalViolation;
-
-        let error: string | undefined = undefined;
-        if (!name.length) {
-          error = 'اسم المنتج مفقود';
-        } else if (!barcode.length) {
-          error = 'الباركود مفقود';
-        } else if (seenBarcodes.has(barcode)) {
-          isValid = false;
-          error = 'الباركود مكرر داخل نفس الملف';
-        } else if (existingBarcodeSet.has(barcode)) {
-          isValid = false;
-          error = 'الباركود موجود مسبقاً في المتجر';
-        } else if (!Number.isFinite(price) || price <= 0) {
-          error = 'السعر غير صالح';
-        } else if (
-          !hasValidCost ||
-          !hasValidStock ||
-          !hasValidWarehouseStock ||
-          !hasValidMinStock
-        ) {
-          error = 'التكلفة أو المخزون غير صالحين';
-        } else if (fractionalViolation) {
-          error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
-        }
-
-        if (barcode.length > 0) {
-          seenBarcodes.add(barcode);
-        }
-
-        return {
-          row: idx + 2,
-          name,
-          barcode,
-          price: Number.isFinite(price) ? price : 0,
-          ...(category ? { category } : {}),
-          ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
-          ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
-          ...(warehouseStock !== undefined && Number.isFinite(warehouseStock)
-            ? { warehouseStock }
-            : {}),
-          ...(unitType ? { unitType } : {}),
-          ...(isScale !== undefined ? { isScale } : {}),
-          ...(minStock !== undefined && Number.isFinite(minStock) ? { minStock } : {}),
-          status: isValid ? 'valid' : 'error',
-          error,
-        };
-      } else {
-        const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-        const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
-        const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
-        const rawDebt =
-          row['debt'] ??
-          row['دين'] ??
-          row['الدين'] ??
-          row['الدين الافتتاحي'] ??
-          row['الرصيد'] ??
-          row['الرصيد الافتتاحي'];
-        const debt =
-          rawDebt !== undefined && String(rawDebt).trim() !== ''
-            ? parseLocalizedNumber(rawDebt)
-            : undefined;
-        const rawCredit =
-          row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'] ?? row['الحد الائتماني'];
-        const creditLimit =
-          rawCredit !== undefined && String(rawCredit).trim() !== ''
-            ? parseLocalizedNumber(rawCredit)
-            : undefined;
-
-        const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
-        const hasValidCredit =
-          creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
-
-        let isValid = name.length > 0 && hasValidDebt && hasValidCredit;
-        let error: string | undefined = undefined;
-
-        if (!name.length) {
-          error = 'الاسم مفقود';
-        } else if (!hasValidDebt || !hasValidCredit) {
-          error = 'قيمة الدين أو سقف الائتمان غير صالحة';
-        } else if (phone && seenPhones.has(phone)) {
-          isValid = false;
-          error = 'رقم الهاتف مكرر داخل نفس الملف';
-        } else if (phone && existingPhoneSet.has(phone)) {
-          isValid = false;
-          error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
-        }
-
-        if (phone) {
-          seenPhones.add(phone);
-        }
-
-        return {
-          row: idx + 2,
-          name,
-          barcode: phone,
-          price: 0,
-          phone,
-          address,
-          ...(debt !== undefined && Number.isFinite(debt) ? { debt } : {}),
-          ...(creditLimit !== undefined && Number.isFinite(creditLimit) ? { creditLimit } : {}),
-          status: isValid ? 'valid' : 'error',
-          error,
-        };
+      if (kind === 'excel' && parsed.rows.length === 0 && parsed.sheetNames.length > 1) {
+        toast('الصفحة المحددة لا تحتوي على صفوف بيانات، يمكنك اختيار ورقة أخرى.', {
+          icon: 'ℹ️',
+        });
       }
-    });
+    } catch (err: unknown) {
+      if (requestId !== parseRequestIdRef.current) return;
+      const msg = err instanceof Error ? err.message : 'تعذر قراءة الملف';
+      if (kind === 'excel') {
+        toast.error(`حدث خطأ أثناء قراءة الملف: ${msg}`);
+      } else {
+        toast.error(msg === 'تعذر قراءة الملف' ? 'حدث خطأ أثناء قراءة ملف CSV' : msg);
+      }
+      if (!requestedSheet) {
+        setSheetNames([]);
+        setSelectedSheet('');
+        setPreviewData([]);
+      }
+    } finally {
+      if (requestId === parseRequestIdRef.current) {
+        setProcessingLabel('');
+        setIsProcessing(false);
+      }
+    }
   };
 
   const processFile = async (selected: File) => {
-    const isExcel =
-      selected.name.toLowerCase().endsWith('.xlsx') || selected.name.toLowerCase().endsWith('.xls');
-    const isCsv = selected.name.toLowerCase().endsWith('.csv');
+    const lowerName = selected.name.toLowerCase();
+    const isExcel = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+    const isCsv = lowerName.endsWith('.csv');
 
     if (!isExcel && !isCsv) {
       toast.error('الرجاء اختيار ملف Excel (.xlsx, .xls) أو CSV صالح');
@@ -426,6 +221,11 @@ export default function ImportCenterSettings() {
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     setImportProgress(null);
+    setSheetNames([]);
+    setSelectedSheet('');
+    setPreviewData([]);
+    setStatusFilter('all');
+    setCurrentPage(1);
     setFile(selected);
     fileSha256Ref.current = { file: selected, sha256: null };
     void computeFileSha256Hex(selected).then(hex => {
@@ -433,120 +233,18 @@ export default function ImportCenterSettings() {
         fileSha256Ref.current.sha256 = hex;
       }
     });
-    setIsProcessing(true);
 
-    try {
-      if (isExcel) {
-        const buffer = await selected.arrayBuffer();
-        const workbook = XLSX.read(buffer, { type: 'array' });
-        const firstSheetName = workbook.SheetNames[0];
-        if (!firstSheetName) {
-          toast.error('ملف Excel فارغ ولا يحتوي على أي صفحة بيانات');
-          setIsProcessing(false);
-          return;
-        }
-        const worksheet = workbook.Sheets[firstSheetName];
-        if (!worksheet) {
-          toast.error('صفحة البيانات في ملف Excel غير صالحة أو فارغة');
-          setIsProcessing(false);
-          return;
-        }
-        const formattedJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-          defval: '',
-          raw: false,
-        });
-        const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-          defval: '',
-          raw: true,
-        });
+    await runParseForFile(selected, isExcel ? 'excel' : 'csv');
+  };
 
-        const TEXT_PRESERVED_KEYS = new Set([
-          'barcode',
-          'باركود',
-          'الباركود',
-          'phone',
-          'هاتف',
-          'رقم الهاتف',
-          'name',
-          'اسم',
-          'الاسم',
-          'address',
-          'عنوان',
-          'العنوان',
-          'category',
-          'التصنيف',
-          'تصنيف',
-          'الفئة',
-          'unit',
-          'unittype',
-          'الوحدة',
-          'نوع الوحدة',
-          'scale',
-          'isscale',
-          'ميزان',
-          'بالوزن',
-          'قابل للتجزئة',
-          'منتج ميزان',
-        ]);
-
-        const normalizedRows = formattedJson.map((fmtRow, rowIdx) => {
-          const cleanObj: Record<string, string> = {};
-          const rawRow = rawJson[rowIdx] || {};
-          for (const [k, fmtVal] of Object.entries(fmtRow)) {
-            const keyLower = k.trim().toLowerCase();
-            const rawVal = rawRow[k];
-            if (TEXT_PRESERVED_KEYS.has(keyLower)) {
-              const fmtStr = String(fmtVal ?? '').trim();
-              // Guard against scientific notation fallback if Excel cell was formatted as General number >11 digits
-              if (
-                typeof rawVal === 'number' &&
-                Number.isSafeInteger(rawVal) &&
-                /e\+/i.test(fmtStr)
-              ) {
-                cleanObj[keyLower] = String(rawVal);
-              } else {
-                cleanObj[keyLower] = fmtStr;
-              }
-            } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
-              cleanObj[keyLower] = String(rawVal);
-            } else {
-              cleanObj[keyLower] = String(fmtVal ?? rawVal ?? '').trim();
-            }
-          }
-          return cleanObj;
-        });
-
-        const mapped = parseRawRows(normalizedRows);
-        setPreviewData(mapped);
-      } else {
-        const reader = new FileReader();
-        reader.onload = event => {
-          try {
-            const text = event.target?.result as string;
-            const parsed = parseCSV(text);
-            const mapped = parseRawRows(parsed);
-            setPreviewData(mapped);
-          } catch {
-            toast.error('حدث خطأ أثناء قراءة ملف CSV');
-          } finally {
-            setIsProcessing(false);
-          }
-        };
-        reader.onerror = () => {
-          toast.error('تعذر قراءة الملف');
-          setIsProcessing(false);
-        };
-        reader.readAsText(selected, 'UTF-8');
-        return;
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'تعذر قراءة الملف';
-      toast.error(`حدث خطأ أثناء قراءة الملف: ${msg}`);
-    } finally {
-      if (!isCsv) {
-        setIsProcessing(false);
-      }
-    }
+  const handleSheetChange = async (nextSheet: string) => {
+    if (!file || isProcessing) return;
+    setSelectedSheet(nextSheet);
+    setImportErrors([]);
+    setReportErrorEntries([]);
+    setOfflineErrorMessage(null);
+    setImportBatchId(createImportBatchId());
+    await runParseForFile(file, 'excel', nextSheet);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -569,9 +267,14 @@ export default function ImportCenterSettings() {
   };
 
   const handleCancel = () => {
+    parseRequestIdRef.current++;
     setFile(null);
     fileSha256Ref.current = null;
     setPreviewData([]);
+    setSheetNames([]);
+    setSelectedSheet('');
+    setStatusFilter('all');
+    setCurrentPage(1);
     setImportBatchId('');
     setImportProgress(null);
     setOfflineErrorMessage(null);
@@ -979,7 +682,7 @@ export default function ImportCenterSettings() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
+          <div className="flex items-center justify-between gap-3 flex-wrap p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
             <div className="flex items-center gap-3">
               <FileSpreadsheet className="w-8 h-8 text-emerald-500" />
               <div>
@@ -989,13 +692,42 @@ export default function ImportCenterSettings() {
                 </p>
               </div>
             </div>
-            <button
-              onClick={handleCancel}
-              disabled={isProcessing}
-              className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors disabled:opacity-40"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-3 flex-wrap">
+              {sheetNames.length > 1 && (
+                <div
+                  data-testid="import-sheet-selector"
+                  className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5"
+                >
+                  <label
+                    htmlFor="importSheetSelect"
+                    className="text-xs font-bold text-slate-600 dark:text-slate-300"
+                  >
+                    ورقة العمل ({sheetNames.length} أوراق):
+                  </label>
+                  <select
+                    id="importSheetSelect"
+                    data-testid="import-sheet-select"
+                    value={selectedSheet}
+                    disabled={isProcessing}
+                    onChange={e => void handleSheetChange(e.target.value)}
+                    className="text-xs font-bold text-slate-800 dark:text-slate-100 bg-transparent focus:outline-none disabled:opacity-50"
+                  >
+                    {sheetNames.map(sheet => (
+                      <option key={sheet} value={sheet}>
+                        {sheet}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                onClick={handleCancel}
+                disabled={isProcessing}
+                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors disabled:opacity-40"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {isProcessing ? (
@@ -1027,335 +759,43 @@ export default function ImportCenterSettings() {
               )}
             </div>
           ) : (
-            <div className="space-y-4">
-              {activeTab === 'products' && (
-                <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
-                  <input
-                    id="roundTo5Checkbox"
-                    type="checkbox"
-                    checked={roundTo5}
-                    onChange={e => {
-                      const nextVal = e.target.checked;
-                      setRoundTo5Override(nextVal);
-                      if (typeof saveSettings === 'function') {
-                        void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(
-                          () => {}
-                        );
-                      }
-                    }}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600"
-                  />
-                  <label
-                    htmlFor="roundTo5Checkbox"
-                    className="text-xs font-bold text-indigo-900 dark:text-indigo-200 cursor-pointer select-none"
-                  >
-                    تقريب أسعار البيع تلقائياً إلى أقرب 5 د.ج (لتفادي الكسور النقدية وتسهيل الصرف في
-                    نقاط البيع)
-                  </label>
-                </div>
-              )}
-              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 flex-wrap">
-                  <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">
-                    معاينة البيانات (Dry-Run)
-                  </h3>
-                  <div className="flex items-center gap-2">
-                    {invalidEvaluatedRows.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid="download-preview-errors-csv-btn"
-                        onClick={() =>
-                          downloadErrorsCsv(
-                            invalidEvaluatedRows.map(r =>
-                              toImportReportErrorEntry(
-                                r,
-                                activeTab,
-                                'preview',
-                                'PREVIEW_VALIDATION_ERROR'
-                              )
-                            ),
-                            'preview'
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-200 text-xs font-bold transition-colors"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        تنزيل الصفوف المرفوضة ({invalidEvaluatedRows.length})
-                      </button>
-                    )}
-                    <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold px-2.5 py-1 rounded-full">
-                      {validEvaluatedRows.length} صف صالح
-                    </span>
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-right">
-                    <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
-                      <tr>
-                        <th className="px-4 py-3">#</th>
-                        <th className="px-4 py-3">الاسم</th>
-                        <th className="px-4 py-3">
-                          {activeTab === 'products' ? 'الباركود' : 'رقم الهاتف'}
-                        </th>
-                        {activeTab === 'products' ? (
-                          <>
-                            <th className="px-4 py-3">التصنيف</th>
-                            <th className="px-4 py-3">التكلفة</th>
-                            <th className="px-4 py-3">سعر البيع</th>
-                            <th className="px-4 py-3">مخزون المحل</th>
-                            <th className="px-4 py-3">المستودع</th>
-                            <th className="px-4 py-3">الوحدة</th>
-                          </>
-                        ) : (
-                          <>
-                            <th className="px-4 py-3">العنوان</th>
-                            <th className="px-4 py-3">الدين الافتتاحي</th>
-                            <th className="px-4 py-3">سقف الائتمان</th>
-                          </>
-                        )}
-                        <th className="px-4 py-3">الحالة</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {evaluatedPreviewData.map((row, idx) => {
-                        const effectiveCost = row.cost ?? 0;
-                        const effectiveShopStock = row.stock ?? 0;
-                        const effectiveWarehouseStock = row.warehouseStock ?? 0;
-                        const isZeroCostWarning =
-                          activeTab === 'products' &&
-                          row.status === 'valid' &&
-                          effectiveCost <= 0 &&
-                          effectiveShopStock + effectiveWarehouseStock > 0;
-                        const isRoundedUp =
-                          activeTab === 'products' &&
-                          roundTo5 &&
-                          row.effectivePrice > 0 &&
-                          row.effectivePrice !== row.price;
-
-                        return (
-                          <tr
-                            key={idx}
-                            className={
-                              row.status === 'error'
-                                ? 'bg-red-50 dark:bg-red-950/30'
-                                : 'bg-white dark:bg-slate-900'
-                            }
-                          >
-                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
-                              {row.row}
-                            </td>
-                            <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span>{row.name || '-'}</span>
-                                {activeTab === 'products' &&
-                                  isFractionalImportUnit(row.unitType, row.isScale) && (
-                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
-                                      ميزان
-                                    </span>
-                                  )}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
-                              {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
-                            </td>
-                            {activeTab === 'products' ? (
-                              <>
-                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span>{row.category || 'عام'}</span>
-                                    {!row.category && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span
-                                      className={
-                                        isZeroCostWarning
-                                          ? 'font-bold text-amber-700 dark:text-amber-300'
-                                          : undefined
-                                      }
-                                    >
-                                      {effectiveCost} د.ج
-                                    </span>
-                                    {row.cost === undefined && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
-                                  <div className="flex flex-col">
-                                    <span className="font-bold">
-                                      {row.effectivePrice > 0
-                                        ? `${row.effectivePrice} د.ج`
-                                        : `${row.price} د.ج`}
-                                    </span>
-                                    {isRoundedUp && (
-                                      <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
-                                        خام: <span className="line-through">{row.price} د.ج</span>
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                                  <div className="flex items-center gap-1.5">
-                                    <span>{effectiveShopStock}</span>
-                                    {row.stock === undefined && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                                  <div className="flex items-center gap-1.5">
-                                    <span>{effectiveWarehouseStock}</span>
-                                    {row.warehouseStock === undefined && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span>
-                                      {formatImportUnitLabel(
-                                        row.unitType || (row.isScale ? 'kilo' : undefined)
-                                      )}
-                                    </span>
-                                    {!row.unitType && !row.isScale && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                    {row.minStock === undefined && (
-                                      <span
-                                        className="text-[10px] text-slate-400"
-                                        title={`الحد الأدنى الافتراضي: ${DEFAULT_PRODUCT_MIN_STOCK}`}
-                                      >
-                                        (أدنى: {DEFAULT_PRODUCT_MIN_STOCK})
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                              </>
-                            ) : (
-                              <>
-                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                                  {row.address || '-'}
-                                </td>
-                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                                  <div className="flex items-center gap-1.5">
-                                    <span>
-                                      {row.debt !== undefined ? `${row.debt} د.ج` : '0 د.ج'}
-                                    </span>
-                                    {row.debt === undefined && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                                  <div className="flex items-center gap-1.5">
-                                    <span>
-                                      {row.creditLimit !== undefined
-                                        ? `${row.creditLimit} د.ج`
-                                        : `${DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
-                                    </span>
-                                    {row.creditLimit === undefined && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                        افتراضي
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                              </>
-                            )}
-                            <td className="px-4 py-3">
-                              {row.status === 'error' ? (
-                                <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 text-xs font-bold">
-                                  <AlertCircle className="w-4 h-4" />
-                                  {row.error}
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
-                                  <CheckCircle2 className="w-4 h-4" />
-                                  صالح
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {(previewWarnings.zeroCostPositiveStockCount > 0 ||
-                previewWarnings.roundedPriceCount > 0 ||
-                previewWarnings.defaultCreditCount > 0) && (
-                <div
-                  role="alert"
-                  className="space-y-2 p-3.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200"
-                >
-                  {previewWarnings.zeroCostPositiveStockCount > 0 && (
-                    <div
-                      data-testid="zero-cost-preconfirm-warning"
-                      className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300"
-                    >
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                      <span>
-                        تنبيه قبل التأكيد: {previewWarnings.zeroCostPositiveStockCount} منتجات
-                        بمخزون موجب وتكلفة 0 د.ج (افتراضي) — تأكد من إدخال التكلفة لتجنب تضخم هامش
-                        الربح.
-                      </span>
-                    </div>
-                  )}
-                  {previewWarnings.roundedPriceCount > 0 && (
-                    <p>
-                      • سيتم تقريب سعر البيع إلى أقرب 5 د.ج لعدد {previewWarnings.roundedPriceCount}{' '}
-                      منتجات كما هو معروض في عمود «سعر البيع».
-                    </p>
-                  )}
-                  {previewWarnings.defaultCreditCount > 0 && (
-                    <p>
-                      • سيتم اعتماد سقف الائتمان الافتراضي ({DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج)
-                      لعدد {previewWarnings.defaultCreditCount} زبائن لغيابه في الملف.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {isAdmin && (
-                <div className="flex items-center gap-2.5 p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-                  <input
-                    id="backupBeforeImportCheckbox"
-                    type="checkbox"
-                    checked={backupBeforeImport}
-                    onChange={e => setBackupBeforeImport(e.target.checked)}
-                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 dark:border-slate-600"
-                  />
-                  <label
-                    htmlFor="backupBeforeImportCheckbox"
-                    className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer select-none"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>
-                      إنشاء نسخة احتياطية ذرية لقاعدة البيانات قبل بدء الاستيراد (حماية استباقية
-                      للتراجع الآمن)
-                    </span>
-                  </label>
-                </div>
-              )}
-            </div>
+            <ImportPreviewSection
+              activeTab={activeTab}
+              evaluatedPreviewData={evaluatedPreviewData}
+              validEvaluatedRows={validEvaluatedRows}
+              invalidEvaluatedRows={invalidEvaluatedRows}
+              previewWarnings={previewWarnings}
+              roundTo5={roundTo5}
+              onRoundTo5Change={nextVal => {
+                setRoundTo5Override(nextVal);
+                if (typeof saveSettings === 'function') {
+                  void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(() => {});
+                }
+              }}
+              statusFilter={statusFilter}
+              onStatusFilterChange={nextFilter => {
+                setStatusFilter(nextFilter);
+                setCurrentPage(1);
+              }}
+              pageSize={pageSize}
+              onPageSizeChange={nextSize => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+              currentPage={currentPage}
+              onPageChange={setCurrentPage}
+              onDownloadPreviewErrors={() =>
+                downloadErrorsCsv(
+                  invalidEvaluatedRows.map(r =>
+                    toImportReportErrorEntry(r, activeTab, 'preview', 'PREVIEW_VALIDATION_ERROR')
+                  ),
+                  'preview'
+                )
+              }
+              isAdmin={isAdmin}
+              backupBeforeImport={backupBeforeImport}
+              onBackupBeforeImportChange={setBackupBeforeImport}
+            />
           )}
 
           <div className="flex gap-3 justify-end pt-4">
