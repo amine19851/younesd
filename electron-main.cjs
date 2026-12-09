@@ -10,7 +10,57 @@ const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
+let backendExitInfo = null;
 let BACKEND_PORT = Number(process.env.PORT) || 3000;
+
+function isWindowAvailable(win) {
+  return Boolean(win && (typeof win.isDestroyed !== 'function' || !win.isDestroyed()));
+}
+
+function hasBackendExited() {
+  return backendExitInfo !== null || !backendProcess || typeof backendProcess.exitCode === 'number';
+}
+
+function escapeHtmlText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildStartupLoadingHtml(port) {
+  return `<!doctype html>
+<html dir="rtl" lang="ar" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <style>
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { width:44px;height:44px;border:4px solid #334155;border-top-color:#3b82f6;border-radius:50%;animation:spin 0.9s linear infinite;margin:0 auto 20px; }
+  </style>
+  <div style="text-align:center;max-width:480px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
+    <div class="spinner"></div>
+    <h1 style="color:#f8fafc;font-size:22px;margin:0 0 10px;">جاري تشغيل خادم SuperPOS المحلي</h1>
+    <p style="color:#94a3b8;font-size:14px;line-height:1.6;margin:0;">يرجى الانتظار بضع لحظات ريثما تكتمل تهيئة قاعدة البيانات على المنفذ ${escapeHtmlText(port)}...</p>
+  </div>
+</html>`;
+}
+
+function buildStartupErrorHtml({ port, logPath, exitInfo }) {
+  const detailText = exitInfo
+    ? `توقفت عملية الخادم المحلي قبل الجاهزية (exit=${escapeHtmlText(exitInfo.code ?? 'null')}${exitInfo.signal ? `, signal=${escapeHtmlText(exitInfo.signal)}` : ''}${exitInfo.error ? `, error=${escapeHtmlText(exitInfo.error)}` : ''}). يرجى مراجعة سجل الأخطاء أدناه.`
+    : `لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${escapeHtmlText(port)} خلال المهلة المحددة. قد يكون الخادم لا يزال يهيئ قاعدة البيانات أو أن المنفذ محجوز أو محظور من جدار الحماية.`;
+  const appUrlLiteral = JSON.stringify(`http://127.0.0.1:${port}`);
+  return `<!doctype html>
+<html dir="rtl" lang="ar" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="text-align:center;max-width:550px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
+    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ تعذر تشغيل خادم SuperPOS المحلي</h1>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">${detailText}</p>
+    <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
+      <strong>Log file:</strong><br/>${escapeHtmlText(logPath)}
+    </div>
+    <button type="button" onclick='window.location.replace(${appUrlLiteral})' style="padding:12px 28px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:bold;">إعادة المحاولة</button>
+  </div>
+</html>`;
+}
 
 function isPortAvailable(port) {
   return new Promise(resolve => {
@@ -319,35 +369,79 @@ function restorePreRestoreSafetySnapshot(safetyBackup, targetDb) {
   }
 }
 
-function waitForServer(port, maxRetries = 40) {
+function waitForServer(port, maxRetries = 120, options = {}) {
+  const { pollIntervalMs = 250, requestTimeoutMs = 1000, shouldAbort = null } = options || {};
   return new Promise(resolve => {
     let retries = 0;
-    const check = () => {
-      const req = http.get(`http://127.0.0.1:${port}/api/health`, res => {
-        if (res.statusCode === 200) {
-          resolve(true);
-        } else if (++retries < maxRetries) {
-          setTimeout(check, 250);
-        } else {
-          resolve(false);
-        }
-      });
-      req.on('error', () => {
-        if (++retries < maxRetries) {
-          setTimeout(check, 250);
-        } else {
-          resolve(false);
-        }
-      });
-      req.setTimeout(1000, () => {
-        req.destroy();
-        if (++retries < maxRetries) {
-          setTimeout(check, 250);
-        } else {
-          resolve(false);
-        }
-      });
+    let resolved = false;
+    let retryTimer = null;
+
+    const finish = ok => {
+      if (resolved) return;
+      resolved = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      resolve(ok);
     };
+
+    const scheduleRetry = () => {
+      if (resolved) return;
+      if (typeof shouldAbort === 'function' && shouldAbort()) {
+        return finish(false);
+      }
+      if (++retries < maxRetries) {
+        retryTimer = setTimeout(check, pollIntervalMs);
+      } else {
+        finish(false);
+      }
+    };
+
+    const check = () => {
+      if (resolved) return;
+      if (typeof shouldAbort === 'function' && shouldAbort()) {
+        return finish(false);
+      }
+
+      let attemptSettled = false;
+      const settleAttempt = ok => {
+        if (attemptSettled || resolved) return;
+        attemptSettled = true;
+        if (ok) {
+          finish(true);
+        } else {
+          scheduleRetry();
+        }
+      };
+
+      try {
+        const req = http.get(`http://127.0.0.1:${port}/api/health`, res => {
+          if (res && typeof res.resume === 'function') {
+            res.resume();
+          }
+          settleAttempt(Boolean(res && res.statusCode === 200));
+        });
+        if (req && typeof req.on === 'function') {
+          req.on('error', () => {
+            settleAttempt(false);
+          });
+        }
+        if (req && typeof req.setTimeout === 'function') {
+          req.setTimeout(requestTimeoutMs, () => {
+            try {
+              if (typeof req.destroy === 'function') req.destroy();
+            } catch {
+              /* ignore */
+            }
+            settleAttempt(false);
+          });
+        }
+      } catch {
+        settleAttempt(false);
+      }
+    };
+
     check();
   });
 }
@@ -447,7 +541,7 @@ async function createWindow({ portBlocked = false } = {}) {
   const isDev = !app.isPackaged;
 
   if (isDev) {
-    await waitForServer(BACKEND_PORT, 20);
+    await waitForServer(BACKEND_PORT, 40);
     mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools();
   } else if (portBlocked) {
@@ -465,23 +559,25 @@ async function createWindow({ portBlocked = false } = {}) {
 </html>`;
     mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errHtml)}`);
   } else {
-    // Wait for the local backend to be healthy before loading
-    const serverReady = await waitForServer(BACKEND_PORT);
+    // Show immediate loading UI while waiting for local backend health check (avoids slow silent startup)
+    mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(buildStartupLoadingHtml(BACKEND_PORT))}`
+    );
+
+    const serverReady = await waitForServer(BACKEND_PORT, 120, {
+      shouldAbort: hasBackendExited,
+    });
+    if (!isWindowAvailable(mainWindow)) return;
+
     if (serverReady) {
       mainWindow.loadURL(`http://127.0.0.1:${BACKEND_PORT}`);
     } else {
       const logPath = path.join(app.getPath('userData'), 'logs', 'backend.log');
-      const errHtml = `<!doctype html>
-<html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-  <div style="text-align:center;max-width:550px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
-    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ تعذر تشغيل خادم SuperPOS المحلي</h1>
-    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. قد يكون المنفذ محجوزاً من برنامج آخر أو محظوراً من جدار الحماية. يرجى التحقق من سجل الأخطاء أدناه.</p>
-    <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
-      <strong>Log file:</strong><br/>${logPath}
-    </div>
-    <button onclick="location.reload()" style="padding:12px 28px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:bold;">إعادة المحاولة</button>
-  </div>
-</html>`;
+      const errHtml = buildStartupErrorHtml({
+        port: BACKEND_PORT,
+        logPath,
+        exitInfo: backendExitInfo,
+      });
       mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errHtml)}`);
     }
   }
@@ -644,7 +740,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
       // Restart backend server
       startBackend();
-      const ready = await waitForServer(BACKEND_PORT);
+      const ready = await waitForServer(BACKEND_PORT, 120, { shouldAbort: hasBackendExited });
       if (!ready) {
         throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
       }
@@ -682,7 +778,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     if (restartBackend) {
       await stopBackendGracefully();
       startBackend();
-      ready = await waitForServer(BACKEND_PORT);
+      ready = await waitForServer(BACKEND_PORT, 120, { shouldAbort: hasBackendExited });
       restarted = true;
     }
 
@@ -735,6 +831,11 @@ function startBackend() {
     /* ignore log rotation failure */
   }
   const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  if (typeof logStream.on === 'function') {
+    logStream.on('error', () => {
+      /* ignore log stream errors so logging failure never crashes main process */
+    });
+  }
 
   let desktopJwtSecret;
   if (app.isPackaged) {
@@ -770,6 +871,7 @@ function startBackend() {
     childEnv.JWT_SECRET = desktopJwtSecret;
   }
 
+  backendExitInfo = null;
   backendProcess = spawn(nodeExecutable, [serverPath], {
     env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -785,10 +887,17 @@ function startBackend() {
   backendProcess.on('error', err => {
     console.error('Failed to start backend process.', err);
     logStream.write(`[error] Failed to start backend: ${err.message}\n`);
+    backendExitInfo = {
+      code: null,
+      signal: null,
+      error: err && err.message ? err.message : String(err),
+    };
+    backendProcess = null;
   });
 
   if (typeof backendProcess.once === 'function') {
-    backendProcess.once('exit', () => {
+    backendProcess.once('exit', (code, signal) => {
+      backendExitInfo = { code, signal };
       backendProcess = null;
       if (typeof logStream.end === 'function') {
         logStream.end();

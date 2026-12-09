@@ -215,4 +215,67 @@ describe('HardwareSettings', () => {
     expect(screen.getByText(/نجاح التفكيك/i)).toBeInTheDocument();
     expect(screen.getByText(/جبن ميزان تجريبي/i)).toBeInTheDocument();
   });
+
+  it.each([
+    { ready: false, expectError: true },
+    { ready: true, expectError: false },
+  ])(
+    'reports LAN restart result accurately when electron returns ready=$ready',
+    async ({ ready, expectError }) => {
+      const originalSave = useStore.getState().saveSettings;
+      const originalElectron = (window as unknown as { electron?: unknown }).electron;
+      const setNetworkConfig = vi.fn().mockResolvedValue({
+        success: true,
+        allowLan: true,
+        restarted: true,
+        ready,
+      });
+      const saveSettingsMock = vi.fn().mockResolvedValue({ success: true });
+      (window as unknown as { electron?: unknown }).electron = { setNetworkConfig };
+      useStore.setState({
+        settings: { ...DEFAULT_SETTINGS, allowLan: false },
+        saveSettings: saveSettingsMock,
+      });
+
+      let unmount = () => {};
+      try {
+        ({ unmount } = render(<HardwareSettings />));
+
+        const lanCheckbox = screen.getByLabelText(/تفعيل الاستماع على الشبكة المحلية/i);
+        fireEvent.click(lanCheckbox);
+
+        const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأجهزة/i });
+        fireEvent.click(submitBtn);
+
+        await waitFor(() => {
+          expect(setNetworkConfig).toHaveBeenCalledWith({
+            allowLan: true,
+            restartBackend: true,
+          });
+        });
+
+        await waitFor(() => {
+          expect(submitBtn).not.toBeDisabled();
+        });
+
+        if (expectError) {
+          expect(toast.error).toHaveBeenCalledWith(
+            expect.stringContaining('تعثر في إعادة التشغيل')
+          );
+          expect(toast.success).not.toHaveBeenCalledWith(
+            expect.stringContaining('تم تفعيل الاتصال الشبكي (LAN)')
+          );
+        } else {
+          expect(toast.success).toHaveBeenCalledWith(
+            'تم تفعيل الاتصال الشبكي (LAN) وإعادة ربط الخادم بنجاح'
+          );
+          expect(toast.error).not.toHaveBeenCalled();
+        }
+      } finally {
+        unmount();
+        useStore.setState({ saveSettings: originalSave });
+        (window as unknown as { electron?: unknown }).electron = originalElectron;
+      }
+    }
+  );
 });

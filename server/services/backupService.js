@@ -7,7 +7,7 @@ const Database = require('better-sqlite3');
 const { backupsDir, logsDir } = require('../config/paths');
 const { encryptBackupFile } = require('./backupCrypto');
 const { uploadFileToS3Compatible } = require('./s3UploadService');
-const { copyDirRecursiveSync, restoreCompanionDirsSync } = require('./backupCompanionHelper');
+const { restoreCompanionDirsSync } = require('./backupCompanionHelper');
 
 function hashFileSha256Sync(filePath) {
   const hash = crypto.createHash('sha256');
@@ -110,7 +110,7 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 
 let activeBackupPromise = null;
 
-async function copyDirRecursiveAsync(srcDir, targetDir) {
+async function copyDirRecursiveAsync(srcDir, targetDir, excludeNames = new Set()) {
   let hasDir = false;
   try {
     const st = await fs.promises.stat(srcDir);
@@ -118,18 +118,46 @@ async function copyDirRecursiveAsync(srcDir, targetDir) {
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
-  if (!hasDir) return;
-  await fs.promises.mkdir(targetDir, { recursive: true });
+  if (!hasDir) return 0;
   const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+  let copiedCount = 0;
   for (const entry of entries) {
+    if (excludeNames && excludeNames.has(entry.name)) continue;
     const srcEntry = path.join(srcDir, entry.name);
     const destEntry = path.join(targetDir, entry.name);
     if (entry.isDirectory()) {
-      await copyDirRecursiveAsync(srcEntry, destEntry);
+      copiedCount += await copyDirRecursiveAsync(srcEntry, destEntry);
     } else if (entry.isFile()) {
+      await fs.promises.mkdir(targetDir, { recursive: true });
       await fs.promises.copyFile(srcEntry, destEntry);
+      copiedCount++;
     }
   }
+  return copiedCount;
+}
+
+async function backupCompanionDirsAsync(destPath) {
+  let attachmentsMeta = null;
+  let uploadsMeta = null;
+  try {
+    const { uploadsDir } = require('../config/paths');
+    const attachmentsSource = path.join(uploadsDir, 'attachments');
+    const attTargetDir = destPath + '.attachments';
+    const uploadsTargetDir = destPath + '.uploads';
+    const [attCopied, uploadsCopied] = await Promise.all([
+      copyDirRecursiveAsync(attachmentsSource, attTargetDir),
+      copyDirRecursiveAsync(uploadsDir, uploadsTargetDir, new Set(['attachments'])),
+    ]);
+    if (attCopied > 0) {
+      attachmentsMeta = { path: attTargetDir, fileCount: attCopied };
+    }
+    if (uploadsCopied > 0) {
+      uploadsMeta = { path: uploadsTargetDir, fileCount: uploadsCopied };
+    }
+  } catch (attErr) {
+    logError('BackupAttachments', attErr);
+  }
+  return { attachmentsMeta, uploadsMeta };
 }
 
 function resolveUniqueBackupDest(baseTimestamp) {
@@ -163,45 +191,41 @@ function executeBackupOnce(isManual, overrideDest, options) {
 
         let attachmentsMeta = null;
         let uploadsMeta = null;
-        try {
-          const { uploadsDir } = require('../config/paths');
-          const attachmentsSource = path.join(uploadsDir, 'attachments');
-          const attTargetDir = destPath + '.attachments';
-          const attCopied = copyDirRecursiveSync(attachmentsSource, attTargetDir);
-          if (attCopied > 0) {
-            attachmentsMeta = { path: attTargetDir, fileCount: attCopied };
-          }
-          const uploadsTargetDir = destPath + '.uploads';
-          const uploadsCopied = copyDirRecursiveSync(
-            uploadsDir,
-            uploadsTargetDir,
-            new Set(['attachments'])
-          );
-          if (uploadsCopied > 0) {
-            uploadsMeta = { path: uploadsTargetDir, fileCount: uploadsCopied };
-          }
-        } catch (attErr) {
-          logError('BackupAttachments', attErr);
-        }
+        backupCompanionDirsAsync(destPath)
+          .then(result => {
+            attachmentsMeta = result.attachmentsMeta;
+            uploadsMeta = result.uploadsMeta;
 
-        const manifest = {
-          createdAt: now.toISOString(),
-          destPath,
-          sizeBytes: verifyResult.sizeBytes,
-          sha256: verifyResult.sha256,
-          user_version: verifyResult.user_version,
-          rowCounts: verifyResult.rowCounts,
-          integrity: verifyResult.integrity,
-          attachments: attachmentsMeta,
-          uploads: uploadsMeta,
-        };
-        fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
+            const manifest = {
+              createdAt: now.toISOString(),
+              destPath,
+              sizeBytes: verifyResult.sizeBytes,
+              sha256: verifyResult.sha256,
+              user_version: verifyResult.user_version,
+              rowCounts: verifyResult.rowCounts,
+              integrity: verifyResult.integrity,
+              attachments: attachmentsMeta,
+              uploads: uploadsMeta,
+            };
+            fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
-        writeBackupStatus({ lastBackupAt: now.toISOString() });
-        rotateBackups();
-        queueOffsiteCopy(destPath);
-        resolve(destPath);
+            console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+            writeBackupStatus({ lastBackupAt: now.toISOString() });
+            rotateBackups();
+            queueOffsiteCopy(destPath);
+            resolve(destPath);
+          })
+          .catch(err => {
+            if (fs.existsSync(partialPath)) {
+              try {
+                fs.unlinkSync(partialPath);
+              } catch {
+                /* ignore */
+              }
+            }
+            reject(err);
+          });
+        return;
       } catch (err) {
         if (fs.existsSync(partialPath)) {
           try {
@@ -934,19 +958,30 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
 }
 
 let activeBackupScheduleTimer = null;
+let activeInitialBackupTimer = null;
 
 function stopBackupSchedule() {
+  if (activeInitialBackupTimer) {
+    clearTimeout(activeInitialBackupTimer);
+    activeInitialBackupTimer = null;
+  }
   if (activeBackupScheduleTimer) {
     clearInterval(activeBackupScheduleTimer);
     activeBackupScheduleTimer = null;
   }
 }
 
-function startBackupSchedule(intervalMs = 21600000) {
+function startBackupSchedule(intervalMs = 21600000, initialDelayMs = 15000) {
   stopBackupSchedule();
-  // 6 hours
-  // Run one immediately on boot
-  runBackup(false).catch(err => logError('BackupSchedule', err));
+  // Defer initial backup slightly after boot so server.listen & /api/health stay responsive
+  if (initialDelayMs > 0) {
+    activeInitialBackupTimer = setTimeout(() => {
+      activeInitialBackupTimer = null;
+      runBackup(false).catch(err => logError('BackupSchedule', err));
+    }, initialDelayMs);
+  } else {
+    runBackup(false).catch(err => logError('BackupSchedule', err));
+  }
   activeBackupScheduleTimer = setInterval(
     () => runBackup(false).catch(err => logError('BackupSchedule', err)),
     intervalMs
@@ -954,13 +989,13 @@ function startBackupSchedule(intervalMs = 21600000) {
   return activeBackupScheduleTimer;
 }
 
-function syncBackupSchedule(enabled, intervalMs = 21600000) {
+function syncBackupSchedule(enabled, intervalMs = 21600000, initialDelayMs = 15000) {
   if (!enabled) {
     stopBackupSchedule();
     return null;
   }
   if (!activeBackupScheduleTimer) {
-    return startBackupSchedule(intervalMs);
+    return startBackupSchedule(intervalMs, initialDelayMs);
   }
   return activeBackupScheduleTimer;
 }
@@ -1098,6 +1133,7 @@ module.exports = {
   getBackupStatus,
   waitForOffsiteIdle,
   rotateBackups,
+  copyDirRecursiveAsync,
   get backupsDir() {
     return backupsDir;
   },
