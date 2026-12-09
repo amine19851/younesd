@@ -5,7 +5,8 @@ import * as XLSX from '@e965/xlsx';
 import toast from 'react-hot-toast';
 import ImportCenterSettings from '../ImportCenterSettings';
 import { useStore } from '../../../../store/useStore';
-import { parseImportPayload } from '../../utils/importFileParser';
+import { parseImportPayload, type ImportWorkerRequest } from '../../utils/importFileParser';
+import { parseImportFileAsync } from '../../utils/importParserClient';
 import { serializeImportXlsxTemplateBytes, XLSX_MIME_TYPE } from '../../utils/importXlsxTemplate';
 
 vi.mock('react-hot-toast', () => {
@@ -299,5 +300,174 @@ describe('ImportCenterSettings - Wave C3 Official XLSX Templates & Column Mappin
       expect(screen.getByText('سمير حداد')).toBeInTheDocument();
       expect(screen.getByText('0550112233')).toBeInTheDocument();
     });
+  });
+
+  it('auto-maps real shop headers (الوصف, SansNom1), skips top merged title banners, rejects #N/A formula errors, and parses Arabic-Indic numerals', () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['تقرير المخزون اليومي', '', '', '', '', '', ''],
+      [
+        'تاريخ الإنشاء',
+        'الوصف',
+        'الكمية',
+        'سعر الشراء',
+        'سعر البيع',
+        'ثمن اسعار البيع',
+        'SansNom1',
+      ],
+      ['2026-12-01', 'حليب ممتاز', '١٥', '١٢٠', '١٥٠٫٥', '2257.5', '0550123456'],
+      ['2026-12-01', 'منتج خطأ', '5', '100', 0, '0', '6130009991'],
+    ]);
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }];
+    // Simulate Excel formula error cell (#N/A has internal numeric code v: 42 in SheetJS)
+    ws['E4'] = { t: 'e', v: 42, w: '#N/A' };
+    ws['G3'] = { t: 'n', v: 550123456, z: '0000000000' };
+    XLSX.utils.book_append_sheet(wb, ws, 'A');
+
+    const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const parsed = parseImportPayload({
+      kind: 'excel',
+      buffer: toArrayBuffer(bytes),
+      activeTab: 'products',
+      existingBarcodes: [],
+      existingPhones: [],
+    });
+
+    expect(parsed.appliedMapping.name).toBe('الوصف');
+    expect(parsed.appliedMapping.barcode).toBe('sansnom1');
+    expect(parsed.appliedMapping.price).toBe('سعر البيع');
+    expect(parsed.appliedMapping.cost).toBe('سعر الشراء');
+    expect(parsed.appliedMapping.stock).toBe('الكمية');
+    expect(parsed.detectedHeaders.find(h => h.key === 'sansnom1')?.sampleValue).toBe('0550123456');
+
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]).toMatchObject({
+      row: 3,
+      name: 'حليب ممتاز',
+      barcode: '0550123456',
+      cost: 120,
+      price: 150.5,
+      stock: 15,
+      status: 'valid',
+    });
+    expect(parsed.rows[1]).toMatchObject({
+      row: 4,
+      name: 'منتج خطأ',
+      status: 'error',
+      error: 'السعر غير صالح',
+    });
+  });
+
+  it('detects store barcode collisions across wholesaleBarcode, additionalBarcodes, and packTiers via getAllProductBarcodes & renders header samples in mapper', async () => {
+    useStore.setState({
+      products: [
+        {
+          id: 1,
+          barcode: '6130001001',
+          wholesaleBarcode: '6130001002',
+          name: 'منتج حالي',
+          category: 'عام',
+          shopStock: 10,
+          warehouseStock: 0,
+          minStock: 5,
+          buyPrice: 100,
+          sellPrice: 120,
+          metadata: {
+            additionalBarcodes: ['6130001003'],
+            packTiers: [{ barcode: '6130001004', label: 'باكي', units: 6 }],
+          },
+        },
+      ],
+    });
+
+    const { container } = render(<ImportCenterSettings />);
+    const csv = [
+      'الوصف,SansNom1,سعر البيع',
+      'تكرار جملة,6130001002,150',
+      'تكرار إضافي,6130001003,150',
+      'تكرار باكي,6130001004,150',
+      'صنف جديد,6130001005,150',
+    ].join('\n');
+
+    await uploadFile(
+      container,
+      new File([csv], 'shop_collision.csv', { type: 'text/csv;charset=utf-8;' })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('1 صف صالح')).toBeInTheDocument();
+      expect(screen.getAllByText('الباركود موجود مسبقاً في المتجر')).toHaveLength(3);
+    });
+
+    fireEvent.click(screen.getByTestId('toggle-column-mapper-btn'));
+    expect(screen.getAllByText('SansNom1 (مثال: 6130001002)').length).toBeGreaterThan(0);
+  });
+
+  it('caps DOM error list at 100 rows and falls back cleanly on worker messageerror', async () => {
+    const mockErrorEntries = Array.from(
+      { length: 150 },
+      (_, idx) => `السطر ${idx + 2}: خطأ تجريبي`
+    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/import/products')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () =>
+            JSON.stringify({
+              imported: 1,
+              skipped: 150,
+              errors: mockErrorEntries,
+            }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => '[]',
+      } as unknown as Response;
+    });
+
+    const { container } = render(<ImportCenterSettings />);
+    await uploadFile(
+      container,
+      new File(['name,barcode,price\nصنف سريع,6137771,100\n'], 'fast.csv', {
+        type: 'text/csv',
+      })
+    );
+    expect(await screen.findByText('صنف سريع')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الاستيراد' }));
+    const truncatedNotice = await screen.findByTestId('import-errors-truncated-notice');
+    expect(truncatedNotice.textContent).toContain('150');
+    expect(container.querySelectorAll('ul li')).toHaveLength(100);
+
+    // Worker onmessageerror fallback check
+    const terminatedSpy = vi.fn();
+    const res = await parseImportFileAsync({
+      file: new File(['الوصف,SansNom1,سعر البيع\nماء,613111,30\n'], 'w.csv', { type: 'text/csv' }),
+      kind: 'csv',
+      activeTab: 'products',
+      existingBarcodes: [],
+      existingPhones: [],
+      createWorker: () => {
+        const fakeWorker = {
+          onmessage: null as ((ev: MessageEvent) => void) | null,
+          onmessageerror: null as ((ev: MessageEvent) => void) | null,
+          onerror: null as ((ev: Event) => void) | null,
+          terminate: terminatedSpy,
+          postMessage: (_msg: ImportWorkerRequest) => {
+            fakeWorker.onmessageerror?.(new MessageEvent('messageerror'));
+          },
+        };
+        return fakeWorker as unknown as Worker;
+      },
+    });
+    expect(terminatedSpy).toHaveBeenCalledTimes(1);
+    expect(res.rows[0]?.name).toBe('ماء');
   });
 });

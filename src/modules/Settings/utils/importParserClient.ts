@@ -20,6 +20,7 @@ export interface ParseImportFileOptions {
 }
 
 let nextWorkerRequestId = 1;
+const WORKER_PARSE_TIMEOUT_MS = 60000;
 
 async function readFileAsTextUtf8(file: File): Promise<string> {
   if (typeof file.text === 'function') {
@@ -78,17 +79,37 @@ async function buildPayload(options: ParseImportFileOptions): Promise<ParseImpor
 function runWorkerParse(worker: Worker, payload: ParseImportPayload): Promise<ParsedImportDataset> {
   const requestId = nextWorkerRequestId++;
   return new Promise<ParsedImportDataset>((resolve, reject) => {
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
     const cleanup = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
       worker.onmessage = null;
+      worker.onmessageerror = null;
       worker.onerror = null;
       if (typeof worker.terminate === 'function') {
         worker.terminate();
       }
     };
 
+    const failTransport = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new WorkerTransportError(message));
+    };
+
+    timeoutId = setTimeout(() => {
+      failTransport('انتهت مهلة معالج الملف في الخلفية');
+    }, WORKER_PARSE_TIMEOUT_MS);
+
     worker.onmessage = (event: MessageEvent<ImportWorkerResponse>) => {
       const msg = event.data;
-      if (!msg || msg.id !== requestId) return;
+      if (!msg || msg.id !== requestId || settled) return;
+      settled = true;
       cleanup();
       if (msg.ok && msg.result) {
         resolve(msg.result);
@@ -97,16 +118,23 @@ function runWorkerParse(worker: Worker, payload: ParseImportPayload): Promise<Pa
       }
     };
 
+    worker.onmessageerror = () => {
+      failTransport('تعذر فك رسالة معالج الملف في الخلفية');
+    };
+
     worker.onerror = () => {
-      cleanup();
-      reject(new WorkerTransportError('تعذر تشغيل معالج الملف في الخلفية'));
+      failTransport('تعذر تشغيل معالج الملف في الخلفية');
     };
 
     const req: ImportWorkerRequest = { id: requestId, payload };
-    if (payload.buffer) {
-      worker.postMessage(req, [payload.buffer]);
-    } else {
-      worker.postMessage(req);
+    try {
+      if (payload.buffer) {
+        worker.postMessage(req, [payload.buffer]);
+      } else {
+        worker.postMessage(req);
+      }
+    } catch {
+      failTransport('تعذر إرسال محتوى الملف إلى معالج الخلفية');
     }
   });
 }
@@ -141,16 +169,21 @@ export async function parseImportFileAsync(
 
   let worker: Worker | null = null;
   try {
+    const payload = await buildPayload(options);
     if (options.createWorker) {
       worker = options.createWorker();
     } else {
       const { default: ImportParserWorker } = await import('../workers/importParser.worker?worker');
       worker = new ImportParserWorker();
     }
-    const payload = await buildPayload(options);
     return await runWorkerParse(worker, payload);
   } catch (err: unknown) {
-    if (worker && typeof worker.terminate === 'function') {
+    if (
+      !(err instanceof WorkerDomainError) &&
+      !(err instanceof WorkerTransportError) &&
+      worker &&
+      typeof worker.terminate === 'function'
+    ) {
       worker.terminate();
     }
     if (err instanceof WorkerDomainError) {

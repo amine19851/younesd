@@ -205,7 +205,9 @@ export default function ImportColumnMapper({
                   <option value="">-- غير مربوط --</option>
                   {detectedHeaders.map(header => (
                     <option key={header.key} value={header.key}>
-                      {header.label}
+                      {header.sampleValue
+                        ? `${header.label} (مثال: ${header.sampleValue})`
+                        : header.label}
                     </option>
                   ))}
                 </select>
