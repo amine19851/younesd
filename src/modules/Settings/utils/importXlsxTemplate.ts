@@ -129,8 +129,7 @@ export function serializeImportXlsxTemplateBytes(
 ): Uint8Array<ArrayBuffer> {
   const workbook = buildImportXlsxTemplateWorkbook(entityType);
   const raw = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as
-    | ArrayBuffer
-    | ArrayLike<number>;
+    ArrayBuffer | ArrayLike<number>;
   const source = raw instanceof ArrayBuffer ? new Uint8Array(raw) : Uint8Array.from(raw);
   const copy = new Uint8Array(new ArrayBuffer(source.byteLength));
   copy.set(source);

@@ -493,8 +493,7 @@ function readExcelHeaderDescriptor(
   headerCell: XLSX.CellObject | undefined
 ): ImportDetectedHeader | null {
   if (!headerCell || headerCell.t === 'z') return null;
-  const rawHeader =
-    headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
+  const rawHeader = headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
   const label = String(rawHeader ?? '').trim();
   const key = label.toLowerCase();
   if (!key) return null;
@@ -591,8 +590,7 @@ function extractWorksheetHeadersAndRows(
 
     for (const colInfo of columns) {
       const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
-        | XLSX.CellObject
-        | undefined;
+        XLSX.CellObject | undefined;
       const { value, hasContent } = formatExcelCellForImport(colInfo.key, cell, textPreservedKeys);
       if (hasContent) hasValue = true;
       cleanObj[colInfo.key] = value;
@@ -635,7 +633,9 @@ export function parseRawImportRows(
 
   return parsed.map((row, idx) => {
     if (activeTab === 'products') {
-      const name = String(resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? '').trim();
+      const name = String(
+        resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
+      ).trim();
       const barcode = String(
         resolveFieldValue(row, descriptorMap, 'barcode', columnMapping) ?? ''
       ).trim();
