@@ -284,10 +284,7 @@ export default function ImportCenterSettings() {
     return lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') ? 'excel' : 'csv';
   };
 
-  const handleColumnMappingChange = async (
-    field: ImportCanonicalField,
-    nextHeaderKey: string
-  ) => {
+  const handleColumnMappingChange = async (field: ImportCanonicalField, nextHeaderKey: string) => {
     if (!file || isSubmittingRef.current) return;
     const nextMapping: ImportColumnMapping = {
       ...columnMappingRef.current,
