@@ -15,6 +15,7 @@ export interface ImportReportErrorEntry {
   message: string;
   name?: string;
   barcode?: string;
+  additionalBarcodes?: string[];
   phone?: string;
   category?: string;
   price?: number;
@@ -33,6 +34,7 @@ export interface ImportReportSourceRow {
   row: number;
   name: string;
   barcode: string;
+  additionalBarcodes?: string[];
   price: number;
   category?: string;
   cost?: number;
@@ -68,6 +70,9 @@ export function toImportReportErrorEntry(
     ...(entityType === 'products'
       ? {
           barcode: r.barcode,
+          ...(r.additionalBarcodes && r.additionalBarcodes.length > 0
+            ? { additionalBarcodes: r.additionalBarcodes }
+            : {}),
           price: r.price,
           cost: r.cost,
           stock: r.stock,
@@ -117,6 +122,7 @@ export function buildImportErrorsCsv(
           'المصدر',
           'الاسم',
           'الباركود',
+          'الباركودات الإضافية',
           'السعر',
           'التكلفة',
           'المخزون',
@@ -151,6 +157,7 @@ export function buildImportErrorsCsv(
             sourceLabel,
             item.name ?? '',
             item.barcode ?? '',
+            item.additionalBarcodes?.join(', ') ?? '',
             item.price ?? '',
             item.cost ?? '',
             item.stock ?? '',
@@ -177,6 +184,38 @@ export function buildImportErrorsCsv(
   }
 
   return `\uFEFF${rows.join('\r\n')}\r\n`;
+}
+
+/**
+ * Exports a UTF-8 BOM CSV audit report of rows whose raw quantities were negative in the uploaded
+ * spreadsheet so store staff can verify shelf inventory before/after zeroing.
+ */
+export function buildNegativeStockCsv(rows: ImportReportSourceRow[]): string {
+  const headers = [
+    'رقم الصف',
+    'الاسم',
+    'الباركود',
+    'مخزون المحل الأصلي',
+    'مخزون المستودع الأصلي',
+    'سعر البيع',
+    'التكلفة',
+    'التصنيف',
+  ];
+  const lines = [headers.map(escapeImportCsvCell).join(',')];
+  for (const item of rows) {
+    const cells = [
+      item.row,
+      item.name ?? '',
+      item.barcode ?? '',
+      item.stock ?? 0,
+      item.warehouseStock ?? 0,
+      item.price ?? '',
+      item.cost ?? '',
+      item.category ?? '',
+    ];
+    lines.push(cells.map(escapeImportCsvCell).join(','));
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 function parseFallbackErrorLine(rawLine: unknown, index: number): StructuredImportErrorDetail {

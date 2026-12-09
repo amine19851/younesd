@@ -2,21 +2,42 @@ const { hasColumn } = require('./inventoryAdjustmentLedger');
 const { parseMetadataObject } = require('./compositeReturnService');
 
 /**
- * Resolves a product by primary barcode, wholesaleBarcode, or metadata.additionalBarcodes.
+ * Resolves an active (non-deleted) product by primary barcode, wholesaleBarcode,
+ * metadata.additionalBarcodes, or metadata.packTiers.
  */
 function findProductByBarcode(db, barcode) {
-  if (!barcode) return null;
+  const cleanBarcode =
+    typeof barcode === 'string' || typeof barcode === 'number' ? String(barcode).trim() : '';
+  if (!cleanBarcode) return null;
+
   let product = db
-    .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
-    .get(barcode, barcode);
+    .prepare(
+      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
+    )
+    .get(cleanBarcode, cleanBarcode);
 
   if (!product) {
+    const escapedForLike = cleanBarcode
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
     const candidateProducts = db
-      .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 20')
-      .all(`%"${barcode}"%`);
+      .prepare(
+        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? ESCAPE '\\'"
+      )
+      .all(`%${escapedForLike}%`);
+
     for (const cand of candidateProducts) {
       const meta = parseMetadataObject(cand.metadata);
-      if (Array.isArray(meta.additionalBarcodes) && meta.additionalBarcodes.includes(barcode)) {
+      const matchesAdditional =
+        Array.isArray(meta.additionalBarcodes) &&
+        meta.additionalBarcodes.some(b => typeof b === 'string' && b.trim() === cleanBarcode);
+      const matchesPackTier =
+        Array.isArray(meta.packTiers) &&
+        meta.packTiers.some(
+          t => t && typeof t.barcode === 'string' && t.barcode.trim() === cleanBarcode
+        );
+      if (matchesAdditional || matchesPackTier) {
         product = cand;
         break;
       }

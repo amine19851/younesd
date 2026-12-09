@@ -5,6 +5,54 @@ export const DEFAULT_CUSTOMER_CREDIT_LIMIT = 10000;
 
 export const FRACTIONAL_UNIT_TYPES = new Set(['weight', 'kilo', 'kg', 'g', 'liter', 'l', 'meter']);
 
+export function stripImportControlChars(raw: unknown): string {
+  const input = raw === undefined || raw === null ? '' : String(raw);
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
+export function parseAdditionalBarcodesList(raw: unknown, primaryBarcode = ''): string[] {
+  const cleanPrimary = stripImportControlChars(primaryBarcode).trim();
+  let parts: unknown[] = [];
+  if (Array.isArray(raw)) {
+    parts = raw;
+  } else if (typeof raw === 'string') {
+    parts = raw.split(/[,;|\r\n]+/);
+  } else if (raw !== undefined && raw !== null && raw !== '') {
+    parts = [String(raw)];
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of parts) {
+    const cleaned = stripImportControlChars(item).trim();
+    if (!cleaned || cleaned === cleanPrimary || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+export function generateUniqueInternalBarcode(usedBarcodes: ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const candidate = Math.floor(10000000 + Math.random() * 90000000).toString();
+    if (!usedBarcodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  let counter = 10000000 + usedBarcodes.size;
+  while (usedBarcodes.has(String(counter))) {
+    counter++;
+  }
+  return String(counter);
+}
+
 const UNIT_SYNONYMS: Record<string, string> = {
   piece: 'piece',
   pcs: 'piece',
