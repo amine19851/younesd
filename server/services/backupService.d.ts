@@ -8,7 +8,7 @@ export function createBackup(
   overrideDest?: string | null,
   options?: { minBytes?: number }
 ): Promise<string>;
-export function startBackupSchedule(intervalMs?: number): NodeJS.Timeout;
+export function startBackupSchedule(intervalMs?: number, initialDelayMs?: number): NodeJS.Timeout;
 export function logError(context: string, error: Error | string): void;
 export function restoreBackup(
   sourcePath: string,

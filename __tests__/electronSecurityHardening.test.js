@@ -510,4 +510,178 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
       activeDb.close();
     }
   });
+
+  function runElectronBootInVm({ httpGetMock, spawnMock }) {
+    const electronMainPath = path.resolve(process.cwd(), 'electron-main.cjs');
+    const mainRequire = createRequire(electronMainPath);
+    const code = fs.readFileSync(electronMainPath, 'utf8');
+    const loadedUrls = [];
+
+    class MockBrowserWindow {
+      constructor() {
+        this.webContents = {
+          openDevTools: vi.fn(),
+          setWindowOpenHandler: vi.fn(),
+          on: vi.fn(),
+          session: { clearStorageData: vi.fn(() => Promise.resolve()) },
+        };
+      }
+      loadURL = vi.fn(u => loadedUrls.push(u));
+      once = vi.fn();
+      on = vi.fn();
+      show = vi.fn();
+      maximize = vi.fn();
+      isDestroyed = () => false;
+      static getAllWindows() {
+        return [];
+      }
+    }
+
+    const sandbox = {
+      require: id => {
+        if (id === 'electron') {
+          return {
+            app: {
+              isPackaged: true,
+              getPath: () => tempDir,
+              requestSingleInstanceLock: () => true,
+              whenReady: () => Promise.resolve(),
+              on: vi.fn(),
+              quit: vi.fn(),
+            },
+            BrowserWindow: MockBrowserWindow,
+            ipcMain: { on: vi.fn(), handle: vi.fn() },
+            dialog: { showOpenDialog: vi.fn() },
+            safeStorage: mockSafeStorage,
+            shell: { openExternal: vi.fn() },
+            session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
+          };
+        }
+        if (id === 'child_process') {
+          return {
+            spawn: spawnMock,
+            execFileSync: vi.fn(),
+          };
+        }
+        if (id === 'http') {
+          return { get: httpGetMock };
+        }
+        if (id === 'electron-updater') throw new Error('not installed');
+        if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
+        return require(id);
+      },
+      process: {
+        ...process,
+        env: { PORT: '3000' },
+        resourcesPath: tempDir,
+      },
+      __dirname: process.cwd(),
+      __filename: electronMainPath,
+      console,
+      setTimeout: (fn, _ms) => setTimeout(fn, 0),
+      clearTimeout,
+      Buffer,
+      URL,
+      Promise,
+      encodeURIComponent,
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    return { loadedUrls };
+  }
+
+  it('shows startup loading UI, prevents double-retry on req.destroy(), calls res.resume(), and recovers past 40 retries', async () => {
+    const resumeSpy = vi.fn();
+    let attempts = 0;
+
+    const { loadedUrls } = runElectronBootInVm({
+      spawnMock: vi.fn(() => ({
+        stdout: null,
+        stderr: null,
+        on: vi.fn(),
+        once: vi.fn(),
+        kill: vi.fn(),
+        exitCode: null,
+      })),
+      httpGetMock: vi.fn((_url, cb) => {
+        attempts++;
+        const handlers = {};
+        return {
+          on: (evt, fn) => {
+            handlers[evt] = fn;
+          },
+          destroy: () => {
+            // Simulate Node emitting 'error' after req.destroy()
+            if (handlers.error) handlers.error(new Error('ECONNRESET'));
+          },
+          setTimeout: (_ms, timeoutCb) => {
+            if (attempts <= 45) {
+              queueMicrotask(timeoutCb);
+            } else {
+              queueMicrotask(() => cb({ statusCode: 200, resume: resumeSpy }));
+            }
+          },
+        };
+      }),
+    });
+
+    for (let i = 0; i < 65; i++) {
+      await new Promise(r => setTimeout(r, 2));
+    }
+
+    expect(attempts).toBe(46);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(loadedUrls).toHaveLength(2);
+    expect(loadedUrls[0]).toMatch(/^data:text\/html;charset=utf-8,/);
+    expect(decodeURIComponent(loadedUrls[0].split(',')[1])).toContain(
+      'جاري تشغيل خادم SuperPOS المحلي'
+    );
+    expect(loadedUrls[1]).toBe('http://127.0.0.1:3000');
+  });
+
+  it('aborts waitForServer immediately when backend process exits early and renders safe Retry URL', async () => {
+    const exitListeners = [];
+    let attempts = 0;
+
+    const { loadedUrls } = runElectronBootInVm({
+      spawnMock: vi.fn(() => ({
+        stdout: null,
+        stderr: null,
+        on: vi.fn(),
+        once: (evt, fn) => {
+          if (evt === 'exit') exitListeners.push(fn);
+        },
+        kill: vi.fn(),
+        exitCode: null,
+      })),
+      httpGetMock: vi.fn(() => {
+        attempts++;
+        const handlers = {};
+        queueMicrotask(() => {
+          for (const fn of exitListeners) fn(1, null);
+          if (handlers.error) handlers.error(new Error('ECONNREFUSED'));
+        });
+        return {
+          on: (evt, fn) => {
+            handlers[evt] = fn;
+          },
+          setTimeout: vi.fn(),
+          destroy: vi.fn(),
+        };
+      }),
+    });
+
+    for (let i = 0; i < 15; i++) {
+      await new Promise(r => setTimeout(r, 2));
+    }
+
+    expect(attempts).toBe(1);
+    expect(loadedUrls).toHaveLength(2);
+    expect(loadedUrls[1]).toMatch(/^data:text\/html;charset=utf-8,/);
+    const errHtml = decodeURIComponent(loadedUrls[1].split(',')[1]);
+    expect(errHtml).toContain('exit=1');
+    expect(errHtml).toContain('window.location.replace("http://127.0.0.1:3000")');
+    expect(errHtml).not.toContain('location.reload()');
+  });
 });

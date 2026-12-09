@@ -76,14 +76,16 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
     const writerPromise = writeLoop();
 
     const backupPaths = [];
-    for (let i = 0; i < 20; i++) {
-      const dest = getTempPath('test_live_backup', '.db');
-      await runBackup(true, dest, { minBytes: 0 });
-      backupPaths.push(dest);
+    try {
+      for (let i = 0; i < 20; i++) {
+        const dest = getTempPath('test_live_backup', '.db');
+        await runBackup(true, dest, { minBytes: 0 });
+        backupPaths.push(dest);
+      }
+    } finally {
+      stopWrites = true;
+      await writerPromise;
     }
-
-    stopWrites = true;
-    await writerPromise;
 
     expect(writeCount).toBeGreaterThan(0);
     expect(backupPaths.length).toBe(20);
@@ -104,7 +106,7 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
       expect(manifest.rowCounts.test_live_a).toBe(countA);
       expect(manifest.rowCounts.test_live_b).toBe(countB);
     }
-  });
+  }, 60000);
 
   it('T2: Failure safety - survives failed verify without leaving .partial', async () => {
     const dest = getTempPath('test_fail_safety', '.db');

@@ -20,18 +20,21 @@ const io = socketService.getScopedIo();
 
 const { runBackup, startBackupSchedule, stopBackupSchedule } = require('./services/backupService');
 let backupScheduleTimer = null;
-if (!isTestEnvironment()) {
+
+function initAutoBackupSchedule() {
+  if (isTestEnvironment()) return null;
   try {
     const { db: bootDb } = require('./db');
     const row = bootDb.prepare("SELECT value FROM settings WHERE key = 'autoBackupLocal'").get();
     const autoBackupEnabled =
       row?.value === undefined || (row.value !== 'false' && row.value !== '0');
     if (autoBackupEnabled) {
-      backupScheduleTimer = startBackupSchedule();
+      return startBackupSchedule();
     }
   } catch {
-    backupScheduleTimer = startBackupSchedule();
+    return startBackupSchedule();
   }
+  return null;
 }
 
 // 🔒 إعداد مفتاح Gemini من ملف .env
@@ -356,6 +359,7 @@ if (process.env.NODE_ENV !== 'test') {
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
     console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
+    backupScheduleTimer = initAutoBackupSchedule();
   });
 
   // Start the background worker for Mobile App Event Sourcing
