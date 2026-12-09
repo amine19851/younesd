@@ -258,3 +258,17 @@ export async function computeFileSha256Hex(file: Blob): Promise<string | null> {
     return null;
   }
 }
+
+/**
+ * Triggers a client-side file download from an in-memory Blob and revokes the temporary object URL.
+ */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

@@ -18,15 +18,20 @@ import {
   computeFileSha256Hex,
   normalizeServerImportErrors,
   toImportReportErrorEntry,
+  triggerBlobDownload,
   type ImportReportErrorEntry,
   type StructuredImportErrorDetail,
 } from '../utils/importErrorReport';
 import {
   evaluatePreviewRows,
   type EvaluatedPreviewRow,
+  type ImportCanonicalField,
+  type ImportColumnMapping,
+  type ImportDetectedHeader,
   type PreviewRow,
 } from '../utils/importFileParser';
 import { parseImportFileAsync } from '../utils/importParserClient';
+import ImportColumnMapper from '../components/ImportColumnMapper';
 import ImportPreviewSection, { type PreviewStatusFilter } from '../components/ImportPreviewSection';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
@@ -72,6 +77,13 @@ export default function ImportCenterSettings() {
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [detectedHeaders, setDetectedHeaders] = useState<ImportDetectedHeader[]>([]);
+  const [columnMapping, setColumnMapping] = useState<ImportColumnMapping>({});
+  const [autoColumnMapping, setAutoColumnMapping] = useState<ImportColumnMapping>({});
+  const [columnMapperExpandedOverride, setColumnMapperExpandedOverride] = useState<boolean | null>(
+    null
+  );
+  const [isDownloadingXlsxTemplate, setIsDownloadingXlsxTemplate] = useState<boolean>(false);
   const [statusFilter, setStatusFilter] = useState<PreviewStatusFilter>('all');
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -83,7 +95,9 @@ export default function ImportCenterSettings() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileSha256Ref = useRef<{ file: File; sha256: string | null } | null>(null);
   const parseRequestIdRef = useRef(0);
+  const columnMappingRef = useRef<ImportColumnMapping>({});
   const isSubmittingRef = useRef(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(
     () => evaluatePreviewRows(previewData, activeTab, roundTo5),
@@ -151,7 +165,8 @@ export default function ImportCenterSettings() {
   const runParseForFile = async (
     selected: File,
     kind: 'csv' | 'excel',
-    requestedSheet?: string
+    requestedSheet?: string,
+    customMapping?: ImportColumnMapping
   ) => {
     const requestId = ++parseRequestIdRef.current;
     setIsProcessing(true);
@@ -167,11 +182,18 @@ export default function ImportCenterSettings() {
         sheetName: requestedSheet,
         existingBarcodes,
         existingPhones,
+        ...(customMapping ? { columnMapping: customMapping } : {}),
       });
       if (requestId !== parseRequestIdRef.current) return;
 
       setSheetNames(parsed.sheetNames);
       setSelectedSheet(parsed.selectedSheet);
+      setDetectedHeaders(parsed.detectedHeaders);
+      columnMappingRef.current = parsed.appliedMapping;
+      setColumnMapping(parsed.appliedMapping);
+      if (!customMapping) {
+        setAutoColumnMapping(parsed.appliedMapping);
+      }
       setPreviewData(parsed.rows);
       setStatusFilter('all');
       setCurrentPage(1);
@@ -189,9 +211,13 @@ export default function ImportCenterSettings() {
       } else {
         toast.error(msg === 'تعذر قراءة الملف' ? 'حدث خطأ أثناء قراءة ملف CSV' : msg);
       }
-      if (!requestedSheet) {
+      if (!requestedSheet && !customMapping) {
         setSheetNames([]);
         setSelectedSheet('');
+        setDetectedHeaders([]);
+        columnMappingRef.current = {};
+        setColumnMapping({});
+        setAutoColumnMapping({});
         setPreviewData([]);
       }
     } finally {
@@ -223,6 +249,11 @@ export default function ImportCenterSettings() {
     setImportProgress(null);
     setSheetNames([]);
     setSelectedSheet('');
+    setDetectedHeaders([]);
+    columnMappingRef.current = {};
+    setColumnMapping({});
+    setAutoColumnMapping({});
+    setColumnMapperExpandedOverride(null);
     setPreviewData([]);
     setStatusFilter('all');
     setCurrentPage(1);
@@ -240,11 +271,44 @@ export default function ImportCenterSettings() {
   const handleSheetChange = async (nextSheet: string) => {
     if (!file || isProcessing) return;
     setSelectedSheet(nextSheet);
+    setColumnMapperExpandedOverride(null);
     setImportErrors([]);
     setReportErrorEntries([]);
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     await runParseForFile(file, 'excel', nextSheet);
+  };
+
+  const getFileKind = (targetFile: File): 'csv' | 'excel' => {
+    const lowerName = targetFile.name.toLowerCase();
+    return lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') ? 'excel' : 'csv';
+  };
+
+  const handleColumnMappingChange = async (
+    field: ImportCanonicalField,
+    nextHeaderKey: string
+  ) => {
+    if (!file || isSubmittingRef.current) return;
+    const nextMapping: ImportColumnMapping = {
+      ...columnMappingRef.current,
+      [field]: nextHeaderKey,
+    };
+    columnMappingRef.current = nextMapping;
+    setColumnMapping(nextMapping);
+    setImportErrors([]);
+    setReportErrorEntries([]);
+    setOfflineErrorMessage(null);
+    setImportBatchId(createImportBatchId());
+    await runParseForFile(file, getFileKind(file), selectedSheet || undefined, nextMapping);
+  };
+
+  const handleResetColumnMapping = async () => {
+    if (!file || isSubmittingRef.current) return;
+    setImportErrors([]);
+    setReportErrorEntries([]);
+    setOfflineErrorMessage(null);
+    setImportBatchId(createImportBatchId());
+    await runParseForFile(file, getFileKind(file), selectedSheet || undefined);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -273,6 +337,11 @@ export default function ImportCenterSettings() {
     setPreviewData([]);
     setSheetNames([]);
     setSelectedSheet('');
+    setDetectedHeaders([]);
+    columnMappingRef.current = {};
+    setColumnMapping({});
+    setAutoColumnMapping({});
+    setColumnMapperExpandedOverride(null);
     setStatusFilter('all');
     setCurrentPage(1);
     setImportBatchId('');
@@ -332,6 +401,7 @@ export default function ImportCenterSettings() {
     }
 
     isSubmittingRef.current = true;
+    setIsSubmitting(true);
     setIsProcessing(true);
     setProcessingLabel('');
     setImportErrors([]);
@@ -531,6 +601,7 @@ export default function ImportCenterSettings() {
       toast.error(msg);
     } finally {
       isSubmittingRef.current = false;
+      setIsSubmitting(false);
       setIsProcessing(false);
       setProcessingLabel('');
       setImportProgress(null);
@@ -538,15 +609,7 @@ export default function ImportCenterSettings() {
   };
 
   const triggerCsvDownload = (csvContent: string, filename: string) => {
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }), filename);
   };
 
   const downloadErrorsCsv = (entries: ImportReportErrorEntry[], filenameSuffix: string) => {
@@ -555,6 +618,20 @@ export default function ImportCenterSettings() {
     const filename = `superpos_${activeTab}_errors_${filenameSuffix}.csv`;
     triggerCsvDownload(csvContent, filename);
     toast.success(`تم تنزيل تقرير الأخطاء (${entries.length} صف)`);
+  };
+
+  const handleDownloadXlsxTemplate = async (type: 'products' | 'customers') => {
+    if (isDownloadingXlsxTemplate) return;
+    setIsDownloadingXlsxTemplate(true);
+    try {
+      const { downloadImportXlsxTemplate } = await import('../utils/importXlsxTemplate');
+      downloadImportXlsxTemplate(type);
+      toast.success(`تم تنزيل نموذج Excel (${type === 'products' ? 'المنتجات' : 'الزبائن'}) بنجاح`);
+    } catch {
+      toast.error('تعذر إنشاء ملف نموذج Excel');
+    } finally {
+      setIsDownloadingXlsxTemplate(false);
+    }
   };
 
   const downloadTemplate = (type: 'products' | 'customers') => {
@@ -631,23 +708,36 @@ export default function ImportCenterSettings() {
         </button>
       </div>
 
-      {/* CSV Sample Template Bar */}
+      {/* Official XLSX & CSV Sample Template Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-6">
         <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
           <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>
-            تجهيز البيانات: حمل ملف النموذج بصيغة CSV متوافق مع Excel والأحرف العربية (UTF-8).
+            تجهيز البيانات: حمّل النموذج الرسمي بصيغة Excel (.xlsx) أو CSV المتوافق مع العربية
+            (UTF-8).
           </span>
         </div>
-        <button
-          type="button"
-          data-testid={`download-${activeTab}-template-btn`}
-          onClick={() => downloadTemplate(activeTab)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          تحميل نموذج CSV {activeTab === 'products' ? 'المنتجات' : 'الزبائن'}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <button
+            type="button"
+            data-testid={`download-${activeTab}-xlsx-template-btn`}
+            disabled={isDownloadingXlsxTemplate}
+            onClick={() => void handleDownloadXlsxTemplate(activeTab)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            تحميل نموذج Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            data-testid={`download-${activeTab}-template-btn`}
+            onClick={() => downloadTemplate(activeTab)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            تحميل نموذج CSV {activeTab === 'products' ? 'المنتجات' : 'الزبائن'}
+          </button>
+        </div>
       </div>
 
       {!file ? (
@@ -729,6 +819,20 @@ export default function ImportCenterSettings() {
               </button>
             </div>
           </div>
+
+          <ImportColumnMapper
+            activeTab={activeTab}
+            detectedHeaders={detectedHeaders}
+            columnMapping={columnMapping}
+            autoColumnMapping={autoColumnMapping}
+            expandedOverride={columnMapperExpandedOverride}
+            onToggleExpanded={setColumnMapperExpandedOverride}
+            isProcessing={isSubmitting}
+            onMappingChange={(field, nextHeaderKey) =>
+              void handleColumnMappingChange(field, nextHeaderKey)
+            }
+            onResetMapping={() => void handleResetColumnMapping()}
+          />
 
           {isProcessing ? (
             <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">

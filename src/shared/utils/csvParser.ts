@@ -1,10 +1,20 @@
+export interface CsvHeaderDescriptor {
+  key: string;
+  label: string;
+}
+
+export interface ParsedCsvWithHeaders {
+  headers: CsvHeaderDescriptor[];
+  rows: Record<string, string>[];
+}
+
 /**
- * A robust CSV parser for the frontend.
+ * A robust CSV parser for the frontend returning both ordered header descriptors and row records.
  * Supports auto-detection of delimiters (comma, semicolon, tab),
  * UTF-8 BOM removal, and quoted fields with escaped quotes.
  */
-export function parseCSV(csvText: string): Record<string, string>[] {
-  if (!csvText || typeof csvText !== 'string') return [];
+export function parseCSVWithHeaders(csvText: string): ParsedCsvWithHeaders {
+  if (!csvText || typeof csvText !== 'string') return { headers: [], rows: [] };
 
   // Remove UTF-8 BOM if present
   let text = csvText;
@@ -71,30 +81,48 @@ export function parseCSV(csvText: string): Record<string, string>[] {
     lines.push(currentLine);
   }
 
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return { headers: [], rows: [] };
 
   const firstLine = lines[0] || '';
   const delimiter = detectDelimiter(firstLine);
 
-  const headers = parseCSVRow(firstLine, delimiter);
-  const result: Record<string, string>[] = [];
+  const rawHeaders = parseCSVRow(firstLine, delimiter);
+  const headers: CsvHeaderDescriptor[] = [];
+  const seenHeaderKeys = new Set<string>();
+  rawHeaders.forEach(header => {
+    const label = header.trim();
+    const key = label.toLowerCase();
+    if (key && !seenHeaderKeys.has(key)) {
+      seenHeaderKeys.add(key);
+      headers.push({ key, label });
+    }
+  });
+
+  const rows: Record<string, string>[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     if (!lines[i]) continue;
     const values = parseCSVRow(lines[i] || '', delimiter);
     const obj: Record<string, string> = {};
 
-    headers.forEach((header, index) => {
+    rawHeaders.forEach((header, index) => {
       const cleanHeader = header.trim().toLowerCase();
       if (cleanHeader) {
         obj[cleanHeader] = values[index] !== undefined ? values[index] : '';
       }
     });
 
-    result.push(obj);
+    rows.push(obj);
   }
 
-  return result;
+  return { headers, rows };
+}
+
+/**
+ * A robust CSV parser for the frontend returning normalized `{ [lowercaseHeader]: string }` records.
+ */
+export function parseCSV(csvText: string): Record<string, string>[] {
+  return parseCSVWithHeaders(csvText).rows;
 }
 
 function detectDelimiter(headerLine: string): string {

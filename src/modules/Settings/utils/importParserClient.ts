@@ -1,5 +1,6 @@
 import {
   parseImportPayload,
+  type ImportColumnMapping,
   type ImportEntityType,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
@@ -14,6 +15,7 @@ export interface ParseImportFileOptions {
   sheetName?: string;
   existingBarcodes: string[];
   existingPhones: string[];
+  columnMapping?: ImportColumnMapping;
   createWorker?: () => Worker;
 }
 
@@ -58,6 +60,7 @@ async function buildPayload(options: ParseImportFileOptions): Promise<ParseImpor
       activeTab: options.activeTab,
       existingBarcodes: options.existingBarcodes,
       existingPhones: options.existingPhones,
+      ...(options.columnMapping ? { columnMapping: options.columnMapping } : {}),
     };
   }
   const buffer = await readFileAsArrayBuffer(options.file);
@@ -68,6 +71,7 @@ async function buildPayload(options: ParseImportFileOptions): Promise<ParseImpor
     sheetName: options.sheetName,
     existingBarcodes: options.existingBarcodes,
     existingPhones: options.existingPhones,
+    ...(options.columnMapping ? { columnMapping: options.columnMapping } : {}),
   };
 }
 
