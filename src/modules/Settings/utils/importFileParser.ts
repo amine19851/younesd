@@ -739,8 +739,7 @@ function extractWorksheetHeadersAndRows(
 
     for (const colInfo of columns) {
       const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
-        | XLSX.CellObject
-        | undefined;
+        XLSX.CellObject | undefined;
       const formatKey = textPreservedKeys.has(colInfo.descriptor.key)
         ? colInfo.descriptor.key
         : colInfo.baseKey;
