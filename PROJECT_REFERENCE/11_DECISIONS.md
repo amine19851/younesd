@@ -1210,3 +1210,41 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
      2. `inventoryOpsRoutes.js` (Wave 6C-2)
      3. `treasuryRoutes.js` (Wave 6C-3 — Financial Review required)
      4. `posReturnsRoutes.js` (Wave 6C-4 — Financial Review & idempotency verification required)
+
+---
+
+## ADR-POST-C3-STABILITY-C4-ORDER-01 — Insert Startup/Backup Reliability Fix, Wave C4 Multi-Barcode Catalog Ingestion, and Scale P0 Hardening Before Wave 6C
+
+- **Date:** 2026-12-09
+- **Status:** Accepted (Owner approved: `"نعم"`)
+- **Amends:** Inserts urgent stability, multi-barcode ingestion, and scale performance waves ahead of `Wave 6C (P3-ROUTES-REFACTOR)` sequenced in `ADR-IMPORT-C-AND-6C-ORDER-01` (`AGENTS.md` Hard Rule 9).
+- **Scope:** `server/index.js`, `server/services/backupService.js`, `electron-main.cjs`, `src/modules/Settings/pages/HardwareSettings.tsx`, `server/services/importService.js`, `server/services/mobileCountService.js`, `src/modules/Settings/pages/ImportCenterSettings.tsx`, `src/db/reconcile.ts`, `src/modules/Reports/components/LowStockRadar.tsx`, `src/components/Dashboard.tsx`, `src/modules/Inventory/components/tools/DataDoctorTab.tsx`, `src/modules/Inventory/components/ProductList.tsx`, `mobile/src/store/catalogStore.ts`, `server/routes/mobileSyncRoutes.js`, `.github/workflows/desktop-build.yml`.
+
+### Context (measured from runtime logs, shop catalog, and CI outputs)
+
+1. **Completed Import Center Waves A–C3:** Following `PR #383` (`Wave C3`, merged to `main` at `82a3a51eef326ff1ec8a095b35f1a13a77baebf7` after green CI run `48372408463`), Bulk Import reliability (`IMP-01`..`IMP-12`), Web Worker parsing, `.xlsx` templates, and interactive column mapping are live on `main`.
+2. **Shop Startup Timeout Defect (Desktop Packaging & Backup Scheduling):** Live shop `backend.log` showed startup taking ~15 seconds on a nearly empty database because `server/index.js` invokes `startBackupSchedule()` synchronously before `server.listen(PORT, HOST)` and `executeBackupOnce()` in `server/services/backupService.js` executes `VACUUM INTO`, verification, and `copyDirRecursiveSync` (leaving `copyDirRecursiveAsync` unused). Meanwhile `electron-main.cjs` `waitForServer(port, maxRetries = 40)` enforces a 10-second polling cap, `req.destroy()` triggers duplicate error retries, and the HTML fallback error screen uses `location.reload()` against `data:text/html`.
+3. **Real Shop Catalog Structure (`Table REQ_EtatStock.xlsx`):** Analysis of the shop's `5,079` rows showed `2,753` unique product names: `859` multi-barcode products sharing identical `(name, buyPrice, sellPrice, shopStock)`, `15` name-matching price-distinct items, `2,589` negative-stock rows, `104` fractional-stock rows, `91` zero-price rows, `13` QR/non-numeric strings (some with ASCII control characters), `3` exact duplicates, `1` missing barcode row, and `1` `cost > price` anomaly. Currently `server/services/importService.js` does not persist `products.metadata`, and `server/services/mobileCountService.js` (`findProductByBarcode`) omits deleted-status filtering, caps fallback search at `LIMIT 20`, and does not inspect `metadata.packTiers`.
+4. **Post-Import Scale Bottlenecks (`2,770+` Products):** Loading full catalogs exposes non-virtualized full renders (`LowStockRadar.tsx` screen + print tables, `Dashboard.tsx`, `DataDoctorTab.tsx`, `ProductList.tsx`), `table.clear()` full rebuilds in `src/db/reconcile.ts`, single-key `AsyncStorage` JSON persistence in `mobile/src/store/catalogStore.ts`, and `COALESCE(updated_at, '') > ?` cursor scans in `server/routes/mobileSyncRoutes.js`.
+5. **Coverage Ratchet Headroom:** PR `#383` measured `COV_BRANCH = 65.41%` against `quality-baseline.json` `branches = 64.86%` (`tolerance = 0.85`), leaving `0.30%` branch headroom before `RATCHET_TIGHTEN_REQUIRED`.
+
+### Decision (Binding Execution Order After Wave C3 / PR #383)
+
+1. **Governance Sync PR (Prerequisite):** Record this ADR, sync `PROJECT_REFERENCE/STATE.json`, and update `PROJECT_REFERENCE/09_KNOWN_ISSUES.md` before landing code changes.
+2. **PR A — `fix/electron-startup-timeout` (Critical Desktop Boot & Async Backup):**
+   - Defer `startBackupSchedule()` until after `server.listen(PORT, HOST)` succeeds, and cancel any defer timer inside `stopBackupSchedule()` so packaged shutdown finishes cleanly within the `8000ms` smoke-check budget.
+   - Extend and adopt `copyDirRecursiveAsync` in `executeBackupOnce` instead of synchronous attachment/uploads tree copying while preserving all async offsite backup invariants.
+   - Fix `waitForServer` timer/destroy double-retry, add `res.resume()`, abort early on backend child exit, increase wait budget (`120` retries / `30s`), replace error-page `location.reload()` with server URL navigation, add a loading indicator UI, and verify `netRes?.ready` in `HardwareSettings.tsx`.
+3. **PR B — `feat/import-multi-barcode-and-cleanup` (`Wave C4` — Hybrid Multi-Barcode & Shop Cleanup):**
+   - Combine multi-row grouping (`normalizedName + buyPrice + sellPrice + shopStock + warehouseStock`) with delimited `additionalBarcodes` column parsing and exact duplicate removal, persisting sanitized `metadata.additionalBarcodes` in `importService.js` while keeping price-distinct items separate.
+   - Harden `mobileCountService.js` (`findProductByBarcode` excluding deleted products, checking `packTiers`, removing `LIMIT 20` on fallback).
+   - Add inline preview cell editing, internal barcode generation, QR control-character scrubbing, explicit opt-in negative-stock zeroing, explicit opt-in fractional-stock `unitType: 'kilo'` mapping (without assuming a nonexistent `products.isScale` SQLite column), and `< 5 DA` `roundTo5` warning.
+4. **PR C — `perf/scale-ui-and-mobile-sync` (`Scale P0` Before Shop Release):**
+   - Optimize `src/db/reconcile.ts` diffing (`bulkPut` / selective delete), cap/virtualize oversized lists (`LowStockRadar.tsx`, `Dashboard.tsx`, `DataDoctorTab.tsx`, `ProductList.tsx`), and migrate mobile catalog persistence/cursor sync (`mobile/src/store/catalogStore.ts` + `server/routes/mobileSyncRoutes.js`).
+5. **Versioned Shop Release (`v1.1.x` Tag):** Cut an immutable release via `.github/workflows/desktop-build.yml` for the shop environment once PRs A–C pass full CI on `main`.
+6. **Resume `Wave 6C-1..4` (`P3-ROUTES-REFACTOR`):** Execute the safest-first route extractions (`purchaseRoutes.js` -> `inventoryOpsRoutes.js` -> `treasuryRoutes.js` -> `posReturnsRoutes.js`) after PRs A–C and release stabilization.
+
+### Consequences
+
+- Preserves `AGENTS.md` `one wave = one branch = one concern` and `one open channel at a time` while unblocking the shop PC startup failure before importing `2,750+` real products.
+- Any PR that pushes branch coverage above `65.71%` (`64.86 + 0.85`) will explicitly tighten `quality-baseline.json` in a dedicated step/PR carrying the `'owner-approved'` label per `.github/workflows/pr-guard.yml`.
