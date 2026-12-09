@@ -12,6 +12,7 @@ import {
 import toast from 'react-hot-toast';
 import { apiFetch, ProductsAPI, CustomersAPI, SystemAPI } from '../../../api/client';
 import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
+import { getAllProductBarcodes } from '../../../shared/utils/scaleBarcode';
 import { useStore } from '../../../store/useStore';
 import {
   buildImportErrorsCsv,
@@ -35,6 +36,7 @@ import ImportColumnMapper from '../components/ImportColumnMapper';
 import ImportPreviewSection, { type PreviewStatusFilter } from '../components/ImportPreviewSection';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_DISPLAYED_IMPORT_ERRORS = 100;
 export const IMPORT_CHUNK_SIZE = 500;
 
 interface ImportProgressState {
@@ -93,7 +95,11 @@ export default function ImportCenterSettings() {
   const [reportErrorEntries, setReportErrorEntries] = useState<ImportReportErrorEntry[]>([]);
   const [offlineErrorMessage, setOfflineErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const fileSha256Ref = useRef<{ file: File; sha256: string | null } | null>(null);
+  const fileSha256Ref = useRef<{
+    file: File;
+    sha256: string | null;
+    promise: Promise<string | null>;
+  } | null>(null);
   const parseRequestIdRef = useRef(0);
   const columnMappingRef = useRef<ImportColumnMapping>({});
   const isSubmittingRef = useRef(false);
@@ -149,7 +155,7 @@ export default function ImportCenterSettings() {
   }, [activeTab, roundTo5, validEvaluatedRows]);
 
   const existingBarcodes = useMemo(
-    () => existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean),
+    () => existingProducts.flatMap(p => getAllProductBarcodes(p)),
     [existingProducts]
   );
 
@@ -235,10 +241,12 @@ export default function ImportCenterSettings() {
 
     if (!isExcel && !isCsv) {
       toast.error('الرجاء اختيار ملف Excel (.xlsx, .xls) أو CSV صالح');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
     if (selected.size > MAX_FILE_SIZE_BYTES) {
       toast.error('حجم الملف يتجاوز الحد الأقصى المسموح به (10MB)');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
@@ -258,19 +266,24 @@ export default function ImportCenterSettings() {
     setStatusFilter('all');
     setCurrentPage(1);
     setFile(selected);
-    fileSha256Ref.current = { file: selected, sha256: null };
-    void computeFileSha256Hex(selected).then(hex => {
+    const shaPromise = computeFileSha256Hex(selected).then(hex => {
       if (fileSha256Ref.current?.file === selected) {
         fileSha256Ref.current.sha256 = hex;
       }
+      return hex;
     });
+    fileSha256Ref.current = { file: selected, sha256: null, promise: shaPromise };
 
     await runParseForFile(selected, isExcel ? 'excel' : 'csv');
   };
 
   const handleSheetChange = async (nextSheet: string) => {
-    if (!file || isProcessing) return;
+    if (!file || isProcessing || isSubmittingRef.current) return;
     setSelectedSheet(nextSheet);
+    setDetectedHeaders([]);
+    columnMappingRef.current = {};
+    setColumnMapping({});
+    setAutoColumnMapping({});
     setColumnMapperExpandedOverride(null);
     setImportErrors([]);
     setReportErrorEntries([]);
@@ -301,6 +314,8 @@ export default function ImportCenterSettings() {
 
   const handleResetColumnMapping = async () => {
     if (!file || isSubmittingRef.current) return;
+    columnMappingRef.current = { ...autoColumnMapping };
+    setColumnMapping({ ...autoColumnMapping });
     setImportErrors([]);
     setReportErrorEntries([]);
     setOfflineErrorMessage(null);
@@ -439,8 +454,14 @@ export default function ImportCenterSettings() {
         }
       }
 
-      const resolvedSha256 =
-        file && fileSha256Ref.current?.file === file ? fileSha256Ref.current.sha256 : null;
+      const shaEntry = file && fileSha256Ref.current?.file === file ? fileSha256Ref.current : null;
+      const resolvedSha256 = shaEntry
+        ? (shaEntry.sha256 ??
+          (await Promise.race([
+            shaEntry.promise,
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 500)),
+          ])))
+        : null;
       const importMeta = file
         ? {
             fileName: file.name,
@@ -634,10 +655,10 @@ export default function ImportCenterSettings() {
   const downloadTemplate = (type: 'products' | 'customers') => {
     const isProducts = type === 'products';
     const csvContent = isProducts
-      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان\n' +
-        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا\n' +
-        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا\n' +
-        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم\n'
+      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان,الحد الأدنى\n' +
+        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا,10\n' +
+        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا,5\n' +
+        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم,3\n'
       : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
         'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
         'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
@@ -667,13 +688,15 @@ export default function ImportCenterSettings() {
       <div className="flex gap-4 mb-4">
         <button
           type="button"
+          disabled={isProcessing || isSubmitting}
           onClick={() => {
+            if (activeTab === 'products' || isProcessing || isSubmitting) return;
             setActiveTab('products');
             setImportErrors([]);
             setReportErrorEntries([]);
             handleCancel();
           }}
-          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
+          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
             activeTab === 'products'
               ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -686,13 +709,15 @@ export default function ImportCenterSettings() {
         </button>
         <button
           type="button"
+          disabled={isProcessing || isSubmitting}
           onClick={() => {
+            if (activeTab === 'customers' || isProcessing || isSubmitting) return;
             setActiveTab('customers');
             setImportErrors([]);
             setReportErrorEntries([]);
             handleCancel();
           }}
-          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
+          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
             activeTab === 'customers'
               ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -975,10 +1000,19 @@ export default function ImportCenterSettings() {
             </div>
           </div>
           <ul className="list-disc list-inside text-xs text-rose-700 dark:text-rose-300 space-y-1 max-h-40 overflow-y-auto">
-            {importErrors.map((errMsg, index) => (
+            {importErrors.slice(0, MAX_DISPLAYED_IMPORT_ERRORS).map((errMsg, index) => (
               <li key={index}>{errMsg}</li>
             ))}
           </ul>
+          {importErrors.length > MAX_DISPLAYED_IMPORT_ERRORS && (
+            <p
+              data-testid="import-errors-truncated-notice"
+              className="mt-2 text-xs font-bold text-rose-800 dark:text-rose-200"
+            >
+              يتم عرض أول {MAX_DISPLAYED_IMPORT_ERRORS} خطأ فقط — استخدم زر «تنزيل تقرير الأخطاء
+              (CSV)» لمراجعة جميع الأخطاء ({importErrors.length}).
+            </p>
+          )}
         </div>
       )}
     </div>
