@@ -97,21 +97,53 @@ function resolveBatchMetadata({ entityType, importBatchId, idempotencyKey }) {
   return { batchId: cleanBatchId, lookupKey, persistKey };
 }
 
+function stripControlChars(raw) {
+  const input = raw === undefined || raw === null ? '' : String(raw);
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
+function parseImportedAdditionalBarcodes(raw, primaryBarcode = '') {
+  const cleanPrimary = stripControlChars(primaryBarcode).trim();
+  let parts = [];
+  if (Array.isArray(raw)) {
+    parts = raw;
+  } else if (typeof raw === 'string') {
+    parts = raw.split(/[,;|\r\n]+/);
+  } else if (raw !== undefined && raw !== null && raw !== '') {
+    parts = [String(raw)];
+  }
+  const seen = new Set();
+  const result = [];
+  for (const item of parts) {
+    const cleaned = stripControlChars(item).trim();
+    if (!cleaned || cleaned === cleanPrimary || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}
+
 function sanitizeImportMeta(rawMeta) {
   if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
-    return { fileName: null, fileSha256: null, totalRows: null };
+    return {
+      fileName: null,
+      fileSha256: null,
+      totalRows: null,
+      negativeZeroedCount: null,
+      mergedMultiBarcodeGroups: null,
+    };
   }
   let fileName = null;
   if (typeof rawMeta.fileName === 'string') {
     const rawBase = rawMeta.fileName.split(/[/\\]/).pop() || '';
-    const cleaned = Array.from(rawBase)
-      .filter(ch => {
-        const code = ch.charCodeAt(0);
-        return code >= 32 && code !== 127;
-      })
-      .join('')
-      .trim()
-      .slice(0, 180);
+    const cleaned = stripControlChars(rawBase).trim().slice(0, 180);
     if (cleaned) fileName = cleaned;
   }
   let fileSha256 = null;
@@ -119,14 +151,18 @@ function sanitizeImportMeta(rawMeta) {
     const hex = rawMeta.fileSha256.trim().toLowerCase();
     if (/^[a-f0-9]{64}$/.test(hex)) fileSha256 = hex;
   }
-  let totalRows = null;
-  if (rawMeta.totalRows !== undefined && rawMeta.totalRows !== null && rawMeta.totalRows !== '') {
-    const num = Number(rawMeta.totalRows);
-    if (Number.isInteger(num) && num >= 0 && num <= 1000000) {
-      totalRows = num;
-    }
-  }
-  return { fileName, fileSha256, totalRows };
+  const parseSafeCount = val => {
+    if (val === undefined || val === null || val === '') return null;
+    const num = Number(val);
+    return Number.isInteger(num) && num >= 0 && num <= 1000000 ? num : null;
+  };
+  return {
+    fileName,
+    fileSha256,
+    totalRows: parseSafeCount(rawMeta.totalRows),
+    negativeZeroedCount: parseSafeCount(rawMeta.negativeZeroedCount),
+    mergedMultiBarcodeGroups: parseSafeCount(rawMeta.mergedMultiBarcodeGroups),
+  };
 }
 
 function buildAuditMetaFields(sanitizedMeta) {
@@ -134,6 +170,13 @@ function buildAuditMetaFields(sanitizedMeta) {
     ...(sanitizedMeta.fileName ? { fileName: sanitizedMeta.fileName } : {}),
     ...(sanitizedMeta.fileSha256 ? { fileSha256: sanitizedMeta.fileSha256 } : {}),
     ...(sanitizedMeta.totalRows !== null ? { totalRows: sanitizedMeta.totalRows } : {}),
+    ...(sanitizedMeta.negativeZeroedCount !== null && sanitizedMeta.negativeZeroedCount > 0
+      ? { negativeZeroedCount: sanitizedMeta.negativeZeroedCount }
+      : {}),
+    ...(sanitizedMeta.mergedMultiBarcodeGroups !== null &&
+    sanitizedMeta.mergedMultiBarcodeGroups > 0
+      ? { mergedMultiBarcodeGroups: sanitizedMeta.mergedMultiBarcodeGroups }
+      : {}),
   };
 }
 
@@ -254,6 +297,7 @@ function executeProductsImport(
   const hasProductBatchCol = hasColumn(db, 'products', 'import_batch_id');
   const hasProductUpdatedAt = hasColumn(db, 'products', 'updated_at');
   const hasProductUnitTypeCol = hasColumn(db, 'products', 'unitType');
+  const hasProductMetadataCol = hasColumn(db, 'products', 'metadata');
   const verifiedActorId = resolveExistingUserId(db, actorId);
 
   if (lookupKey && hasImportBatches) {
@@ -288,10 +332,12 @@ function executeProductsImport(
       let totalImportValueCents = 0;
       let adjustmentDocId = null;
       let zeroCostCount = 0;
+      let additionalBarcodeCount = 0;
 
       const extraCols = [
         ...(hasProductUnitTypeCol ? ['unitType'] : []),
         ...(hasProductBatchCol ? ['import_batch_id'] : []),
+        ...(hasProductMetadataCol ? ['metadata'] : []),
         ...(hasProductUpdatedAt ? ['updated_at'] : []),
       ];
       const insertSql = `
@@ -301,19 +347,20 @@ function executeProductsImport(
           shopStock, warehouseStock, minStock, status, idempotencyKey${
             extraCols.length > 0 ? `, ${extraCols.join(', ')}` : ''
           }
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${
-          hasProductUnitTypeCol ? ', ?' : ''
-        }${hasProductBatchCol ? ', ?' : ''}${hasProductUpdatedAt ? ", datetime('now')" : ''})
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${hasProductUnitTypeCol ? ', ?' : ''}${
+          hasProductBatchCol ? ', ?' : ''
+        }${hasProductMetadataCol ? ', ?' : ''}${hasProductUpdatedAt ? ", datetime('now')" : ''})
       `;
       const insertStmt = db.prepare(insertSql);
 
       for (let i = 0; i < prods.length; i++) {
         const p = prods[i] || {};
         const rowNum = p.row || i + 1;
-        const cleanName = typeof p.name === 'string' ? p.name.trim() : String(p.name || '').trim();
-        const barcode = String(p.barcode || '').trim();
+        const cleanName = stripControlChars(p.name).trim();
+        const barcode = stripControlChars(p.barcode).trim();
+        const additionalBarcodes = parseImportedAdditionalBarcodes(p.additionalBarcodes, barcode);
         try {
-          const category = String(p.category || 'عام').trim() || 'عام';
+          const category = stripControlChars(p.category || 'عام').trim() || 'عام';
           if (
             !cleanName ||
             !barcode ||
@@ -332,26 +379,31 @@ function executeProductsImport(
             continue;
           }
 
-          if (seenBarcodes.has(barcode)) {
+          const allRowBarcodes = [barcode, ...additionalBarcodes];
+          const duplicateInFileBarcode = allRowBarcodes.find(code => seenBarcodes.has(code));
+          if (duplicateInFileBarcode) {
             skipped++;
             pushImportError(errors, errorDetails, {
               row: rowNum,
               code: 'DUPLICATE_BARCODE_IN_FILE',
-              message: `الباركود ${barcode} موجود مسبقاً`,
+              message: `الباركود ${duplicateInFileBarcode} موجود مسبقاً`,
               name: cleanName,
-              barcode,
+              barcode: duplicateInFileBarcode,
             });
             continue;
           }
 
-          if (findProductByBarcode(db, barcode)) {
+          const duplicateInStoreBarcode = allRowBarcodes.find(code =>
+            findProductByBarcode(db, code)
+          );
+          if (duplicateInStoreBarcode) {
             skipped++;
             pushImportError(errors, errorDetails, {
               row: rowNum,
               code: 'DUPLICATE_BARCODE_IN_STORE',
-              message: `الباركود ${barcode} موجود مسبقاً`,
+              message: `الباركود ${duplicateInStoreBarcode} موجود مسبقاً`,
               name: cleanName,
-              barcode,
+              barcode: duplicateInStoreBarcode,
             });
             continue;
           }
@@ -459,6 +511,9 @@ function executeProductsImport(
           const totalQty = shopStock + warehouseStock;
           const initialStatus = totalQty <= 0 ? 'out' : totalQty <= minStock ? 'low' : 'good';
 
+          const productMetadataJson = JSON.stringify(
+            additionalBarcodes.length > 0 ? { additionalBarcodes } : {}
+          );
           const params = [
             barcode,
             cleanName,
@@ -474,11 +529,16 @@ function executeProductsImport(
             rowIdemKey,
             ...(hasProductUnitTypeCol ? [resolvedUnitType] : []),
             ...(hasProductBatchCol ? [batchId] : []),
+            ...(hasProductMetadataCol ? [productMetadataJson] : []),
           ];
 
           const info = insertStmt.run(...params);
           const newId = info.lastInsertRowid;
           seenBarcodes.add(barcode);
+          for (const altCode of additionalBarcodes) {
+            seenBarcodes.add(altCode);
+          }
+          additionalBarcodeCount += additionalBarcodes.length;
 
           if (shopStock > 0) {
             recordStockLedgerEntry(db, {
@@ -514,7 +574,12 @@ function executeProductsImport(
             zeroCostCount++;
           }
 
-          createdProducts.push({ id: newId, name: cleanName, barcode });
+          createdProducts.push({
+            id: newId,
+            name: cleanName,
+            barcode,
+            ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+          });
           imported++;
         } catch (err) {
           if (isStockLedgerError(err)) throw err;
@@ -557,6 +622,7 @@ function executeProductsImport(
           skipped,
           zeroCostCount,
           importBatchId: batchId,
+          ...(additionalBarcodeCount > 0 ? { additionalBarcodeCount } : {}),
           ...buildAuditMetaFields(sanitizedMeta),
         },
         ip
@@ -734,8 +800,9 @@ function executeCustomersImport(
       for (let i = 0; i < custs.length; i++) {
         const c = custs[i] || {};
         const rowNum = c.row || i + 1;
-        const cleanName = c.name ? String(c.name).trim() : '';
-        const phone = String(c.phone || c.barcode || '').trim();
+        const cleanName = stripControlChars(c.name).trim();
+        const phone = stripControlChars(c.phone || c.barcode || '').trim();
+        const cleanAddress = stripControlChars(c.address || '').trim();
         try {
           if (!cleanName) {
             skipped++;
@@ -808,7 +875,7 @@ function executeCustomersImport(
           const params = [
             cleanName,
             phone,
-            c.address || '',
+            cleanAddress,
             creditLimit,
             creditLimitCents,
             currentDebt,
