@@ -230,8 +230,7 @@ export function extractWorksheetNormalizedRows(
     for (let i = 0; i < columns.length; i++) {
       const colInfo = columns[i]!;
       const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
-        | XLSX.CellObject
-        | undefined;
+        XLSX.CellObject | undefined;
       const { value, hasContent } = formatExcelCellForImport(colInfo.key, cell);
       if (hasContent) hasValue = true;
       cleanObj[colInfo.key] = value;
