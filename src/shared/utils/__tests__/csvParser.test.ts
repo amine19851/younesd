@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseCSV } from '../csvParser';
+import { parseCSV, parseCSVWithHeaders } from '../csvParser';
 
 describe('csvParser', () => {
   it('parses basic CSV correctly', () => {
@@ -53,5 +53,34 @@ describe('csvParser', () => {
     expect(result).toHaveLength(2);
     expect(result[0]).toEqual({ name: '', category: 'Dairy', price: '100' });
     expect(result[1]).toEqual({ name: 'Screen 15"', category: 'Tech', price: '' });
+  });
+
+  it('preserves escaped double quotes followed by delimiters and skips empty comma rows', () => {
+    const csv = [
+      'name,desc,price',
+      'Test,"Say ""Hi"", friend",100',
+      'Edge,"hello""",250',
+      ',,',
+      'Real,OK,300',
+    ].join('\n');
+
+    const { rows, rowNumbers } = parseCSVWithHeaders(csv);
+    expect(rows).toEqual([
+      { name: 'Test', desc: 'Say "Hi", friend', price: '100' },
+      { name: 'Edge', desc: 'hello"', price: '250' },
+      { name: 'Real', desc: 'OK', price: '300' },
+    ]);
+    expect(rowNumbers).toEqual([2, 3, 5]);
+  });
+
+  it('disambiguates duplicate headers and captures first non-empty sample values', () => {
+    const csv = 'السعر,الاسم,السعر\n150,شاي,200\n';
+    const { headers, rows } = parseCSVWithHeaders(csv);
+    expect(headers).toEqual([
+      { key: 'السعر', label: 'السعر', sampleValue: '150' },
+      { key: 'الاسم', label: 'الاسم', sampleValue: 'شاي' },
+      { key: 'السعر__col_2', label: 'السعر (#2)', sampleValue: '200' },
+    ]);
+    expect(rows).toEqual([{ السعر: '150', الاسم: 'شاي', السعر__col_2: '200' }]);
   });
 });

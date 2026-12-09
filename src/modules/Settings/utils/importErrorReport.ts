@@ -22,6 +22,8 @@ export interface ImportReportErrorEntry {
   stock?: number;
   warehouseStock?: number;
   unitType?: string;
+  isScale?: boolean;
+  minStock?: number;
   address?: string;
   debt?: number;
   creditLimit?: number;
@@ -37,6 +39,8 @@ export interface ImportReportSourceRow {
   stock?: number;
   warehouseStock?: number;
   unitType?: string;
+  isScale?: boolean;
+  minStock?: number;
   phone?: string;
   address?: string;
   debt?: number;
@@ -70,6 +74,8 @@ export function toImportReportErrorEntry(
           warehouseStock: r.warehouseStock,
           category: r.category,
           unitType: r.unitType,
+          isScale: r.isScale,
+          minStock: r.minStock,
         }
       : {
           phone: r.phone || '',
@@ -117,6 +123,8 @@ export function buildImportErrorsCsv(
           'مخزون المستودع',
           'التصنيف',
           'نوع الوحدة',
+          'ميزان',
+          'الحد الأدنى',
           'رمز الخطأ',
           'سبب الخطأ',
         ]
@@ -149,6 +157,8 @@ export function buildImportErrorsCsv(
             item.warehouseStock ?? '',
             item.category ?? '',
             item.unitType ?? '',
+            item.isScale === true ? 'نعم' : item.isScale === false ? 'لا' : '',
+            item.minStock ?? '',
             item.code ?? '',
             item.message,
           ]
@@ -257,4 +267,18 @@ export async function computeFileSha256Hex(file: Blob): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Triggers a client-side file download from an in-memory Blob and revokes the temporary object URL.
+ */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

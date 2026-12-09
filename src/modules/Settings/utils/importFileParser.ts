@@ -1,5 +1,9 @@
 import * as XLSX from '@e965/xlsx';
-import { parseCSV } from '../../../shared/utils/csvParser';
+import {
+  createUniqueImportHeaderKey,
+  normalizeImportHeaderText,
+  parseCSVWithHeaders,
+} from '../../../shared/utils/csvParser';
 import {
   isFractionalImportUnit,
   normalizeImportSalePriceDinars,
@@ -8,6 +12,38 @@ import {
 } from './importPreviewHelpers';
 
 export type ImportEntityType = 'products' | 'customers';
+
+export type ProductCanonicalField =
+  | 'name'
+  | 'barcode'
+  | 'price'
+  | 'cost'
+  | 'stock'
+  | 'warehouseStock'
+  | 'category'
+  | 'unitType'
+  | 'isScale'
+  | 'minStock';
+
+export type CustomerCanonicalField = 'name' | 'phone' | 'address' | 'debt' | 'creditLimit';
+
+export type ImportCanonicalField = ProductCanonicalField | CustomerCanonicalField;
+
+export type ImportColumnMapping = Partial<Record<ImportCanonicalField, string>>;
+
+export interface ImportDetectedHeader {
+  key: string;
+  label: string;
+  sampleValue?: string;
+}
+
+export interface ImportFieldDescriptor {
+  field: ImportCanonicalField;
+  labelAr: string;
+  required: boolean;
+  aliases: readonly string[];
+  isText: boolean;
+}
 
 export interface PreviewRow {
   row: number;
@@ -41,11 +77,14 @@ export interface ParseImportPayload {
   sheetName?: string;
   existingBarcodes: string[];
   existingPhones: string[];
+  columnMapping?: ImportColumnMapping;
 }
 
 export interface ParsedImportDataset {
   sheetNames: string[];
   selectedSheet: string;
+  detectedHeaders: ImportDetectedHeader[];
+  appliedMapping: ImportColumnMapping;
   rows: PreviewRow[];
 }
 
@@ -61,38 +100,367 @@ export interface ImportWorkerResponse {
   error?: string;
 }
 
-const TEXT_PRESERVED_KEYS = new Set([
-  'barcode',
-  'باركود',
-  'الباركود',
-  'phone',
-  'هاتف',
-  'رقم الهاتف',
-  'name',
-  'اسم',
-  'الاسم',
-  'address',
-  'عنوان',
-  'العنوان',
-  'category',
-  'التصنيف',
-  'تصنيف',
-  'الفئة',
-  'unit',
-  'unittype',
-  'الوحدة',
-  'نوع الوحدة',
-  'scale',
-  'isscale',
-  'ميزان',
-  'بالوزن',
-  'قابل للتجزئة',
-  'منتج ميزان',
-]);
+export const PRODUCT_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
+  {
+    field: 'name',
+    labelAr: 'اسم المنتج',
+    required: true,
+    aliases: [
+      'name',
+      'اسم',
+      'الاسم',
+      'اسم المنتج',
+      'nom',
+      'article',
+      'designation',
+      'désignation',
+      'produit',
+      'libelle',
+      'libellé',
+      'product',
+      'product name',
+      'الوصف',
+    ],
+    isText: true,
+  },
+  {
+    field: 'barcode',
+    labelAr: 'الباركود',
+    required: true,
+    aliases: [
+      'barcode',
+      'باركود',
+      'الباركود',
+      'كود',
+      'الرمز',
+      'code',
+      'code barre',
+      'code-barre',
+      'code_barre',
+      'ean',
+      'ean13',
+      'sku',
+      'ref',
+      'réf',
+      'reference',
+      'référence',
+      'sansnom1',
+    ],
+    isText: true,
+  },
+  {
+    field: 'price',
+    labelAr: 'سعر البيع',
+    required: true,
+    aliases: [
+      'price',
+      'سعر',
+      'السعر',
+      'سعر البيع',
+      'ثمن البيع',
+      'prix',
+      'prix de vente',
+      'prix vente',
+      'pv',
+      'pu',
+      'tarif',
+      'sale price',
+    ],
+    isText: false,
+  },
+  {
+    field: 'cost',
+    labelAr: 'التكلفة / الشراء',
+    required: false,
+    aliases: [
+      'cost',
+      'التكلفة',
+      'تكلفة',
+      'سعر الشراء',
+      'الشراء',
+      'prix achat',
+      "prix d'achat",
+      'cout',
+      'coût',
+      'pa',
+      'buy price',
+      'purchase price',
+    ],
+    isText: false,
+  },
+  {
+    field: 'stock',
+    labelAr: 'مخزون المحل',
+    required: false,
+    aliases: [
+      'stock',
+      'الكمية',
+      'المخزون',
+      'مخزون المحل',
+      'المحل',
+      'كمية المحل',
+      'qte',
+      'qté',
+      'quantite',
+      'quantité',
+      'qty',
+      'quantity',
+      'shop stock',
+    ],
+    isText: false,
+  },
+  {
+    field: 'warehouseStock',
+    labelAr: 'مخزون المستودع',
+    required: false,
+    aliases: [
+      'warehousestock',
+      'مخزون المستودع',
+      'المستودع',
+      'المخزن',
+      'الكمية بالمستودع',
+      'warehouse',
+      'depot',
+      'dépôt',
+      'reserve',
+      'réserve',
+    ],
+    isText: false,
+  },
+  {
+    field: 'category',
+    labelAr: 'التصنيف',
+    required: false,
+    aliases: [
+      'category',
+      'التصنيف',
+      'تصنيف',
+      'الفئة',
+      'الصنف',
+      'العائلة',
+      'categorie',
+      'catégorie',
+      'famille',
+      'rayon',
+    ],
+    isText: true,
+  },
+  {
+    field: 'unitType',
+    labelAr: 'نوع الوحدة',
+    required: false,
+    aliases: ['unittype', 'unit', 'الوحدة', 'نوع الوحدة', 'وحدة القياس', 'unite', 'unité'],
+    isText: true,
+  },
+  {
+    field: 'isScale',
+    labelAr: 'منتج ميزان',
+    required: false,
+    aliases: [
+      'isscale',
+      'scale',
+      'ميزان',
+      'بالوزن',
+      'قابل للتجزئة',
+      'منتج ميزان',
+      'balance',
+      'pesee',
+      'pesée',
+    ],
+    isText: true,
+  },
+  {
+    field: 'minStock',
+    labelAr: 'الحد الأدنى للمخزون',
+    required: false,
+    aliases: [
+      'minstock',
+      'الحد الأدنى',
+      'الحد الادنى',
+      'حد التنبيه',
+      'تنبيه المخزون',
+      'stock min',
+      'min stock',
+      'seuil',
+    ],
+    isText: false,
+  },
+];
+
+export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
+  {
+    field: 'name',
+    labelAr: 'اسم الزبون',
+    required: true,
+    aliases: [
+      'name',
+      'اسم',
+      'الاسم',
+      'اسم الزبون',
+      'العميل',
+      'client',
+      'nom',
+      'nom client',
+      'customer',
+    ],
+    isText: true,
+  },
+  {
+    field: 'phone',
+    labelAr: 'رقم الهاتف',
+    required: false,
+    aliases: [
+      'phone',
+      'هاتف',
+      'رقم الهاتف',
+      'الهاتف',
+      'الجوال',
+      'الموبايل',
+      'tel',
+      'tél',
+      'telephone',
+      'téléphone',
+      'gsm',
+      'mobile',
+    ],
+    isText: true,
+  },
+  {
+    field: 'address',
+    labelAr: 'العنوان',
+    required: false,
+    aliases: ['address', 'عنوان', 'العنوان', 'adresse', 'ville', 'city', 'wilaya'],
+    isText: true,
+  },
+  {
+    field: 'debt',
+    labelAr: 'الدين الافتتاحي',
+    required: false,
+    aliases: [
+      'debt',
+      'دين',
+      'الدين',
+      'الدين الافتتاحي',
+      'الرصيد',
+      'الرصيد الافتتاحي',
+      'dette',
+      'solde',
+      'creance',
+      'créance',
+    ],
+    isText: false,
+  },
+  {
+    field: 'creditLimit',
+    labelAr: 'سقف الائتمان',
+    required: false,
+    aliases: [
+      'creditlimit',
+      'سقف الائتمان',
+      'حد الائتمان',
+      'الحد الائتماني',
+      'plafond',
+      'credit',
+      'limite credit',
+    ],
+    isText: false,
+  },
+];
+
+export function getImportFieldDescriptors(
+  activeTab: ImportEntityType
+): readonly ImportFieldDescriptor[] {
+  return activeTab === 'products' ? PRODUCT_IMPORT_FIELDS : CUSTOMER_IMPORT_FIELDS;
+}
+
+const DEFAULT_TEXT_PRESERVED_KEYS = new Set<string>(
+  [...PRODUCT_IMPORT_FIELDS, ...CUSTOMER_IMPORT_FIELDS]
+    .filter(descriptor => descriptor.isText)
+    .flatMap(descriptor => descriptor.aliases)
+);
+
+/**
+ * Automatically maps detected spreadsheet headers to canonical SuperPOS fields using known
+ * Arabic, French, and English aliases while keeping each source header mapped once by priority.
+ */
+export function buildAutoColumnMapping(
+  detectedHeaders: readonly ImportDetectedHeader[],
+  activeTab: ImportEntityType
+): ImportColumnMapping {
+  const descriptors = getImportFieldDescriptors(activeTab);
+  const availableKeys = new Set(detectedHeaders.map(header => header.key));
+  const usedKeys = new Set<string>();
+  const mapping: ImportColumnMapping = {};
+
+  for (const descriptor of descriptors) {
+    let matchedKey = '';
+    for (const alias of descriptor.aliases) {
+      if (availableKeys.has(alias) && !usedKeys.has(alias)) {
+        matchedKey = alias;
+        usedKeys.add(alias);
+        break;
+      }
+    }
+    mapping[descriptor.field] = matchedKey;
+  }
+
+  return mapping;
+}
+
+function resolveTextPreservedKeys(
+  activeTab: ImportEntityType,
+  columnMapping?: ImportColumnMapping
+): ReadonlySet<string> {
+  if (!columnMapping) return DEFAULT_TEXT_PRESERVED_KEYS;
+  const textKeys = new Set<string>(DEFAULT_TEXT_PRESERVED_KEYS);
+  for (const descriptor of getImportFieldDescriptors(activeTab)) {
+    if (!descriptor.isText) continue;
+    const mappedKey = columnMapping[descriptor.field];
+    if (mappedKey) {
+      textKeys.add(mappedKey);
+    }
+  }
+  return textKeys;
+}
+
+function resolveFieldValue(
+  row: Record<string, string>,
+  descriptorMap: ReadonlyMap<ImportCanonicalField, ImportFieldDescriptor>,
+  field: ImportCanonicalField,
+  columnMapping?: ImportColumnMapping
+): string | undefined {
+  if (columnMapping && Object.prototype.hasOwnProperty.call(columnMapping, field)) {
+    const mappedKey = columnMapping[field] ?? '';
+    return mappedKey ? row[mappedKey] : undefined;
+  }
+
+  const descriptor = descriptorMap.get(field);
+  if (!descriptor) return undefined;
+  for (const alias of descriptor.aliases) {
+    const candidate = row[alias];
+    if (candidate !== undefined && candidate !== '') {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+const ARABIC_DIGIT_OFFSET = 0x0660 - 0x0030;
+const EXTENDED_ARABIC_DIGIT_OFFSET = 0x06f0 - 0x0030;
+
+function normalizeUnicodeNumberChars(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, ch => String.fromCharCode(ch.charCodeAt(0) - ARABIC_DIGIT_OFFSET))
+    .replace(/[\u06f0-\u06f9]/g, ch =>
+      String.fromCharCode(ch.charCodeAt(0) - EXTENDED_ARABIC_DIGIT_OFFSET)
+    )
+    .replace(/\u066b/g, '.')
+    .replace(/\u066c/g, '');
+}
 
 export function parseLocalizedNumber(raw: unknown): number {
   if (typeof raw === 'number') return raw;
-  const s = String(raw ?? '')
+  const s = normalizeUnicodeNumberChars(String(raw ?? ''))
     .trim()
     .replace(/\u00a0/g, '')
     .replace(/\s+/g, '');
@@ -114,15 +482,25 @@ export function parseLocalizedNumber(raw: unknown): number {
 
 function formatExcelCellForImport(
   keyLower: string,
-  cell: XLSX.CellObject | undefined
+  cell: XLSX.CellObject | undefined,
+  textPreservedKeys: ReadonlySet<string>
 ): { value: string; hasContent: boolean } {
   if (!cell || cell.t === 'z') {
     return { value: '', hasContent: false };
   }
 
+  // Formula error cells (#N/A, #DIV/0!, #REF!, etc.) carry numeric internal error codes in `cell.v`;
+  // emit the displayed error string so numeric parsing rejects them instead of reading error codes.
+  if (cell.t === 'e') {
+    const errStr = String(
+      cell.w !== undefined ? cell.w : XLSX.utils.format_cell(cell) || '#ERROR'
+    ).trim();
+    return { value: errStr || '#ERROR', hasContent: true };
+  }
+
   const rawVal = cell.v;
   let cellStr: string;
-  if (TEXT_PRESERVED_KEYS.has(keyLower)) {
+  if (textPreservedKeys.has(keyLower)) {
     const fmtStr = String(cell.w !== undefined ? cell.w : XLSX.utils.format_cell(cell)).trim();
     // Guard against scientific notation fallback if Excel cell was formatted as General number >11 digits
     if (typeof rawVal === 'number' && Number.isSafeInteger(rawVal) && /e\+/i.test(fmtStr)) {
@@ -140,6 +518,196 @@ function formatExcelCellForImport(
   return { value: cellStr, hasContent: cellStr !== '' };
 }
 
+function readExcelHeaderDescriptor(
+  headerCell: XLSX.CellObject | undefined
+): ImportDetectedHeader | null {
+  if (!headerCell || headerCell.t === 'z') return null;
+  const rawHeader = headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
+  const label = normalizeImportHeaderText(String(rawHeader ?? ''));
+  const key = label.toLowerCase();
+  if (!key) return null;
+  return { key, label };
+}
+
+function extractWorksheetHeadersAndRows(
+  worksheet: XLSX.WorkSheet,
+  textPreservedKeys: ReadonlySet<string> = DEFAULT_TEXT_PRESERVED_KEYS
+): { headers: ImportDetectedHeader[]; rows: Record<string, string>[]; rowNumbers: number[] } {
+  const ref = worksheet['!ref'];
+  const merges = worksheet['!merges'];
+  const denseData = (worksheet as XLSX.WorkSheet & { '!data'?: (XLSX.CellObject | undefined)[][] })[
+    '!data'
+  ];
+
+  if (Array.isArray(denseData)) {
+    if (denseData.length === 0) return { headers: [], rows: [], rowNumbers: [] };
+    const range = ref ? XLSX.utils.decode_range(ref) : null;
+    let headerRowIndex = range ? range.s.r : 0;
+    const endRowIndex = denseData.length - 1;
+
+    // Skip single-cell horizontal report banner titles when row + 1 contains actual table headers
+    if (
+      Array.isArray(merges) &&
+      merges.some(m => m.s.r === headerRowIndex && m.e.r === headerRowIndex && m.e.c > m.s.c) &&
+      headerRowIndex + 1 < denseData.length
+    ) {
+      const currCount = (denseData[headerRowIndex] ?? []).filter(
+        cell => readExcelHeaderDescriptor(cell) !== null
+      ).length;
+      const nextCount = (denseData[headerRowIndex + 1] ?? []).filter(
+        cell => readExcelHeaderDescriptor(cell) !== null
+      ).length;
+      if (currCount <= 1 && nextCount >= 2) {
+        headerRowIndex++;
+      }
+    }
+
+    const headerRow = denseData[headerRowIndex];
+    if (!headerRow) return { headers: [], rows: [], rowNumbers: [] };
+
+    const columns: Array<{ col: number; baseKey: string; descriptor: ImportDetectedHeader }> = [];
+    const headers: ImportDetectedHeader[] = [];
+    const usedHeaderKeys = new Set<string>();
+    for (let c = 0; c < headerRow.length; c++) {
+      const parsedHeader = readExcelHeaderDescriptor(headerRow[c]);
+      if (!parsedHeader) continue;
+      const unique = createUniqueImportHeaderKey(
+        parsedHeader.key,
+        parsedHeader.label,
+        usedHeaderKeys
+      );
+      const descriptor: ImportDetectedHeader = { key: unique.key, label: unique.label };
+      columns.push({ col: c, baseKey: parsedHeader.key, descriptor });
+      headers.push(descriptor);
+    }
+    if (columns.length === 0 || endRowIndex <= headerRowIndex) {
+      return { headers, rows: [], rowNumbers: [] };
+    }
+
+    const rows: Record<string, string>[] = [];
+    const rowNumbers: number[] = [];
+    for (let r = headerRowIndex + 1; r <= endRowIndex; r++) {
+      const denseRow = denseData[r];
+      if (!denseRow) continue;
+      const cleanObj: Record<string, string> = {};
+      let hasValue = false;
+
+      for (const colInfo of columns) {
+        const formatKey = textPreservedKeys.has(colInfo.descriptor.key)
+          ? colInfo.descriptor.key
+          : colInfo.baseKey;
+        const { value, hasContent } = formatExcelCellForImport(
+          formatKey,
+          denseRow[colInfo.col],
+          textPreservedKeys
+        );
+        if (hasContent) {
+          hasValue = true;
+          if (!colInfo.descriptor.sampleValue) {
+            colInfo.descriptor.sampleValue = value.slice(0, 32);
+          }
+        }
+        cleanObj[colInfo.descriptor.key] = value;
+      }
+
+      if (hasValue) {
+        rows.push(cleanObj);
+        rowNumbers.push(r + 1);
+      }
+    }
+    return { headers, rows, rowNumbers };
+  }
+
+  if (!ref) return { headers: [], rows: [], rowNumbers: [] };
+
+  const range = XLSX.utils.decode_range(ref);
+  let headerRowIdx = range.s.r;
+  if (
+    Array.isArray(merges) &&
+    merges.some(m => m.s.r === headerRowIdx && m.e.r === headerRowIdx && m.e.c > m.s.c) &&
+    headerRowIdx < range.e.r
+  ) {
+    let currCount = 0;
+    let nextCount = 0;
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const colLetter = XLSX.utils.encode_col(c);
+      if (
+        readExcelHeaderDescriptor(
+          worksheet[`${colLetter}${headerRowIdx + 1}`] as XLSX.CellObject | undefined
+        )
+      ) {
+        currCount++;
+      }
+      if (
+        readExcelHeaderDescriptor(
+          worksheet[`${colLetter}${headerRowIdx + 2}`] as XLSX.CellObject | undefined
+        )
+      ) {
+        nextCount++;
+      }
+    }
+    if (currCount <= 1 && nextCount >= 2) {
+      headerRowIdx++;
+    }
+  }
+
+  const columns: Array<{ colLetter: string; baseKey: string; descriptor: ImportDetectedHeader }> =
+    [];
+  const headers: ImportDetectedHeader[] = [];
+  const usedHeaderKeys = new Set<string>();
+
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const colLetter = XLSX.utils.encode_col(c);
+    const parsedHeader = readExcelHeaderDescriptor(
+      worksheet[`${colLetter}${headerRowIdx + 1}`] as XLSX.CellObject | undefined
+    );
+    if (!parsedHeader) continue;
+    const unique = createUniqueImportHeaderKey(
+      parsedHeader.key,
+      parsedHeader.label,
+      usedHeaderKeys
+    );
+    const descriptor: ImportDetectedHeader = { key: unique.key, label: unique.label };
+    columns.push({ colLetter, baseKey: parsedHeader.key, descriptor });
+    headers.push(descriptor);
+  }
+
+  if (columns.length === 0 || range.e.r <= headerRowIdx) {
+    return { headers, rows: [], rowNumbers: [] };
+  }
+
+  const rows: Record<string, string>[] = [];
+  const rowNumbers: number[] = [];
+  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+    const cleanObj: Record<string, string> = {};
+    let hasValue = false;
+    const rowNumberLabel = String(r + 1);
+
+    for (const colInfo of columns) {
+      const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
+        XLSX.CellObject | undefined;
+      const formatKey = textPreservedKeys.has(colInfo.descriptor.key)
+        ? colInfo.descriptor.key
+        : colInfo.baseKey;
+      const { value, hasContent } = formatExcelCellForImport(formatKey, cell, textPreservedKeys);
+      if (hasContent) {
+        hasValue = true;
+        if (!colInfo.descriptor.sampleValue) {
+          colInfo.descriptor.sampleValue = value.slice(0, 32);
+        }
+      }
+      cleanObj[colInfo.descriptor.key] = value;
+    }
+
+    if (hasValue) {
+      rows.push(cleanObj);
+      rowNumbers.push(r + 1);
+    }
+  }
+
+  return { headers, rows, rowNumbers };
+}
+
 /**
  * Extracts normalized `{ [lowercaseHeader]: string }` records from an Excel worksheet in a
  * single cell pass, using SheetJS dense array storage (`!data`) when available to avoid V8
@@ -148,100 +716,7 @@ function formatExcelCellForImport(
 export function extractWorksheetNormalizedRows(
   worksheet: XLSX.WorkSheet
 ): Record<string, string>[] {
-  const ref = worksheet['!ref'];
-  const denseData = (worksheet as XLSX.WorkSheet & { '!data'?: (XLSX.CellObject | undefined)[][] })[
-    '!data'
-  ];
-
-  if (Array.isArray(denseData)) {
-    if (denseData.length <= 1) return [];
-    const range = ref ? XLSX.utils.decode_range(ref) : null;
-    const headerRowIndex = range ? range.s.r : 0;
-    const endRowIndex = range ? Math.min(range.e.r, denseData.length - 1) : denseData.length - 1;
-    if (endRowIndex <= headerRowIndex) return [];
-
-    const headerRow = denseData[headerRowIndex];
-    if (!headerRow) return [];
-
-    const columns: Array<{ col: number; key: string }> = [];
-    for (let c = 0; c < headerRow.length; c++) {
-      const headerCell = headerRow[c];
-      if (!headerCell || headerCell.t === 'z') continue;
-      const rawHeader =
-        headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
-      const keyLower = String(rawHeader ?? '')
-        .trim()
-        .toLowerCase();
-      if (keyLower) {
-        columns.push({ col: c, key: keyLower });
-      }
-    }
-    if (columns.length === 0) return [];
-
-    const rows: Record<string, string>[] = [];
-    for (let r = headerRowIndex + 1; r <= endRowIndex; r++) {
-      const denseRow = denseData[r];
-      if (!denseRow) continue;
-      const cleanObj: Record<string, string> = {};
-      let hasValue = false;
-
-      for (let i = 0; i < columns.length; i++) {
-        const colInfo = columns[i]!;
-        const { value, hasContent } = formatExcelCellForImport(colInfo.key, denseRow[colInfo.col]);
-        if (hasContent) hasValue = true;
-        cleanObj[colInfo.key] = value;
-      }
-
-      if (hasValue) {
-        rows.push(cleanObj);
-      }
-    }
-    return rows;
-  }
-
-  if (!ref) return [];
-
-  const range = XLSX.utils.decode_range(ref);
-  if (range.e.r <= range.s.r) return [];
-
-  const columns: Array<{ colLetter: string; key: string }> = [];
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const colLetter = XLSX.utils.encode_col(c);
-    const headerCell = worksheet[`${colLetter}${range.s.r + 1}`] as XLSX.CellObject | undefined;
-    if (!headerCell || headerCell.t === 'z') continue;
-    const rawHeader =
-      headerCell.w !== undefined ? headerCell.w : XLSX.utils.format_cell(headerCell);
-    const keyLower = String(rawHeader ?? '')
-      .trim()
-      .toLowerCase();
-    if (keyLower) {
-      columns.push({ colLetter, key: keyLower });
-    }
-  }
-
-  if (columns.length === 0) return [];
-
-  const rows: Record<string, string>[] = [];
-  for (let r = range.s.r + 1; r <= range.e.r; r++) {
-    const cleanObj: Record<string, string> = {};
-    let hasValue = false;
-    const rowNumberLabel = String(r + 1);
-
-    for (let i = 0; i < columns.length; i++) {
-      const colInfo = columns[i]!;
-      const cell = worksheet[`${colInfo.colLetter}${rowNumberLabel}`] as
-        XLSX.CellObject | undefined;
-      const { value, hasContent } = formatExcelCellForImport(colInfo.key, cell);
-      if (hasContent) hasValue = true;
-      cleanObj[colInfo.key] = value;
-    }
-
-    if (hasValue) {
-      rows.push(cleanObj);
-    }
-  }
-
-  return rows;
+  return extractWorksheetHeadersAndRows(worksheet).rows;
 }
 
 /**
@@ -251,58 +726,57 @@ export function parseRawImportRows(
   parsed: Record<string, string>[],
   activeTab: ImportEntityType,
   existingBarcodeSet: ReadonlySet<string>,
-  existingPhoneSet: ReadonlySet<string>
+  existingPhoneSet: ReadonlySet<string>,
+  columnMapping?: ImportColumnMapping,
+  rowNumbers?: number[]
 ): PreviewRow[] {
   const seenBarcodes = new Set<string>();
   const seenPhones = new Set<string>();
+  const descriptorMap = new Map(
+    getImportFieldDescriptors(activeTab).map(descriptor => [descriptor.field, descriptor])
+  );
 
   return parsed.map((row, idx) => {
     if (activeTab === 'products') {
-      const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-      const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
-      const price = parseLocalizedNumber(
-        row['price'] || row['سعر'] || row['السعر'] || row['سعر البيع'] || '0'
-      );
-      const category = (
-        row['category'] ||
-        row['التصنيف'] ||
-        row['تصنيف'] ||
-        row['الفئة'] ||
-        ''
+      const name = String(
+        resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
       ).trim();
-      const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'] ?? row['الشراء'];
+      const barcode = String(
+        resolveFieldValue(row, descriptorMap, 'barcode', columnMapping) ?? ''
+      ).trim();
+      const price = parseLocalizedNumber(
+        resolveFieldValue(row, descriptorMap, 'price', columnMapping) || '0'
+      );
+      const category = String(
+        resolveFieldValue(row, descriptorMap, 'category', columnMapping) ?? ''
+      ).trim();
+      const rawCost = resolveFieldValue(row, descriptorMap, 'cost', columnMapping);
       const cost =
         rawCost !== undefined && String(rawCost).trim() !== ''
           ? parseLocalizedNumber(rawCost)
           : undefined;
-      const rawStock =
-        row['stock'] ?? row['الكمية'] ?? row['المخزون'] ?? row['مخزون المحل'] ?? row['المحل'];
+      const rawStock = resolveFieldValue(row, descriptorMap, 'stock', columnMapping);
       const stock =
         rawStock !== undefined && String(rawStock).trim() !== ''
           ? parseLocalizedNumber(rawStock)
           : undefined;
-      const rawWarehouseStock =
-        row['warehousestock'] ??
-        row['مخزون المستودع'] ??
-        row['المستودع'] ??
-        row['المخزن'] ??
-        row['الكمية بالمستودع'];
+      const rawWarehouseStock = resolveFieldValue(
+        row,
+        descriptorMap,
+        'warehouseStock',
+        columnMapping
+      );
       const warehouseStock =
         rawWarehouseStock !== undefined && String(rawWarehouseStock).trim() !== ''
           ? parseLocalizedNumber(rawWarehouseStock)
           : undefined;
       const unitType = normalizeImportUnitType(
-        row['unittype'] ?? row['unit'] ?? row['الوحدة'] ?? row['نوع الوحدة']
+        resolveFieldValue(row, descriptorMap, 'unitType', columnMapping)
       );
       const isScale = parseImportBooleanFlag(
-        row['isscale'] ??
-          row['scale'] ??
-          row['ميزان'] ??
-          row['بالوزن'] ??
-          row['قابل للتجزئة'] ??
-          row['منتج ميزان']
+        resolveFieldValue(row, descriptorMap, 'isScale', columnMapping)
       );
-      const rawMinStock = row['minstock'] ?? row['الحد الأدنى'] ?? row['حد التنبيه'];
+      const rawMinStock = resolveFieldValue(row, descriptorMap, 'minStock', columnMapping);
       const minStock =
         rawMinStock !== undefined && String(rawMinStock).trim() !== ''
           ? parseLocalizedNumber(rawMinStock)
@@ -354,12 +828,12 @@ export function parseRawImportRows(
         error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
       }
 
-      if (barcode.length > 0) {
+      if (isValid && barcode.length > 0) {
         seenBarcodes.add(barcode);
       }
 
       return {
-        row: idx + 2,
+        row: rowNumbers?.[idx] ?? idx + 2,
         name,
         barcode,
         price: Number.isFinite(price) ? price : 0,
@@ -377,22 +851,19 @@ export function parseRawImportRows(
       };
     }
 
-    const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-    const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
-    const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
-    const rawDebt =
-      row['debt'] ??
-      row['دين'] ??
-      row['الدين'] ??
-      row['الدين الافتتاحي'] ??
-      row['الرصيد'] ??
-      row['الرصيد الافتتاحي'];
+    const name = String(resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? '').trim();
+    const phone = String(
+      resolveFieldValue(row, descriptorMap, 'phone', columnMapping) ?? ''
+    ).trim();
+    const address = String(
+      resolveFieldValue(row, descriptorMap, 'address', columnMapping) ?? ''
+    ).trim();
+    const rawDebt = resolveFieldValue(row, descriptorMap, 'debt', columnMapping);
     const debt =
       rawDebt !== undefined && String(rawDebt).trim() !== ''
         ? parseLocalizedNumber(rawDebt)
         : undefined;
-    const rawCredit =
-      row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'] ?? row['الحد الائتماني'];
+    const rawCredit = resolveFieldValue(row, descriptorMap, 'creditLimit', columnMapping);
     const creditLimit =
       rawCredit !== undefined && String(rawCredit).trim() !== ''
         ? parseLocalizedNumber(rawCredit)
@@ -417,12 +888,12 @@ export function parseRawImportRows(
       error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
     }
 
-    if (phone) {
+    if (isValid && phone) {
       seenPhones.add(phone);
     }
 
     return {
-      row: idx + 2,
+      row: rowNumbers?.[idx] ?? idx + 2,
       name,
       barcode: phone,
       price: 0,
@@ -444,11 +915,24 @@ export function parseImportPayload(payload: ParseImportPayload): ParsedImportDat
   const existingPhoneSet = new Set(payload.existingPhones);
 
   if (payload.kind === 'csv') {
-    const parsed = parseCSV(payload.text ?? '');
+    const { headers, rows: parsed, rowNumbers } = parseCSVWithHeaders(payload.text ?? '');
+    const autoMapping = buildAutoColumnMapping(headers, payload.activeTab);
+    const appliedMapping = payload.columnMapping
+      ? { ...autoMapping, ...payload.columnMapping }
+      : autoMapping;
     return {
       sheetNames: [],
       selectedSheet: '',
-      rows: parseRawImportRows(parsed, payload.activeTab, existingBarcodeSet, existingPhoneSet),
+      detectedHeaders: headers,
+      appliedMapping,
+      rows: parseRawImportRows(
+        parsed,
+        payload.activeTab,
+        existingBarcodeSet,
+        existingPhoneSet,
+        appliedMapping,
+        rowNumbers
+      ),
     };
   }
 
@@ -473,21 +957,37 @@ export function parseImportPayload(payload: ParseImportPayload): ParsedImportDat
       return {
         sheetNames,
         selectedSheet: targetSheet,
+        detectedHeaders: [],
+        appliedMapping: buildAutoColumnMapping([], payload.activeTab),
         rows: [],
       };
     }
     throw new Error('صفحة البيانات في ملف Excel غير صالحة أو فارغة');
   }
 
-  const normalizedRows = extractWorksheetNormalizedRows(worksheet);
+  const textPreservedKeys = resolveTextPreservedKeys(payload.activeTab, payload.columnMapping);
+  const {
+    headers,
+    rows: normalizedRows,
+    rowNumbers,
+  } = extractWorksheetHeadersAndRows(worksheet, textPreservedKeys);
+  const autoMapping = buildAutoColumnMapping(headers, payload.activeTab);
+  const appliedMapping = payload.columnMapping
+    ? { ...autoMapping, ...payload.columnMapping }
+    : autoMapping;
+
   return {
     sheetNames,
     selectedSheet: targetSheet,
+    detectedHeaders: headers,
+    appliedMapping,
     rows: parseRawImportRows(
       normalizedRows,
       payload.activeTab,
       existingBarcodeSet,
-      existingPhoneSet
+      existingPhoneSet,
+      appliedMapping,
+      rowNumbers
     ),
   };
 }
