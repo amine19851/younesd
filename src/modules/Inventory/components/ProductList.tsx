@@ -18,7 +18,6 @@ import {
   Tag,
   Loader2,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
@@ -41,6 +40,20 @@ interface ProductListProps {
   statusFilter?: 'all' | 'low' | 'out' | null;
   onClearStatusFilter?: () => void;
   onPrintLabel?: (product: Product) => void;
+}
+
+const NAME_COLLATOR = new Intl.Collator('ar');
+const BARCODE_COLLATOR = new Intl.Collator('en');
+const TABLE_ROW_HEIGHT = 68;
+const GRID_ROW_HEIGHT = 340;
+
+function resolveGridColumnsFromWidth(width: number): number {
+  if (!Number.isFinite(width) || width <= 0) return 4;
+  if (width < 640) return 1;
+  if (width < 768) return 2;
+  if (width < 1024) return 3;
+  if (width < 1280) return 4;
+  return 5;
 }
 
 export function ProductList({
@@ -171,6 +184,8 @@ export function ProductList({
 
       return {
         item,
+        normName,
+        normBarcode,
         searchKey: `${normName} ${normBarcode} ${normWholesale} ${normCat} ${addBarcodes} ${packBarcodes}`,
       };
     });
@@ -179,8 +194,8 @@ export function ProductList({
   const filteredProducts = useMemo(() => {
     const q = normalizeArabic(search);
 
-    const results: Product[] = [];
-    for (const { item, searchKey } of searchIndexedProducts) {
+    const matched: Array<{ item: Product; score: number }> = [];
+    for (const { item, normName, normBarcode, searchKey } of searchIndexedProducts) {
       if (statusFilter === 'low') {
         if (!isLowStock(item)) continue;
       }
@@ -192,70 +207,69 @@ export function ProductList({
       if (!matchesCategory) continue;
       if (q && !searchKey.includes(q)) continue;
 
-      results.push(item);
+      const score = q
+        ? normBarcode === q
+          ? 100
+          : normName.startsWith(q)
+            ? 50
+            : normName.includes(q)
+              ? 10
+              : 0
+        : 0;
+      matched.push({ item, score });
     }
 
     if (sortField) {
-      return [...results].sort((a, b) => {
-        let valA: string | number = 0;
-        let valB: string | number = 0;
-        if (sortField === 'name') {
+      return matched
+        .map(m => m.item)
+        .sort((a, b) => {
+          let valA: string | number = 0;
+          let valB: string | number = 0;
+          if (sortField === 'name') {
+            return sortOrder === 'asc'
+              ? NAME_COLLATOR.compare(a.name || '', b.name || '')
+              : NAME_COLLATOR.compare(b.name || '', a.name || '');
+          }
+          if (sortField === 'barcode') {
+            return sortOrder === 'asc'
+              ? BARCODE_COLLATOR.compare(a.barcode || '', b.barcode || '')
+              : BARCODE_COLLATOR.compare(b.barcode || '', a.barcode || '');
+          }
+          if (sortField === 'category') {
+            return sortOrder === 'asc'
+              ? NAME_COLLATOR.compare(a.category || '', b.category || '')
+              : NAME_COLLATOR.compare(b.category || '', a.category || '');
+          }
+          if (sortField === 'sellPrice') {
+            valA = Number(a.sellPrice) || 0;
+            valB = Number(b.sellPrice) || 0;
+          } else if (sortField === 'buyPrice') {
+            valA = Number(a.buyPrice) || 0;
+            valB = Number(b.buyPrice) || 0;
+          } else if (sortField === 'wholesalePrice') {
+            valA = Number(a.wholesalePrice) || 0;
+            valB = Number(b.wholesalePrice) || 0;
+          } else if (sortField === 'shopStock') {
+            valA = Number(a.shopStock) || 0;
+            valB = Number(b.shopStock) || 0;
+          } else if (sortField === 'warehouseStock') {
+            valA = Number(a.warehouseStock) || 0;
+            valB = Number(b.warehouseStock) || 0;
+          } else if (sortField === 'totalStock') {
+            valA = (Number(a.shopStock) || 0) + (Number(a.warehouseStock) || 0);
+            valB = (Number(b.shopStock) || 0) + (Number(b.warehouseStock) || 0);
+          }
           return sortOrder === 'asc'
-            ? (a.name || '').localeCompare(b.name || '', 'ar')
-            : (b.name || '').localeCompare(a.name || '', 'ar');
-        }
-        if (sortField === 'barcode') {
-          return sortOrder === 'asc'
-            ? (a.barcode || '').localeCompare(b.barcode || '')
-            : (b.barcode || '').localeCompare(a.barcode || '');
-        }
-        if (sortField === 'category') {
-          return sortOrder === 'asc'
-            ? (a.category || '').localeCompare(b.category || '', 'ar')
-            : (b.category || '').localeCompare(a.category || '', 'ar');
-        }
-        if (sortField === 'sellPrice') {
-          valA = Number(a.sellPrice) || 0;
-          valB = Number(b.sellPrice) || 0;
-        } else if (sortField === 'buyPrice') {
-          valA = Number(a.buyPrice) || 0;
-          valB = Number(b.buyPrice) || 0;
-        } else if (sortField === 'wholesalePrice') {
-          valA = Number(a.wholesalePrice) || 0;
-          valB = Number(b.wholesalePrice) || 0;
-        } else if (sortField === 'shopStock') {
-          valA = Number(a.shopStock) || 0;
-          valB = Number(b.shopStock) || 0;
-        } else if (sortField === 'warehouseStock') {
-          valA = Number(a.warehouseStock) || 0;
-          valB = Number(b.warehouseStock) || 0;
-        } else if (sortField === 'totalStock') {
-          valA = (Number(a.shopStock) || 0) + (Number(a.warehouseStock) || 0);
-          valB = (Number(b.shopStock) || 0) + (Number(b.warehouseStock) || 0);
-        }
-        return sortOrder === 'asc'
-          ? (valA as number) - (valB as number)
-          : (valB as number) - (valA as number);
-      });
+            ? (valA as number) - (valB as number)
+            : (valB as number) - (valA as number);
+        });
     }
 
     if (q) {
-      results.sort((a, b) => {
-        const normNameA = normalizeArabic(a.name);
-        const normBarcodeA = normalizeArabic(a.barcode);
-        const normNameB = normalizeArabic(b.name);
-        const normBarcodeB = normalizeArabic(b.barcode);
-
-        const scoreA =
-          normBarcodeA === q ? 100 : normNameA.startsWith(q) ? 50 : normNameA.includes(q) ? 10 : 0;
-        const scoreB =
-          normBarcodeB === q ? 100 : normNameB.startsWith(q) ? 50 : normNameB.includes(q) ? 10 : 0;
-
-        return scoreB - scoreA;
-      });
+      matched.sort((a, b) => b.score - a.score);
     }
 
-    return results;
+    return matched.map(m => m.item);
   }, [searchIndexedProducts, search, filterCategory, sortField, sortOrder, statusFilter]);
 
   const confirm = useConfirmDialog();
@@ -291,11 +305,28 @@ export function ProductList({
   }, [filteredProducts, currentPage, itemsPerPage]);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  const gridScrollRef = useRef<HTMLDivElement>(null);
+  const [gridColumnCount, setGridColumnCount] = useState<number>(4);
+
+  useEffect(() => {
+    if (viewMode !== 'grid') return;
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const syncCols = () => {
+      setGridColumnCount(resolveGridColumnsFromWidth(el.clientWidth));
+    };
+    syncCols();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncCols);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewMode]);
+
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: viewMode === 'table' ? paginatedProducts.length : 0,
     getScrollElement: () => tableScrollRef.current,
-    estimateSize: () => 68,
+    estimateSize: () => TABLE_ROW_HEIGHT,
     overscan: 8,
   });
   const virtualTableRows = rowVirtualizer.getVirtualItems();
@@ -307,7 +338,26 @@ export function ProductList({
     paginatedProducts.length,
     virtualTableRows,
     rowVirtualizer.getTotalSize(),
-    68
+    TABLE_ROW_HEIGHT
+  );
+
+  const gridRowCount = Math.ceil(paginatedProducts.length / gridColumnCount);
+  const gridVirtualizer = useVirtualizer({
+    count: viewMode === 'grid' ? gridRowCount : 0,
+    getScrollElement: () => gridScrollRef.current,
+    estimateSize: () => GRID_ROW_HEIGHT,
+    overscan: 3,
+  });
+  const {
+    indices: renderedGridRowIndices,
+    paddingTop: gridPaddingTop,
+    paddingBottom: gridPaddingBottom,
+  } = resolveVirtualTableSlice(
+    gridRowCount,
+    gridVirtualizer.getVirtualItems(),
+    gridVirtualizer.getTotalSize(),
+    GRID_ROW_HEIGHT,
+    12
   );
 
   const isMountedRef = useRef(true);
@@ -861,167 +911,189 @@ export function ProductList({
             </table>
           </div>
         ) : (
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {paginatedProducts.map((p: Product) => (
-              <motion.div
-                key={p.id}
-                layoutId={`card-${p.id}`}
-                className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 hover:shadow-xl transition-all hover:-translate-y-1 group"
-              >
-                <div className="aspect-square rounded-xl bg-white dark:bg-slate-900 mb-4 overflow-hidden relative border border-slate-100 dark:border-slate-700">
-                  {p.imageUrl ? (
-                    <img
-                      src={getAssetUrl(p.imageUrl)}
-                      alt={p.name}
-                      className="w-full h-full object-contain p-2"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
-                      <Box className="w-10 h-10 mb-2 opacity-20" />
-                      <span className="text-sm font-medium">بدون صورة</span>
-                    </div>
-                  )}
-                  <div className="absolute top-2 right-2 flex flex-col gap-1">
-                    <span className="px-2 py-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-lg shadow-sm border border-indigo-100 dark:border-indigo-900/60">
-                      {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
-                    </span>
-                  </div>
-                  {p.status === 'out' || (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
-                    <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
-                      منعدم الرصيد
-                    </div>
-                  ) : p.status === 'low' || isLowStock(p) ? (
-                    <div className="absolute top-2 left-2 px-2 py-1 bg-rose-500/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
-                      مخزون منخفض
-                    </div>
-                  ) : null}
-                </div>
-
-                <h3
-                  className="font-bold text-slate-800 dark:text-slate-100 text-sm mb-1 line-clamp-1"
-                  title={p.name}
-                >
-                  {p.name}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{p.category}</p>
-
-                <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 dark:bg-slate-900/70 rounded-lg text-center">
-                  <div>
-                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">المحل</p>
-                    <p
-                      className={`font-bold ${p.shopStock <= getProductThreshold(p) ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}
-                    >
-                      {p.shopStock}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">المستودع</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">
-                      {p.warehouseStock ?? 0}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">الإجمالي</p>
-                    <p className="font-bold text-indigo-700 dark:text-indigo-400">
-                      {(p.shopStock || 0) + (p.warehouseStock || 0)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
-                  <button
-                    onClick={() => onEditProduct(p.id)}
-                    className="flex-1 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors"
+          <div ref={gridScrollRef} className="p-4 max-h-[72vh] overflow-y-auto custom-scrollbar">
+            {gridPaddingTop > 0 && (
+              <div aria-hidden="true" style={{ height: `${gridPaddingTop}px` }} />
+            )}
+            <div className="space-y-4">
+              {renderedGridRowIndices.map(gridRowIdx => {
+                const startIdx = gridRowIdx * gridColumnCount;
+                const rowCards = paginatedProducts.slice(startIdx, startIdx + gridColumnCount);
+                return (
+                  <div
+                    key={gridRowIdx}
+                    data-grid-row={gridRowIdx}
+                    className="grid gap-4"
+                    style={{ gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))` }}
                   >
-                    <Edit className="w-3 h-3" /> تعديل
-                  </button>
-                  {onPrintLabel && (
-                    <button
-                      onClick={() => onPrintLabel(p)}
-                      className="px-2 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg transition-colors"
-                      title="طباعة ملصق الرف"
-                      aria-label={`طباعة ملصق ${p.name}`}
-                    >
-                      <Tag className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <div className="relative">
-                    <button
-                      onClick={e => {
-                        e.stopPropagation();
-                        setOpenMenuId(openMenuId === p.id ? null : p.id);
-                      }}
-                      className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
-                      title="المزيد من الإجراءات"
-                    >
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
-                    {openMenuId === p.id && (
-                      <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-100 dark:border-slate-700 py-1 z-[9999]">
-                        {onPrintLabel && (
+                    {rowCards.map((p: Product) => (
+                      <div
+                        key={p.id}
+                        data-testid={`product-grid-card-${p.id}`}
+                        className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 hover:shadow-xl transition-all hover:-translate-y-1 group"
+                      >
+                        <div className="aspect-square rounded-xl bg-white dark:bg-slate-900 mb-4 overflow-hidden relative border border-slate-100 dark:border-slate-700">
+                          {p.imageUrl ? (
+                            <img
+                              src={getAssetUrl(p.imageUrl)}
+                              alt={p.name}
+                              className="w-full h-full object-contain p-2"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+                              <Box className="w-10 h-10 mb-2 opacity-20" />
+                              <span className="text-sm font-medium">بدون صورة</span>
+                            </div>
+                          )}
+                          <div className="absolute top-2 right-2 flex flex-col gap-1">
+                            <span className="px-2 py-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-lg shadow-sm border border-indigo-100 dark:border-indigo-900/60">
+                              {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
+                            </span>
+                          </div>
+                          {p.status === 'out' || (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                            <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
+                              منعدم الرصيد
+                            </div>
+                          ) : p.status === 'low' || isLowStock(p) ? (
+                            <div className="absolute top-2 left-2 px-2 py-1 bg-rose-500/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
+                              مخزون منخفض
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <h3
+                          className="font-bold text-slate-800 dark:text-slate-100 text-sm mb-1 line-clamp-1"
+                          title={p.name}
+                        >
+                          {p.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{p.category}</p>
+
+                        <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 dark:bg-slate-900/70 rounded-lg text-center">
+                          <div>
+                            <p className="text-slate-500 dark:text-slate-400 mb-0.5">المحل</p>
+                            <p
+                              className={`font-bold ${p.shopStock <= getProductThreshold(p) ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}
+                            >
+                              {p.shopStock}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-slate-500 dark:text-slate-400 mb-0.5">المستودع</p>
+                            <p className="font-bold text-slate-800 dark:text-slate-100">
+                              {p.warehouseStock ?? 0}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-slate-500 dark:text-slate-400 mb-0.5">الإجمالي</p>
+                            <p className="font-bold text-indigo-700 dark:text-indigo-400">
+                              {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
                           <button
-                            onClick={e => {
-                              e.stopPropagation();
-                              onPrintLabel(p);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                            onClick={() => onEditProduct(p.id)}
+                            className="flex-1 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors"
                           >
-                            <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> طباعة
-                            ملصق الرف
+                            <Edit className="w-3 h-3" /> تعديل
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={e => {
-                            e.stopPropagation();
-                            setAdjustingProduct(p);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                        >
-                          <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية المخزون
-                        </button>
-                        {(p.unitsPerPack || 0) > 1 && (
-                          <button
-                            onClick={e => {
-                              e.stopPropagation();
-                              handleUnpack(p.id);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                          >
-                            <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
-                          </button>
-                        )}
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            onAddBatch(p.id);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                        >
-                          <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
-                        </button>
-                        <div className="my-1 border-t border-slate-100 dark:border-slate-800"></div>
-                        <button
-                          type="button"
-                          disabled={deletingIds.has(p.id)}
-                          onClick={e => {
-                            handleDelete(e, p.id);
-                            setOpenMenuId(null);
-                          }}
-                          className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'}`}
-                        >
-                          <Trash2 className="w-4 h-4" /> حذف المنتج
-                        </button>
+                          {onPrintLabel && (
+                            <button
+                              onClick={() => onPrintLabel(p)}
+                              className="px-2 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg transition-colors"
+                              title="طباعة ملصق الرف"
+                              aria-label={`طباعة ملصق ${p.name}`}
+                            >
+                              <Tag className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <div className="relative">
+                            <button
+                              onClick={e => {
+                                e.stopPropagation();
+                                setOpenMenuId(openMenuId === p.id ? null : p.id);
+                              }}
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+                              title="المزيد من الإجراءات"
+                            >
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                            {openMenuId === p.id && (
+                              <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-100 dark:border-slate-700 py-1 z-[9999]">
+                                {onPrintLabel && (
+                                  <button
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      onPrintLabel(p);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                                  >
+                                    <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />{' '}
+                                    طباعة ملصق الرف
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    setAdjustingProduct(p);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                                >
+                                  <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية
+                                  المخزون
+                                </button>
+                                {(p.unitsPerPack || 0) > 1 && (
+                                  <button
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      handleUnpack(p.id);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                                  >
+                                    <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
+                                  </button>
+                                )}
+                                <button
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    onAddBatch(p.id);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                                >
+                                  <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
+                                </button>
+                                <div className="my-1 border-t border-slate-100 dark:border-slate-800"></div>
+                                <button
+                                  type="button"
+                                  disabled={deletingIds.has(p.id)}
+                                  onClick={e => {
+                                    handleDelete(e, p.id);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'}`}
+                                >
+                                  <Trash2 className="w-4 h-4" /> حذف المنتج
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    )}
+                    ))}
                   </div>
-                </div>
-              </motion.div>
-            ))}
+                );
+              })}
+            </div>
+            {gridPaddingBottom > 0 && (
+              <div aria-hidden="true" style={{ height: `${gridPaddingBottom}px` }} />
+            )}
           </div>
         )}
 
