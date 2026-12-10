@@ -262,7 +262,7 @@ console.log('✅ Database Engine & Backup System Ready.');
 // ocr/scan-invoice, ocr/save-alias, predictive-restock, ocr/extract-date moved to aiRoutes.js
 
 // ==========================================
-// 🚀 رابط تحميل التطبيق للأندرويد بالصيغة الصحيغة والمسمى الصحيح
+// 🚀 رابط تحميل التطبيق للأندرويد بالصيغة الصحيحة والمسمى الصحيح
 app.get('/download-app', (req, res) => {
   const apkPath = path.join(__dirname, '..', 'public', 'app.apk');
   if (!fs.existsSync(apkPath)) {
