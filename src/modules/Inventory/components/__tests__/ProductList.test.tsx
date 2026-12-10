@@ -98,20 +98,19 @@ describe('ProductList Component', () => {
     );
 
     // Verify table headers exist
+    expect(screen.getByText('المحل')).toBeDefined();
     expect(screen.getByText('المستودع')).toBeDefined();
     expect(screen.getByText('الإجمالي')).toBeDefined();
 
-    // Verify product rows exist
+    // Verify product 1 total = 35
     expect(screen.getByText('حليب البقرة')).toBeDefined();
+    expect(screen.getByText('25')).toBeDefined(); // warehouseStock
+    expect(screen.getByText('35')).toBeDefined(); // totalStock
+
+    // Verify product 2 total = 17
     expect(screen.getByText('زيت الزيتون')).toBeDefined();
-
-    // Verify warehouse stock values
-    expect(screen.getByText('25')).toBeDefined();
-    expect(screen.getByText('15')).toBeDefined();
-
-    // Verify total stock values: 10+25=35 and 2+15=17
-    expect(screen.getByText('35')).toBeDefined();
-    expect(screen.getByText('17')).toBeDefined();
+    expect(screen.getByText('15')).toBeDefined(); // warehouseStock
+    expect(screen.getByText('17')).toBeDefined(); // totalStock
   });
 
   it('switches to grid view and renders shop, warehouse, and total stock', () => {
@@ -453,6 +452,41 @@ describe('ProductList Component', () => {
       const renderedRows = container.querySelectorAll('tbody tr[data-index]');
       expect(renderedRows.length).toBeGreaterThan(0);
       expect(renderedRows.length).toBeLessThan(122);
+    } finally {
+      mockProducts.splice(2);
+    }
+  });
+
+  it('virtualizes grid view cards in "all" view mode without mounting all cards at once', () => {
+    const bulkProducts: Product[] = Array.from({ length: 120 }, (_, idx) => ({
+      id: `grid-bulk-${idx + 1}`,
+      name: `بطاقة اختبار ${idx + 1}`,
+      barcode: `888${String(idx + 1).padStart(4, '0')}`,
+      category: 'ألبان وأجبان',
+      buyPrice: 50,
+      wholesalePrice: 60,
+      sellPrice: 80,
+      shopStock: 10,
+      warehouseStock: 20,
+      minStock: 2,
+      unitsPerPack: 1,
+      status: 'good',
+    }));
+    mockProducts.push(...bulkProducts);
+    try {
+      const { container } = render(
+        <ProductList
+          onEditProduct={mockOnEditProduct}
+          onDeleteProduct={mockOnDeleteProduct}
+          onAddBatch={mockOnAddBatch}
+        />
+      );
+      fireEvent.change(screen.getByLabelText('عدد المنتجات في الصفحة'), { target: { value: '0' } });
+      fireEvent.click(screen.getByTitle('عرض الشبكة'));
+
+      const renderedCards = container.querySelectorAll('[data-testid^="product-grid-card-"]');
+      expect(renderedCards.length).toBeGreaterThan(0);
+      expect(renderedCards.length).toBeLessThan(122);
     } finally {
       mockProducts.splice(2);
     }
