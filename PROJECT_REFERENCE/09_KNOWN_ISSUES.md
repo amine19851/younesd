@@ -8,7 +8,7 @@
 ## 2. Mobile Companion Storage Scalability (Mitigated in `Scale P0`)
 
 - **Status:** Companion app runs on **Expo React Native** (`mobile/`, `ADR-MOBILE-BUILD-01`), with EAS profiles (`mobile/eas.json`), barcode/QR/OCR scanner, `/api/mobile/counts` submission, and server-cursor delta pull (`catalogStore.ts`).
-- **Resolution (`Scale P0`):** Migrated `mobile/src/store/catalogStore.ts` from a single monolithic JSON blob to normalized 32-shard storage (`superpos_mobile_catalog_v2_meta` + `superpos_mobile_catalog_v2_chunk_*`) that deduplicates canonical products by ID across barcodes, writes only dirty shards on delta sync, and transparently migrates legacy data. Added `idx_products_status_updated` in `0048_scale_products_sync_indexes.sql` alongside existing `0036` `idx_products_updated_id`, and removed `COALESCE(updated_at, '')` index-bypass scans in `server/routes/mobileSyncRoutes.js` and `server/routes/syncRoutes.js`. (Optional native `expo-sqlite` migration remains available later if an APK dependency upgrade is explicitly approved.)
+- **Resolution (`Scale P0` — `PR #387`, merged `main @ 58c6c49d`):** Migrated `mobile/src/store/catalogStore.ts` from a single monolithic JSON blob to normalized 32-shard storage (`superpos_mobile_catalog_v2_meta` + `superpos_mobile_catalog_v2_chunk_*`) that deduplicates canonical products by ID across barcodes, writes only dirty shards on delta sync, and transparently migrates legacy data. Added `idx_products_status_updated` in `0048_scale_products_sync_indexes.sql` alongside existing `0036` `idx_products_updated_id`, and removed `COALESCE(updated_at, '')` index-bypass scans in `server/routes/mobileSyncRoutes.js` and `server/routes/syncRoutes.js`. (Optional native `expo-sqlite` migration remains available later if an APK dependency upgrade is explicitly approved.)
 
 ## 3. Server Route Duplication / Orphaned Code
 
@@ -30,9 +30,9 @@
 - **Status:** Fixed cleanly in `PR #386` (`feat/import-multi-barcode-and-cleanup`, merged to `main @ d5077cb0`).
 - **Resolution:** Implemented multi-row product grouping and delimited `additionalBarcodes` persistence into `products.metadata` in `server/services/importService.js`, hardened `findProductByBarcode` in `mobileCountService.js`, and added inline preview cell editing, internal barcode generation, QR sanitization, opt-in negative-stock zeroing + CSV audit export, opt-in fractional-stock `kilo` mapping, and `< 5 DA` rounding warnings in `ImportCenterSettings.tsx`.
 
-## 7. Large-Catalog UI Rendering & Dexie Reconcile Churn (Mitigated in `Scale P0` — Tracked in `SCALE-UI-MOBILE-01`)
+## 7. Large-Catalog UI Rendering & Dexie Reconcile Churn (`FIXED_ON_MAIN` — `PR #387`, `SCALE-UI-MOBILE-01`)
 
-- **Status:** Implemented on `perf/scale-ui-and-mobile-sync` ahead of the `v1.1.x` shop release tag.
+- **Status:** Fixed cleanly in `PR #387` (`perf/scale-ui-and-mobile-sync`, merged to `main @ 58c6c49d`).
 - **Resolution:**
   - `src/db/reconcile.ts`: Switched from full `table.clear()` + re-insertion to atomic transactional incremental diffing (`bulkDelete` + `bulkAdd` / `bulkPut`) preserving pending offline entities and outbox locks.
   - `src/modules/Reports/components/LowStockRadar.tsx`: Virtualized screen table rows via `@tanstack/react-virtual` + `resolveVirtualTableSlice`, and lazily mounted `.print-area` only during `beforeprint` / print triggers.
