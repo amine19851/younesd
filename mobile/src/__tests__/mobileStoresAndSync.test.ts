@@ -141,8 +141,8 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
 
       useInventoryStore.getState().updateQuantity(originalId, 5);
       const updated = useInventoryStore.getState().scannedItems[0]!;
-      expect(updated.isSynced).toBe(false);
       expect(updated.quantity).toBe(5);
+      expect(updated.isSynced).toBe(false);
       expect(updated.id).not.toBe(originalId);
     });
   });
@@ -803,6 +803,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(secureStoreVault.get(SECURE_TOKEN_KEY)).toBe('legacy-plaintext-tok');
       const cleanedAsync = JSON.parse(memStorage.get('pos-settings-storage') || '{}');
       expect(cleanedAsync.state.apiToken).toBeUndefined();
+      expect(cleanedAsync.state.serverUrl).toBe('http://192.168.1.55:3000');
     });
 
     it('[R-04] handles native expo-secure-store Keystore errors gracefully without throwing', async () => {
