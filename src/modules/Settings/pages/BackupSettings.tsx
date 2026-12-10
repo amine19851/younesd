@@ -556,7 +556,7 @@ export default function BackupSettings() {
                 data-testid="system-version-badge"
                 className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-xs font-bold"
               >
-                v{preUpdateReport?.appVersion || '1.1.0'}
+                v{preUpdateReport?.appVersion || '1.1.1'}
               </span>
               <button
                 type="button"
