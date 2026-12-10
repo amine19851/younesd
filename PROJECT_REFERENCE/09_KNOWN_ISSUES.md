@@ -5,10 +5,10 @@
 - **Status:** Server Delta Sync (`GET /api/sync/products?since=X`) and real-time WebSocket `products_delta` events exist.
 - **Gap:** If the Desktop app stays offline while another device makes changes and reconnects, missed events rely on `loadData()` or reconnect triggers rather than a continuous periodic delta catch-up loop in `useStore.ts`.
 
-## 2. Mobile Companion Storage Scalability (High Risk)
+## 2. Mobile Companion Storage Scalability (Mitigated in `Scale P0`)
 
 - **Status:** Companion app runs on **Expo React Native** (`mobile/`, `ADR-MOBILE-BUILD-01`), with EAS profiles (`mobile/eas.json`), barcode/QR/OCR scanner, `/api/mobile/counts` submission, and server-cursor delta pull (`catalogStore.ts`).
-- **Gap:** `mobile/src/store/catalogStore.ts` serializes the entire `productsByBarcode` map into a single `@react-native-async-storage/async-storage` JSON key, and `server/routes/mobileSyncRoutes.js` lines 811 and 821 use `COALESCE(updated_at, '') > ?`, bypassing index scans at 2,700–10,000+ SKUs. Planned migration to SQLite storage + indexed cursor queries in `Scale P0`.
+- **Resolution (`Scale P0`):** Migrated `mobile/src/store/catalogStore.ts` from a single monolithic JSON blob to normalized 32-shard storage (`superpos_mobile_catalog_v2_meta` + `superpos_mobile_catalog_v2_chunk_*`) that deduplicates canonical products by ID across barcodes, writes only dirty shards on delta sync, and transparently migrates legacy data. Added `idx_products_status_updated` in `0048_scale_products_sync_indexes.sql` alongside existing `0036` `idx_products_updated_id`, and removed `COALESCE(updated_at, '')` index-bypass scans in `server/routes/mobileSyncRoutes.js` and `server/routes/syncRoutes.js`. (Optional native `expo-sqlite` migration remains available later if an APK dependency upgrade is explicitly approved.)
 
 ## 3. Server Route Duplication / Orphaned Code
 
@@ -20,20 +20,22 @@
 - **Status:** Backend `reportRoutes.js` implements 5 endpoints (`/summary`, `/valuation`, `/low-stock`, `/movements`, `/top-products`).
 - **Gap:** The Desktop `Reports` module currently calculates these metrics locally from Zustand state instead of relying on the server endpoints. This is fine for offline mode, but for massive datasets, the server endpoints should be used to avoid memory bloat.
 
-## 5. Desktop Startup Timeout & Synchronous Backup Blocking (Critical Risk — Tracked in `DESKTOP-STARTUP-TIMEOUT-01`)
+## 5. Desktop Startup Timeout & Synchronous Backup Blocking (`FIXED_ON_MAIN` — `PR #385`)
 
-- **Status:** Observed in shop `backend.log` (~15s boot on nearly empty DB before `server.listen`).
-- **Root Cause:** `server/index.js` calls `startBackupSchedule()` synchronously prior to `server.listen(PORT, HOST)`; `executeBackupOnce()` in `server/services/backupService.js` runs synchronous `VACUUM INTO`, verification, and `copyDirRecursiveSync` while `copyDirRecursiveAsync` (`line 113`) sits unused. In `electron-main.cjs`, `waitForServer(port, maxRetries = 40)` caps waiting at 10s, `req.destroy()` triggers double retries on timeout/error, and the offline error page's `location.reload()` reloads `data:text/html` instead of the server URL.
-- **Next Action:** Tracked on `fix/electron-startup-timeout` per `ADR-POST-C3-STABILITY-C4-ORDER-01`.
+- **Status:** Fixed cleanly in `PR #385` (`fix/electron-startup-timeout`, merged to `main @ 60d83e28`).
+- **Resolution:** Deferred `startBackupSchedule()` until after `server.listen(PORT, HOST)` binds, switched attachment/upload directory backups in `executeBackupOnce()` to async copying, fixed `waitForServer` timer/destroy retry bugs with early backend-exit abort and extended `30s` wait budget (`120` retries), replaced broken `data:text/html` reload links, and added startup loading UI.
 
-## 6. Multi-Barcode Persistence & Real Catalog Import Anomalies (High Risk — Tracked in `IMPORT-MULTI-BARCODE-01`)
+## 6. Multi-Barcode Persistence & Real Catalog Import Anomalies (`FIXED_ON_MAIN` — `PR #386`)
 
-- **Status:** `Wave C1`–`C3` delivered structured errors, Web Worker parsing, `.xlsx` templates, and column mapping (`PR #383`).
-- **Gap:** `server/services/importService.js` does not persist `products.metadata` (`additionalBarcodes`), causing multi-barcode vendor sheets (`Table REQ_EtatStock.xlsx`: `5,079` rows representing `~2,753` unique products with `859` multi-barcode groups, `2,589` negative stocks, `104` fractional stocks, QR control chars, and `0`-price rows) to import as duplicate rows or fail without opt-in remediation. Additionally `server/services/mobileCountService.js` (`findProductByBarcode`) lacks deleted-status filtering, caps fallback queries at `LIMIT 20`, and omits `packTiers`.
-- **Next Action:** Tracked on `Wave C4` (`feat/import-multi-barcode-and-cleanup`).
+- **Status:** Fixed cleanly in `PR #386` (`feat/import-multi-barcode-and-cleanup`, merged to `main @ d5077cb0`).
+- **Resolution:** Implemented multi-row product grouping and delimited `additionalBarcodes` persistence into `products.metadata` in `server/services/importService.js`, hardened `findProductByBarcode` in `mobileCountService.js`, and added inline preview cell editing, internal barcode generation, QR sanitization, opt-in negative-stock zeroing + CSV audit export, opt-in fractional-stock `kilo` mapping, and `< 5 DA` rounding warnings in `ImportCenterSettings.tsx`.
 
-## 7. Large-Catalog UI Rendering & Dexie Reconcile Churn (Medium/High Risk — Tracked in `SCALE-UI-MOBILE-01`)
+## 7. Large-Catalog UI Rendering & Dexie Reconcile Churn (Mitigated in `Scale P0` — Tracked in `SCALE-UI-MOBILE-01`)
 
-- **Status:** Verified statically before bulk shop ingestion (`2,770+` products).
-- **Gap:** `LowStockRadar.tsx` renders all rows twice (screen + hidden print layout), `Dashboard.tsx` (`line 529`), `DataDoctorTab.tsx` (`line 278`), and `ProductList.tsx` render unbounded lists, and `src/db/reconcile.ts` (`lines 248-250`) clears and re-inserts the entire local Dexie table (`table.clear()`).
-- **Next Action:** Tracked in `Scale P0` (`perf/scale-ui-and-mobile-sync`) ahead of the `v1.1.x` shop release tag.
+- **Status:** Implemented on `perf/scale-ui-and-mobile-sync` ahead of the `v1.1.x` shop release tag.
+- **Resolution:**
+  - `src/db/reconcile.ts`: Switched from full `table.clear()` + re-insertion to atomic transactional incremental diffing (`bulkDelete` + `bulkAdd` / `bulkPut`) preserving pending offline entities and outbox locks.
+  - `src/modules/Reports/components/LowStockRadar.tsx`: Virtualized screen table rows via `@tanstack/react-virtual` + `resolveVirtualTableSlice`, and lazily mounted `.print-area` only during `beforeprint` / print triggers.
+  - `src/components/Dashboard.tsx`: Single-pass `O(N)` `criticalItems` evaluation keeping rendered list capped at `6` while exposing exact `totalCriticalCount` in the alert badge.
+  - `src/modules/Inventory/components/tools/DataDoctorTab.tsx`: Virtualized drill-down table rows via `@tanstack/react-virtual` + `resolveVirtualTableSlice` and pre-grouped `duplicateNames` lookups.
+  - `src/modules/Inventory/components/ProductList.tsx`: Virtualized grid view cards by responsive column rows alongside virtualized table view, removed per-card Framer Motion `layoutId` overhead, and pre-cached collators/normalized search fields.

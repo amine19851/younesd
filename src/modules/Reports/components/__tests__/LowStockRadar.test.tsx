@@ -70,4 +70,40 @@ describe('LowStockRadar', () => {
 
     printSpy.mockRestore();
   });
+
+  it('virtualizes large low-stock lists and mounts print area lazily only on print', () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const largeItems: LowStockItem[] = Array.from({ length: 150 }, (_, idx) => ({
+      id: `low-${idx + 1}`,
+      name: `منتج ناقص ${idx + 1}`,
+      barcode: `613000${String(idx + 1).padStart(4, '0')}`,
+      category: 'مواد غذائية',
+      shopStock: 1,
+      warehouseStock: 0,
+      totalStock: 1,
+      minStock: 10,
+      buyPrice: 50,
+      sellPrice: 80,
+    }));
+
+    const { container } = render(<LowStockRadar items={largeItems} isLoading={false} />);
+
+    // Screen table is bounded (slice fallback <= 30 instead of all 150)
+    const renderedRows = container.querySelectorAll('tbody tr[data-index]');
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(150);
+
+    // Printable DOM is not duplicated while idle on screen
+    expect(container.querySelector('.print-area')).toBeNull();
+
+    // Clicking print mounts printable table cleanly, then afterprint unmounts it
+    fireEvent.click(screen.getByText('طباعة قائمة النواقص'));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.print-area')).not.toBeNull();
+    expect(container.querySelectorAll('.print-area tbody tr').length).toBe(150);
+
+    fireEvent(window, new Event('afterprint'));
+    expect(container.querySelector('.print-area')).toBeNull();
+    printSpy.mockRestore();
+  });
 });
