@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-09T19:45:00+01:00",
+  "updatedAt": "2026-12-10T17:55:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,35 +21,90 @@
     "repoPrivate": true,
     "repoOwnerType": "Organization",
     "defaultBranch": "main",
-    "mainSha": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7",
-    "mainShaMeasuredAt": "2026-12-09T18:31:50Z",
+    "mainSha": "58c6c49d8272bd0f3708854ff81248759e973a68",
+    "mainShaMeasuredAt": "2026-12-10T08:05:22Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
     "localMainMeasuredAt": "2026-12-03T00:17:16+01:00",
-    "mainSyncNote": "remote.mainSha reflects live GitHub snapshot after PR #383 merge (2026-12-09); remote.localMainSha stays pinned at 50ba5eaa7c4fac8622136967a39a740830225d26 per DOC-01.",
+    "mainSyncNote": "remote.mainSha reflects live GitHub snapshot after PR #387 merge (2026-12-10, 58c6c49d) and Desktop Release Build #48501464912; remote.localMainSha stays pinned at 50ba5eaa7c4fac8622136967a39a740830225d26 per DOC-01.",
     "mainProtected": false,
     "mainProtectedMeasuredAt": "2026-08-20T10:19:00Z",
     "mainProtectedNote": "Server-side protection and rulesets are unavailable for a private repository on the current plan. The authenticated collaborator was measured with admin: true, so this is a plan limit, not a permissions problem. Compensated in-repo by PRO-GUARD-01.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-09T19:35:00+01:00",
+    "openPullRequestsMeasuredAt": "2026-12-10T17:20:00+01:00",
     "remoteBranchCount": 1,
-    "branchListMeasuredAt": "2026-12-09T19:35:00+01:00",
+    "branchListMeasuredAt": "2026-12-10T17:20:00+01:00",
     "lastMerge": {
-      "pr": 383,
-      "mergeCommit": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7",
-      "base": "2af9b24f990ec14f42666f1d5d25c10d89db304a",
-      "head": "39ab8f84c62e565a2b6e4179509f17a98fbbe872",
-      "mergedAt": "2026-12-09T18:31:50Z",
+      "pr": 387,
+      "mergeCommit": "58c6c49d8272bd0f3708854ff81248759e973a68",
+      "base": "d5077cb0c38f4b4f55a9891071e900d3ab1cd416",
+      "head": "a2f7cf88d7049a1a236725c1296b47f97a596d40",
+      "mergedAt": "2026-12-10T08:05:22Z",
       "mergedBy": "phonebip17-hash",
-      "title": "Feat/import xlsx template and mapping",
-      "changedFiles": 9,
-      "runId": 48372408463,
+      "title": "Perf/scale UI and mobile sync",
+      "runId": 48491325123,
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-09T18:30:57Z",
+      "checksCompletedAt": "2026-12-10T07:08:56Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 386,
+        "mergeCommit": "d5077cb0c38f4b4f55a9891071e900d3ab1cd416",
+        "base": "60d83e28a487490b6aff47590cf014d22a419790",
+        "head": "5d989d26dd1f9089eca4e30a22c99ad2696d461e",
+        "mergedAt": "2026-12-10T00:01:25Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "Feat/import multi barcode and cleanup",
+        "changedFiles": 12,
+        "runId": 48428383016,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mobileCiConclusion": "success"
+      },
+      {
+        "pr": 385,
+        "mergeCommit": "60d83e28a487490b6aff47590cf014d22a419790",
+        "base": "d6eeb5f86f9fe89dc1d80983d9bccfecd0e79abc",
+        "head": "a1d21b41eef2c228bee4a26103ee915a4cb21308",
+        "mergedAt": "2026-12-09T21:00:05Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "fix(desktop,backup): defer boot backup schedule and harden Electron waitForServer",
+        "runId": 48399850647,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mobileCiConclusion": "success"
+      },
+      {
+        "pr": 384,
+        "mergeCommit": "d6eeb5f86f9fe89dc1d80983d9bccfecd0e79abc",
+        "base": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7",
+        "head": "79d7b04be9459a0dae988ea116f84cfd51d45795",
+        "mergedAt": "2026-12-09T19:11:40Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "Docs/adr post c3 stability and c4 order",
+        "runId": 48379773521,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mobileCiConclusion": "success"
+      },
+      {
+        "pr": 383,
+        "mergeCommit": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7",
+        "base": "2af9b24f990ec14f42666f1d5d25c10d89db304a",
+        "head": "39ab8f84c62e565a2b6e4179509f17a98fbbe872",
+        "mergedAt": "2026-12-09T18:31:50Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "Feat/import xlsx template and mapping",
+        "changedFiles": 9,
+        "runId": 48372408463,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mobileCiConclusion": "success",
+        "checksCompletedAt": "2026-12-09T18:30:57Z",
+        "mergeConditionRespected": true
+      },
       {
         "pr": 142,
         "mergeCommit": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
@@ -250,7 +305,7 @@
     ],
     "mergedButUndeletedBranches": [],
     "remoteBranches": {
-      "main": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7"
+      "main": "58c6c49d8272bd0f3708854ff81248759e973a68"
     },
     "stateSyncPr": {
       "id": "PRO-RESET-01-R7",
@@ -266,7 +321,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-10T00:17:00.482Z",
+    "measuredAt": "2026-12-10T16:53:36.887Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -430,14 +485,14 @@
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-10T00:17:00.482Z",
+    "timestamp": "2026-12-10T16:53:36.887Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
-    "coverageNote": "Baseline fields reflect quality-baseline.json; latest PR #383 CI run 48372408463 measured 395 test files, 2542 tests, lines=76.99%, stmts=75.91%, funcs=71.13%, branches=65.41%, 25 mobile tests, 8 e2e passed, TSC=0.",
+    "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-10T00:17:00.482Z",
+    "lastMeasuredAt": "2026-12-10T16:53:36.887Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "38e6935",
-    "note": "PR #383 (Wave C3, head 39ab8f8) passed CI cleanly (run 48372408463): desktop 395 files / 2542 tests (COV_BRANCH=65.41 vs baseline 64.86, tol 0.85), mobile 25 passed, 8 e2e passed, vite build ok.",
+    "lastMeasuredSha": "58838cb",
+    "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
     "ciBrowsers": "chromium only (npx playwright install --with-deps chromium)"
@@ -560,9 +615,8 @@
     {
       "id": "SCALE-UI-MOBILE-01",
       "detail": "Non-virtualized large lists (LowStockRadar screen+print, Dashboard criticalItems, DataDoctorTab, ProductList), Dexie clear()+bulkAdd churn in src/db/reconcile.ts, and single-key AsyncStorage catalog storage in mobile/src/store/catalogStore.ts paired with COALESCE index-bypass scans in mobileSyncRoutes.js.",
-      "status": "FIXED_ON_BRANCH",
-      "trackedIn": "perf/scale-ui-and-mobile-sync",
-      "evidence": "Implemented virtualized lists & lazy print mount (LowStockRadar, DataDoctorTab, ProductList grid+table) + O(N) single-pass alerts cap (Dashboard), incremental Dexie diffing in src/db/reconcile.ts, 32-shard normalized catalog persistence in mobile/src/store/catalogStore.ts, migration 0048_scale_products_sync_indexes.sql, and COALESCE-free keyset sync queries in mobileSyncRoutes.js and syncRoutes.js."
+      "status": "FIXED_ON_MAIN",
+      "evidence": "PR #387 merged into main@58c6c49d: implemented virtualized lists & lazy print mount (LowStockRadar, DataDoctorTab, ProductList grid+table) + O(N) single-pass alerts cap (Dashboard), incremental Dexie diffing in src/db/reconcile.ts, 32-shard normalized catalog persistence in mobile/src/store/catalogStore.ts, migration 0048_scale_products_sync_indexes.sql, and COALESCE-free keyset sync queries in mobileSyncRoutes.js and syncRoutes.js."
     }
   ],
   "unmeasured": [
@@ -683,13 +737,13 @@
     ]
   },
   "remoteSnapshot": {
-    "measuredAt": "2026-12-09T19:35:00Z",
+    "measuredAt": "2026-12-10T17:20:00Z",
     "measuredFrom": "github-mcp-main",
-    "mainSha": "82a3a51eef326ff1ec8a095b35f1a13a77baebf7",
+    "mainSha": "58c6c49d8272bd0f3708854ff81248759e973a68",
     "mainProtected": false,
     "openPullRequests": 0,
     "remoteBranchCount": 1,
-    "lastMergedPr": 383
+    "lastMergedPr": 387
   },
   "handoffLog": {
     "sessionDate": "2026-09-09T13:55:00+01:00",
