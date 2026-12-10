@@ -32,6 +32,7 @@ import { useReport } from '../hooks/useReport';
 import { fetchSummary } from '../api/reports';
 import { getAlgiersDateKey, getAlgiersYMD } from '../modules/Reports/utils/algiersDateRanges';
 import { fromCents, toCents } from '../core/financial/money';
+import { toProductMetadata } from '../shared/utils/scaleBarcode';
 
 type DashboardCustomer = {
   id: string | number;
@@ -169,20 +170,24 @@ export default function Dashboard({
   const linesWithoutCost = summaryReport.data?.linesWithoutCost ?? 0;
   const creditSalesAmount = summaryReport.data?.creditSalesAmount ?? 0;
 
-  // 🚀 تحسين الأداء 3: حساب المنتجات الحرجة
-  const criticalItems = useMemo(() => {
-    const alerts: Array<{
+  // 🚀 تحسين الأداء 3: حساب المنتجات الحرجة بتمريرة واحدة O(N) وبحد أقصى 6 عناصر للعرض
+  const { criticalItems, totalCriticalCount } = useMemo(() => {
+    type CriticalAlert = {
       id: string;
       name: string;
       messageAr: string;
       messageFr: string;
       isExpiry: boolean;
-    }> = [];
+    };
+    const DISPLAY_LIMIT = 6;
+    const expiryAlerts: CriticalAlert[] = [];
+    const lowStockAlerts: CriticalAlert[] = [];
+    let totalCount = 0;
 
-    const thirtyDays = new Date();
-    thirtyDays.setDate(thirtyDays.getDate() + 30);
+    const nowMs = new Date(`${todayStr}T00:00:00Z`).getTime();
+    const thirtyDaysMs = nowMs + 30 * 86_400_000;
 
-    products.forEach((p: Product) => {
+    for (const p of products) {
       let batches: Array<{ qty: number; expiryDate: string; batchNo: string }> = [];
       if (typeof p.expiryBatches === 'string') {
         try {
@@ -194,60 +199,61 @@ export default function Dashboard({
         batches = p.expiryBatches;
       }
 
-      batches.forEach(b => {
-        if (b.qty > 0 && new Date(b.expiryDate) <= thirtyDays) {
-          const days = Math.ceil(
-            (new Date(b.expiryDate).getTime() - new Date().getTime()) / 86400000
-          );
-          alerts.push({
-            id: `${p.id}-exp-${b.batchNo}`,
+      if (Array.isArray(batches) && batches.length > 0) {
+        for (const b of batches) {
+          if (b && b.qty > 0) {
+            const expMs = new Date(b.expiryDate).getTime();
+            if (Number.isFinite(expMs) && expMs <= thirtyDaysMs) {
+              totalCount += 1;
+              if (expiryAlerts.length < DISPLAY_LIMIT) {
+                const days = Math.ceil((expMs - nowMs) / 86_400_000);
+                expiryAlerts.push({
+                  id: `${p.id}-exp-${b.batchNo}`,
+                  name: p.name,
+                  messageAr:
+                    days < 0
+                      ? `منتهية الصلاحية منذ ${Math.abs(days)} يوم`
+                      : `تنتهي في ${days} يوم (${b.qty} وحدة)`,
+                  messageFr:
+                    days < 0
+                      ? `Expiré il y a ${Math.abs(days)}j`
+                      : `Expire dans ${days}j (${b.qty} u)`,
+                  isExpiry: true,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      const pStatus = (p as Product & { status?: string }).status;
+      if (pStatus === 'deleted' || pStatus === 'archived') continue;
+      const meta = toProductMetadata(p.metadata) as { isComposite?: unknown };
+      const isComposite =
+        meta.isComposite === true || meta.isComposite === 'true' || meta.isComposite === 1;
+      if (isComposite) continue;
+
+      const totalStock = Number(p.shopStock || 0) + Number(p.warehouseStock || 0);
+      const minStock = Number(p.minStock || 0);
+      if (totalStock <= minStock) {
+        totalCount += 1;
+        if (lowStockAlerts.length < DISPLAY_LIMIT) {
+          lowStockAlerts.push({
+            id: p.id.toString(),
             name: p.name,
-            messageAr:
-              days < 0
-                ? `منتهية الصلاحية منذ ${Math.abs(days)} يوم`
-                : `تنتهي في ${days} يوم (${b.qty} وحدة)`,
-            messageFr:
-              days < 0 ? `Expiré il y a ${Math.abs(days)}j` : `Expire dans ${days}j (${b.qty} u)`,
-            isExpiry: true,
+            messageAr: `المخزون: ${totalStock} (الحد: ${p.minStock})`,
+            messageFr: `Stock: ${totalStock} (Alerte: ${p.minStock})`,
+            isExpiry: false,
           });
         }
-      });
-    });
+      }
+    }
 
-    products
-      .filter((p: Product) => {
-        const pStatus = (p as Product & { status?: string }).status;
-        if (pStatus === 'deleted' || pStatus === 'archived') return false;
-        let isComposite = false;
-        if (typeof p.metadata === 'string') {
-          try {
-            const m = JSON.parse(p.metadata) as { isComposite?: unknown };
-            isComposite =
-              m?.isComposite === true || m?.isComposite === 'true' || m?.isComposite === 1;
-          } catch {
-            /* ignore */
-          }
-        } else if (p.metadata && typeof p.metadata === 'object') {
-          const m = p.metadata as { isComposite?: unknown };
-          isComposite = m.isComposite === true || m.isComposite === 'true' || m.isComposite === 1;
-        }
-        if (isComposite) return false;
-        const totalStock = Number(p.shopStock || 0) + Number(p.warehouseStock || 0);
-        return totalStock <= Number(p.minStock || 0);
-      })
-      .forEach((p: Product) => {
-        const totalStock = Number(p.shopStock || 0) + Number(p.warehouseStock || 0);
-        alerts.push({
-          id: p.id.toString(),
-          name: p.name,
-          messageAr: `المخزون: ${totalStock} (الحد: ${p.minStock})`,
-          messageFr: `Stock: ${totalStock} (Alerte: ${p.minStock})`,
-          isExpiry: false,
-        });
-      });
-
-    return alerts.sort((a, b) => Number(b.isExpiry) - Number(a.isExpiry)).slice(0, 6);
-  }, [products]);
+    return {
+      criticalItems: [...expiryAlerts, ...lowStockAlerts].slice(0, DISPLAY_LIMIT),
+      totalCriticalCount: totalCount,
+    };
+  }, [products, todayStr]);
 
   // 🚀 تحسين الأداء 4: حساب ديون الزبائن بالسنتيم الصحيح
   const { totalDebt, blacklisted, topDebtors } = useMemo(() => {
@@ -498,7 +504,7 @@ export default function Dashboard({
           </div>
         </motion.div>
 
-        {/* WIDGET 2: INVENTORY ALERT */}
+        {/* WIDGET 2: INVENTORY ALERTS */}
         <motion.div
           whileHover={{ y: -4, scale: 1.01 }}
           transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -513,7 +519,7 @@ export default function Dashboard({
               </span>
               <span className="text-[10px] font-black text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-800 px-2 py-1 rounded-lg flex items-center gap-1">
                 <AlertTriangle className="w-3 h-3" />
-                {criticalItems.length} {lang === 'ar' ? 'تنبيه' : 'alertes'}
+                {totalCriticalCount} {lang === 'ar' ? 'تنبيه' : 'alertes'}
               </span>
             </div>
 

@@ -372,5 +372,40 @@ describe('Zombie Purge Reconcile (ARCH-1 PR2)', () => {
       expect(dexieHeldCart).toBeDefined();
       expect(dexieHeldCart?.cart[0]?.id).toBe(2);
     });
+
+    it('uses incremental diffing (bulkDelete + bulkAdd + bulkPut) without calling table.clear()', async () => {
+      await reconcileProducts([
+        { id: 1, name: 'Unchanged Prod', buyPriceCents: 5000, sellPriceCents: 10000 },
+        { id: 2, name: 'Updated Prod', buyPriceCents: 4000, sellPriceCents: 8000 },
+        { id: 3, name: 'Deleted Prod', buyPriceCents: 3000, sellPriceCents: 6000 },
+      ]);
+
+      const clearSpy = vi.spyOn(db.products, 'clear');
+      const deleteSpy = vi.spyOn(db.products, 'bulkDelete');
+      const addSpy = vi.spyOn(db.products, 'bulkAdd');
+      const putSpy = vi.spyOn(db.products, 'bulkPut');
+
+      // Reconcile: id 1 identical, id 2 changed sellPriceCents, id 3 removed, id 4 added
+      const result = await reconcileProducts([
+        { id: 1, name: 'Unchanged Prod', buyPriceCents: 5000, sellPriceCents: 10000 },
+        { id: 2, name: 'Updated Prod', buyPriceCents: 4000, sellPriceCents: 9500 },
+        { id: 4, name: 'Brand New Prod', buyPriceCents: 2000, sellPriceCents: 3500 },
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(clearSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).toHaveBeenCalledWith([3]);
+      expect(addSpy).toHaveBeenCalledTimes(1);
+      expect(addSpy.mock.calls[0]?.[0]).toHaveLength(1);
+      expect(addSpy.mock.calls[0]?.[0]?.[0]?.id).toBe(4);
+      expect(putSpy).toHaveBeenCalledTimes(1);
+      expect(putSpy.mock.calls[0]?.[0]).toHaveLength(1);
+      expect(putSpy.mock.calls[0]?.[0]?.[0]?.id).toBe(2);
+
+      expect(await db.products.count()).toBe(3);
+      expect((await db.products.get(2))?.sellPrice).toBe(95);
+      expect(await db.products.get(3)).toBeUndefined();
+      expect((await db.products.get(4))?.name).toBe('Brand New Prod');
+    });
   });
 });
