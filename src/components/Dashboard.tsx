@@ -504,7 +504,7 @@ export default function Dashboard({
           </div>
         </motion.div>
 
-        {/* WIDGET 2: INVENTORY ALERTS */}
+        {/* WIDGET 2: INVENTORY ALERT */}
         <motion.div
           whileHover={{ y: -4, scale: 1.01 }}
           transition={{ type: 'spring', stiffness: 400, damping: 25 }}

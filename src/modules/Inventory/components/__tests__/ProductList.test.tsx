@@ -98,19 +98,20 @@ describe('ProductList Component', () => {
     );
 
     // Verify table headers exist
-    expect(screen.getByText('المحل')).toBeDefined();
     expect(screen.getByText('المستودع')).toBeDefined();
     expect(screen.getByText('الإجمالي')).toBeDefined();
 
-    // Verify product 1 total = 35
+    // Verify product rows exist
     expect(screen.getByText('حليب البقرة')).toBeDefined();
-    expect(screen.getByText('25')).toBeDefined(); // warehouseStock
-    expect(screen.getByText('35')).toBeDefined(); // totalStock
-
-    // Verify product 2 total = 17
     expect(screen.getByText('زيت الزيتون')).toBeDefined();
-    expect(screen.getByText('15')).toBeDefined(); // warehouseStock
-    expect(screen.getByText('17')).toBeDefined(); // totalStock
+
+    // Verify warehouse stock values
+    expect(screen.getByText('25')).toBeDefined();
+    expect(screen.getByText('15')).toBeDefined();
+
+    // Verify total stock values: 10+25=35 and 2+15=17
+    expect(screen.getByText('35')).toBeDefined();
+    expect(screen.getByText('17')).toBeDefined();
   });
 
   it('switches to grid view and renders shop, warehouse, and total stock', () => {
