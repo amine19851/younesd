@@ -221,7 +221,7 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
   it('Pre-Update Readiness Check: fetches and displays readiness checklist and version', async () => {
     vi.mocked(SystemAPI.getPreUpdateCheck).mockResolvedValue({
       success: true,
-      appVersion: '1.1.0',
+      appVersion: '1.1.1',
       schemaVersion: 37,
       appliedMigrationsCount: 37,
       checks: {
@@ -240,7 +240,7 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
     render(<BackupSettings />);
 
     expect(screen.getByTestId('pre-update-readiness-card')).toBeInTheDocument();
-    expect(screen.getByTestId('system-version-badge')).toHaveTextContent('v1.1.0');
+    expect(screen.getByTestId('system-version-badge')).toHaveTextContent('v1.1.1');
 
     const checkBtn = screen.getByTestId('run-pre-update-check-btn');
     fireEvent.click(checkBtn);

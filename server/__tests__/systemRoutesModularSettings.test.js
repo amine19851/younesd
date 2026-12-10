@@ -14,6 +14,10 @@ process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 import serverModule from '../index.js';
 const { app, db } = serverModule;
 
+const expectedAppVersion = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')
+).version;
+
 describe('Modular Settings API', () => {
   let testServer;
   let port;
@@ -98,12 +102,13 @@ describe('Modular Settings API', () => {
     expect(getBody.data).toBe('some raw string');
   });
 
-  it('GET /api/health returns semantic app version 1.1.0', async () => {
+  it('GET /api/health returns semantic app version matching package.json', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.status).toBe('ok');
-    expect(body.version).toBe('1.1.0');
+    expect(body.version).toBe(expectedAppVersion);
+    expect(body.version).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   it('GET /api/system/pre-update-check returns version, schemaVersion, shift & integrity readiness', async () => {
@@ -113,7 +118,7 @@ describe('Modular Settings API', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.appVersion).toBe('1.1.0');
+    expect(body.appVersion).toBe(expectedAppVersion);
     expect(body.schemaVersion).toBeGreaterThanOrEqual(37);
     expect(body.appliedMigrationsCount).toBeGreaterThanOrEqual(37);
     expect(body.checks.integrityOk).toBe(true);
