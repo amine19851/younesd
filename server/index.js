@@ -107,7 +107,7 @@ const rootPkg = (() => {
   try {
     return require('../package.json');
   } catch {
-    return { version: '1.1.0' };
+    return { version: '1.1.1' };
   }
 })();
 

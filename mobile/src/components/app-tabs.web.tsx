@@ -58,7 +58,7 @@ export function CustomTabList(props: TabListProps) {
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>
         <ThemedText type="smallBold" style={styles.brandText}>
-          يونس POS v1.1.0
+          يونس POS v1.1.1
         </ThemedText>
 
         {props.children}

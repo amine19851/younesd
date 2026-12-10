@@ -32,7 +32,7 @@ export default function SystemDiagnostic() {
     storage: 'pending',
   });
   const [quarantined, setQuarantined] = useState<OutboxItem[]>([]);
-  const [appVersion, setAppVersion] = useState<string>('1.1.0');
+  const [appVersion, setAppVersion] = useState<string>('1.1.1');
 
   const runDiagnostics = useCallback(async () => {
     setScanning(true);

@@ -222,7 +222,7 @@ export default function Layout({
                   يونس POS
                 </span>
                 <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mt-1 font-mono">
-                  ERP v1.1.0
+                  ERP v1.1.1
                 </span>
               </div>
             </div>
@@ -542,7 +542,7 @@ export default function Layout({
                       يونس POS
                     </span>
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1 font-mono">
-                      ERP v1.1.0
+                      ERP v1.1.1
                     </span>
                   </div>
                 </div>
