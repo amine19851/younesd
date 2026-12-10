@@ -8,14 +8,18 @@ import {
   isFractionalImportUnit,
   normalizeImportSalePriceDinars,
   normalizeImportUnitType,
+  parseAdditionalBarcodesList,
   parseImportBooleanFlag,
+  stripImportControlChars,
 } from './importPreviewHelpers';
+import { toCents } from '../../../core/financial/money';
 
 export type ImportEntityType = 'products' | 'customers';
 
 export type ProductCanonicalField =
   | 'name'
   | 'barcode'
+  | 'additionalBarcodes'
   | 'price'
   | 'cost'
   | 'stock'
@@ -49,6 +53,7 @@ export interface PreviewRow {
   row: number;
   name: string;
   barcode: string;
+  additionalBarcodes?: string[];
   price: number;
   category?: string;
   cost?: number;
@@ -66,7 +71,37 @@ export interface PreviewRow {
 }
 
 export interface EvaluatedPreviewRow extends PreviewRow {
+  sourceRowNumbers?: number[];
+  originalStock?: number;
+  originalWarehouseStock?: number;
+  negativeStockZeroed?: boolean;
+  fractionalUnitAutoDetected?: boolean;
   effectivePrice: number;
+}
+
+export interface PreviewTransformOptions {
+  roundTo5: boolean;
+  mergeMultiBarcode?: boolean;
+  zeroNegativeStock?: boolean;
+  autoKiloForFractional?: boolean;
+  existingBarcodeSet?: ReadonlySet<string>;
+  existingPhoneSet?: ReadonlySet<string>;
+}
+
+export interface PreviewDatasetStats {
+  potentialMultiBarcodeGroups: number;
+  mergedGroupCount: number;
+  mergedExtraBarcodeCount: number;
+  literalDuplicateRemovedCount: number;
+  negativeStockRowCount: number;
+  fractionalNonScaleRowCount: number;
+  smallPriceRoundTo5Count: number;
+}
+
+export interface EvaluatedPreviewDataset {
+  rows: EvaluatedPreviewRow[];
+  stats: PreviewDatasetStats;
+  negativeRowsRaw: PreviewRow[];
 }
 
 export interface ParseImportPayload {
@@ -145,6 +180,25 @@ export const PRODUCT_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
       'reference',
       'référence',
       'sansnom1',
+    ],
+    isText: true,
+  },
+  {
+    field: 'additionalBarcodes',
+    labelAr: 'باركودات إضافية',
+    required: false,
+    aliases: [
+      'additionalbarcodes',
+      'additional_barcodes',
+      'الباركودات الإضافية',
+      'باركودات إضافية',
+      'الباركود الإضافي',
+      'باركود بديل',
+      'كود بديل',
+      'codes barres additionnels',
+      'autres codes',
+      'alt barcodes',
+      'aliases',
     ],
     isText: true,
   },
@@ -719,6 +773,122 @@ export function extractWorksheetNormalizedRows(
   return extractWorksheetHeadersAndRows(worksheet).rows;
 }
 
+function validateProductRow(
+  row: PreviewRow,
+  seenBarcodes: Set<string>,
+  existingBarcodeSet: ReadonlySet<string> | undefined,
+  options: { roundTo5: boolean; checkCostVsPrice: boolean }
+): { isValid: boolean; error: string | undefined; effectivePrice: number } {
+  const { name, barcode, price, cost, stock, warehouseStock, unitType, isScale, minStock } = row;
+  const additionalBarcodes = row.additionalBarcodes ?? [];
+  const allBarcodes = [barcode, ...additionalBarcodes].filter(Boolean);
+
+  const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
+  const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
+  const hasValidWarehouseStock =
+    warehouseStock === undefined || (Number.isFinite(warehouseStock) && warehouseStock >= 0);
+  const hasValidMinStock =
+    minStock === undefined ||
+    (Number.isFinite(minStock) && minStock >= 0 && Number.isInteger(minStock));
+  const allowsFraction = isFractionalImportUnit(unitType, isScale);
+  const effectiveShopStock = stock ?? 0;
+  const effectiveWarehouseStock = warehouseStock ?? 0;
+  const fractionalViolation =
+    !allowsFraction &&
+    hasValidStock &&
+    hasValidWarehouseStock &&
+    (!Number.isInteger(effectiveShopStock) || !Number.isInteger(effectiveWarehouseStock));
+
+  const effectivePrice =
+    Number.isFinite(price) && price > 0
+      ? options.roundTo5
+        ? normalizeImportSalePriceDinars(price)
+        : price
+      : 0;
+
+  let error: string | undefined = undefined;
+  let isValid =
+    name.length > 0 &&
+    barcode.length > 0 &&
+    Number.isFinite(price) &&
+    price > 0 &&
+    hasValidCost &&
+    hasValidStock &&
+    hasValidWarehouseStock &&
+    hasValidMinStock &&
+    !fractionalViolation;
+
+  if (!name.length) {
+    error = 'اسم المنتج مفقود';
+  } else if (!barcode.length) {
+    error = 'الباركود مفقود';
+  } else if (allBarcodes.some(code => seenBarcodes.has(code))) {
+    isValid = false;
+    error = 'الباركود مكرر داخل نفس الملف';
+  } else if (
+    existingBarcodeSet
+      ? allBarcodes.some(code => existingBarcodeSet.has(code))
+      : row.error === 'الباركود موجود مسبقاً في المتجر'
+  ) {
+    isValid = false;
+    error = 'الباركود موجود مسبقاً في المتجر';
+  } else if (!Number.isFinite(price) || price <= 0) {
+    error = 'السعر غير صالح';
+  } else if (!hasValidCost || !hasValidStock || !hasValidWarehouseStock || !hasValidMinStock) {
+    error = 'التكلفة أو المخزون غير صالحين';
+  } else if (fractionalViolation) {
+    error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
+  } else if (options.checkCostVsPrice && cost !== undefined && effectivePrice < cost) {
+    isValid = false;
+    error = 'سعر البيع أقل من سعر التكلفة';
+  }
+
+  if (isValid && allBarcodes.length > 0) {
+    for (const code of allBarcodes) {
+      seenBarcodes.add(code);
+    }
+  }
+
+  return { isValid, error, effectivePrice };
+}
+
+function validateCustomerRow(
+  row: PreviewRow,
+  seenPhones: Set<string>,
+  existingPhoneSet: ReadonlySet<string> | undefined
+): { isValid: boolean; error: string | undefined } {
+  const { name, phone = '', debt, creditLimit } = row;
+  const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
+  const hasValidCredit =
+    creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
+
+  let isValid = name.length > 0 && hasValidDebt && hasValidCredit;
+  let error: string | undefined = undefined;
+
+  if (!name.length) {
+    error = 'الاسم مفقود';
+  } else if (!hasValidDebt || !hasValidCredit) {
+    error = 'قيمة الدين أو سقف الائتمان غير صالحة';
+  } else if (phone && seenPhones.has(phone)) {
+    isValid = false;
+    error = 'رقم الهاتف مكرر داخل نفس الملف';
+  } else if (
+    phone &&
+    (existingPhoneSet
+      ? existingPhoneSet.has(phone)
+      : row.error === 'رقم الهاتف مسجل مسبقاً لدى زبون حالي')
+  ) {
+    isValid = false;
+    error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
+  }
+
+  if (isValid && phone) {
+    seenPhones.add(phone);
+  }
+
+  return { isValid, error };
+}
+
 /**
  * Normalizes and validates parsed spreadsheet records against active import rules and store duplicates.
  */
@@ -737,17 +907,26 @@ export function parseRawImportRows(
   );
 
   return parsed.map((row, idx) => {
+    const rowNumber = rowNumbers?.[idx] ?? idx + 2;
+
     if (activeTab === 'products') {
-      const name = String(
+      const name = stripImportControlChars(
         resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
       ).trim();
-      const barcode = String(
+      const barcode = stripImportControlChars(
         resolveFieldValue(row, descriptorMap, 'barcode', columnMapping) ?? ''
       ).trim();
+      const rawAdditional = resolveFieldValue(
+        row,
+        descriptorMap,
+        'additionalBarcodes',
+        columnMapping
+      );
+      const additionalBarcodes = parseAdditionalBarcodesList(rawAdditional, barcode);
       const price = parseLocalizedNumber(
         resolveFieldValue(row, descriptorMap, 'price', columnMapping) || '0'
       );
-      const category = String(
+      const category = stripImportControlChars(
         resolveFieldValue(row, descriptorMap, 'category', columnMapping) ?? ''
       ).trim();
       const rawCost = resolveFieldValue(row, descriptorMap, 'cost', columnMapping);
@@ -771,7 +950,9 @@ export function parseRawImportRows(
           ? parseLocalizedNumber(rawWarehouseStock)
           : undefined;
       const unitType = normalizeImportUnitType(
-        resolveFieldValue(row, descriptorMap, 'unitType', columnMapping)
+        stripImportControlChars(
+          resolveFieldValue(row, descriptorMap, 'unitType', columnMapping) ?? ''
+        )
       );
       const isScale = parseImportBooleanFlag(
         resolveFieldValue(row, descriptorMap, 'isScale', columnMapping)
@@ -782,60 +963,11 @@ export function parseRawImportRows(
           ? parseLocalizedNumber(rawMinStock)
           : undefined;
 
-      const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
-      const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
-      const hasValidWarehouseStock =
-        warehouseStock === undefined || (Number.isFinite(warehouseStock) && warehouseStock >= 0);
-      const hasValidMinStock =
-        minStock === undefined ||
-        (Number.isFinite(minStock) && minStock >= 0 && Number.isInteger(minStock));
-      const allowsFraction = isFractionalImportUnit(unitType, isScale);
-      const effectiveShopStock = stock ?? 0;
-      const effectiveWarehouseStock = warehouseStock ?? 0;
-      const fractionalViolation =
-        !allowsFraction &&
-        hasValidStock &&
-        hasValidWarehouseStock &&
-        (!Number.isInteger(effectiveShopStock) || !Number.isInteger(effectiveWarehouseStock));
-
-      let isValid =
-        name.length > 0 &&
-        barcode.length > 0 &&
-        Number.isFinite(price) &&
-        price > 0 &&
-        hasValidCost &&
-        hasValidStock &&
-        hasValidWarehouseStock &&
-        hasValidMinStock &&
-        !fractionalViolation;
-
-      let error: string | undefined = undefined;
-      if (!name.length) {
-        error = 'اسم المنتج مفقود';
-      } else if (!barcode.length) {
-        error = 'الباركود مفقود';
-      } else if (seenBarcodes.has(barcode)) {
-        isValid = false;
-        error = 'الباركود مكرر داخل نفس الملف';
-      } else if (existingBarcodeSet.has(barcode)) {
-        isValid = false;
-        error = 'الباركود موجود مسبقاً في المتجر';
-      } else if (!Number.isFinite(price) || price <= 0) {
-        error = 'السعر غير صالح';
-      } else if (!hasValidCost || !hasValidStock || !hasValidWarehouseStock || !hasValidMinStock) {
-        error = 'التكلفة أو المخزون غير صالحين';
-      } else if (fractionalViolation) {
-        error = 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً';
-      }
-
-      if (isValid && barcode.length > 0) {
-        seenBarcodes.add(barcode);
-      }
-
-      return {
-        row: rowNumbers?.[idx] ?? idx + 2,
+      const draftRow: PreviewRow = {
+        row: rowNumber,
         name,
         barcode,
+        ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
         price: Number.isFinite(price) ? price : 0,
         ...(category ? { category } : {}),
         ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
@@ -846,16 +978,28 @@ export function parseRawImportRows(
         ...(unitType ? { unitType } : {}),
         ...(isScale !== undefined ? { isScale } : {}),
         ...(minStock !== undefined && Number.isFinite(minStock) ? { minStock } : {}),
-        status: isValid ? 'valid' : 'error',
-        error,
+        status: 'valid',
+      };
+
+      const validation = validateProductRow(draftRow, seenBarcodes, existingBarcodeSet, {
+        roundTo5: false,
+        checkCostVsPrice: false,
+      });
+
+      return {
+        ...draftRow,
+        status: validation.isValid ? 'valid' : 'error',
+        error: validation.error,
       };
     }
 
-    const name = String(resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? '').trim();
-    const phone = String(
+    const name = stripImportControlChars(
+      resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
+    ).trim();
+    const phone = stripImportControlChars(
       resolveFieldValue(row, descriptorMap, 'phone', columnMapping) ?? ''
     ).trim();
-    const address = String(
+    const address = stripImportControlChars(
       resolveFieldValue(row, descriptorMap, 'address', columnMapping) ?? ''
     ).trim();
     const rawDebt = resolveFieldValue(row, descriptorMap, 'debt', columnMapping);
@@ -869,31 +1013,8 @@ export function parseRawImportRows(
         ? parseLocalizedNumber(rawCredit)
         : undefined;
 
-    const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
-    const hasValidCredit =
-      creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
-
-    let isValid = name.length > 0 && hasValidDebt && hasValidCredit;
-    let error: string | undefined = undefined;
-
-    if (!name.length) {
-      error = 'الاسم مفقود';
-    } else if (!hasValidDebt || !hasValidCredit) {
-      error = 'قيمة الدين أو سقف الائتمان غير صالحة';
-    } else if (phone && seenPhones.has(phone)) {
-      isValid = false;
-      error = 'رقم الهاتف مكرر داخل نفس الملف';
-    } else if (phone && existingPhoneSet.has(phone)) {
-      isValid = false;
-      error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
-    }
-
-    if (isValid && phone) {
-      seenPhones.add(phone);
-    }
-
-    return {
-      row: rowNumbers?.[idx] ?? idx + 2,
+    const draftCustomer: PreviewRow = {
+      row: rowNumber,
       name,
       barcode: phone,
       price: 0,
@@ -901,8 +1022,14 @@ export function parseRawImportRows(
       address,
       ...(debt !== undefined && Number.isFinite(debt) ? { debt } : {}),
       ...(creditLimit !== undefined && Number.isFinite(creditLimit) ? { creditLimit } : {}),
-      status: isValid ? 'valid' : 'error',
-      error,
+      status: 'valid',
+    };
+
+    const validation = validateCustomerRow(draftCustomer, seenPhones, existingPhoneSet);
+    return {
+      ...draftCustomer,
+      status: validation.isValid ? 'valid' : 'error',
+      error: validation.error,
     };
   });
 }
@@ -992,6 +1119,232 @@ export function parseImportPayload(payload: ParseImportPayload): ParsedImportDat
   };
 }
 
+function buildProductMergeKey(row: PreviewRow): string | null {
+  const cleanName = stripImportControlChars(row.name).trim().replace(/\s+/g, ' ').toLowerCase();
+  const cleanBarcode = stripImportControlChars(row.barcode).trim();
+  if (!cleanName || !cleanBarcode || !Number.isFinite(row.price) || row.price <= 0) {
+    return null;
+  }
+  const costKey =
+    row.cost !== undefined && Number.isFinite(row.cost) && row.cost >= 0 ? toCents(row.cost) : 0;
+  const priceKey = toCents(row.price);
+  const stockKey = row.stock !== undefined && Number.isFinite(row.stock) ? row.stock : 0;
+  const warehouseKey =
+    row.warehouseStock !== undefined && Number.isFinite(row.warehouseStock)
+      ? row.warehouseStock
+      : 0;
+  const categoryKey = stripImportControlChars(row.category || 'عام')
+    .trim()
+    .toLowerCase();
+  const unitKey = (
+    normalizeImportUnitType(row.unitType) || (row.isScale ? 'kilo' : 'piece')
+  ).toLowerCase();
+
+  return [cleanName, costKey, priceKey, stockKey, warehouseKey, categoryKey, unitKey].join('||');
+}
+
+/**
+ * Applies non-destructive Wave C4 opt-in transformations (multi-barcode grouping, negative stock
+ * zeroing, fractional->kilo inference) and re-evaluates validation reactively without re-parsing.
+ */
+export function evaluatePreviewDataset(
+  previewData: PreviewRow[],
+  activeTab: ImportEntityType,
+  options: PreviewTransformOptions
+): EvaluatedPreviewDataset {
+  const emptyStats: PreviewDatasetStats = {
+    potentialMultiBarcodeGroups: 0,
+    mergedGroupCount: 0,
+    mergedExtraBarcodeCount: 0,
+    literalDuplicateRemovedCount: 0,
+    negativeStockRowCount: 0,
+    fractionalNonScaleRowCount: 0,
+    smallPriceRoundTo5Count: 0,
+  };
+
+  if (activeTab !== 'products') {
+    const seenPhones = new Set<string>();
+    const customerRows: EvaluatedPreviewRow[] = previewData.map(row => {
+      const validation = validateCustomerRow(row, seenPhones, options.existingPhoneSet);
+      return {
+        ...row,
+        status: validation.isValid ? 'valid' : 'error',
+        error: validation.error,
+        effectivePrice: row.price,
+      };
+    });
+    return { rows: customerRows, stats: emptyStats, negativeRowsRaw: [] };
+  }
+
+  const mergeMultiBarcode = Boolean(options.mergeMultiBarcode);
+  const zeroNegativeStock = Boolean(options.zeroNegativeStock);
+  const autoKiloForFractional = Boolean(options.autoKiloForFractional);
+
+  const negativeRowsRaw: PreviewRow[] = [];
+  let negativeStockRowCount = 0;
+  let fractionalNonScaleRowCount = 0;
+
+  const transformedRows: EvaluatedPreviewRow[] = previewData.map(raw => {
+    const cleanName = stripImportControlChars(raw.name).trim();
+    const cleanBarcode = stripImportControlChars(raw.barcode).trim();
+    const additionalBarcodes = parseAdditionalBarcodesList(raw.additionalBarcodes, cleanBarcode);
+
+    const hasNegShop = raw.stock !== undefined && Number.isFinite(raw.stock) && raw.stock < 0;
+    const hasNegWh =
+      raw.warehouseStock !== undefined &&
+      Number.isFinite(raw.warehouseStock) &&
+      raw.warehouseStock < 0;
+    if (hasNegShop || hasNegWh) {
+      negativeStockRowCount++;
+      negativeRowsRaw.push(raw);
+    }
+
+    const nextStock = zeroNegativeStock && hasNegShop ? 0 : raw.stock;
+    const nextWarehouseStock = zeroNegativeStock && hasNegWh ? 0 : raw.warehouseStock;
+    const negativeStockZeroed = Boolean(zeroNegativeStock && (hasNegShop || hasNegWh));
+
+    const hasFractionalShop =
+      nextStock !== undefined &&
+      Number.isFinite(nextStock) &&
+      nextStock >= 0 &&
+      !Number.isInteger(nextStock);
+    const hasFractionalWh =
+      nextWarehouseStock !== undefined &&
+      Number.isFinite(nextWarehouseStock) &&
+      nextWarehouseStock >= 0 &&
+      !Number.isInteger(nextWarehouseStock);
+    const isAlreadyFractionalUnit = isFractionalImportUnit(raw.unitType, raw.isScale);
+    const needsFractionalUnit = !isAlreadyFractionalUnit && (hasFractionalShop || hasFractionalWh);
+    if (needsFractionalUnit) {
+      fractionalNonScaleRowCount++;
+    }
+
+    const nextUnitType = autoKiloForFractional && needsFractionalUnit ? 'kilo' : raw.unitType;
+    const nextIsScale = autoKiloForFractional && needsFractionalUnit ? true : raw.isScale;
+    const fractionalUnitAutoDetected = Boolean(autoKiloForFractional && needsFractionalUnit);
+
+    return {
+      ...raw,
+      name: cleanName,
+      barcode: cleanBarcode,
+      ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+      stock: nextStock,
+      warehouseStock: nextWarehouseStock,
+      unitType: nextUnitType,
+      isScale: nextIsScale,
+      ...(hasNegShop ? { originalStock: raw.stock } : {}),
+      ...(hasNegWh ? { originalWarehouseStock: raw.warehouseStock } : {}),
+      ...(negativeStockZeroed ? { negativeStockZeroed: true } : {}),
+      ...(fractionalUnitAutoDetected ? { fractionalUnitAutoDetected: true } : {}),
+      sourceRowNumbers: [raw.row],
+      effectivePrice: raw.price,
+    };
+  });
+
+  // Measure mergeable duplicate groups even before the user turns on the toggle
+  const mergeGroupSizes = new Map<string, number>();
+  for (const r of transformedRows) {
+    const key = buildProductMergeKey(r);
+    if (key) {
+      mergeGroupSizes.set(key, (mergeGroupSizes.get(key) ?? 0) + 1);
+    }
+  }
+  let potentialMultiBarcodeGroups = 0;
+  for (const count of mergeGroupSizes.values()) {
+    if (count > 1) potentialMultiBarcodeGroups++;
+  }
+
+  let workingRows: EvaluatedPreviewRow[] = transformedRows;
+  let mergedGroupCount = 0;
+  let mergedExtraBarcodeCount = 0;
+  let literalDuplicateRemovedCount = 0;
+
+  if (mergeMultiBarcode && potentialMultiBarcodeGroups > 0) {
+    const groupedByKey = new Map<
+      string,
+      { primary: EvaluatedPreviewRow; codeSet: Set<string>; collapsedCount: number }
+    >();
+    const collapsedList: EvaluatedPreviewRow[] = [];
+
+    for (const item of transformedRows) {
+      const key = buildProductMergeKey(item);
+      if (!key) {
+        collapsedList.push(item);
+        continue;
+      }
+      const existingGroup = groupedByKey.get(key);
+      if (!existingGroup) {
+        const codeSet = new Set<string>([item.barcode, ...(item.additionalBarcodes ?? [])]);
+        groupedByKey.set(key, { primary: item, codeSet, collapsedCount: 1 });
+        collapsedList.push(item);
+        continue;
+      }
+
+      existingGroup.collapsedCount++;
+      existingGroup.primary.sourceRowNumbers = [
+        ...(existingGroup.primary.sourceRowNumbers ?? [existingGroup.primary.row]),
+        item.row,
+      ];
+      const candidates = [item.barcode, ...(item.additionalBarcodes ?? [])].filter(Boolean);
+      let addedNewCode = false;
+      for (const cand of candidates) {
+        if (!existingGroup.codeSet.has(cand)) {
+          existingGroup.codeSet.add(cand);
+          existingGroup.primary.additionalBarcodes = [
+            ...(existingGroup.primary.additionalBarcodes ?? []),
+            cand,
+          ];
+          mergedExtraBarcodeCount++;
+          addedNewCode = true;
+        }
+      }
+      if (!addedNewCode) {
+        literalDuplicateRemovedCount++;
+      }
+    }
+
+    for (const entry of groupedByKey.values()) {
+      if (entry.collapsedCount > 1) {
+        mergedGroupCount++;
+      }
+    }
+    workingRows = collapsedList;
+  }
+
+  const seenBarcodes = new Set<string>();
+  let smallPriceRoundTo5Count = 0;
+  const finalRows: EvaluatedPreviewRow[] = workingRows.map(row => {
+    const validation = validateProductRow(row, seenBarcodes, options.existingBarcodeSet, {
+      roundTo5: options.roundTo5,
+      checkCostVsPrice: true,
+    });
+    const status = validation.isValid ? 'valid' : 'error';
+    if (status === 'valid' && options.roundTo5 && row.price > 0 && row.price < 5) {
+      smallPriceRoundTo5Count++;
+    }
+    return {
+      ...row,
+      status,
+      error: validation.error,
+      effectivePrice: validation.effectivePrice,
+    };
+  });
+
+  return {
+    rows: finalRows,
+    stats: {
+      potentialMultiBarcodeGroups,
+      mergedGroupCount,
+      mergedExtraBarcodeCount,
+      literalDuplicateRemovedCount,
+      negativeStockRowCount,
+      fractionalNonScaleRowCount,
+      smallPriceRoundTo5Count,
+    },
+    negativeRowsRaw,
+  };
+}
+
 /**
  * Recomputes effective rounded price and cost>=price validation reactively without re-parsing the file.
  */
@@ -1000,27 +1353,5 @@ export function evaluatePreviewRows(
   activeTab: ImportEntityType,
   roundTo5: boolean
 ): EvaluatedPreviewRow[] {
-  return previewData.map(row => {
-    if (activeTab !== 'products') {
-      return { ...row, effectivePrice: row.price };
-    }
-    const effectivePrice =
-      Number.isFinite(row.price) && row.price > 0
-        ? roundTo5
-          ? normalizeImportSalePriceDinars(row.price)
-          : row.price
-        : 0;
-    if (row.status === 'valid' && row.cost !== undefined && effectivePrice < row.cost) {
-      return {
-        ...row,
-        effectivePrice,
-        status: 'error',
-        error: 'سعر البيع أقل من سعر التكلفة',
-      };
-    }
-    return {
-      ...row,
-      effectivePrice,
-    };
-  });
+  return evaluatePreviewDataset(previewData, activeTab, { roundTo5 }).rows;
 }

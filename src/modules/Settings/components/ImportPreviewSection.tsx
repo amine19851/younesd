@@ -1,24 +1,65 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
+  Pencil,
   ShieldCheck,
+  Wand2,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_CUSTOMER_CREDIT_LIMIT,
   DEFAULT_PRODUCT_MIN_STOCK,
   formatImportUnitLabel,
   isFractionalImportUnit,
+  parseAdditionalBarcodesList,
 } from '../utils/importPreviewHelpers';
-import type { EvaluatedPreviewRow, ImportEntityType } from '../utils/importFileParser';
+import type {
+  EvaluatedPreviewRow,
+  ImportEntityType,
+  PreviewDatasetStats,
+} from '../utils/importFileParser';
 
 export type PreviewStatusFilter = 'all' | 'errors' | 'valid';
 
 export const PREVIEW_PAGE_SIZE_OPTIONS = [50, 100, 200] as const;
+
+export interface PreviewRowInlineEditPatch {
+  name: string;
+  barcode: string;
+  additionalBarcodes: string[];
+  cost?: number;
+  price: number;
+  stock?: number;
+  warehouseStock?: number;
+  unitType: string;
+  isScale: boolean;
+}
+
+interface InlineEditDraftState {
+  name: string;
+  barcode: string;
+  additionalBarcodesText: string;
+  cost: string;
+  price: string;
+  stock: string;
+  warehouseStock: string;
+  unitType: string;
+}
+
+const INLINE_UNIT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: 'piece', label: 'قطعة' },
+  { value: 'carton', label: 'كرتون' },
+  { value: 'kilo', label: 'كيلو (ميزان)' },
+  { value: 'g', label: 'غرام (ميزان)' },
+  { value: 'liter', label: 'لتر (ميزان)' },
+  { value: 'meter', label: 'متر (ميزان)' },
+];
 
 export interface ImportPreviewSectionProps {
   activeTab: ImportEntityType;
@@ -28,10 +69,21 @@ export interface ImportPreviewSectionProps {
   previewWarnings: {
     zeroCostPositiveStockCount: number;
     roundedPriceCount: number;
+    smallPriceRoundTo5Count: number;
     defaultCreditCount: number;
   };
+  datasetStats: PreviewDatasetStats;
   roundTo5: boolean;
   onRoundTo5Change: (nextVal: boolean) => void;
+  mergeMultiBarcode: boolean;
+  onMergeMultiBarcodeChange: (nextVal: boolean) => void;
+  zeroNegativeStock: boolean;
+  onZeroNegativeStockChange: (nextVal: boolean) => void;
+  autoKiloForFractional: boolean;
+  onAutoKiloForFractionalChange: (nextVal: boolean) => void;
+  onDownloadNegativeStockCsv: () => void;
+  onUpdatePreviewRow: (targetRow: EvaluatedPreviewRow, patch: PreviewRowInlineEditPatch) => void;
+  onGenerateBarcodeForRow: (targetRow: EvaluatedPreviewRow) => string;
   statusFilter: PreviewStatusFilter;
   onStatusFilterChange: (nextFilter: PreviewStatusFilter) => void;
   pageSize: number;
@@ -50,8 +102,18 @@ export default function ImportPreviewSection({
   validEvaluatedRows,
   invalidEvaluatedRows,
   previewWarnings,
+  datasetStats,
   roundTo5,
   onRoundTo5Change,
+  mergeMultiBarcode,
+  onMergeMultiBarcodeChange,
+  zeroNegativeStock,
+  onZeroNegativeStockChange,
+  autoKiloForFractional,
+  onAutoKiloForFractionalChange,
+  onDownloadNegativeStockCsv,
+  onUpdatePreviewRow,
+  onGenerateBarcodeForRow,
   statusFilter,
   onStatusFilterChange,
   pageSize,
@@ -63,6 +125,9 @@ export default function ImportPreviewSection({
   backupBeforeImport,
   onBackupBeforeImportChange,
 }: ImportPreviewSectionProps) {
+  const [editingRowNumber, setEditingRowNumber] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<InlineEditDraftState | null>(null);
+
   const filteredRows = useMemo(() => {
     if (statusFilter === 'errors') return invalidEvaluatedRows;
     if (statusFilter === 'valid') return validEvaluatedRows;
@@ -79,26 +144,180 @@ export default function ImportPreviewSection({
 
   const startRowDisplay = filteredRows.length === 0 ? 0 : startIdx + 1;
   const endRowDisplay = Math.min(startIdx + pagedRows.length, filteredRows.length);
-  const tableColSpan = activeTab === 'products' ? 10 : 7;
+  const tableColSpan = activeTab === 'products' ? 11 : 7;
+
+  const beginEditRow = (row: EvaluatedPreviewRow) => {
+    const resolvedUnit = row.unitType || (row.isScale ? 'kilo' : 'piece');
+    setEditingRowNumber(row.row);
+    setEditDraft({
+      name: row.name ?? '',
+      barcode: row.barcode ?? '',
+      additionalBarcodesText: (row.additionalBarcodes ?? []).join(', '),
+      cost: row.cost !== undefined ? String(row.cost) : '',
+      price: Number.isFinite(row.price) ? String(row.price) : '',
+      stock: row.stock !== undefined ? String(row.stock) : '',
+      warehouseStock: row.warehouseStock !== undefined ? String(row.warehouseStock) : '',
+      unitType: resolvedUnit,
+    });
+  };
+
+  const cancelEditRow = () => {
+    setEditingRowNumber(null);
+    setEditDraft(null);
+  };
+
+  const commitEditRow = (row: EvaluatedPreviewRow) => {
+    if (!editDraft) return;
+    const cleanBarcode = editDraft.barcode.trim();
+    const parsedPrice = Number(editDraft.price);
+    const parsedCost = editDraft.cost.trim() === '' ? undefined : Number(editDraft.cost);
+    const parsedStock = editDraft.stock.trim() === '' ? undefined : Number(editDraft.stock);
+    const parsedWarehouseStock =
+      editDraft.warehouseStock.trim() === '' ? undefined : Number(editDraft.warehouseStock);
+    const nextUnit = editDraft.unitType || 'piece';
+
+    onUpdatePreviewRow(row, {
+      name: editDraft.name.trim(),
+      barcode: cleanBarcode,
+      additionalBarcodes: parseAdditionalBarcodesList(
+        editDraft.additionalBarcodesText,
+        cleanBarcode
+      ),
+      ...(parsedCost !== undefined ? { cost: parsedCost } : {}),
+      price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
+      ...(parsedStock !== undefined ? { stock: parsedStock } : {}),
+      ...(parsedWarehouseStock !== undefined ? { warehouseStock: parsedWarehouseStock } : {}),
+      unitType: nextUnit,
+      isScale: isFractionalImportUnit(nextUnit, false),
+    });
+    cancelEditRow();
+  };
 
   return (
     <div className="space-y-4">
       {activeTab === 'products' && (
-        <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
-          <input
-            id="roundTo5Checkbox"
-            type="checkbox"
-            checked={roundTo5}
-            onChange={e => onRoundTo5Change(e.target.checked)}
-            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600"
-          />
-          <label
-            htmlFor="roundTo5Checkbox"
-            className="text-xs font-bold text-indigo-900 dark:text-indigo-200 cursor-pointer select-none"
-          >
-            تقريب أسعار البيع تلقائياً إلى أقرب 5 د.ج (لتفادي الكسور النقدية وتسهيل الصرف في نقاط
-            البيع)
-          </label>
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
+            <input
+              id="roundTo5Checkbox"
+              type="checkbox"
+              checked={roundTo5}
+              onChange={e => onRoundTo5Change(e.target.checked)}
+              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600"
+            />
+            <label
+              htmlFor="roundTo5Checkbox"
+              className="text-xs font-bold text-indigo-900 dark:text-indigo-200 cursor-pointer select-none"
+            >
+              تقريب أسعار البيع تلقائياً إلى أقرب 5 د.ج (لتفادي الكسور النقدية وتسهيل الصرف في نقاط
+              البيع)
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 p-3.5 bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl">
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                id="mergeMultiBarcodeCheckbox"
+                data-testid="merge-multi-barcode-checkbox"
+                type="checkbox"
+                checked={mergeMultiBarcode}
+                onChange={e => onMergeMultiBarcodeChange(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 shrink-0"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                  دمج المنتجات المتطابقة كباركودات إضافية
+                </span>
+                {mergeMultiBarcode && datasetStats.mergedGroupCount > 0 ? (
+                  <span
+                    data-testid="multi-barcode-merged-summary"
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                  >
+                    تم دمج {datasetStats.mergedGroupCount} مجموعة (+
+                    {datasetStats.mergedExtraBarcodeCount} باركود إضافي
+                    {datasetStats.literalDuplicateRemovedCount > 0
+                      ? `، وإزالة ${datasetStats.literalDuplicateRemovedCount} تكرار حرفي`
+                      : ''}
+                    )
+                  </span>
+                ) : datasetStats.potentialMultiBarcodeGroups > 0 ? (
+                  <span
+                    data-testid="multi-barcode-detected-hint"
+                    className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                  >
+                    رُصدت {datasetStats.potentialMultiBarcodeGroups} مجموعات متطابقة السعر والكمية
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    دمج الصفوف متطابقة الاسم والسعر والمخزون في منتج واحد بعدة باركودات
+                  </span>
+                )}
+              </div>
+            </label>
+
+            <div className="flex items-start justify-between gap-2">
+              <label className="flex items-start gap-2 cursor-pointer select-none">
+                <input
+                  id="zeroNegativeStockCheckbox"
+                  data-testid="zero-negative-stock-checkbox"
+                  type="checkbox"
+                  checked={zeroNegativeStock}
+                  onChange={e => onZeroNegativeStockChange(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 dark:border-slate-600 shrink-0"
+                />
+                <div className="text-xs">
+                  <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                    تصفير الكميات السالبة إلى 0
+                  </span>
+                  {datasetStats.negativeStockRowCount > 0 ? (
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      {datasetStats.negativeStockRowCount} صف بكمية سالبة
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      تحويل المخزون السالب اختيارياً إلى 0 مع حفظ أثر المراجعة
+                    </span>
+                  )}
+                </div>
+              </label>
+              {datasetStats.negativeStockRowCount > 0 && (
+                <button
+                  type="button"
+                  data-testid="download-negative-stock-csv-btn"
+                  onClick={onDownloadNegativeStockCsv}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 text-[11px] font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 shrink-0"
+                >
+                  <Download className="w-3 h-3" />
+                  تقرير السالب
+                </button>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                id="autoKiloForFractionalCheckbox"
+                data-testid="auto-kilo-fractional-checkbox"
+                type="checkbox"
+                checked={autoKiloForFractional}
+                onChange={e => onAutoKiloForFractionalChange(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded text-sky-600 focus:ring-sky-500 border-slate-300 dark:border-slate-600 shrink-0"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                  اعتماد وحدة الميزان (كيلو) للكميات العشرية
+                </span>
+                {datasetStats.fractionalNonScaleRowCount > 0 ? (
+                  <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                    {datasetStats.fractionalNonScaleRowCount} صف بكمية عشرية
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    تحويل الأصناف ذات الكميات العشرية تلقائياً إلى وحدة kilo
+                  </span>
+                )}
+              </div>
+            </label>
+          </div>
         </div>
       )}
 
@@ -194,6 +413,7 @@ export default function ImportPreviewSection({
                   </>
                 )}
                 <th className="px-4 py-3">الحالة</th>
+                {activeTab === 'products' && <th className="px-4 py-3">إجراء</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -210,6 +430,7 @@ export default function ImportPreviewSection({
                 </tr>
               ) : (
                 pagedRows.map((row, idx) => {
+                  const isEditingThisRow = activeTab === 'products' && editingRowNumber === row.row;
                   const effectiveCost = row.cost ?? 0;
                   const effectiveShopStock = row.stock ?? 0;
                   const effectiveWarehouseStock = row.warehouseStock ?? 0;
@@ -235,18 +456,105 @@ export default function ImportPreviewSection({
                     >
                       <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{row.row}</td>
                       <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span>{row.name || '-'}</span>
-                          {activeTab === 'products' &&
-                            isFractionalImportUnit(row.unitType, row.isScale) && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
-                                ميزان
-                              </span>
-                            )}
-                        </div>
+                        {isEditingThisRow && editDraft ? (
+                          <input
+                            type="text"
+                            aria-label="تعديل اسم المنتج"
+                            data-testid={`inline-edit-name-${row.row}`}
+                            value={editDraft.name}
+                            onChange={e =>
+                              setEditDraft(prev =>
+                                prev ? { ...prev, name: e.target.value } : prev
+                              )
+                            }
+                            className="w-full min-w-[140px] px-2 py-1 text-xs rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
+                        ) : (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{row.name || '-'}</span>
+                            {activeTab === 'products' &&
+                              isFractionalImportUnit(row.unitType, row.isScale) && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                                  ميزان
+                                </span>
+                              )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
-                        {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
+                        {isEditingThisRow && editDraft ? (
+                          <div className="space-y-1.5 min-w-[170px]">
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                aria-label="تعديل الباركود"
+                                data-testid={`inline-edit-barcode-${row.row}`}
+                                value={editDraft.barcode}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, barcode: e.target.value } : prev
+                                  )
+                                }
+                                className="w-full px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                              <button
+                                type="button"
+                                data-testid={`inline-generate-barcode-btn-${row.row}`}
+                                onClick={() => {
+                                  const gen = onGenerateBarcodeForRow(row);
+                                  setEditDraft(prev => (prev ? { ...prev, barcode: gen } : prev));
+                                }}
+                                title="توليد باركود داخلي"
+                                className="p-1 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 shrink-0"
+                              >
+                                <Wand2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              aria-label="تعديل الباركودات الإضافية"
+                              data-testid={`inline-edit-additional-barcodes-${row.row}`}
+                              placeholder="باركودات إضافية (,)"
+                              value={editDraft.additionalBarcodesText}
+                              onChange={e =>
+                                setEditDraft(prev =>
+                                  prev ? { ...prev, additionalBarcodesText: e.target.value } : prev
+                                )
+                              }
+                              className="w-full px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        ) : activeTab === 'products' ? (
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{row.barcode || '-'}</span>
+                              {!row.barcode && (
+                                <button
+                                  type="button"
+                                  data-testid={`generate-barcode-btn-${row.row}`}
+                                  onClick={() => onGenerateBarcodeForRow(row)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold"
+                                  dir="rtl"
+                                >
+                                  <Wand2 className="w-3 h-3" />
+                                  توليد باركود
+                                </button>
+                              )}
+                            </div>
+                            {row.additionalBarcodes && row.additionalBarcodes.length > 0 && (
+                              <span
+                                data-testid={`additional-barcodes-badge-${row.row}`}
+                                title={row.additionalBarcodes.join(', ')}
+                                className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300"
+                                dir="rtl"
+                              >
+                                +{row.additionalBarcodes.length} باركود إضافي
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          row.phone || '-'
+                        )}
                       </td>
                       {activeTab === 'products' ? (
                         <>
@@ -261,78 +569,178 @@ export default function ImportPreviewSection({
                             </div>
                           </td>
                           <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={
-                                  isZeroCostWarning
-                                    ? 'font-bold text-amber-700 dark:text-amber-300'
-                                    : undefined
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل التكلفة"
+                                data-testid={`inline-edit-cost-${row.row}`}
+                                value={editDraft.cost}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, cost: e.target.value } : prev
+                                  )
                                 }
-                              >
-                                {effectiveCost} د.ج
-                              </span>
-                              {row.cost === undefined && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
+                                className="w-20 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={
+                                    isZeroCostWarning
+                                      ? 'font-bold text-amber-700 dark:text-amber-300'
+                                      : undefined
+                                  }
+                                >
+                                  {effectiveCost} د.ج
                                 </span>
-                              )}
-                            </div>
+                                {row.cost === undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
-                            <div className="flex flex-col">
-                              <span className="font-bold">
-                                {row.effectivePrice > 0
-                                  ? `${row.effectivePrice} د.ج`
-                                  : `${row.price} د.ج`}
-                              </span>
-                              {isRoundedUp && (
-                                <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
-                                  خام: <span className="line-through">{row.price} د.ج</span>
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل سعر البيع"
+                                data-testid={`inline-edit-price-${row.row}`}
+                                value={editDraft.price}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, price: e.target.value } : prev
+                                  )
+                                }
+                                className="w-20 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex flex-col">
+                                <span className="font-bold">
+                                  {row.effectivePrice > 0
+                                    ? `${row.effectivePrice} د.ج`
+                                    : `${row.price} د.ج`}
                                 </span>
-                              )}
-                            </div>
+                                {isRoundedUp && (
+                                  <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
+                                    خام: <span className="line-through">{row.price} د.ج</span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                            <div className="flex items-center gap-1.5">
-                              <span>{effectiveShopStock}</span>
-                              {row.stock === undefined && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
-                                </span>
-                              )}
-                            </div>
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل مخزون المحل"
+                                data-testid={`inline-edit-stock-${row.row}`}
+                                value={editDraft.stock}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, stock: e.target.value } : prev
+                                  )
+                                }
+                                className="w-20 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{effectiveShopStock}</span>
+                                {row.stock === undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
+                                )}
+                                {row.negativeStockZeroed && row.originalStock !== undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    الأصل: {row.originalStock}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
-                            <div className="flex items-center gap-1.5">
-                              <span>{effectiveWarehouseStock}</span>
-                              {row.warehouseStock === undefined && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
-                                </span>
-                              )}
-                            </div>
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل مخزون المستودع"
+                                data-testid={`inline-edit-warehouse-${row.row}`}
+                                value={editDraft.warehouseStock}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, warehouseStock: e.target.value } : prev
+                                  )
+                                }
+                                className="w-20 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{effectiveWarehouseStock}</span>
+                                {row.warehouseStock === undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
+                                )}
+                                {row.negativeStockZeroed &&
+                                  row.originalWarehouseStock !== undefined && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                      الأصل: {row.originalWarehouseStock}
+                                    </span>
+                                  )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span>
-                                {formatImportUnitLabel(
-                                  row.unitType || (row.isScale ? 'kilo' : undefined)
+                            {isEditingThisRow && editDraft ? (
+                              <select
+                                aria-label="تعديل الوحدة"
+                                data-testid={`inline-edit-unit-${row.row}`}
+                                value={editDraft.unitType}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, unitType: e.target.value } : prev
+                                  )
+                                }
+                                className="px-2 py-1 text-xs rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              >
+                                {INLINE_UNIT_OPTIONS.map(opt => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {formatImportUnitLabel(
+                                    row.unitType || (row.isScale ? 'kilo' : undefined)
+                                  )}
+                                </span>
+                                {!row.unitType && !row.isScale && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
                                 )}
-                              </span>
-                              {!row.unitType && !row.isScale && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
-                                </span>
-                              )}
-                              {row.minStock === undefined && (
-                                <span
-                                  className="text-[10px] text-slate-400"
-                                  title={`الحد الأدنى الافتراضي: ${DEFAULT_PRODUCT_MIN_STOCK}`}
-                                >
-                                  (أدنى: {DEFAULT_PRODUCT_MIN_STOCK})
-                                </span>
-                              )}
-                            </div>
+                                {row.fractionalUnitAutoDetected && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                                    تلقائي
+                                  </span>
+                                )}
+                                {row.minStock === undefined && (
+                                  <span
+                                    className="text-[10px] text-slate-400"
+                                    title={`الحد الأدنى الافتراضي: ${DEFAULT_PRODUCT_MIN_STOCK}`}
+                                  >
+                                    (أدنى: {DEFAULT_PRODUCT_MIN_STOCK})
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </>
                       ) : (
@@ -379,6 +787,43 @@ export default function ImportPreviewSection({
                           </div>
                         )}
                       </td>
+                      {activeTab === 'products' && (
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {isEditingThisRow ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                data-testid={`save-preview-row-btn-${row.row}`}
+                                onClick={() => commitEditRow(row)}
+                                title="حفظ التعديل"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                              >
+                                <Check className="w-3 h-3" />
+                                حفظ
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`cancel-preview-row-btn-${row.row}`}
+                                onClick={cancelEditRow}
+                                title="إلغاء التعديل"
+                                className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`edit-preview-row-btn-${row.row}`}
+                              onClick={() => beginEditRow(row)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              تعديل
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -444,6 +889,7 @@ export default function ImportPreviewSection({
 
       {(previewWarnings.zeroCostPositiveStockCount > 0 ||
         previewWarnings.roundedPriceCount > 0 ||
+        previewWarnings.smallPriceRoundTo5Count > 0 ||
         previewWarnings.defaultCreditCount > 0) && (
         <div
           role="alert"
@@ -458,6 +904,18 @@ export default function ImportPreviewSection({
               <span>
                 تنبيه قبل التأكيد: {previewWarnings.zeroCostPositiveStockCount} منتجات بمخزون موجب
                 وتكلفة 0 د.ج (افتراضي) — تأكد من إدخال التكلفة لتجنب تضخم هامش الربح.
+              </span>
+            </div>
+          )}
+          {previewWarnings.smallPriceRoundTo5Count > 0 && (
+            <div
+              data-testid="small-price-roundto5-warning"
+              className="flex items-center gap-2 font-bold text-rose-800 dark:text-rose-300"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span>
+                تنبيه تسعير (&lt; 5 د.ج): يوجد {previewWarnings.smallPriceRoundTo5Count} منتجات بسعر
+                خام أقل من 5 د.ج ستُقرّب إلى 5 د.ج عند تفعيل تقريب الأسعار.
               </span>
             </div>
           )}

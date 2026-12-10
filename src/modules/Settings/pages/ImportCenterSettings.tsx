@@ -15,7 +15,12 @@ import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import { getAllProductBarcodes } from '../../../shared/utils/scaleBarcode';
 import { useStore } from '../../../store/useStore';
 import {
+  generateUniqueInternalBarcode,
+  stripImportControlChars,
+} from '../utils/importPreviewHelpers';
+import {
   buildImportErrorsCsv,
+  buildNegativeStockCsv,
   computeFileSha256Hex,
   normalizeServerImportErrors,
   toImportReportErrorEntry,
@@ -24,16 +29,21 @@ import {
   type StructuredImportErrorDetail,
 } from '../utils/importErrorReport';
 import {
-  evaluatePreviewRows,
+  evaluatePreviewDataset,
+  type EvaluatedPreviewDataset,
   type EvaluatedPreviewRow,
   type ImportCanonicalField,
   type ImportColumnMapping,
   type ImportDetectedHeader,
+  type ImportEntityType,
   type PreviewRow,
 } from '../utils/importFileParser';
 import { parseImportFileAsync } from '../utils/importParserClient';
 import ImportColumnMapper from '../components/ImportColumnMapper';
-import ImportPreviewSection, { type PreviewStatusFilter } from '../components/ImportPreviewSection';
+import ImportPreviewSection, {
+  type PreviewRowInlineEditPatch,
+  type PreviewStatusFilter,
+} from '../components/ImportPreviewSection';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_DISPLAYED_IMPORT_ERRORS = 100;
@@ -76,6 +86,9 @@ export default function ImportCenterSettings() {
   const [roundTo5Override, setRoundTo5Override] = useState<boolean | null>(null);
   const roundTo5 =
     roundTo5Override ?? (typeof settingsRoundTo5 === 'boolean' ? settingsRoundTo5 : true);
+  const [mergeMultiBarcode, setMergeMultiBarcode] = useState<boolean>(false);
+  const [zeroNegativeStock, setZeroNegativeStock] = useState<boolean>(false);
+  const [autoKiloForFractional, setAutoKiloForFractional] = useState<boolean>(false);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
@@ -105,10 +118,47 @@ export default function ImportCenterSettings() {
   const isSubmittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const evaluatedPreviewData = useMemo<EvaluatedPreviewRow[]>(
-    () => evaluatePreviewRows(previewData, activeTab, roundTo5),
-    [activeTab, previewData, roundTo5]
+  const existingBarcodes = useMemo(
+    () => existingProducts.flatMap(p => getAllProductBarcodes(p)),
+    [existingProducts]
   );
+
+  const existingBarcodeSet = useMemo(() => new Set(existingBarcodes), [existingBarcodes]);
+
+  const existingPhones = useMemo(
+    () =>
+      (existingCustomers || [])
+        .filter(c => (c as { status?: string }).status !== 'archived')
+        .map(c => (c.phone || '').trim())
+        .filter(Boolean),
+    [existingCustomers]
+  );
+
+  const existingPhoneSet = useMemo(() => new Set(existingPhones), [existingPhones]);
+
+  const evaluatedDataset = useMemo<EvaluatedPreviewDataset>(
+    () =>
+      evaluatePreviewDataset(previewData, activeTab as ImportEntityType, {
+        roundTo5,
+        mergeMultiBarcode,
+        zeroNegativeStock,
+        autoKiloForFractional,
+        existingBarcodeSet,
+        existingPhoneSet,
+      }),
+    [
+      activeTab,
+      autoKiloForFractional,
+      existingBarcodeSet,
+      existingPhoneSet,
+      mergeMultiBarcode,
+      previewData,
+      roundTo5,
+      zeroNegativeStock,
+    ]
+  );
+
+  const evaluatedPreviewData = evaluatedDataset.rows;
 
   const validEvaluatedRows = useMemo(
     () => evaluatedPreviewData.filter(d => d.status === 'valid'),
@@ -137,6 +187,7 @@ export default function ImportCenterSettings() {
       return {
         zeroCostPositiveStockCount,
         roundedPriceCount,
+        smallPriceRoundTo5Count: evaluatedDataset.stats.smallPriceRoundTo5Count,
         defaultCreditCount: 0,
       };
     }
@@ -150,23 +201,10 @@ export default function ImportCenterSettings() {
     return {
       zeroCostPositiveStockCount: 0,
       roundedPriceCount: 0,
+      smallPriceRoundTo5Count: 0,
       defaultCreditCount,
     };
-  }, [activeTab, roundTo5, validEvaluatedRows]);
-
-  const existingBarcodes = useMemo(
-    () => existingProducts.flatMap(p => getAllProductBarcodes(p)),
-    [existingProducts]
-  );
-
-  const existingPhones = useMemo(
-    () =>
-      (existingCustomers || [])
-        .filter(c => (c as { status?: string }).status !== 'archived')
-        .map(c => (c.phone || '').trim())
-        .filter(Boolean),
-    [existingCustomers]
-  );
+  }, [activeTab, evaluatedDataset.stats.smallPriceRoundTo5Count, roundTo5, validEvaluatedRows]);
 
   const runParseForFile = async (
     selected: File,
@@ -262,6 +300,9 @@ export default function ImportCenterSettings() {
     setColumnMapping({});
     setAutoColumnMapping({});
     setColumnMapperExpandedOverride(null);
+    setMergeMultiBarcode(false);
+    setZeroNegativeStock(false);
+    setAutoKiloForFractional(false);
     setPreviewData([]);
     setStatusFilter('all');
     setCurrentPage(1);
@@ -285,6 +326,9 @@ export default function ImportCenterSettings() {
     setColumnMapping({});
     setAutoColumnMapping({});
     setColumnMapperExpandedOverride(null);
+    setMergeMultiBarcode(false);
+    setZeroNegativeStock(false);
+    setAutoKiloForFractional(false);
     setImportErrors([]);
     setReportErrorEntries([]);
     setOfflineErrorMessage(null);
@@ -354,6 +398,9 @@ export default function ImportCenterSettings() {
     setColumnMapping({});
     setAutoColumnMapping({});
     setColumnMapperExpandedOverride(null);
+    setMergeMultiBarcode(false);
+    setZeroNegativeStock(false);
+    setAutoKiloForFractional(false);
     setStatusFilter('all');
     setCurrentPage(1);
     setImportBatchId('');
@@ -462,11 +509,21 @@ export default function ImportCenterSettings() {
             new Promise<null>(resolve => setTimeout(() => resolve(null), 500)),
           ])))
         : null;
+      const zeroedCountForAudit =
+        activeTab === 'products' && zeroNegativeStock
+          ? validRows.filter(r => r.negativeStockZeroed).length
+          : 0;
+      const mergedGroupsForAudit =
+        activeTab === 'products' && mergeMultiBarcode
+          ? validRows.filter(r => (r.sourceRowNumbers?.length ?? 1) > 1).length
+          : 0;
       const importMeta = file
         ? {
             fileName: file.name,
             ...(resolvedSha256 ? { fileSha256: resolvedSha256 } : {}),
             totalRows: validRows.length,
+            ...(zeroedCountForAudit > 0 ? { negativeZeroedCount: zeroedCountForAudit } : {}),
+            ...(mergedGroupsForAudit > 0 ? { mergedMultiBarcodeGroups: mergedGroupsForAudit } : {}),
           }
         : undefined;
 
@@ -487,10 +544,13 @@ export default function ImportCenterSettings() {
           activeTab === 'products'
             ? chunk.map(r => ({
                 row: r.row,
-                name: r.name,
-                barcode: r.barcode,
+                name: stripImportControlChars(r.name).trim(),
+                barcode: stripImportControlChars(r.barcode).trim(),
+                ...(r.additionalBarcodes && r.additionalBarcodes.length > 0
+                  ? { additionalBarcodes: r.additionalBarcodes }
+                  : {}),
                 price: r.price,
-                ...(r.category ? { category: r.category } : {}),
+                ...(r.category ? { category: stripImportControlChars(r.category).trim() } : {}),
                 ...(r.cost !== undefined ? { cost: r.cost } : {}),
                 ...(r.stock !== undefined ? { stock: r.stock } : {}),
                 ...(r.warehouseStock !== undefined ? { warehouseStock: r.warehouseStock } : {}),
@@ -500,9 +560,9 @@ export default function ImportCenterSettings() {
               }))
             : chunk.map(r => ({
                 row: r.row,
-                name: r.name,
-                phone: r.phone || '',
-                ...(r.address ? { address: r.address } : {}),
+                name: stripImportControlChars(r.name).trim(),
+                phone: stripImportControlChars(r.phone || '').trim(),
+                ...(r.address ? { address: stripImportControlChars(r.address).trim() } : {}),
                 ...(r.debt !== undefined ? { debt: r.debt } : {}),
                 ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
               }));
@@ -630,6 +690,83 @@ export default function ImportCenterSettings() {
     triggerBlobDownload(new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }), filename);
   };
 
+  const handleDownloadNegativeStockCsv = () => {
+    const negRows = evaluatedDataset.negativeRowsRaw;
+    if (negRows.length === 0) return;
+    const csvContent = buildNegativeStockCsv(negRows);
+    triggerCsvDownload(csvContent, 'superpos_negative_stock_report.csv');
+    toast.success(`تم تنزيل تقرير السالب (${negRows.length} منتج)`);
+  };
+
+  const handleUpdatePreviewRow = (
+    targetRow: EvaluatedPreviewRow,
+    patch: PreviewRowInlineEditPatch
+  ) => {
+    const targetRowNums = targetRow.sourceRowNumbers?.length
+      ? targetRow.sourceRowNumbers
+      : [targetRow.row];
+    const primaryRowNum = targetRowNums[0] ?? targetRow.row;
+    const collapsedRowNumSet = new Set(targetRowNums.slice(1));
+
+    setPreviewData(prev =>
+      prev
+        .filter(r => !collapsedRowNumSet.has(r.row))
+        .map(r => {
+          if (r.row !== primaryRowNum) return r;
+          const { cost: _oldCost, stock: _oldStock, warehouseStock: _oldWarehouse, ...rest } = r;
+          return {
+            ...rest,
+            name: patch.name,
+            barcode: patch.barcode,
+            additionalBarcodes: patch.additionalBarcodes,
+            price: patch.price,
+            unitType: patch.unitType,
+            isScale: patch.isScale,
+            ...(patch.cost !== undefined ? { cost: patch.cost } : {}),
+            ...(patch.stock !== undefined ? { stock: patch.stock } : {}),
+            ...(patch.warehouseStock !== undefined ? { warehouseStock: patch.warehouseStock } : {}),
+          };
+        })
+    );
+  };
+
+  const handleGenerateBarcodeForRow = (targetRow: EvaluatedPreviewRow): string => {
+    const usedBarcodes = new Set<string>(existingBarcodeSet);
+    for (const r of previewData) {
+      if (r.barcode) usedBarcodes.add(r.barcode);
+      if (r.additionalBarcodes) {
+        for (const extra of r.additionalBarcodes) {
+          if (extra) usedBarcodes.add(extra);
+        }
+      }
+    }
+    const generated = generateUniqueInternalBarcode(usedBarcodes);
+    const targetRowNums = targetRow.sourceRowNumbers?.length
+      ? targetRow.sourceRowNumbers
+      : [targetRow.row];
+    const primaryRowNum = targetRowNums[0] ?? targetRow.row;
+    const collapsedRowNumSet = new Set(targetRowNums.slice(1));
+    const preservedExtras =
+      targetRow.additionalBarcodes && targetRow.additionalBarcodes.length > 0
+        ? targetRow.additionalBarcodes
+        : undefined;
+
+    setPreviewData(prev =>
+      prev
+        .filter(r => !collapsedRowNumSet.has(r.row))
+        .map(r =>
+          r.row === primaryRowNum
+            ? {
+                ...r,
+                barcode: generated,
+                ...(preservedExtras ? { additionalBarcodes: preservedExtras } : {}),
+              }
+            : r
+        )
+    );
+    return generated;
+  };
+
   const downloadErrorsCsv = (entries: ImportReportErrorEntry[], filenameSuffix: string) => {
     if (entries.length === 0) return;
     const csvContent = buildImportErrorsCsv(activeTab, entries);
@@ -655,10 +792,10 @@ export default function ImportCenterSettings() {
   const downloadTemplate = (type: 'products' | 'customers') => {
     const isProducts = type === 'products';
     const csvContent = isProducts
-      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان,الحد الأدنى\n' +
-        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا,10\n' +
-        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا,5\n' +
-        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم,3\n'
+      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان,الحد الأدنى,باركودات إضافية\n' +
+        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا,10,6130001001999\n' +
+        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا,5,\n' +
+        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم,3,\n'
       : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
         'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
         'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
@@ -891,13 +1028,33 @@ export default function ImportCenterSettings() {
               validEvaluatedRows={validEvaluatedRows}
               invalidEvaluatedRows={invalidEvaluatedRows}
               previewWarnings={previewWarnings}
+              datasetStats={evaluatedDataset.stats}
               roundTo5={roundTo5}
               onRoundTo5Change={nextVal => {
                 setRoundTo5Override(nextVal);
+                setCurrentPage(1);
                 if (typeof saveSettings === 'function') {
                   void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(() => {});
                 }
               }}
+              mergeMultiBarcode={mergeMultiBarcode}
+              onMergeMultiBarcodeChange={nextVal => {
+                setMergeMultiBarcode(nextVal);
+                setCurrentPage(1);
+              }}
+              zeroNegativeStock={zeroNegativeStock}
+              onZeroNegativeStockChange={nextVal => {
+                setZeroNegativeStock(nextVal);
+                setCurrentPage(1);
+              }}
+              autoKiloForFractional={autoKiloForFractional}
+              onAutoKiloForFractionalChange={nextVal => {
+                setAutoKiloForFractional(nextVal);
+                setCurrentPage(1);
+              }}
+              onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}
+              onUpdatePreviewRow={handleUpdatePreviewRow}
+              onGenerateBarcodeForRow={handleGenerateBarcodeForRow}
               statusFilter={statusFilter}
               onStatusFilterChange={nextFilter => {
                 setStatusFilter(nextFilter);
