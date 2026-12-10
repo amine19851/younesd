@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   resolveMobileScannedBarcode,
@@ -11,6 +11,11 @@ import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 
 export type CatalogProduct = MobileCatalogProductLike;
+
+export const LEGACY_CATALOG_STORAGE_KEY = 'superpos_mobile_catalog_store';
+export const CATALOG_META_STORAGE_KEY = 'superpos_mobile_catalog_v2_meta';
+export const CATALOG_SHARD_KEY_PREFIX = 'superpos_mobile_catalog_v2_chunk_';
+export const CATALOG_SHARD_COUNT = 32;
 
 export interface PullCatalogOptions {
   fullSync?: boolean;
@@ -42,10 +47,206 @@ interface CatalogState {
   ) => Promise<PullCatalogResult>;
 }
 
+interface PersistedCatalogSnapshot {
+  state?: {
+    productsByBarcode?: Record<string, CatalogProduct>;
+    lastUpdated?: string | null;
+    syncCursorSince?: string | null;
+    lastSyncMode?: 'delta' | 'full' | null;
+  };
+  version?: number;
+}
+
+interface CatalogShardMetadata {
+  version: number;
+  lastUpdated: string | null;
+  syncCursorSince: string | null;
+  lastSyncMode: 'delta' | 'full' | null;
+  shardCount: number;
+  activeShards: number[];
+  shardHashes: Record<string, string>;
+}
+
+function hashStringFnv1a(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function getShardIndexForProduct(product: CatalogProduct, shardCount: number): number {
+  const idKey = String(product.id ?? product.barcode ?? '');
+  let hash = 0;
+  for (let i = 0; i < idKey.length; i++) {
+    hash = (hash * 31 + idKey.charCodeAt(i)) >>> 0;
+  }
+  return hash % shardCount;
+}
+
+function extractUniqueProducts(
+  productsByBarcode: Record<string, CatalogProduct>
+): CatalogProduct[] {
+  const seen = new Set<string>();
+  const unique: CatalogProduct[] = [];
+  for (const prod of Object.values(productsByBarcode)) {
+    if (!prod || typeof prod !== 'object') continue;
+    const key = String(prod.id ?? prod.barcode ?? '');
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(prod);
+  }
+  return unique;
+}
+
+export function createShardedCatalogStorage(): StateStorage {
+  let writeChain: Promise<void> = Promise.resolve();
+  const enqueue = <R>(task: () => Promise<R>): Promise<R> => {
+    const next = writeChain.then(task, task);
+    writeChain = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  };
+
+  return {
+    getItem: async (_name: string): Promise<string | null> =>
+      enqueue(async () => {
+        const metaRaw = await AsyncStorage.getItem(CATALOG_META_STORAGE_KEY);
+        if (metaRaw) {
+          try {
+            const meta = JSON.parse(metaRaw) as CatalogShardMetadata;
+            const activeShards = Array.isArray(meta.activeShards) ? meta.activeShards : [];
+            const shardValues = await Promise.all(
+              activeShards.map(idx => AsyncStorage.getItem(`${CATALOG_SHARD_KEY_PREFIX}${idx}`))
+            );
+            const restoredProducts: CatalogProduct[] = [];
+            for (const raw of shardValues) {
+              if (!raw) continue;
+              const parsed = JSON.parse(raw) as CatalogProduct[];
+              if (Array.isArray(parsed)) {
+                restoredProducts.push(...parsed);
+              }
+            }
+            const productsByBarcode = buildProductBarcodeMap(restoredProducts, {});
+            return JSON.stringify({
+              state: {
+                productsByBarcode,
+                lastUpdated: meta.lastUpdated ?? null,
+                syncCursorSince: meta.syncCursorSince ?? null,
+                lastSyncMode: meta.lastSyncMode ?? null,
+              },
+              version: typeof meta.version === 'number' ? meta.version : 0,
+            });
+          } catch {
+            /* fall through to legacy single-key fallback */
+          }
+        }
+
+        const legacyRaw = await AsyncStorage.getItem(LEGACY_CATALOG_STORAGE_KEY);
+        return legacyRaw ?? null;
+      }),
+
+    setItem: async (_name: string, value: string): Promise<void> =>
+      enqueue(async () => {
+        let parsed: PersistedCatalogSnapshot;
+        try {
+          parsed = JSON.parse(value) as PersistedCatalogSnapshot;
+        } catch {
+          return;
+        }
+
+        const state = parsed.state ?? {};
+        const productsByBarcode = state.productsByBarcode ?? {};
+        const uniqueProducts = extractUniqueProducts(productsByBarcode);
+
+        const buckets: CatalogProduct[][] = Array.from({ length: CATALOG_SHARD_COUNT }, () => []);
+        for (const prod of uniqueProducts) {
+          buckets[getShardIndexForProduct(prod, CATALOG_SHARD_COUNT)]!.push(prod);
+        }
+
+        const prevMetaRaw = await AsyncStorage.getItem(CATALOG_META_STORAGE_KEY);
+        let prevHashes: Record<string, string> = {};
+        let prevActiveShards: number[] = [];
+        if (prevMetaRaw) {
+          try {
+            const prevMeta = JSON.parse(prevMetaRaw) as Partial<CatalogShardMetadata>;
+            prevHashes = prevMeta.shardHashes ?? {};
+            prevActiveShards = Array.isArray(prevMeta.activeShards) ? prevMeta.activeShards : [];
+          } catch {
+            prevHashes = {};
+            prevActiveShards = [];
+          }
+        }
+
+        const nextActiveShards: number[] = [];
+        const nextHashes: Record<string, string> = {};
+        const shardOps: Array<Promise<void>> = [];
+
+        for (let i = 0; i < CATALOG_SHARD_COUNT; i++) {
+          const bucket = buckets[i]!;
+          const shardKey = `${CATALOG_SHARD_KEY_PREFIX}${i}`;
+          if (bucket.length === 0) {
+            if (prevActiveShards.includes(i) || shardKey in prevHashes) {
+              shardOps.push(AsyncStorage.removeItem(shardKey));
+            }
+            continue;
+          }
+          bucket.sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? '')));
+          const payload = JSON.stringify(bucket);
+          const hash = hashStringFnv1a(payload);
+          nextActiveShards.push(i);
+          nextHashes[shardKey] = hash;
+
+          if (prevHashes[shardKey] !== hash) {
+            shardOps.push(AsyncStorage.setItem(shardKey, payload));
+          }
+        }
+
+        if (shardOps.length > 0) {
+          await Promise.all(shardOps);
+        }
+
+        const nextMeta: CatalogShardMetadata = {
+          version: typeof parsed.version === 'number' ? parsed.version : 0,
+          lastUpdated: state.lastUpdated ?? null,
+          syncCursorSince: state.syncCursorSince ?? null,
+          lastSyncMode: state.lastSyncMode ?? null,
+          shardCount: CATALOG_SHARD_COUNT,
+          activeShards: nextActiveShards,
+          shardHashes: nextHashes,
+        };
+        await AsyncStorage.setItem(CATALOG_META_STORAGE_KEY, JSON.stringify(nextMeta));
+
+        const legacyExists = await AsyncStorage.getItem(LEGACY_CATALOG_STORAGE_KEY);
+        if (legacyExists !== null) {
+          await AsyncStorage.removeItem(LEGACY_CATALOG_STORAGE_KEY);
+        }
+      }),
+
+    removeItem: async (_name: string): Promise<void> =>
+      enqueue(async () => {
+        const removals: Array<Promise<void>> = [
+          AsyncStorage.removeItem(CATALOG_META_STORAGE_KEY),
+          AsyncStorage.removeItem(LEGACY_CATALOG_STORAGE_KEY),
+        ];
+        for (let i = 0; i < CATALOG_SHARD_COUNT; i++) {
+          removals.push(AsyncStorage.removeItem(`${CATALOG_SHARD_KEY_PREFIX}${i}`));
+        }
+        await Promise.all(removals);
+      }),
+  };
+}
+
 function buildProductBarcodeMap(
   list: CatalogProduct[],
   initialMap: Record<string, CatalogProduct> = {}
 ): Record<string, CatalogProduct> {
+  if (list.length === 0 && Object.keys(initialMap).length > 0) {
+    return { ...initialMap };
+  }
   const incomingIds = new Set(list.map(p => String(p.id)));
   const map: Record<string, CatalogProduct> = {};
   for (const [existingBc, existingProd] of Object.entries(initialMap)) {
@@ -228,11 +429,18 @@ export const useCatalogStore = create<CatalogState>()(
 
           // Delta sync merges changes onto cached map and prunes deleted entries;
           // full sync rebuilds from scratch so stale products without deletedIds markers vanish.
-          const nextMap = buildProductBarcodeMap(allProducts, isDelta ? currentMap : {});
-          if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
-            for (const [bc, prod] of Object.entries(nextMap)) {
-              if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
-                delete nextMap[bc];
+          const hasChanges =
+            allProducts.length > 0 || allDeletedIds.size > 0 || allDeletedBarcodes.size > 0;
+          let nextMap: Record<string, CatalogProduct>;
+          if (isDelta && !hasChanges) {
+            nextMap = currentMap;
+          } else {
+            nextMap = buildProductBarcodeMap(allProducts, isDelta ? currentMap : {});
+            if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+              for (const [bc, prod] of Object.entries(nextMap)) {
+                if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                  delete nextMap[bc];
+                }
               }
             }
           }
@@ -258,8 +466,14 @@ export const useCatalogStore = create<CatalogState>()(
       },
     }),
     {
-      name: 'superpos_mobile_catalog_store',
-      storage: createJSONStorage(() => AsyncStorage),
+      name: LEGACY_CATALOG_STORAGE_KEY,
+      storage: createJSONStorage(() => createShardedCatalogStorage()),
+      partialize: state => ({
+        productsByBarcode: state.productsByBarcode,
+        lastUpdated: state.lastUpdated,
+        syncCursorSince: state.syncCursorSince,
+        lastSyncMode: state.lastSyncMode,
+      }),
     }
   )
 );
