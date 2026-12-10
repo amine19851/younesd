@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Card } from '../../../shared/components/ui/Card';
 import { AlertTriangle, PackageCheck, Printer, RefreshCw } from 'lucide-react';
 import type { LowStockItem } from '../../../schemas/reports';
 import { num } from '../../../shared/utils/format';
+import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
 
 interface LowStockRadarProps {
   items: LowStockItem[];
@@ -11,8 +14,44 @@ interface LowStockRadarProps {
   onRefresh?: () => void;
 }
 
+const LOW_STOCK_ROW_HEIGHT = 58;
+
 export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRadarProps) {
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const [isPrintMounted, setIsPrintMounted] = useState(false);
+
+  useEffect(() => {
+    const handleBeforePrint = () => setIsPrintMounted(true);
+    const handleAfterPrint = () => setIsPrintMounted(false);
+    window.addEventListener('beforeprint', handleBeforePrint);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, []);
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => LOW_STOCK_ROW_HEIGHT,
+    overscan: 6,
+  });
+
+  const {
+    indices: renderedIndices,
+    paddingTop: tablePaddingTop,
+    paddingBottom: tablePaddingBottom,
+  } = resolveVirtualTableSlice(
+    items.length,
+    rowVirtualizer.getVirtualItems(),
+    rowVirtualizer.getTotalSize(),
+    LOW_STOCK_ROW_HEIGHT
+  );
+
   const handlePrint = () => {
+    flushSync(() => setIsPrintMounted(true));
     window.print();
   };
 
@@ -97,7 +136,10 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto max-h-[300px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xs no-print">
+          <div
+            ref={tableScrollRef}
+            className="overflow-x-auto max-h-[300px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xs no-print"
+          >
             <table className="w-full text-sm text-right">
               <thead className="bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700 text-xs font-bold">
                 <tr>
@@ -113,7 +155,17 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700 text-xs font-medium">
-                {items.map(item => {
+                {tablePaddingTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={7}
+                      style={{ height: `${tablePaddingTop}px`, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {renderedIndices.map(rowIdx => {
+                  const item = items[rowIdx];
+                  if (!item) return null;
                   const total = item.totalStock ?? item.shopStock + item.warehouseStock;
                   const min = item.minStock || 10;
                   const deficit = Math.max(0, min - total);
@@ -122,6 +174,7 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
                   return (
                     <tr
                       key={item.id}
+                      data-index={rowIdx}
                       className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
                     >
                       <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
@@ -161,55 +214,67 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
                     </tr>
                   );
                 })}
+                {tablePaddingBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={7}
+                      style={{ height: `${tablePaddingBottom}px`, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
 
-          {/* Printable Layout for Purchasing / Inventory Check */}
-          <div className="hidden print:block print:w-full print:p-4 print:text-black bg-white print-area">
-            <div className="text-center pb-3 border-b-2 border-black mb-4">
-              <h2 className="text-xl font-black">SuperPOS — كشف نواقص المخزون وأوامر التوريد</h2>
-              <p className="text-xs">
-                تاريخ الطباعة:{' '}
-                {new Date().toLocaleString('ar-DZ', { dateStyle: 'long', timeStyle: 'short' })}
-              </p>
+          {/* Printable Layout mounted lazily only during print dialog */}
+          {isPrintMounted && (
+            <div className="hidden print:block print:w-full print:p-4 print:text-black bg-white print-area">
+              <div className="text-center pb-3 border-b-2 border-black mb-4">
+                <h2 className="text-xl font-black">SuperPOS — كشف نواقص المخزون وأوامر التوريد</h2>
+                <p className="text-xs">
+                  تاريخ الطباعة:{' '}
+                  {new Date().toLocaleString('ar-DZ', { dateStyle: 'long', timeStyle: 'short' })}
+                </p>
+              </div>
+              <table className="w-full text-xs text-right border-collapse border border-black">
+                <thead>
+                  <tr className="bg-slate-200 border-b border-black">
+                    <th className="p-2 border border-black">#</th>
+                    <th className="p-2 border border-black">اسم المنتج</th>
+                    <th className="p-2 border border-black text-center">الباركود</th>
+                    <th className="p-2 border border-black text-center">الرصيد الحالي</th>
+                    <th className="p-2 border border-black text-center">الحد الأدنى</th>
+                    <th className="p-2 border border-black text-center">الكمية المقترح طلبها</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item, idx) => {
+                    const total = item.totalStock ?? item.shopStock + item.warehouseStock;
+                    const min = item.minStock || 10;
+                    const deficit = Math.max(0, min - total);
+                    return (
+                      <tr key={idx} className="border-b border-black">
+                        <td className="p-2 border border-black text-center">{idx + 1}</td>
+                        <td className="p-2 border border-black font-bold">{item.name}</td>
+                        <td className="p-2 border border-black text-center font-mono">
+                          {item.barcode || '—'}
+                        </td>
+                        <td className="p-2 border border-black text-center font-mono">
+                          {num(total)}
+                        </td>
+                        <td className="p-2 border border-black text-center font-mono">
+                          {num(min)}
+                        </td>
+                        <td className="p-2 border border-black text-center font-bold font-mono">
+                          {num(deficit > 0 ? deficit : 10)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <table className="w-full text-xs text-right border-collapse border border-black">
-              <thead>
-                <tr className="bg-slate-200 border-b border-black">
-                  <th className="p-2 border border-black">#</th>
-                  <th className="p-2 border border-black">اسم المنتج</th>
-                  <th className="p-2 border border-black text-center">الباركود</th>
-                  <th className="p-2 border border-black text-center">الرصيد الحالي</th>
-                  <th className="p-2 border border-black text-center">الحد الأدنى</th>
-                  <th className="p-2 border border-black text-center">الكمية المقترح طلبها</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item, idx) => {
-                  const total = item.totalStock ?? item.shopStock + item.warehouseStock;
-                  const min = item.minStock || 10;
-                  const deficit = Math.max(0, min - total);
-                  return (
-                    <tr key={idx} className="border-b border-black">
-                      <td className="p-2 border border-black text-center">{idx + 1}</td>
-                      <td className="p-2 border border-black font-bold">{item.name}</td>
-                      <td className="p-2 border border-black text-center font-mono">
-                        {item.barcode || '—'}
-                      </td>
-                      <td className="p-2 border border-black text-center font-mono">
-                        {num(total)}
-                      </td>
-                      <td className="p-2 border border-black text-center font-mono">{num(min)}</td>
-                      <td className="p-2 border border-black text-center font-bold font-mono">
-                        {num(deficit > 0 ? deficit : 10)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          )}
         </>
       )}
     </Card>

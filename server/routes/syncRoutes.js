@@ -23,19 +23,19 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
       if (lastId > 0) {
         rows = db
           .prepare(
-            "SELECT * FROM products WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM products WHERE (updated_at, id) > (?, ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
-          .all(since, since, lastId, limit);
+          .all(since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            "SELECT * FROM products WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM products WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare("SELECT * FROM products ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
+        .prepare('SELECT * FROM products ORDER BY updated_at ASC, id ASC LIMIT ?')
         .all(limit);
     }
 

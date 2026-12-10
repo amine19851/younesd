@@ -125,4 +125,46 @@ describe('INV-CLEAN-1: DataDoctorTab diagnose response envelope unwrapping', () 
       expect(InventoryAPI.fix).toHaveBeenCalledWith({ type: 'barcode' });
     });
   });
+
+  it('virtualizes large drill-down lists instead of rendering all rows in DOM', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    const manyNegative = Array.from({ length: 160 }, (_, idx) => ({
+      id: idx + 1000,
+      name: `منتج سالب ${idx + 1}`,
+      barcode: `61399${String(idx + 1).padStart(4, '0')}`,
+      buyPrice: 100,
+      sellPrice: 120,
+      shopStock: -1,
+      warehouseStock: 0,
+    }));
+
+    vi.mocked(InventoryAPI.diagnose).mockResolvedValueOnce({
+      success: true,
+      data: {
+        negativeStock: manyNegative,
+        barcode: [],
+        loss: [],
+        zeroPrice: [],
+        zeroCost: [],
+        uncategorized: [],
+        missingImages: [],
+        duplicateNames: [],
+      },
+    });
+
+    const { container } = render(<DataDoctorTab />);
+    await waitFor(() => {
+      expect(screen.getByText('160 أخطاء')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByText('مخزون بالسالب'));
+
+    await waitFor(() => {
+      expect(screen.getByText('تم العثور على 160 منتج متضرر')).toBeDefined();
+    });
+
+    const renderedRows = container.querySelectorAll('tbody tr[data-index]');
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(160);
+  });
 });
