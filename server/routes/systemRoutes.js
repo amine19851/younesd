@@ -961,7 +961,7 @@ router.post('/system/sync-offsite-backup', requireRole('admin'), async (req, res
 
 router.get('/system/pre-update-check', requireRole('manager', 'admin'), (req, res) => {
   try {
-    let appVersion = process.env.APP_VERSION || '1.1.0';
+    let appVersion = process.env.APP_VERSION || '1.1.1';
     if (!process.env.APP_VERSION) {
       try {
         const rootPkg = require('../../package.json');
