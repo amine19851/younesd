@@ -950,7 +950,8 @@ export function ProductList({
                               {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                             </span>
                           </div>
-                          {p.status === 'out' || (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                          {p.status === 'out' ||
+                          (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
                             <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                               منعدم الرصيد
                             </div>
@@ -967,7 +968,9 @@ export function ProductList({
                         >
                           {p.name}
                         </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{p.category}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                          {p.category}
+                        </p>
 
                         <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 dark:bg-slate-900/70 rounded-lg text-center">
                           <div>
