@@ -266,7 +266,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-09T22:18:27.299Z",
+    "measuredAt": "2026-12-10T00:17:00.482Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -329,7 +329,8 @@
       "server/migrations/0044_loyalty_and_promotions.sql",
       "server/migrations/0045_normalize_loans_receivable_account.sql",
       "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
-      "server/migrations/0047_import_batch_tracking.sql"
+      "server/migrations/0047_import_batch_tracking.sql",
+      "server/migrations/0048_scale_products_sync_indexes.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -347,8 +348,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0047_import_batch_tracking.sql",
-    "migratedSchemaFilesCount": 48
+    "latestMigrationFile": "server/migrations/0048_scale_products_sync_indexes.sql",
+    "migratedSchemaFilesCount": 49
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -429,13 +430,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-09T22:18:27.299Z",
+    "timestamp": "2026-12-10T00:17:00.482Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Baseline fields reflect quality-baseline.json; latest PR #383 CI run 48372408463 measured 395 test files, 2542 tests, lines=76.99%, stmts=75.91%, funcs=71.13%, branches=65.41%, 25 mobile tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-09T22:18:27.299Z",
+    "lastMeasuredAt": "2026-12-10T00:17:00.482Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "30e50ab",
+    "lastMeasuredSha": "38e6935",
     "note": "PR #383 (Wave C3, head 39ab8f8) passed CI cleanly (run 48372408463): desktop 395 files / 2542 tests (COV_BRANCH=65.41 vs baseline 64.86, tol 0.85), mobile 25 passed, 8 e2e passed, vite build ok.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
@@ -547,20 +548,21 @@
     {
       "id": "DESKTOP-STARTUP-TIMEOUT-01",
       "detail": "server/index.js starts startBackupSchedule() before server.listen(), executeBackupOnce() uses copyDirRecursiveSync instead of copyDirRecursiveAsync, and electron-main.cjs waitForServer caps retries at 40 (10s) with double-retry on req.destroy() and broken data:text/html location.reload().",
-      "status": "OPEN",
-      "trackedIn": "fix/electron-startup-timeout"
+      "status": "FIXED_ON_MAIN",
+      "evidence": "PR #385 merged into main@60d83e28: deferred backup schedule after server.listen(), switched to copyDirRecursiveAsync(), fixed waitForServer retry/abort/reload handling and startup loading screen."
     },
     {
       "id": "IMPORT-MULTI-BARCODE-01",
       "detail": "server/services/importService.js does not persist products.metadata (additionalBarcodes) for multi-barcode catalogs; mobileCountService.js lacks deleted filter, caps metadata LIKE at LIMIT 20, and omits packTiers.",
-      "status": "OPEN",
-      "trackedIn": "Wave C4 (feat/import-multi-barcode-and-cleanup)"
+      "status": "FIXED_ON_MAIN",
+      "evidence": "PR #386 merged into main@d5077cb0: persists additionalBarcodes in importService.js, hardens mobileCountService.js barcode lookup, and wires inline cleanup + multi-barcode import controls in ImportCenterSettings.tsx."
     },
     {
       "id": "SCALE-UI-MOBILE-01",
       "detail": "Non-virtualized large lists (LowStockRadar screen+print, Dashboard criticalItems, DataDoctorTab, ProductList), Dexie clear()+bulkAdd churn in src/db/reconcile.ts, and single-key AsyncStorage catalog storage in mobile/src/store/catalogStore.ts paired with COALESCE index-bypass scans in mobileSyncRoutes.js.",
-      "status": "OPEN",
-      "trackedIn": "perf/scale-ui-and-mobile-sync"
+      "status": "FIXED_ON_BRANCH",
+      "trackedIn": "perf/scale-ui-and-mobile-sync",
+      "evidence": "Implemented virtualized lists & lazy print mount (LowStockRadar, DataDoctorTab, ProductList grid+table) + O(N) single-pass alerts cap (Dashboard), incremental Dexie diffing in src/db/reconcile.ts, 32-shard normalized catalog persistence in mobile/src/store/catalogStore.ts, migration 0048_scale_products_sync_indexes.sql, and COALESCE-free keyset sync queries in mobileSyncRoutes.js and syncRoutes.js."
     }
   ],
   "unmeasured": [
@@ -639,7 +641,8 @@
       "server/migrations/0044_loyalty_and_promotions.sql",
       "server/migrations/0045_normalize_loans_receivable_account.sql",
       "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
-      "server/migrations/0047_import_batch_tracking.sql"
+      "server/migrations/0047_import_batch_tracking.sql",
+      "server/migrations/0048_scale_products_sync_indexes.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -654,8 +657,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0047_import_batch_tracking.sql",
-    "migratedSchemaFilesCount": 48,
+    "latestMigrationFile": "server/migrations/0048_scale_products_sync_indexes.sql",
+    "migratedSchemaFilesCount": 49,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },

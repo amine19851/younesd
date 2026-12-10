@@ -808,18 +808,18 @@ router.get('/pull', (req, res) => {
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND ((COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?))
-                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                   AND (updated_at, id) > (?, ?)
+                 ORDER BY updated_at ASC, id ASC
                  LIMIT ?`
               )
-              .all(since, since, lastId, limit)
+              .all(since, lastId, limit)
           : db
               .prepare(
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND COALESCE(updated_at, '') > ?
-                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                   AND updated_at > ?
+                 ORDER BY updated_at ASC, id ASC
                  LIMIT ?`
               )
               .all(since, limit);
@@ -831,17 +831,21 @@ router.get('/pull', (req, res) => {
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND ((COALESCE(updated_at, '') > '') OR (COALESCE(updated_at, '') = '' AND id > ?))
-                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                   AND (
+                     updated_at > ''
+                     OR (updated_at = '' AND id > ?)
+                     OR (updated_at IS NULL AND id > ?)
+                   )
+                 ORDER BY updated_at ASC, id ASC
                  LIMIT ?`
               )
-              .all(lastId, limit)
+              .all(lastId, lastId, limit)
           : db
               .prepare(
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                 ORDER BY updated_at ASC, id ASC
                  LIMIT ?`
               )
               .all(limit);
@@ -854,7 +858,7 @@ router.get('/pull', (req, res) => {
         .prepare(
           `SELECT id, barcode FROM products
            WHERE status IN ('deleted', 'archived')
-             AND COALESCE(updated_at, '') > ?`
+             AND updated_at > ?`
         )
         .all(since);
       deletedIds = delRows.map(r => r.id);

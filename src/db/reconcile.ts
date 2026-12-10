@@ -132,8 +132,40 @@ async function collectPendingOutboxEntityIds(
   return lockedIds;
 }
 
+function areReconcileValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== typeof b) return false;
+  if (typeof a !== 'object') return false;
+
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!areReconcileValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) return false;
+
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+    if (!areReconcileValuesEqual(objA[key], objB[key])) return false;
+  }
+  return true;
+}
+
 /**
  * Reconciles a local Dexie table with server data in an atomic all-or-nothing transaction.
+ * Uses incremental diffing (bulkDelete + bulkAdd/bulkPut) when existing rows are present
+ * instead of clearing and re-indexing the full table on every sync.
  *
  * SAFETY GUARDS — will NOT purge and will log console.warn when:
  * 1. The fetch failed, timed out, was offline, or returned non-2xx (null/undefined/Error/error object).
@@ -245,10 +277,6 @@ export async function reconcileTable<T, Key>(
         (it: any) => isPendingOfflineId(it?.id) || lockedOutboxIds.has(String(it?.id ?? ''))
       );
 
-      if (typeof table.clear === 'function') {
-        await table.clear();
-      }
-
       // If an entity has an active un-flushed outbox mutation, keep local optimistic state over stale server snapshot
       const mergedMap = new Map<string, T>();
       for (const serverItem of itemsToInsert) {
@@ -270,6 +298,54 @@ export async function reconcileTable<T, Key>(
 
       const combined = Array.from(mergedMap.values());
       reconciledItems = combined;
+
+      const canIncrementalDiff =
+        localItems.length > 0 &&
+        typeof table.bulkDelete === 'function' &&
+        typeof table.bulkPut === 'function';
+
+      if (canIncrementalDiff) {
+        const idsToDelete: Key[] = [];
+        for (const [idStr, localItem] of localById.entries()) {
+          if (!mergedMap.has(idStr)) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            idsToDelete.push((localItem as any)?.id as Key);
+          }
+        }
+
+        const newItems: T[] = [];
+        const updatedItems: T[] = [];
+        for (const [idStr, targetItem] of mergedMap.entries()) {
+          const existing = localById.get(idStr);
+          if (!existing) {
+            newItems.push(targetItem);
+          } else if (!areReconcileValuesEqual(existing, targetItem)) {
+            updatedItems.push(targetItem);
+          }
+        }
+
+        if (idsToDelete.length > 0) {
+          await table.bulkDelete(idsToDelete);
+        }
+        if (newItems.length > 0) {
+          if (options?.insertMode === 'bulkPut') {
+            await table.bulkPut(newItems);
+          } else if (typeof table.bulkAdd === 'function') {
+            await table.bulkAdd(newItems);
+          } else {
+            await table.bulkPut(newItems);
+          }
+        }
+        if (updatedItems.length > 0) {
+          await table.bulkPut(updatedItems);
+        }
+        return;
+      }
+
+      if (localItems.length > 0 && typeof table.clear === 'function') {
+        await table.clear();
+      }
+
       if (combined.length > 0) {
         if (options?.insertMode === 'bulkPut' && typeof table.bulkPut === 'function') {
           await table.bulkPut(combined);

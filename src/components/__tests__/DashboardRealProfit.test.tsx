@@ -3,6 +3,8 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Dashboard from '../Dashboard';
 import * as useReportHook from '../../hooks/useReport';
+import { useStore } from '../../store/useStore';
+import type { Product } from '../../shared/types';
 
 vi.mock('../../hooks/useReport');
 
@@ -75,5 +77,38 @@ describe('Dashboard Component - Real Profit (Q-100)', () => {
     fireEvent.click(yesterdayBtn);
 
     expect(mockUseReport).toHaveBeenCalled();
+  });
+
+  it('caps critical alerts DOM list at 6 items while displaying accurate total alert badge count', () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    const prevProducts = useStore.getState().products;
+    const manyLowProducts: Product[] = Array.from({ length: 15 }, (_, idx) => ({
+      id: idx + 1,
+      name: `صنف حرج ${idx + 1}`,
+      barcode: `61300${idx + 1}`,
+      category: 'عام',
+      buyPrice: 100,
+      sellPrice: 120,
+      shopStock: 1,
+      warehouseStock: 0,
+      minStock: 10,
+      unitsPerPack: 1,
+    }));
+    useStore.setState({ products: manyLowProducts });
+
+    const { unmount } = render(<Dashboard lang="ar" />);
+    try {
+      expect(screen.getByText('15 تنبيه')).toBeDefined();
+      const orderButtons = screen.getAllByRole('button', { name: 'طلب' });
+      expect(orderButtons).toHaveLength(6);
+    } finally {
+      unmount();
+      useStore.setState({ products: prevProducts });
+    }
   });
 });

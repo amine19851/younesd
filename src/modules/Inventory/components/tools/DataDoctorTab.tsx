@@ -1,5 +1,6 @@
 import { logger } from '../../../../shared/utils/logger';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { notify } from '../../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -22,6 +23,7 @@ import { useStore, type AppState } from '../../../../store/useStore';
 import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditProductModal';
 import { SmartMergeModal } from './SmartMergeModal';
 import type { Product } from '../../../../shared/types';
+import { resolveVirtualTableSlice } from '../../../../shared/utils/virtualTableSlice';
 
 type IssueKey =
   | 'loss'
@@ -52,6 +54,48 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
   const [showAiAnalysis, setShowAiAnalysis] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiReport, setAiReport] = useState<string | null>(null);
+  const drilldownScrollRef = useRef<HTMLDivElement>(null);
+
+  const activeDrilldownItems: Product[] = useMemo(() => {
+    if (!selectedIssue || !data || !(selectedIssue in data)) return [];
+    return data[selectedIssue as IssueKey] ?? [];
+  }, [selectedIssue, data]);
+
+  const duplicateGroupsByName = useMemo(() => {
+    const groups = new Map<string, Product[]>();
+    if (selectedIssue !== 'duplicateNames') return groups;
+    for (const p of activeDrilldownItems) {
+      const list = groups.get(p.name) ?? [];
+      list.push(p);
+      groups.set(p.name, list);
+    }
+    return groups;
+  }, [selectedIssue, activeDrilldownItems]);
+
+  useEffect(() => {
+    if (drilldownScrollRef.current) {
+      drilldownScrollRef.current.scrollTop = 0;
+    }
+  }, [selectedIssue]);
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const drilldownVirtualizer = useVirtualizer({
+    count: selectedIssue ? activeDrilldownItems.length : 0,
+    getScrollElement: () => drilldownScrollRef.current,
+    estimateSize: () => 64,
+    overscan: 8,
+  });
+
+  const {
+    indices: renderedDrilldownIndices,
+    paddingTop: drilldownPaddingTop,
+    paddingBottom: drilldownPaddingBottom,
+  } = resolveVirtualTableSlice(
+    activeDrilldownItems.length,
+    drilldownVirtualizer.getVirtualItems(),
+    drilldownVirtualizer.getTotalSize(),
+    64
+  );
 
   const fetchDiagnosis = async () => {
     setLoading(true);
@@ -83,7 +127,6 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDiagnosis();
   }, []);
 
@@ -260,7 +303,10 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           )}
         </div>
 
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm custom-scrollbar relative">
+        <div
+          ref={drilldownScrollRef}
+          className="flex-1 overflow-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm custom-scrollbar relative"
+        >
           <table className="w-full text-right text-sm relative">
             <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10 shadow-sm">
               <tr>
@@ -275,67 +321,88 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {items.map((item: Product) => (
-                <tr
-                  key={item.id}
-                  className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors group"
-                >
-                  <td className="p-4 font-mono text-slate-500 dark:text-slate-400">
-                    {item.barcode || 'بدون'}
-                  </td>
-                  <td className="p-4 font-bold text-slate-800 dark:text-slate-100">{item.name}</td>
+              {drilldownPaddingTop > 0 && (
+                <tr aria-hidden="true">
                   <td
-                    className={`p-4 font-black ${(item.buyPrice || 0) <= 0 ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}`}
-                  >
-                    {(item.buyPrice ?? 0).toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    دج
-                  </td>
-                  <td
-                    className={`p-4 font-black ${(item.sellPrice || 0) <= 0 || (item.sellPrice || 0) < (item.buyPrice || 0) ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}
-                  >
-                    {(item.sellPrice ?? 0).toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    دج
-                  </td>
-                  <td className="p-4">
-                    <span
-                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}
-                    >
-                      {item.shopStock ?? 0} حبة
-                    </span>
-                  </td>
-                  <td className="p-4 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      <button
-                        onClick={() => setEditingProduct(item)}
-                        className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
-                        title="تعديل المنتج"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-
-                      {selectedIssue === 'duplicateNames' && (
-                        <button
-                          onClick={() =>
-                            setMergingProductGroup(
-                              items.filter((p: Product) => p.name === item.name)
-                            )
-                          }
-                          className="p-2 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
-                          title="دمج التكرارات"
-                        >
-                          <Merge className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                    colSpan={6}
+                    style={{ height: `${drilldownPaddingTop}px`, padding: 0, border: 0 }}
+                  />
                 </tr>
-              ))}
+              )}
+              {renderedDrilldownIndices.map(rowIdx => {
+                const item = items[rowIdx];
+                if (!item) return null;
+                return (
+                  <tr
+                    key={item.id}
+                    data-index={rowIdx}
+                    className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors group"
+                  >
+                    <td className="p-4 font-mono text-slate-500 dark:text-slate-400">
+                      {item.barcode || 'بدون'}
+                    </td>
+                    <td className="p-4 font-bold text-slate-800 dark:text-slate-100">
+                      {item.name}
+                    </td>
+                    <td
+                      className={`p-4 font-black ${(item.buyPrice || 0) <= 0 ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}`}
+                    >
+                      {(item.buyPrice ?? 0).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      دج
+                    </td>
+                    <td
+                      className={`p-4 font-black ${(item.sellPrice || 0) <= 0 || (item.sellPrice || 0) < (item.buyPrice || 0) ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}
+                    >
+                      {(item.sellPrice ?? 0).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      دج
+                    </td>
+                    <td className="p-4">
+                      <span
+                        className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}
+                      >
+                        {item.shopStock ?? 0} حبة
+                      </span>
+                    </td>
+                    <td className="p-4 text-center">
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          onClick={() => setEditingProduct(item)}
+                          className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                          title="تعديل المنتج"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+
+                        {selectedIssue === 'duplicateNames' && (
+                          <button
+                            onClick={() =>
+                              setMergingProductGroup(duplicateGroupsByName.get(item.name) ?? [item])
+                            }
+                            className="p-2 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                            title="دمج التكرارات"
+                          >
+                            <Merge className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {drilldownPaddingBottom > 0 && (
+                <tr aria-hidden="true">
+                  <td
+                    colSpan={6}
+                    style={{ height: `${drilldownPaddingBottom}px`, padding: 0, border: 0 }}
+                  />
+                </tr>
+              )}
               {items.length === 0 && (
                 <tr>
                   <td
