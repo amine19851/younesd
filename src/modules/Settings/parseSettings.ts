@@ -232,8 +232,6 @@ export const ALLOWLISTED_KEYS = new Set([
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',
   'loyaltyMinRedeemPoints',
-  'returnWindowHours',
-  'quickReturnMaxCashDzd',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -249,8 +247,6 @@ const BOOLEAN_KEYS = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
-  'returnWindowHours',
-  'quickReturnMaxCashDzd',
   'allowNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',

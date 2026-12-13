@@ -134,6 +134,17 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
       expect(parsed.storeAddress).toBe(DEFAULT_SETTINGS.storeAddress);
     });
 
+    it('preserves numeric types for returnWindowHours and quickReturnMaxCashDzd (not coerced to boolean)', () => {
+      const parsed = parseSettings({
+        returnWindowHours: '48',
+        quickReturnMaxCashDzd: '1500',
+      });
+      expect(typeof parsed.returnWindowHours).toBe('number');
+      expect(parsed.returnWindowHours).toBe(48);
+      expect(typeof parsed.quickReturnMaxCashDzd).toBe('number');
+      expect(parsed.quickReturnMaxCashDzd).toBe(1500);
+    });
+
     it('falls back to default paperSize and printMode if invalid', () => {
       const parsed = parseSettings({
         paperSize: 'invalid_size',
@@ -166,6 +177,17 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
         autoPrintInvoice: false,
       });
 
+      const policySanitized = sanitizeSettingsForServer({
+        returnWindowHours: '72',
+        quickReturnMaxCashDzd: 2500,
+      });
+      expect(policySanitized).toEqual({
+        returnWindowHours: 72,
+        quickReturnMaxCashDzd: 2500,
+      });
+      expect(typeof policySanitized.returnWindowHours).toBe('number');
+      expect(typeof policySanitized.quickReturnMaxCashDzd).toBe('number');
+
       expect(sanitized).not.toHaveProperty('maliciousKey');
       expect(sanitized).not.toHaveProperty('unallowedSecret');
       expect(sanitized).not.toHaveProperty('nullField');
@@ -182,6 +204,8 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
         autoPrintInvoice: false,
         autoOpenDrawer: true,
         printerPort: 9100,
+        returnWindowHours: 48,
+        quickReturnMaxCashDzd: 3000,
         currency: 'د.ج',
         paperSize: '80mm' as const,
       };
@@ -199,6 +223,8 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
       expect(sqliteTable.autoPrintInvoice).toBe('false');
       expect(sqliteTable.creditMarkupPct).toBe('12.5');
       expect(sqliteTable.taxPercent).toBe('19');
+      expect(sqliteTable.returnWindowHours).toBe('48');
+      expect(sqliteTable.quickReturnMaxCashDzd).toBe('3000');
 
       // 3. Client re-fetches via GET /api/settings and passes through parseSettings
       const reParsed = parseSettings(sqliteTable);
@@ -210,6 +236,8 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
       expect(reParsed.autoPrintInvoice).toBe(false);
       expect(reParsed.autoOpenDrawer).toBe(true);
       expect(reParsed.printerPort).toBe(9100);
+      expect(reParsed.returnWindowHours).toBe(48);
+      expect(reParsed.quickReturnMaxCashDzd).toBe(3000);
       expect(reParsed.currency).toBe('د.ج');
       expect(reParsed.paperSize).toBe('80mm');
       expect(DEFAULT_SETTINGS.allowNegativeStock).toBe(false);
