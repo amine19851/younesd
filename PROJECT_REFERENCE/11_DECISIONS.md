@@ -1248,3 +1248,43 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Preserves `AGENTS.md` `one wave = one branch = one concern` and `one open channel at a time` while unblocking the shop PC startup failure before importing `2,750+` real products.
 - Any PR that pushes branch coverage above `65.71%` (`64.86 + 0.85`) will explicitly tighten `quality-baseline.json` in a dedicated step/PR carrying the `'owner-approved'` label per `.github/workflows/pr-guard.yml`.
+
+---
+
+## ADR-NEGATIVE-STOCK-01 — Optional Server-Authoritative Negative Stock Policy, Accounting/FEFO Reconciliation, and 4-Wave Execution Plan (N0–N3)
+
+- **Date:** `2026-12-14`
+- **Status:** `Accepted (Owner approved negative_stock_master_plan.md)`
+- **Amends:** Schedules optional negative-stock capability waves `N0 -> N1 -> N2 -> N3` prior to completing `Wave 6C (P3-ROUTES-REFACTOR)`, while strictly preserving `ADR-OUTBOX-409-01`, `ADR-STOCK-LEDGER-01`, `ADR-D1-DINAR-DECIMALS-01`, and `ADR-ARCH-01`.
+- **Scope:** `PROJECT_REFERENCE/11_DECISIONS.md`, `server/checkoutGuards.js`, `server/services/posService.js`, `src/modules/Settings/parseSettings.ts`, and subsequent Waves `N1–N3` (`purchaseRoutes.js`, `costingService.js`, `fefoService.js`, `productRoutes.js`, `inventoryOpsRoutes.js`, `systemRoutes.js`, `integrityCheck.js`, `mobileSyncRoutes.js`, `shifts.repository.js`, `shift.service.js`, `outbox.ts`, POS/Inventory/Settings UI).
+
+### Context
+
+1. Live shop catalog ingestion (`Table REQ_EtatStock.xlsx`) revealed `2,589` negative-stock rows caused by real retail operations where physical supplier deliveries are sold at the counter before supplier invoices are entered into the ERP.
+2. Unifying frontend strict denial in `PR #389` (`fix/pos-negative-stock-consistency`, merged to `main @ 42ee4da8`) eliminated UI/server divergence at zero financial risk. However, full codebase and accounting audits identified critical defects that must be solved before allowing any optional overselling:
+   - **Stale Cache Bypass (`server/services/posService.js`):** `preloadCartProducts` captures a single product snapshot before iterating `cart`; duplicate SKUs (`id` / `barcode` / pack lines) or shared composite components evaluate `evaluateLineStock` against stale `shopStock` instead of cumulative cart usage.
+   - **Floating-Point Boundary Drift (`server/checkoutGuards.js`):** `evaluateLineStock` checks `after < 0` without scale-precision epsilon (`1e-6`), risking false rejections on fractional weights (`0.3 + 0.3 + 0.4` against `1.0`).
+   - **Client Policy Type Coercion (`src/modules/Settings/parseSettings.ts`):** `returnWindowHours` and `quickReturnMaxCashDzd` were erroneously duplicated in both `BOOLEAN_KEYS` and `NUMBER_KEYS`, causing post-number boolean coercion on settings parse/sanitize round trips.
+   - **Accounting / FEFO / Admin Blockers for Future Optional Overselling:** GL vs Valuation drift without `COGS Variance` posting upon purchase coverage, FEFO batch inflation in `purchaseRoutes.js` / `restoreBatchFEFO`, `HTTP 400` lockouts on non-stock edits (`PUT /api/products/:id`) when stock `< 0`, inverse revaluation signs, deletion of negative-stock SKUs without `force=true`, blocked positive delta transfers toward zero (`pack-unpack`), spurious `Inventory Gain` auto-fixes in Data Doctor, and Outbox `HTTP 401` force-logout risk if supervisor PIN verification fails during sync.
+
+### Decision
+
+1. **Optional Server-Authoritative 3-Mode Policy (`off` by Default):**
+   - `negativeStockMode`: `'off'` (default safe mode preserving `ADR-OUTBOX-409-01` & `e2e/outbox-409.spec.ts`) | `'per_product'` (gated by `products.allowNegativeStock` added in future migration `0049`) | `'global'` (store-wide).
+   - Guardrails configurable by `admin` only (audited in `audit_logs`): `negativeStockMaxCap` (optional oversell cap per SKU, `'0'` = uncapped), `negativeStockBlockFefo` (default `'true'` to protect active FEFO batch-tracked SKUs), and `requirePinForNegativeStock` (default `'false'`, inline supervisor PIN verification online-only).
+   - `allowNegativeStock` stays locked to `false` during Wave `N0` and derives from `negativeStockMode !== 'off'` once `N2` lands.
+2. **Zero-Cost SKU Policy (`buyPrice = 0`) During Optional Overselling:**
+   - Permit overselling with cashier/Z-Report visibility warning and `hasMissingCost` tracking; reconcile actual cost automatically via `COGS Variance` when the supplier purchase invoice is later posted.
+3. **Mandatory Accounting & Inventory Foundation (`N1`) Before Policy Activation (`N2`):**
+   - Resolve GL/Valuation drift via `COGS Variance` (`coveredNegativeQty × (unitBuyCents - oldBuyCents)`) on purchase receipts and prevent cross-location WAC wipeouts.
+   - Call `reconcileBatchesAfterStockChange` in `purchaseRoutes.js`, barcode merge (`POST /api/products`), and bounded fallback restoration in `restoreBatchFEFO`.
+   - Allow non-stock metadata/price edits in `PUT /api/products/:id` when negative stock is unchanged, clamp revaluation quantities at `Math.max(0, qty)`, block `DELETE` without `force=true` when `stock !== 0`, allow deficit-reducing positive delta transfers in `inventoryOpsRoutes.js`, separate intentional negative balances from Data Doctor `Inventory Gain`, and update `integrityCheck.js` & `mobileSyncRoutes.js`.
+4. **Offline Outbox & Supervisor PIN Safety (`ADR-OUTBOX-409-01` Preserved):**
+   - Supervisor PIN failures and policy rejections (`NEGATIVE_STOCK_CAP_EXCEEDED`, `NEGATIVE_STOCK_PIN_REQUIRED`, `INVALID_SUPERVISOR_PIN`) MUST return **`HTTP 403` or `409` (NEVER `401`)** so `src/db/outbox.ts` never triggers `force-logout` or stalls queued sales, and `supervisorPin` MUST NOT be persisted in `db.outbox`.
+5. **Binding Execution Sequence:**
+   - Execute cleanly one wave per PR: **`N0`** (this ADR + `posService` cumulative stock tracking + `STOCK_EPSILON` + concurrency tests + `parseSettings` numeric fix) -> **`N1`** (Accounting, FEFO, Product/Transfer & Data Doctor foundation) -> **`N2`** (Migration `0049`, server policy enforcement, `Z-Report` oversold summary) -> **`N3`** (Admin Settings, POS/Product UI, Negative-Stock Coverage Center & E2E) -> resume **`Wave 6C-1..4`**.
+
+### Consequences
+
+- Fixes an immediate production checkout bug (`Stale Cache Bypass` + float epsilon) and settings coercion defect without altering negative-stock rejection behavior (`allowNegativeStock` remains `false`).
+- Guarantees financial ledger, COGS, FEFO batch counts, and offline sync integrity remain sound before optional overselling becomes toggleable in Wave `N2`/`N3`.
