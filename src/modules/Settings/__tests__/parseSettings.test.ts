@@ -212,6 +212,9 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
       expect(reParsed.printerPort).toBe(9100);
       expect(reParsed.currency).toBe('د.ج');
       expect(reParsed.paperSize).toBe('80mm');
+      expect(DEFAULT_SETTINGS.allowNegativeStock).toBe(false);
+      expect(parseSettings({ allowNegativeStock: 'true' }).allowNegativeStock).toBe(false);
+      expect(parseSettings({ allowNegativeStock: true }).allowNegativeStock).toBe(false);
     });
   });
 });

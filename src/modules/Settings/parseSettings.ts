@@ -109,7 +109,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   requirePinForVoid: false,
   enforceShiftBalance: false,
   enforceOpenShift: false,
-  allowNegativeStock: true, // matches initial Zustand state
+  allowNegativeStock: false, // Server enforces strict negative-stock rejection
   lockDate: '',
   returnWindowHours: 24,
   quickReturnMaxCashDzd: 0,
@@ -302,6 +302,8 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   for (const key of BOOLEAN_KEYS) {
     result[key] = parseBoolean(raw[key], DEFAULT_SETTINGS[key] as boolean);
   }
+  // Server POS checkout strictly rejects negative stock; prevent legacy DB rows from re-enabling it client-side
+  result.allowNegativeStock = false;
 
   const rawPaperSize = String(raw.paperSize ?? '');
   result.paperSize = VALID_PAPER_SIZES.has(rawPaperSize)
