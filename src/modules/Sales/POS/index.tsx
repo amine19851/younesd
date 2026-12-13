@@ -18,6 +18,11 @@ import {
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
+import {
+  buildMergedHeldCart,
+  canBypassStockGuard,
+  checkCartStockAvailability,
+} from './utils/stockAvailability';
 import type {
   Product,
   Customer,
@@ -490,51 +495,19 @@ export default function POSModule({
       const item = cartLogic.cart.find((i: CartItem) => i.cartItemId === cartItemId);
       if (!item) return;
 
-      if (!allowNegativeStock && newQty > 0 && newQty > item.qty && item.barcode !== '999999999') {
-        const originalProduct = products.find((p: Product) => String(p.id) === String(item.id));
-        if (originalProduct) {
-          const otherRowsQty = cartLogic.cart
-            .filter(
-              (i: CartItem) => String(i.id) === String(item.id) && i.cartItemId !== cartItemId
-            )
-            .reduce((sum: number, i: CartItem) => sum + (i.qty > 0 ? i.qty : 0), 0);
-          const totalRequestedQty = otherRowsQty + newQty;
-
-          const meta =
-            originalProduct.metadata &&
-            typeof originalProduct.metadata === 'object' &&
-            !Array.isArray(originalProduct.metadata)
-              ? (originalProduct.metadata as {
-                  isComposite?: boolean;
-                  components?: Array<{ productId: string | number; quantity: number }>;
-                })
-              : null;
-
-          if (
-            meta?.isComposite === true &&
-            Array.isArray(meta.components) &&
-            meta.components.length > 0
-          ) {
-            for (const comp of meta.components) {
-              const subProd = products.find(
-                (p: Product) => String(p.id) === String(comp.productId)
-              );
-              const reqCompQty = totalRequestedQty * (Number(comp.quantity) || 0);
-              if (subProd && reqCompQty > subProd.shopStock) {
-                posSounds.playError();
-                notify.warning(
-                  `المكون "${subProd.name}" المتوفر (${subProd.shopStock}) لا يكفي للكمية المطلوبة (${reqCompQty})`
-                );
-                return;
-              }
-            }
-          } else if (totalRequestedQty > originalProduct.shopStock) {
-            posSounds.playError();
-            notify.warning(
-              `المتوفر في المخزن: ${originalProduct.shopStock} فقط — لا يمكن إضافة المزيد`
-            );
-            return;
-          }
+      if (
+        newQty > 0 &&
+        newQty > item.qty &&
+        !canBypassStockGuard(item, { allowNegativeStock, isReturnMode: false })
+      ) {
+        const candidateCart = cartLogic.cart.map((i: CartItem) =>
+          i.cartItemId === cartItemId ? { ...i, qty: newQty } : i
+        );
+        const stockCheck = checkCartStockAvailability(candidateCart, products);
+        if (!stockCheck.ok) {
+          posSounds.playError();
+          notify.warning(stockCheck.message);
+          return;
         }
       }
 
@@ -1017,43 +990,20 @@ export default function POSModule({
           Boolean(i.isWholesale) === Boolean(options?.isWholesale) &&
           (i.packBarcode || '') === (options?.packBarcode || '')
       );
-      const totalExistingQty = cartLogic.cart
-        .filter((i: CartItem) => String(i.id) === String(product.id))
-        .reduce((sum: number, i: CartItem) => sum + (i.qty > 0 ? i.qty : 0), 0);
-      const expectedQty = totalExistingQty + qty;
-
-      if (!allowNegativeStock && !cartLogic.isReturnMode && product.barcode !== '999999999') {
-        const meta =
-          product.metadata &&
-          typeof product.metadata === 'object' &&
-          !Array.isArray(product.metadata)
-            ? (product.metadata as {
-                isComposite?: boolean;
-                components?: Array<{ productId: string | number; quantity: number }>;
-              })
-            : null;
-
-        if (
-          meta?.isComposite === true &&
-          Array.isArray(meta.components) &&
-          meta.components.length > 0
-        ) {
-          for (const comp of meta.components) {
-            const subProd = products.find((p: Product) => String(p.id) === String(comp.productId));
-            const reqCompQty = expectedQty * (Number(comp.quantity) || 0);
-            if (subProd && reqCompQty > subProd.shopStock) {
-              posSounds.playError();
-              notify.warning(
-                `المكون "${subProd.name}" المتوفر (${subProd.shopStock}) لا يكفي للكمية المطلوبة (${reqCompQty})`
-              );
-              return;
-            }
-          }
-        } else if (expectedQty > product.shopStock) {
+      if (
+        !canBypassStockGuard(product, { allowNegativeStock, isReturnMode: cartLogic.isReturnMode })
+      ) {
+        const candidateCart = [
+          ...cartLogic.cart,
+          {
+            ...product,
+            qty,
+          },
+        ];
+        const stockCheck = checkCartStockAvailability(candidateCart, products);
+        if (!stockCheck.ok) {
           posSounds.playError();
-          notify.warning(
-            `المخزون المتوفر (${product.shopStock}) لا يكفي للكمية المطلوبة (${expectedQty})`
-          );
+          notify.warning(stockCheck.message);
           logger.warn(
             `[Stock Guard] المنتج "${product.name}" غير متوفر في المخزون بالكمية المطلوبة.`
           );
@@ -1389,6 +1339,7 @@ export default function POSModule({
               categories={categories}
               onProductSelect={stableOnProductSelect}
               allowNegativeStock={allowNegativeStock}
+              isReturnMode={cartLogic.isReturnMode}
               resetSignal={resetSignal}
               cart={cartLogic.cart}
               isAnyModalOpen={isAnyModalOpen}
@@ -1557,93 +1508,38 @@ export default function POSModule({
         isOpen={isHeldCartsOpen}
         onClose={() => setIsHeldCartsOpen(false)}
         activeCartItemsCount={cartLogic.cart.length}
-        onResume={(resumedCart, mode = 'replace') => {
-          if (mode === 'hold_and_replace' && cartLogic.cart.length > 0) {
-            // Auto-suspend the current active cart to prevent item loss
-            const currentCartSnapshot = [...cartLogic.cart];
-            const currentCustomerSnapshot = selectedCustomer;
-            const currentMethod = cartLogic.paymentMethod;
-            const currentReturnMode = cartLogic.isReturnMode;
-            const currentDiscount = cartLogic.globalDiscount;
-            const localId = `local_${uuid()}`;
-
-            setHeldCarts((prev: HeldCart[]) => [
-              ...prev,
-              {
-                id: localId,
-                timestamp: Date.now(),
-                cart: currentCartSnapshot,
-                customer: currentCustomerSnapshot,
-                paymentMethod: currentMethod,
-                isReturnMode: currentReturnMode,
-                globalDiscount: currentDiscount,
-              },
-            ]);
-
-            // Background sync with server if available
-            CartsAPI.suspend(
-              currentCartSnapshot,
-              currentCustomerSnapshot?.id as number | undefined,
-              undefined,
-              {
-                isReturnMode: currentReturnMode,
-                paymentMethod: currentMethod,
-                globalDiscount: currentDiscount,
-              }
-            ).catch(() => {});
-            notify.info('تم حفظ السلة الحالية في السلات المعلقة');
+        onBeforeResume={(resumedCart, mode = 'replace') => {
+          if (allowNegativeStock) return true;
+          if (mode === 'merge' && cartLogic.cart.length > 0) {
+            if (cartLogic.isReturnMode) return true;
+            const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, false);
+            const stockCheck = checkCartStockAvailability(merged, products);
+            if (!stockCheck.ok) {
+              posSounds.playError();
+              notify.warning(stockCheck.message);
+              return false;
+            }
+            return true;
           }
-
+          if (resumedCart.isReturnMode) return true;
+          const stockCheck = checkCartStockAvailability(resumedCart.cart, products);
+          if (!stockCheck.ok) {
+            posSounds.playError();
+            notify.warning(stockCheck.message);
+            return false;
+          }
+          return true;
+        }}
+        onResume={(resumedCart, mode = 'replace') => {
           if (mode === 'merge' && cartLogic.cart.length > 0) {
             const targetReturnMode = cartLogic.isReturnMode;
-            const merged = [...cartLogic.cart];
-            for (const rawItem of resumedCart.cart) {
-              const absQty = Math.abs(rawItem.qty);
-              const normalizedItem: CartItem = {
-                ...rawItem,
-                qty: targetReturnMode ? -absQty : absQty,
-              };
-              const existingIdx = merged.findIndex(
-                existing =>
-                  existing.id === normalizedItem.id &&
-                  Boolean(existing.isWholesale) === Boolean(normalizedItem.isWholesale) &&
-                  Boolean(existing.isSemiWholesale) === Boolean(normalizedItem.isSemiWholesale) &&
-                  (existing.packBarcode || '') === (normalizedItem.packBarcode || '') &&
-                  !existing.isScale &&
-                  !normalizedItem.isScale &&
-                  existing.barcode !== '999999999' &&
-                  normalizedItem.barcode !== '999999999' &&
-                  !existing.isManualPrice &&
-                  !normalizedItem.isManualPrice
-              );
-              if (existingIdx >= 0 && merged[existingIdx]) {
-                merged[existingIdx] = {
-                  ...merged[existingIdx]!,
-                  qty: merged[existingIdx]!.qty + normalizedItem.qty,
-                };
-              } else {
-                merged.push(normalizedItem);
-              }
-            }
+            const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, targetReturnMode);
             if (!allowNegativeStock && !targetReturnMode) {
-              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
-              for (const row of merged) {
-                if (row.qty > 0 && row.barcode !== '999999999') {
-                  const key = String(row.id);
-                  const cur = qtyByProd.get(key);
-                  qtyByProd.set(key, {
-                    name: row.name,
-                    totalQty: (cur?.totalQty || 0) + row.qty,
-                  });
-                }
-              }
-              for (const [idKey, info] of qtyByProd.entries()) {
-                const prod = products.find((p: Product) => String(p.id) === idKey);
-                if (prod && info.totalQty > prod.shopStock) {
-                  notify.warning(
-                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                  );
-                }
+              const stockCheck = checkCartStockAvailability(merged, products);
+              if (!stockCheck.ok) {
+                posSounds.playError();
+                notify.warning(stockCheck.message);
+                return false;
               }
             }
             cartLogic.restoreCart(
@@ -1657,26 +1553,48 @@ export default function POSModule({
               );
             }
           } else {
-            if (!allowNegativeStock) {
-              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
-              for (const row of resumedCart.cart) {
-                if (row.qty > 0 && row.barcode !== '999999999') {
-                  const key = String(row.id);
-                  const cur = qtyByProd.get(key);
-                  qtyByProd.set(key, {
-                    name: row.name,
-                    totalQty: (cur?.totalQty || 0) + row.qty,
-                  });
-                }
+            if (!allowNegativeStock && !resumedCart.isReturnMode) {
+              const stockCheck = checkCartStockAvailability(resumedCart.cart, products);
+              if (!stockCheck.ok) {
+                posSounds.playError();
+                notify.warning(stockCheck.message);
+                return false;
               }
-              for (const [idKey, info] of qtyByProd.entries()) {
-                const prod = products.find((p: Product) => String(p.id) === idKey);
-                if (prod && info.totalQty > prod.shopStock) {
-                  notify.warning(
-                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                  );
+            }
+            if (mode === 'hold_and_replace' && cartLogic.cart.length > 0) {
+              // Auto-suspend the current active cart to prevent item loss
+              const currentCartSnapshot = [...cartLogic.cart];
+              const currentCustomerSnapshot = selectedCustomer;
+              const currentMethod = cartLogic.paymentMethod;
+              const currentReturnMode = cartLogic.isReturnMode;
+              const currentDiscount = cartLogic.globalDiscount;
+              const localId = `local_${uuid()}`;
+
+              setHeldCarts((prev: HeldCart[]) => [
+                ...prev,
+                {
+                  id: localId,
+                  timestamp: Date.now(),
+                  cart: currentCartSnapshot,
+                  customer: currentCustomerSnapshot,
+                  paymentMethod: currentMethod,
+                  isReturnMode: currentReturnMode,
+                  globalDiscount: currentDiscount,
+                },
+              ]);
+
+              // Background sync with server if available
+              CartsAPI.suspend(
+                currentCartSnapshot,
+                currentCustomerSnapshot?.id as number | undefined,
+                undefined,
+                {
+                  isReturnMode: currentReturnMode,
+                  paymentMethod: currentMethod,
+                  globalDiscount: currentDiscount,
                 }
-              }
+              ).catch(() => {});
+              notify.info('تم حفظ السلة الحالية في السلات المعلقة');
             }
             cartLogic.restoreCart(
               resumedCart.cart,
