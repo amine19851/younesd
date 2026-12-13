@@ -9,13 +9,15 @@ import { ChevronDown, ChevronUp, ShoppingBag, User, Clock, Play, Trash2 } from '
 type HeldCartsPanelProps = {
   isOpen: boolean;
   onClose: () => void;
-  onResume: (cart: HeldCart, mode?: 'replace' | 'merge' | 'hold_and_replace') => void;
+  onBeforeResume?: (cart: HeldCart, mode?: 'replace' | 'merge' | 'hold_and_replace') => boolean;
+  onResume: (cart: HeldCart, mode?: 'replace' | 'merge' | 'hold_and_replace') => boolean | void;
   activeCartItemsCount?: number;
 };
 
 export default function HeldCartsPanel({
   isOpen,
   onClose,
+  onBeforeResume,
   onResume,
   activeCartItemsCount = 0,
 }: HeldCartsPanelProps) {
@@ -85,6 +87,9 @@ export default function HeldCartsPanel({
     mode: 'replace' | 'merge' | 'hold_and_replace' = 'replace'
   ) => {
     if (actioningId) return;
+    if (onBeforeResume && onBeforeResume(cart, mode) === false) {
+      return;
+    }
     if (activeCartItemsCount > 0 && mode === 'replace') {
       const confirmed = await notify.confirm(
         'السلة الحالية تحتوي على أصناف. هل تريد استبدالها بالسلة المعلقة؟'
@@ -112,13 +117,13 @@ export default function HeldCartsPanel({
         }
       }
 
-      if (mode === 'merge') {
-        onResume(cart, 'merge');
-      } else if (mode === 'hold_and_replace') {
-        onResume(cart, 'hold_and_replace');
-      } else {
-        onResume(cart);
-      }
+      const result =
+        mode === 'merge'
+          ? onResume(cart, 'merge')
+          : mode === 'hold_and_replace'
+            ? onResume(cart, 'hold_and_replace')
+            : onResume(cart);
+      if (result === false) return;
       setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
       onClose();
     } finally {

@@ -119,7 +119,7 @@ const defaultCategories = ['مشروبات', 'حلويات'];
 
 function renderProductGrid(props: Partial<React.ComponentProps<typeof ProductGrid>> = {}) {
   const onProductSelect = vi.fn();
-  render(
+  const result = render(
     <ProductGrid
       products={defaultProducts}
       categories={defaultCategories}
@@ -128,7 +128,7 @@ function renderProductGrid(props: Partial<React.ComponentProps<typeof ProductGri
       {...props}
     />
   );
-  return { onProductSelect };
+  return { onProductSelect, ...result };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -614,5 +614,110 @@ describe('ProductGrid', () => {
     });
 
     expect(onProductSelect).toHaveBeenCalledTimes(2);
+  });
+
+  /* ─── 24. المنتج المركّب يعتمد على مخزون مكوناته وليس shopStock=0 ─── */
+  it('يفعّل المنتج المركّب عندما تتوفر مكوناته ويعطّله عند نقص أحدها', () => {
+    const sugar = makeProduct({ id: 701, name: 'سكر', shopStock: 6 });
+    const tea = makeProduct({ id: 702, name: 'شاي', shopStock: 4 });
+    const giftSet = makeProduct({
+      id: 703,
+      name: 'عرض شاي وسكر',
+      barcode: '7770001',
+      shopStock: 0,
+      metadata: {
+        isComposite: true,
+        components: [
+          { productId: 701, quantity: 2 }, // سعة 3
+          { productId: 702, quantity: 2 }, // سعة 2 -> الحد الأدنى 2
+        ],
+      },
+    });
+    const depletedSet = makeProduct({
+      id: 704,
+      name: 'عرض نافد',
+      barcode: '7770002',
+      shopStock: 0,
+      metadata: {
+        isComposite: true,
+        components: [
+          { productId: 701, quantity: 2 },
+          { productId: 702, quantity: 5 }, // متاح 4 < 5 -> سعة 0
+        ],
+      },
+    });
+
+    const { onProductSelect } = renderProductGrid({
+      products: [sugar, tea, giftSet, depletedSet],
+      allowNegativeStock: false,
+    });
+
+    const tiles = screen.getAllByTestId('product-tile');
+    const activeTile = tiles.find(el => el.textContent?.includes('عرض شاي وسكر'));
+    const emptyTile = tiles.find(el => el.textContent?.includes('عرض نافد'));
+
+    expect(activeTile).toHaveTextContent('2');
+    expect(emptyTile).toHaveTextContent('نفد');
+
+    fireEvent.click(activeTile!);
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+    expect(onProductSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 703 }), 1, false);
+
+    fireEvent.click(emptyTile!);
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+
+    const searchInput = screen.getByPlaceholderText(
+      'ابحث بالاسم أو امسح الباركود...'
+    ) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: '7770001' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onProductSelect).toHaveBeenCalledTimes(2);
+
+    // الفرز حسب المخزون يرتب المركّب حسب سعته الفعلية
+    fireEvent.change(searchInput, { target: { value: '' } });
+    const sortSelect = screen.getByTestId('product-sort-select') as HTMLSelectElement;
+    fireEvent.change(sortSelect, { target: { value: 'stock-desc' } });
+    const sortedTiles = screen.getAllByTestId('product-tile');
+    expect(sortedTiles[0]).toHaveTextContent('سكر'); // 6
+    expect(sortedTiles[1]).toHaveTextContent('شاي'); // 4
+    expect(sortedTiles[2]).toHaveTextContent('عرض شاي وسكر'); // effective 2
+    expect(sortedTiles[3]).toHaveTextContent('عرض نافد'); // effective 0
+  });
+
+  /* ─── 25. وضع المرتجع ومتفرقات 999999999 يسمحان بإضافة منتج رصيده 0 ─── */
+  it('يسمح بإضافة منتج رصيده 0 في وضع الإرجاع أو عند باركود 999999999', () => {
+    const outItem = makeProduct({ id: 801, name: 'عصير نافد', barcode: '8880001', shopStock: 0 });
+    const miscItem = makeProduct({ id: 802, name: 'متفرقات', barcode: '999999999', shopStock: 0 });
+
+    // وضع البيع العادي: المتفرقات مسموحة والنافد ممنوع
+    const { onProductSelect, rerender } = renderProductGrid({
+      products: [outItem, miscItem],
+      allowNegativeStock: false,
+      isReturnMode: false,
+    });
+    const tiles = screen.getAllByTestId('product-tile');
+    fireEvent.click(tiles[0]!); // outItem -> blocked
+    fireEvent.click(tiles[1]!); // miscItem -> allowed
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+    expect(onProductSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 802 }), 1, false);
+
+    // وضع المرتجع: يسمح بإضافة المنتج النافد لإرجاعه
+    rerender(
+      <ProductGrid
+        products={[outItem, miscItem]}
+        categories={[]}
+        cart={[]}
+        onProductSelect={onProductSelect}
+        allowNegativeStock={false}
+        isReturnMode={true}
+      />
+    );
+    fireEvent.click(screen.getAllByTestId('product-tile')[0]!);
+    expect(onProductSelect).toHaveBeenCalledTimes(2);
+    expect(onProductSelect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 801 }),
+      1,
+      false
+    );
   });
 });
