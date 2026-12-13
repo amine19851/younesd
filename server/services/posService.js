@@ -430,6 +430,21 @@ function createSale(payload, ctx) {
       const promoCartLines = [];
       const taxPolicy = getTaxPolicy(db);
       const cartProductCache = preloadCartProducts(db, cart);
+      const remainingShopStockById = new Map();
+      const getLiveShopStock = productRow => {
+        const key = String(productRow.id);
+        if (!remainingShopStockById.has(key)) {
+          remainingShopStockById.set(key, Number(productRow.shopStock) || 0);
+        }
+        return remainingShopStockById.get(key);
+      };
+      const reserveShopStock = (productRow, deltaQty) => {
+        const key = String(productRow.id);
+        const current = getLiveShopStock(productRow);
+        const next = current - deltaQty;
+        remainingShopStockById.set(key, next);
+        return { before: current, after: next };
+      };
 
       cart.forEach(item => {
         let prod = cartProductCache.getProductForItem(item);
@@ -478,7 +493,11 @@ function createSale(payload, ctx) {
             if (!subProd) throw new Error(`Component ${comp.productId} not found`);
             const reqQty = comp.quantity * qty;
             const subBuyCents = requireCents(subProd, 'buyPriceCents', `مكوّن ${subProd.name}`);
-            const { before, isOversold } = evaluateLineStock(subProd, reqQty);
+            const currentSubStock = getLiveShopStock(subProd);
+            const { before, isOversold } = evaluateLineStock(
+              { shopStock: currentSubStock },
+              reqQty
+            );
             if (isOversold) {
               throw new InsufficientStockError({
                 productId: subProd.id,
@@ -487,6 +506,7 @@ function createSale(payload, ctx) {
                 requested: reqQty,
               });
             }
+            reserveShopStock(subProd, reqQty);
             lineBuyCents += Math.round(subBuyCents * comp.quantity);
             compositeComponents.push({
               subProd,
@@ -496,7 +516,8 @@ function createSale(payload, ctx) {
             });
           });
         } else {
-          const { before, isOversold } = evaluateLineStock(prod, qty);
+          const currentProdStock = getLiveShopStock(prod);
+          const { before, isOversold } = evaluateLineStock({ shopStock: currentProdStock }, qty);
           if (isOversold) {
             throw new InsufficientStockError({
               productId: prod.id,
@@ -505,6 +526,7 @@ function createSale(payload, ctx) {
               requested: qty,
             });
           }
+          reserveShopStock(prod, qty);
         }
         let lineSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
 
@@ -596,7 +618,7 @@ function createSale(payload, ctx) {
           // Update main composite product history only, zero stock deduction
           upsertDailySales.run(prod.id, todayStr, qty);
         } else {
-          updateStock.run(qty, prod.id); // may go negative on purpose
+          updateStock.run(qty, prod.id);
           upsertDailySales.run(prod.id, todayStr, qty);
 
           // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
