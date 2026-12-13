@@ -24,6 +24,11 @@ import { isTransientNetworkError } from '../../../../shared/utils/offlineMutatio
 
 import { QuickEditProductModal } from './QuickEditProductModal';
 import { QuickAddProductModal } from './QuickAddProductModal';
+import {
+  buildProductsByIdMap,
+  canBypassStockGuard,
+  getEffectiveShopStock,
+} from '../utils/stockAvailability';
 
 // 1. مكون البطاقة المعزول (يمنع التشنج)
 const getAvatarColor = (name: string) => {
@@ -57,6 +62,8 @@ const MemoizedProductCard = React.memo(
     onEdit,
     isFocused,
     allowNegativeStock,
+    isReturnMode = false,
+    effectiveStock,
     showImage = true,
     density = 'auto',
   }: {
@@ -67,6 +74,8 @@ const MemoizedProductCard = React.memo(
     onEdit?: (p: Product) => void;
     isFocused?: boolean;
     allowNegativeStock?: boolean;
+    isReturnMode?: boolean;
+    effectiveStock?: number;
     showImage?: boolean;
     density?: GridDensity;
   }) => {
@@ -81,10 +90,11 @@ const MemoizedProductCard = React.memo(
       }
     }, [isFocused]);
 
-    const isOut = product.shopStock <= 0;
-    const isDisabled = isOut && !allowNegativeStock;
+    const availableStock = effectiveStock ?? product.shopStock;
+    const isOut = availableStock <= 0;
+    const isDisabled = isOut && !canBypassStockGuard(product, { allowNegativeStock, isReturnMode });
     const minSt = product.minStock || 5;
-    const isLow = !isOut && product.shopStock <= minSt;
+    const isLow = !isOut && availableStock <= minSt;
 
     const cardHeight = !showImage
       ? density === 'compact'
@@ -167,7 +177,7 @@ const MemoizedProductCard = React.memo(
                   : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
             }`}
             >
-              {isOut ? 'نفد' : product.shopStock}
+              {isOut ? 'نفد' : availableStock}
             </span>
 
             {/* Cart qty badge */}
@@ -206,7 +216,7 @@ const MemoizedProductCard = React.memo(
                   : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
             }`}
             >
-              {isOut ? 'نفد' : product.shopStock}
+              {isOut ? 'نفد' : availableStock}
             </span>
             <div className="flex items-center gap-1">
               {inCartQty > 0 && (
@@ -273,6 +283,7 @@ export interface ProductGridProps {
     options?: CartAddOptions
   ) => void;
   allowNegativeStock?: boolean;
+  isReturnMode?: boolean;
   resetSignal?: number;
   isAnyModalOpen?: boolean;
 }
@@ -286,6 +297,7 @@ export const ProductGrid = React.memo(
     cart = [],
     onProductSelect,
     allowNegativeStock: propAllowNegativeStock,
+    isReturnMode = false,
     resetSignal,
     isAnyModalOpen = false,
   }: ProductGridProps) => {
@@ -329,6 +341,7 @@ export const ProductGrid = React.memo(
       !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
     const canQuickAdd = !currentUser?.role?.name || currentUser.role.name === 'admin';
     const { config: displayConfig } = useDisplaySettings();
+    const productsById = useMemo(() => buildProductsByIdMap(products), [products]);
 
     // searchQuery state removed for performance. using input ref instead.
     const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -670,8 +683,11 @@ export const ProductGrid = React.memo(
         // 1. Keyboard focused item in the grid
         if (focusedIndex >= 0 && visibleProducts[focusedIndex]) {
           const selectedProduct = visibleProducts[focusedIndex];
-          const isOutOfStock = selectedProduct.shopStock <= 0;
-          if (isOutOfStock && !allowNegativeStock) {
+          const isOutOfStock = getEffectiveShopStock(selectedProduct, productsById) <= 0;
+          if (
+            isOutOfStock &&
+            !canBypassStockGuard(selectedProduct, { allowNegativeStock, isReturnMode })
+          ) {
             posSounds.playError();
             notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
@@ -694,8 +710,11 @@ export const ProductGrid = React.memo(
             ? parseBarcodeOrScale(normalizedQuery, products, scaleOptions)
             : null);
         if (result) {
-          const isOutOfStock = result.product.shopStock <= 0;
-          if (isOutOfStock && !allowNegativeStock) {
+          const isOutOfStock = getEffectiveShopStock(result.product, productsById) <= 0;
+          if (
+            isOutOfStock &&
+            !canBypassStockGuard(result.product, { allowNegativeStock, isReturnMode })
+          ) {
             posSounds.playError();
             notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
@@ -716,8 +735,11 @@ export const ProductGrid = React.memo(
         // 3. Exactly one matching product
         if (visibleProducts.length === 1) {
           const singleProduct = visibleProducts[0]!;
-          const isOutOfStock = singleProduct.shopStock <= 0;
-          if (isOutOfStock && !allowNegativeStock) {
+          const isOutOfStock = getEffectiveShopStock(singleProduct, productsById) <= 0;
+          if (
+            isOutOfStock &&
+            !canBypassStockGuard(singleProduct, { allowNegativeStock, isReturnMode })
+          ) {
             posSounds.playError();
             notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
@@ -812,11 +834,14 @@ export const ProductGrid = React.memo(
             (a, b) => (b.sellPrice ?? b.price ?? 0) - (a.sellPrice ?? a.price ?? 0)
           );
         case 'stock-desc':
-          return sorted.sort((a, b) => (b.shopStock ?? 0) - (a.shopStock ?? 0));
+          return sorted.sort(
+            (a, b) =>
+              getEffectiveShopStock(b, productsById) - getEffectiveShopStock(a, productsById)
+          );
         default:
           return sorted;
       }
-    }, [indexedProducts, selectedCategory, debouncedQuery, sortBy]);
+    }, [indexedProducts, productsById, selectedCategory, debouncedQuery, sortBy]);
 
     // Intentional: Manual memoization prevents expensive re-renders of the grid
     const visibleProducts = useMemo(
@@ -1199,6 +1224,8 @@ export const ProductGrid = React.memo(
                           onEdit={canQuickEdit ? setEditingProduct : undefined}
                           isFocused={index === focusedIndex}
                           allowNegativeStock={allowNegativeStock}
+                          isReturnMode={isReturnMode}
+                          effectiveStock={getEffectiveShopStock(product, productsById)}
                           showImage={displayConfig.showProductImages}
                           density={displayConfig.gridDensity}
                         />
@@ -1232,6 +1259,8 @@ export const ProductGrid = React.memo(
                     onEdit={canQuickEdit ? setEditingProduct : undefined}
                     isFocused={index === focusedIndex}
                     allowNegativeStock={allowNegativeStock}
+                    isReturnMode={isReturnMode}
+                    effectiveStock={getEffectiveShopStock(product, productsById)}
                     showImage={displayConfig.showProductImages}
                     density={displayConfig.gridDensity}
                   />
