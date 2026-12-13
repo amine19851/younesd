@@ -125,4 +125,28 @@ describe('HeldCartsPanel Component', () => {
     expect(badges.length).toBeGreaterThan(0);
     expect(badges[0]?.textContent).toContain('معلقة منذ');
   });
+
+  it('aborts before calling CartsAPI.resume when onBeforeResume returns false', async () => {
+    const onBeforeResume = vi.fn().mockReturnValue(false);
+    const onResume = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <HeldCartsPanel
+        isOpen={true}
+        onClose={onClose}
+        onBeforeResume={onBeforeResume}
+        onResume={onResume}
+      />
+    );
+
+    const resumeBtns = screen.getAllByText('استئناف');
+    fireEvent.click(resumeBtns[0]!);
+
+    await waitFor(() => {
+      expect(onBeforeResume).toHaveBeenCalledWith(mockHeldCarts[0], 'replace');
+    });
+    expect(CartsAPI.resume).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

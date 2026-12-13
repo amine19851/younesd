@@ -304,10 +304,7 @@ function App() {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
-  const [allowNegativeStock, _setAllowNegativeStock] = usePersistedState<boolean>(
-    'younes_negstock',
-    false
-  );
+  const allowNegativeStock = false;
 
   // إعدادات الخادم والاتصال
   const defaultIp =
