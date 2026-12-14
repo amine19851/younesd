@@ -4,8 +4,11 @@ import {
   buildProductsByIdMap,
   canBypassStockGuard,
   checkCartStockAvailability,
+  evaluateCartStockPolicy,
   getEffectiveShopStock,
+  hasProductFefoBatches,
   parseCompositeMetadata,
+  resolveNegativeStockPolicy,
 } from '../stockAvailability';
 import type { CartItem, Product } from '../../../../../shared/types';
 
@@ -208,5 +211,99 @@ describe('stockAvailability utilities', () => {
       true
     );
     expect(mergedReturn[0]?.qty).toBe(-5);
+  });
+
+  it('evaluates negative stock policy modes (per_product, global, FEFO block, maxCap) and missing cost', () => {
+    expect(resolveNegativeStockPolicy(null)).toEqual({
+      mode: 'off',
+      maxCap: 0,
+      blockFefo: true,
+      requirePin: false,
+    });
+    expect(
+      resolveNegativeStockPolicy(
+        {
+          negativeStockMode: 'per_product',
+          negativeStockMaxCap: 5,
+          negativeStockBlockFefo: false,
+          requirePinForNegativeStock: true,
+        },
+        undefined
+      )
+    ).toEqual({
+      mode: 'per_product',
+      maxCap: 5,
+      blockFefo: false,
+      requirePin: true,
+    });
+    expect(resolveNegativeStockPolicy({ negativeStockMode: 'global' }, false).mode).toBe('off');
+    expect(resolveNegativeStockPolicy({ negativeStockMode: 'off' }, true).mode).toBe('global');
+
+    const regular = makeProd({
+      id: 1,
+      name: 'مياه',
+      shopStock: 1,
+      buyPrice: 0,
+      allowNegativeStock: false,
+    });
+    const allowed = makeProd({
+      id: 2,
+      name: 'خبز',
+      shopStock: 1,
+      buyPrice: 10,
+      allowNegativeStock: true,
+    });
+    const fefo = makeProd({
+      id: 3,
+      name: 'لبن',
+      shopStock: 1,
+      allowNegativeStock: true,
+      expiryBatches: [{ batchNo: 'B1', qty: 1, expiryDate: '2026-12-30' }],
+    });
+    expect(hasProductFefoBatches(fefo)).toBe(true);
+    expect(
+      canBypassStockGuard(regular, { negativeStockMode: 'per_product', blockFefo: true })
+    ).toBe(false);
+    expect(
+      canBypassStockGuard(allowed, { negativeStockMode: 'per_product', blockFefo: true })
+    ).toBe(true);
+    expect(canBypassStockGuard(fefo, { negativeStockMode: 'global', blockFefo: true })).toBe(false);
+
+    const perProdDenied = evaluateCartStockPolicy(
+      [makeCartRow({ id: 1, name: 'مياه', qty: 3 })],
+      [regular, allowed, fefo],
+      { mode: 'per_product', maxCap: 0, blockFefo: true }
+    );
+    expect(perProdDenied.ok).toBe(false);
+    if (!perProdDenied.ok) expect(perProdDenied.code).toBe('INSUFFICIENT_STOCK');
+
+    const fefoBlocked = evaluateCartStockPolicy(
+      [makeCartRow({ id: 3, name: 'لبن', qty: 3 })],
+      [regular, allowed, fefo],
+      { mode: 'global', maxCap: 0, blockFefo: true }
+    );
+    expect(fefoBlocked.ok).toBe(false);
+    if (!fefoBlocked.ok) expect(fefoBlocked.code).toBe('NEGATIVE_STOCK_FEFO_BLOCKED');
+
+    const capBlocked = evaluateCartStockPolicy(
+      [makeCartRow({ id: 2, name: 'خبز', qty: 7 })],
+      [regular, allowed, fefo],
+      { mode: 'per_product', maxCap: 4, blockFefo: true }
+    );
+    expect(capBlocked.ok).toBe(false);
+    if (!capBlocked.ok) expect(capBlocked.code).toBe('NEGATIVE_STOCK_CAP_EXCEEDED');
+
+    const allowedOversold = evaluateCartStockPolicy(
+      [makeCartRow({ id: 1, name: 'مياه', qty: 4 }), makeCartRow({ id: 2, name: 'خبز', qty: 3 })],
+      [regular, allowed, fefo],
+      { mode: 'global', maxCap: 5, blockFefo: false }
+    );
+    expect(allowedOversold.ok).toBe(true);
+    if (allowedOversold.ok) {
+      expect(allowedOversold.oversoldItems).toHaveLength(2);
+      expect(allowedOversold.oversoldItems[0]?.hasMissingCost).toBe(true);
+      expect(allowedOversold.oversoldItems[0]?.stockAfter).toBe(-3);
+      expect(allowedOversold.oversoldItems[1]?.oversoldQty).toBe(2);
+    }
   });
 });

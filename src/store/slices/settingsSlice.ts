@@ -16,9 +16,35 @@ import { logger } from '../../shared/utils/logger';
 import { SettingsAPI } from '../../api/client';
 import {
   parseSettings,
+  parseBoolean,
   sanitizeSettingsForServer,
   DEFAULT_SETTINGS,
+  VALID_NEGATIVE_STOCK_MODES,
+  type NegativeStockMode,
 } from '../../modules/Settings/parseSettings';
+
+function mergeSettingsPatch(
+  current: AppState['settings'],
+  patch: Record<string, unknown>
+): AppState['settings'] {
+  const normalizedPatch: Record<string, unknown> = { ...patch };
+  const hasMode = Object.prototype.hasOwnProperty.call(patch, 'negativeStockMode');
+  const hasAllow = Object.prototype.hasOwnProperty.call(patch, 'allowNegativeStock');
+
+  if (hasMode && typeof patch.negativeStockMode === 'string') {
+    const trimmed = patch.negativeStockMode.trim() as NegativeStockMode;
+    if (VALID_NEGATIVE_STOCK_MODES.has(trimmed)) {
+      normalizedPatch.negativeStockMode = trimmed;
+      normalizedPatch.allowNegativeStock = trimmed !== 'off';
+    }
+  } else if (hasAllow && !hasMode) {
+    const allowed = parseBoolean(patch.allowNegativeStock, false);
+    normalizedPatch.allowNegativeStock = allowed;
+    normalizedPatch.negativeStockMode = allowed ? 'global' : 'off';
+  }
+
+  return parseSettings({ ...current, ...normalizedPatch });
+}
 
 export const createSettingsSlice: StateCreator<
   AppState,
@@ -66,7 +92,7 @@ export const createSettingsSlice: StateCreator<
           : {};
       return {
         settings: {
-          ...parseSettings({ ...state.settings, ...newSettings }),
+          ...mergeSettingsPatch(state.settings, newSettings),
           _secrets: { ...prevSecrets, ...incomingSecrets },
         },
       };
@@ -90,7 +116,7 @@ export const createSettingsSlice: StateCreator<
         nextSecrets.geminiApiKey_set = true;
       }
       const updated = {
-        ...parseSettings({ ...current, ...sanitized }),
+        ...mergeSettingsPatch(current, sanitized),
         _secrets: nextSecrets,
       };
       set({ settings: updated });

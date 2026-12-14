@@ -33,6 +33,7 @@ interface UsePOSKeyboardShortcutsProps {
   isAnyModalOpen?: boolean;
   onReprintLastReceiptRef?: MutableRefObject<(() => void) | undefined>;
   onOpenCashDrawerRef?: MutableRefObject<(() => void) | undefined>;
+  requiresCheckoutModalRef?: MutableRefObject<boolean>;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -53,6 +54,7 @@ export function usePOSKeyboardShortcuts({
   isAnyModalOpen = false,
   onReprintLastReceiptRef,
   onOpenCashDrawerRef,
+  requiresCheckoutModalRef,
 }: UsePOSKeyboardShortcutsProps) {
   const isAnyModalOpenRef = useRef(isAnyModalOpen);
   useEffect(() => {
@@ -217,6 +219,8 @@ export function usePOSKeyboardShortcuts({
           if (cartLogicRef.current?.isReturnMode) {
             cartLogicRef.current.setPaymentMethod?.('cash');
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+          } else if (requiresCheckoutModalRef?.current) {
+            setIsCheckoutOpen(true);
           } else if (cartLogicRef.current?.paymentMethod === 'cash') {
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
           } else {
@@ -328,6 +332,7 @@ export function usePOSKeyboardShortcuts({
     currentShiftId,
     onReprintLastReceiptRef,
     onOpenCashDrawerRef,
+    requiresCheckoutModalRef,
   ]);
 }
 

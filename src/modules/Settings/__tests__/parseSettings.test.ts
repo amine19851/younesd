@@ -241,8 +241,35 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
       expect(reParsed.currency).toBe('د.ج');
       expect(reParsed.paperSize).toBe('80mm');
       expect(DEFAULT_SETTINGS.allowNegativeStock).toBe(false);
-      expect(parseSettings({ allowNegativeStock: 'true' }).allowNegativeStock).toBe(false);
-      expect(parseSettings({ allowNegativeStock: true }).allowNegativeStock).toBe(false);
+      expect(DEFAULT_SETTINGS.negativeStockMode).toBe('off');
+      expect(DEFAULT_SETTINGS.negativeStockMaxCap).toBe(0);
+      expect(DEFAULT_SETTINGS.negativeStockBlockFefo).toBe(true);
+      expect(DEFAULT_SETTINGS.requirePinForNegativeStock).toBe(false);
+      expect(parseSettings({ allowNegativeStock: 'true' }).allowNegativeStock).toBe(true);
+      expect(parseSettings({ allowNegativeStock: 'true' }).negativeStockMode).toBe('global');
+      expect(parseSettings({ negativeStockMode: 'per_product' }).allowNegativeStock).toBe(true);
+      expect(
+        parseSettings({ negativeStockMode: 'off', allowNegativeStock: 'true' }).allowNegativeStock
+      ).toBe(false);
+      expect(parseSettings({ negativeStockMaxCap: '9999999' }).negativeStockMaxCap).toBe(1000000);
+      expect(parseSettings({ negativeStockMaxCap: '-5' }).negativeStockMaxCap).toBe(0);
+      expect(parseSettings({ negativeStockBlockFefo: 'false' }).negativeStockBlockFefo).toBe(false);
+      expect(parseSettings({ requirePinForNegativeStock: '1' }).requirePinForNegativeStock).toBe(
+        true
+      );
+
+      const sanitizedNeg = sanitizeSettingsForServer({
+        negativeStockMode: 'per_product',
+        negativeStockMaxCap: 50,
+        negativeStockBlockFefo: 'false',
+        requirePinForNegativeStock: 'true',
+      });
+      expect(sanitizedNeg).toEqual({
+        negativeStockMode: 'per_product',
+        negativeStockMaxCap: 50,
+        negativeStockBlockFefo: false,
+        requirePinForNegativeStock: true,
+      });
     });
   });
 });
