@@ -24,6 +24,7 @@ import {
   CustomersAPI,
   DocumentsAPI,
   LedgerAPI,
+  SettingsAPI,
 } from '../api/client';
 import toast from 'react-hot-toast';
 
@@ -350,6 +351,11 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
         const requestOpts: ApiFetchOptions = { headers, retries: 0, skipAuthLogout: true };
 
+        const refreshedSettings = await safeOptionalRequest(SettingsAPI.getAll(requestOpts));
+        if (refreshedSettings?.success && refreshedSettings?.settings) {
+          useStore.getState().updateSettings(parseSettings(refreshedSettings.settings));
+        }
+
         if (lastSyncCursor) {
           await runDeltaSyncCatchup(headers);
         } else {
@@ -630,7 +636,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('settings_updated', (payload: Partial<AppState['settings']>) => {
       if (payload && typeof payload === 'object') {
-        updateSettings(parseSettings(payload));
+        updateSettings(payload);
       }
     });
 
