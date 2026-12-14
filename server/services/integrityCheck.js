@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { uploadsDir } = require('../config/paths');
+const { getNegativeStockPolicy } = require('./negativeStockPolicyService');
 
 module.exports = {
   runIntegrityChecks(db, opts = {}) {
@@ -265,24 +266,7 @@ module.exports = {
       }
     );
 
-    const getNegativeStockMode = () => {
-      try {
-        if (!hasTable('settings')) return 'off';
-        const modeRow = db
-          .prepare("SELECT value FROM settings WHERE key = 'negativeStockMode'")
-          .get();
-        const mode = String(modeRow?.value || '').trim();
-        if (mode === 'global' || mode === 'per_product' || mode === 'off') return mode;
-        const legacyRow = db
-          .prepare("SELECT value FROM settings WHERE key = 'allowNegativeStock'")
-          .get();
-        return String(legacyRow?.value || '').trim() === 'true' ? 'global' : 'off';
-      } catch {
-        return 'off';
-      }
-    };
-
-    const negativeStockMode = getNegativeStockMode();
+    const negativeStockMode = hasTable('settings') ? getNegativeStockPolicy(db).mode : 'off';
     const hasAllowNegativeCol = hasColumn('products', 'allowNegativeStock');
     let negativeCheckSeverity = 'warning';
     if (negativeStockMode === 'global') {
