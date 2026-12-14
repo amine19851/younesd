@@ -369,13 +369,20 @@ class ShiftsRepository {
         if (qty <= 0) continue;
 
         let unitCostCents = 0;
-        if (item.costCents != null && Number.isFinite(item.costCents) && item.costCents > 0) {
-          unitCostCents = item.costCents;
-        } else if (
+        const hasExplicitCostCents =
+          item.costCents != null &&
+          item.costCents !== '' &&
+          Number.isFinite(Number(item.costCents)) &&
+          Number(item.costCents) >= 0;
+        const hasExplicitCost =
           item.cost != null &&
+          item.cost !== '' &&
           Number.isFinite(Number(item.cost)) &&
-          Number(item.cost) > 0
-        ) {
+          Number(item.cost) >= 0;
+
+        if (hasExplicitCostCents) {
+          unitCostCents = Math.round(Number(item.costCents));
+        } else if (hasExplicitCost) {
           unitCostCents = Math.round(Number(item.cost) * 100);
         } else if (item.productId || item.id) {
           const prod = this.db
@@ -459,6 +466,109 @@ class ShiftsRepository {
       netProfitCents,
       grossMarginPercent,
       netMarginPercent,
+    };
+  }
+
+  /**
+   * Summarize negative-stock (oversold) sales occurring during a shift for the Z-Report.
+   * @param {string} shiftId
+   * @returns {{
+   *   oversoldSalesCount: number,
+   *   oversoldItemsCount: number,
+   *   totalOversoldQty: number,
+   *   hasZeroCostOversold: boolean,
+   *   items: Array<{
+   *     productId: number|string,
+   *     productName: string,
+   *     totalOversoldQty: number,
+   *     occurrences: number,
+   *     minStockAfter: number,
+   *     hasMissingCost: boolean,
+   *     lastSaleDocId: string
+   *   }>
+   * }}
+   */
+  getShiftOversoldSummary(shiftId) {
+    const sales = this.db
+      .prepare(
+        `SELECT id, details FROM documents
+         WHERE type = 'sale'
+           AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND json_valid(metadata) = 1
+           AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1
+           AND json_extract(metadata, '$.shiftId') = ?`
+      )
+      .all(shiftId);
+
+    let oversoldSalesCount = 0;
+    let totalOversoldQty = 0;
+    let hasZeroCostOversold = false;
+    const itemMap = new Map();
+
+    const mergeEntry = (entry, docId) => {
+      const pid = entry.productId ?? entry.id;
+      if (pid === undefined || pid === null) return;
+      const qty = Number(entry.oversoldQty || 0);
+      if (!(qty > 0)) return;
+      const mapKey = String(pid);
+      const existing = itemMap.get(mapKey);
+      const stockAfter = Number(entry.stockAfter ?? 0);
+      const missingCost = Boolean(
+        entry.hasMissingCost || (entry.costCents != null && Number(entry.costCents) === 0)
+      );
+      if (missingCost) hasZeroCostOversold = true;
+      totalOversoldQty += qty;
+
+      if (existing) {
+        existing.totalOversoldQty = Math.round((existing.totalOversoldQty + qty) * 1e6) / 1e6;
+        existing.occurrences += 1;
+        existing.minStockAfter = Math.min(existing.minStockAfter, stockAfter);
+        existing.hasMissingCost = existing.hasMissingCost || missingCost;
+        existing.lastSaleDocId = docId;
+      } else {
+        itemMap.set(mapKey, {
+          productId: pid,
+          productName: String(entry.productName || entry.name || `#${pid}`),
+          totalOversoldQty: Math.round(qty * 1e6) / 1e6,
+          occurrences: 1,
+          minStockAfter: stockAfter,
+          hasMissingCost: missingCost,
+          lastSaleDocId: docId,
+        });
+      }
+    };
+
+    for (const sale of sales) {
+      let details = {};
+      try {
+        details = JSON.parse(sale.details || '{}');
+      } catch {
+        details = {};
+      }
+      if (Array.isArray(details?.oversoldItems) && details.oversoldItems.length > 0) {
+        oversoldSalesCount += 1;
+        for (const entry of details.oversoldItems) {
+          mergeEntry(entry, sale.id);
+        }
+      } else {
+        const cart = Array.isArray(details) ? details : details?.cart || [];
+        const fallbackEntries = cart.filter(line => line && line.soldNegative === true);
+        if (fallbackEntries.length > 0) {
+          oversoldSalesCount += 1;
+          for (const line of fallbackEntries) {
+            mergeEntry(line, sale.id);
+          }
+        }
+      }
+    }
+
+    const items = Array.from(itemMap.values());
+    return {
+      oversoldSalesCount,
+      oversoldItemsCount: items.length,
+      totalOversoldQty: Math.round(totalOversoldQty * 1e6) / 1e6,
+      hasZeroCostOversold,
+      items,
     };
   }
 

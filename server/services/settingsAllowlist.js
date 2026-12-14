@@ -17,6 +17,10 @@ const PUBLIC_SETTING_KEYS = new Set([
   'barcodeSound', // Explicitly added
   'lockDate',
   'allowNegativeStock',
+  'negativeStockMode',
+  'negativeStockMaxCap',
+  'negativeStockBlockFefo',
+  'requirePinForNegativeStock',
   'printMode',
   'printerIp',
   'printerPort',
