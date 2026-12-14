@@ -9,6 +9,8 @@ import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
 import { computeCartPayableSummary } from '../../../../core/financial/taxMath';
 import { fromCents, toCents } from '../../../../core/financial/money';
 import { enqueue } from '../../../../db/outbox';
+import { PosAPI } from '../../../../api/client';
+import { evaluateCartStockPolicy, resolveNegativeStockPolicy } from '../utils/stockAvailability';
 import { uuid } from '../../../../lib/uuid';
 import { useStore } from '../../../../store/useStore';
 import { printerService, type PrinterConfig } from '../../../../core/hardware/printerService';
@@ -44,6 +46,8 @@ interface UseCheckoutSubmitProps {
   promoDiscountDzd?: number;
   loyaltyPolicy?: LoyaltyPolicy;
   taxPolicy?: TaxPolicy;
+  isOnline?: boolean;
+  onSupervisorPinError?: (msg: string | null) => void;
 }
 
 export function useCheckoutSubmit({
@@ -67,6 +71,8 @@ export function useCheckoutSubmit({
   promoDiscountDzd = 0,
   loyaltyPolicy,
   taxPolicy,
+  isOnline = true,
+  onSupervisorPinError,
 }: UseCheckoutSubmitProps) {
   return useCallback(
     async ({
@@ -180,6 +186,35 @@ export function useCheckoutSubmit({
           notify.error(
             `تجاوز الزبون الحد الائتماني المسموح به (${creditLimit.toLocaleString('fr-DZ')} دج). الدين النهائي المتوقع: ${mathResult.finalDebt.toLocaleString('fr-DZ')} دج.`
           );
+          return;
+        }
+      }
+
+      const storePolicySettings = useStore.getState()?.settings;
+      const negPolicy = resolveNegativeStockPolicy(storePolicySettings);
+      let needsOnlineSupervisorPin = false;
+      if (!isNetReturn && !isDebtSettlement && negPolicy.requirePin) {
+        const stockEval = evaluateCartStockPolicy(cartLogic.cart, products, negPolicy);
+        if (stockEval.ok && stockEval.oversoldItems.length > 0) {
+          needsOnlineSupervisorPin = true;
+        }
+      }
+
+      if (needsOnlineSupervisorPin) {
+        const offlineNow =
+          isOnline === false || (typeof navigator !== 'undefined' && navigator.onLine === false);
+        if (offlineNow) {
+          posSounds.playError();
+          notify.error(
+            'يتطلب تأكيد البيع بالسالب برمز المشرف اتصالاً مباشراً بالخادم ولا يمكن إتمامه أوفلاين'
+          );
+          return;
+        }
+        if (!supervisorPin || !supervisorPin.trim()) {
+          posSounds.playError();
+          const msg = 'يتطلب البيع بالسالب إدخال رمز المشرف (PIN) للتأكيد';
+          onSupervisorPinError?.(msg);
+          setIsCheckoutOpen(true);
           return;
         }
       }
@@ -343,53 +378,73 @@ export function useCheckoutSubmit({
             rollback: optimisticRollback,
           });
         } else {
-          await enqueue({
-            endpoint: '/api/checkout',
-            method: 'POST',
-            payload: {
-              clientDocId: newDocId,
-              cart: cartLogic.cart.map((i: CartItem) => {
-                const sendClientPrice = Boolean(
-                  i.isManualPrice || i.isScale || i.barcode === '999999999' || i.packBarcode
-                );
-                return {
-                  id: i.id,
-                  qty: i.qty,
-                  barcode: i.barcode,
-                  isScale: Boolean(i.isScale),
-                  isWholesale: Boolean(i.isWholesale),
-                  isSemiWholesale: Boolean(i.isSemiWholesale),
-                  isManualPrice: Boolean(i.isManualPrice),
-                  unitType: i.unitType,
-                  ...(sendClientPrice
-                    ? {
-                        price: i.price,
-                        priceCents: Math.round((i.price || 0) * 100),
-                      }
-                    : {}),
-                  ...(i.packBarcode ? { packBarcode: i.packBarcode } : {}),
-                  ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
-                };
-              }),
-              paymentMethod: cartLogic.paymentMethod,
-              customerId: selectedCustomer?.id ?? null,
-              amountPaid: advancePayment,
-              amountPaidCents: Math.round((advancePayment || 0) * 100),
-              cardPaid,
-              cardPaidCents: Math.round((cardPaid || 0) * 100),
-              addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
-              idempotencyKey,
-              clientTotal: netSaleTarget,
-              clientTotalCents: toCents(netSaleTarget),
-              globalDiscount: cartLogic.globalDiscount || 0,
-              globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
-              ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
-              ...(allowOverCreditLimit && isManagerOrAdmin ? { allowOverCreditLimit: true } : {}),
-              creditMarkupPct: cartLogic.creditMarkupPct,
-            },
+          const checkoutPayload: Record<string, unknown> = {
+            clientDocId: newDocId,
+            cart: cartLogic.cart.map((i: CartItem) => {
+              const sendClientPrice = Boolean(
+                i.isManualPrice || i.isScale || i.barcode === '999999999' || i.packBarcode
+              );
+              return {
+                id: i.id,
+                qty: i.qty,
+                barcode: i.barcode,
+                isScale: Boolean(i.isScale),
+                isWholesale: Boolean(i.isWholesale),
+                isSemiWholesale: Boolean(i.isSemiWholesale),
+                isManualPrice: Boolean(i.isManualPrice),
+                unitType: i.unitType,
+                ...(sendClientPrice
+                  ? {
+                      price: i.price,
+                      priceCents: Math.round((i.price || 0) * 100),
+                    }
+                  : {}),
+                ...(i.packBarcode ? { packBarcode: i.packBarcode } : {}),
+                ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
+              };
+            }),
+            paymentMethod: cartLogic.paymentMethod,
+            customerId: selectedCustomer?.id ?? null,
+            amountPaid: advancePayment,
+            amountPaidCents: Math.round((advancePayment || 0) * 100),
+            cardPaid,
+            cardPaidCents: Math.round((cardPaid || 0) * 100),
+            addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
             idempotencyKey,
-            rollback: optimisticRollback,
-          });
+            clientTotal: netSaleTarget,
+            clientTotalCents: toCents(netSaleTarget),
+            globalDiscount: cartLogic.globalDiscount || 0,
+            globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+            ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
+            ...(allowOverCreditLimit && isManagerOrAdmin ? { allowOverCreditLimit: true } : {}),
+            creditMarkupPct: cartLogic.creditMarkupPct,
+          };
+
+          if (needsOnlineSupervisorPin && supervisorPin?.trim()) {
+            const directRes = (await PosAPI.checkout({
+              ...checkoutPayload,
+              supervisorPin: supervisorPin.trim(),
+            })) as { document?: Partial<ErpDocument> } | null;
+            onSupervisorPinError?.(null);
+            newDoc.pendingSync = false;
+            if (directRes?.document?.id) {
+              newDoc.id = directRes.document.id;
+            }
+            if (directRes?.document?.details !== undefined) {
+              newDoc.details = directRes.document.details;
+            }
+            entries.forEach(entry => {
+              entry.pendingSync = false;
+            });
+          } else {
+            await enqueue({
+              endpoint: '/api/checkout',
+              method: 'POST',
+              payload: checkoutPayload,
+              idempotencyKey,
+              rollback: optimisticRollback,
+            });
+          }
         }
 
         setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
@@ -524,13 +579,42 @@ export function useCheckoutSubmit({
         posSounds.playError();
         logger.error('Failed to confirm sale:', err);
         // ترجمة أخطاء الخادم المنظمة إلى رسائل عربية واضحة
-        const apiErr = err as Record<string, unknown>;
+        const rawErr = err as { payload?: Record<string, unknown> } | Record<string, unknown>;
+        const apiErr = (
+          rawErr && typeof rawErr === 'object' && 'payload' in rawErr && rawErr.payload
+            ? rawErr.payload
+            : rawErr
+        ) as Record<string, unknown>;
         if (apiErr?.code === 'PRICE_BELOW_COST') {
           notify.error(`سعر "${apiErr.productName}" أقل من سعر الشراء — العملية مرفوضة`);
         } else if (apiErr?.code === 'INSUFFICIENT_STOCK') {
           notify.error(
             `المخزون غير كافٍ لـ "${apiErr.productName}" — المتوفر: ${apiErr.available}`
           );
+        } else if (apiErr?.code === 'NEGATIVE_STOCK_CAP_EXCEEDED') {
+          notify.error(
+            String(
+              apiErr.error ||
+                `تجاوز الحد الأقصى المسموح للبيع بالسالب للمنتج "${apiErr.productName}"`
+            )
+          );
+        } else if (apiErr?.code === 'NEGATIVE_STOCK_FEFO_BLOCKED') {
+          notify.error(
+            String(
+              apiErr.error ||
+                `لا يمكن البيع بالسالب للمنتج "${apiErr.productName}" لأنه يخضع لتتبع الصلاحية (FEFO)`
+            )
+          );
+        } else if (
+          apiErr?.code === 'NEGATIVE_STOCK_PIN_REQUIRED' ||
+          (apiErr?.code === 'INVALID_SUPERVISOR_PIN' && needsOnlineSupervisorPin)
+        ) {
+          const msg = String(
+            apiErr.error || 'رمز المشرف (PIN) مطلوب أو غير صحيح لتأكيد البيع بالسالب'
+          );
+          onSupervisorPinError?.(msg);
+          notify.error(msg);
+          setIsCheckoutOpen(true);
         } else if (
           apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
           apiErr?.code === 'INVALID_SUPERVISOR_PIN'
@@ -565,6 +649,8 @@ export function useCheckoutSubmit({
       promoDiscountDzd,
       loyaltyPolicy,
       taxPolicy,
+      isOnline,
+      onSupervisorPinError,
     ]
   );
 }

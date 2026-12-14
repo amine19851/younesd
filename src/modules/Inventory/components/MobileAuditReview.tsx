@@ -26,10 +26,11 @@ import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
 import type { Product } from '../../../shared/types';
+import { openPurchaseInvoiceForNegativeStock } from '../utils/negativeStockPurchaseDraft';
 
 function computeProductStatus(totalStock: number, minStock?: number): string {
   const threshold = minStock != null ? minStock : 5;
-  return totalStock === 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
+  return totalStock <= 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
 }
 
 export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
@@ -112,6 +113,12 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   };
 
   const handleApprove = async (count: PendingMobileCount) => {
+    if ((count.current_stock ?? 0) < 0) {
+      const confirmedNegative = await notify.confirm(
+        `تنبيه: الصنف "${count.product_name || count.barcode}" رصيده الدفتري سالب (${count.current_stock}). اعتماد الجرد سيسجّل الفارق كربح مخزون (Inventory Gain) بدلاً من تغطيته بفاتورة شراء. هل تريد المتابعة؟`
+      );
+      if (!confirmedNegative) return;
+    }
     setProcessingId(count.id);
     try {
       const res = await MobileAPI.approveCount(count.id);
@@ -321,6 +328,11 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
     return { total: counts.length, shortage, surplus, matching };
   }, [counts]);
+
+  const negativeBookCounts = useMemo(
+    () => counts.filter(c => (c.current_stock ?? 0) < 0),
+    [counts]
+  );
 
   // Search filtering
   const filteredCounts = useMemo(() => {
@@ -604,6 +616,23 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
+            {negativeBookCounts.length > 0 && (
+              <div className="m-4 mb-2 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
+                <span className="font-bold">
+                  تنبيه: توجد {negativeBookCounts.length} قراءات لأصناف رصيدها الدفتري سالب — اعتماد
+                  الجرد قبل تسجيل فاتورة الشراء يسجل الفارق كربح مخزون (Inventory Gain).
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPurchaseInvoiceForNegativeStock(negativeBookCounts, 'mobile-audit')
+                  }
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold transition-colors whitespace-nowrap"
+                >
+                  تغطية الأصناف السالبة بفاتورة شراء
+                </button>
+              </div>
+            )}
             <table className="w-full text-right text-sm">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700 text-xs font-black">
@@ -663,7 +692,26 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                         )}
                       </td>
                       <td className="p-4 text-center font-bold text-slate-700 dark:text-slate-300">
-                        {count.current_stock !== undefined ? count.current_stock : '-'}
+                        {count.current_stock !== undefined ? (
+                          <div className="inline-flex flex-col items-center gap-0.5">
+                            <span
+                              className={
+                                count.current_stock < 0
+                                  ? 'px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-black'
+                                  : ''
+                              }
+                            >
+                              {count.current_stock}
+                            </span>
+                            {count.current_stock < 0 && (
+                              <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                                رصيد دفتري سالب
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          '-'
+                        )}
                       </td>
                       <td className="p-4 text-center font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50/40 dark:bg-indigo-950/40 rounded-lg">
                         {count.counted_quantity}
@@ -675,8 +723,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                             {diff} (عجز)
                           </span>
                         ) : diff > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
-                            <ArrowUpRight className="w-3.5 h-3.5" />+{diff} (زيادة)
+                          <span
+                            className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold ${
+                              current < 0
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
+                            }`}
+                            title={current < 0 ? 'اعتماد الزيادة يسجّل Inventory Gain' : undefined}
+                          >
+                            <ArrowUpRight className="w-3.5 h-3.5" />+{diff} (
+                            {current < 0 ? 'تغطية جردية' : 'زيادة'})
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
