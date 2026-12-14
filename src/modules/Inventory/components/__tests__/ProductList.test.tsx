@@ -492,4 +492,53 @@ describe('ProductList Component', () => {
       mockProducts.splice(2);
     }
   });
+
+  it('[Wave N3] filters statusFilter="negative", displays real negative qty, and opens purchase draft', async () => {
+    const { useStore } = await import('../../../../store/useStore');
+    const negProd: Product = {
+      id: 'prod-neg-1',
+      name: 'شوكولاتة سالبة',
+      barcode: '7771234',
+      category: 'حلويات',
+      buyPrice: 75,
+      wholesalePrice: 90,
+      sellPrice: 110,
+      shopStock: -5,
+      warehouseStock: 0,
+      minStock: 2,
+      unitsPerPack: 1,
+      status: 'out',
+    };
+    mockProducts.push(negProd);
+
+    try {
+      render(
+        <ProductList
+          onEditProduct={mockOnEditProduct}
+          onDeleteProduct={mockOnDeleteProduct}
+          onAddBatch={mockOnAddBatch}
+          statusFilter="negative"
+          onClearStatusFilter={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/مخزون سالب \(بانتظار الفاتورة\)/)).toBeDefined();
+      expect(screen.getByText('شوكولاتة سالبة')).toBeDefined();
+      expect(screen.getByText('-5 (سالب)')).toBeDefined();
+      expect(screen.queryByText('حليب البقرة')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'تغطية بفاتورة شراء' }));
+      expect(useStore.getState().pendingPurchaseDraft?.items).toEqual([
+        expect.objectContaining({
+          productName: 'شوكولاتة سالبة',
+          qty: 5,
+          unitPrice: 75,
+        }),
+      ]);
+      useStore.getState().clearPendingPurchaseDraft?.();
+    } finally {
+      const idx = mockProducts.findIndex(p => p.id === 'prod-neg-1');
+      if (idx !== -1) mockProducts.splice(idx, 1);
+    }
+  });
 });

@@ -37,7 +37,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   type TabId = 'list' | 'operations' | 'batches' | 'reports' | 'mobile_audit';
   const [activeTab, setActiveTab] = useState<TabId>('list');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'negative'>('all');
+  const negativeStockCount =
+    (stats as { negativeStockCount?: number } | undefined)?.negativeStockCount ?? 0;
 
   const [isProductFormOpen, setIsProductFormOpen] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | number | null>(null);
@@ -138,7 +140,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <div
           onClick={() => {
             setActiveTab('list');
@@ -227,6 +229,29 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">نواقص المخزون</p>
             <p className="text-2xl font-bold text-rose-600 dark:text-rose-400 font-mono tabular-nums">
               {stats.lowStockCount}
+            </p>
+          </div>
+        </div>
+
+        <div
+          onClick={() => {
+            setActiveTab('list');
+            setStatusFilter('negative');
+          }}
+          className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-amber-400 dark:hover:border-amber-600 hover:shadow-md transition-all active:scale-[0.98] ${
+            activeTab === 'list' && statusFilter === 'negative'
+              ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/30 dark:bg-amber-950/30'
+              : 'border-slate-200 dark:border-slate-800'
+          }`}
+          title="تصفية وعرض الأصناف ذات المخزون السالب لتغطيتها بفاتورة شراء"
+        >
+          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div>
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">مخزون سالب</p>
+            <p className="text-2xl font-bold text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+              {negativeStockCount}
             </p>
           </div>
         </div>
