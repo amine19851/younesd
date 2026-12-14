@@ -35,9 +35,11 @@ async function enforceVoidPinPolicy(dbInstance, reqBody) {
       typeof (supervisorPin || pin) === 'string' ? (supervisorPin || pin).trim() : '';
     if (supplied) {
       const check = await verifySupervisorPin(dbInstance, supplied);
-      if (check.ok) return { ok: true, supervisorVerified: true };
+      if (check.ok) {
+        return { ok: true, supervisorVerified: true, supervisor: check.supervisor };
+      }
     }
-    return { ok: true, supervisorVerified: false };
+    return { ok: true, supervisorVerified: false, supervisor: null };
   }
   const check = await verifySupervisorPin(dbInstance, supervisorPin || pin);
   if (!check.ok) {
@@ -56,7 +58,7 @@ async function enforceVoidPinPolicy(dbInstance, reqBody) {
       error: 'رمز المشرف غير صحيح',
     };
   }
-  return { ok: true, supervisorVerified: true };
+  return { ok: true, supervisorVerified: true, supervisor: check.supervisor };
 }
 
 module.exports = {
