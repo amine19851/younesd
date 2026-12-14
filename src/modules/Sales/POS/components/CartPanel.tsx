@@ -25,6 +25,7 @@ import {
   Minimize2,
   ChevronDown,
   ChevronUp,
+  AlertTriangle,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -34,6 +35,7 @@ import { useDisplaySettings } from '../../../../shared/utils/displaySettings';
 import type { Customer, CartItem } from '../../../../shared/types';
 import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
 import { fromCents } from '../../../../core/financial/money';
+import type { CartOversoldItem } from '../utils/stockAvailability';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
 const CART_DENSITY_STORAGE_KEY = 'pos_cart_density';
@@ -54,6 +56,7 @@ interface CartItemRowProps {
   removeFromCart: (id: string) => void;
   updateQty: (id: string, qty: number) => void;
   toggleItemPriceMode?: (id: string) => void;
+  oversoldInfo?: CartOversoldItem;
 }
 
 const CartItemRow = React.memo(
@@ -72,6 +75,7 @@ const CartItemRow = React.memo(
     removeFromCart,
     updateQty,
     toggleItemPriceMode,
+    oversoldInfo,
   }: CartItemRowProps) => {
     return (
       <div
@@ -119,6 +123,22 @@ const CartItemRow = React.memo(
             {isNegative && (
               <span className="text-[9px] font-black text-red-600 bg-red-100 border border-red-200 px-1 py-0.2 rounded shrink-0">
                 إرجاع
+              </span>
+            )}
+            {!isNegative && oversoldInfo && (
+              <span
+                title={`الرصيد سينخفض إلى ${oversoldInfo.stockAfter}`}
+                className="text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-300 px-1 py-0.2 rounded shrink-0"
+              >
+                سالب ({oversoldInfo.stockAfter})
+              </span>
+            )}
+            {!isNegative && oversoldInfo?.hasMissingCost && (
+              <span
+                title="سعر الشراء 0 دج — يرجى تغطيته بفاتورة شراء"
+                className="text-[9px] font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 py-0.2 rounded shrink-0"
+              >
+                بلا تكلفة
               </span>
             )}
           </div>
@@ -354,6 +374,8 @@ interface CartPanelProps {
   taxPolicy?: CartTaxPolicy | null;
   isCartExpanded?: boolean;
   onToggleExpandCart?: () => void;
+  oversoldItems?: CartOversoldItem[];
+  requirePinForNegativeStock?: boolean;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = React.memo(
@@ -389,7 +411,16 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     taxPolicy = null,
     isCartExpanded = false,
     onToggleExpandCart,
+    oversoldItems = [],
+    requirePinForNegativeStock = false,
   }) => {
+    const oversoldByProductId = React.useMemo(() => {
+      const map = new Map<string, CartOversoldItem>();
+      for (const entry of oversoldItems) {
+        map.set(String(entry.productId), entry);
+      }
+      return map;
+    }, [oversoldItems]);
     const { config: displayConfig } = useDisplaySettings();
     const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
     const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
@@ -781,6 +812,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                     removeFromCart={removeFromCart}
                     updateQty={updateQty}
                     toggleItemPriceMode={toggleItemPriceMode}
+                    oversoldInfo={oversoldByProductId.get(String(item.id))}
                   />
                 );
               })}
@@ -812,6 +844,26 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             </button>
           )}
         </div>
+
+        {!isReturnMode && oversoldItems.length > 0 && (
+          <div
+            data-testid="cart-oversold-banner"
+            className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/50 border-t border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle size={13} className="text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                بيع بالسالب ({oversoldItems.length} صنف)
+                {requirePinForNegativeStock ? ' — يتطلب رمز المشرف' : ''}
+              </span>
+            </span>
+            {oversoldItems.some(i => i.hasMissingCost) && (
+              <span className="text-[10px] text-rose-700 dark:text-rose-300 font-black">
+                تنبيه: تكلفة شراء 0 دج
+              </span>
+            )}
+          </div>
+        )}
 
         {/* ── ZONE 4: COMPACT DIGITAL TOTAL STRIP (~50px) ────────────── */}
         {(() => {
