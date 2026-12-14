@@ -720,7 +720,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               docRefundCents += itRefundCents;
             });
 
-            const isCancelledStatus = r.status === 'cancelled' || r.status !== 'ملغاة' ? r.status === 'cancelled' || r.status === 'ملغاة' : false;
+            const isCancelledStatus = r.status === 'cancelled' || r.status === 'ملغاة';
             if (isCancelledStatus) {
               const headerRefundCents = readMoneyCents(r, 'amountCents', 'amount');
               let reversalProven =
@@ -1482,7 +1482,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           );
           const currentLedgerCogsCents = Math.max(
             0,
-            targetCumulativeLedgerCents - priorLedgerCogsCents
+            targetCumulativeLedgerCogsCents - priorLedgerCogsCents
           );
 
           const refundAmount = fromCents(refundAmountCents);
