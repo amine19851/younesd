@@ -1,5 +1,5 @@
 import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater } from '../storeTypes';
+import { AppState, ArrayUpdater, type PendingPurchaseDraft } from '../storeTypes';
 import { Supplier, PurchaseOrder, SupplierInvoice } from '../../data/procurementTypes';
 import { ErpDocument } from '../../shared/types';
 import { safeBulkPut } from '../../db/repositories/repository';
@@ -16,6 +16,7 @@ export const createProcurementSlice: StateCreator<
         | 'purchaseOrders'
         | 'supplierInvoices'
         | 'supplierReturns'
+        | 'pendingPurchaseDraft'
         | 'setSuppliers'
         | 'mergeSuppliersDelta'
         | 'setPurchaseOrders'
@@ -23,6 +24,8 @@ export const createProcurementSlice: StateCreator<
         | 'setSupplierInvoices'
         | 'upsertSupplierInvoice'
         | 'setSupplierReturns'
+        | 'setPendingPurchaseDraft'
+        | 'clearPendingPurchaseDraft'
       >
     : never
 > = (set, get) => ({
@@ -30,6 +33,12 @@ export const createProcurementSlice: StateCreator<
   purchaseOrders: [],
   supplierInvoices: [],
   supplierReturns: [],
+  pendingPurchaseDraft: null,
+
+  setPendingPurchaseDraft: (draft: PendingPurchaseDraft | null) =>
+    set({ pendingPurchaseDraft: draft }),
+
+  clearPendingPurchaseDraft: () => set({ pendingPurchaseDraft: null }),
 
   setSuppliers: async (updater: ArrayUpdater<Supplier>) => {
     const nextSuppliers = typeof updater === 'function' ? updater(get().suppliers) : updater;
