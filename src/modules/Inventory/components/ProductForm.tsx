@@ -47,6 +47,7 @@ type ProductFormData = {
   imageUrl: string;
   isComposite: boolean;
   components: Array<{ productId: string | number; quantity: number }>;
+  allowNegativeStock: boolean;
 };
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
@@ -173,6 +174,12 @@ export function ProductForm({
 }: ProductFormProps) {
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const storeSettings = useStore((state: AppState) => state?.settings);
+  const negativeStockMode = storeSettings?.negativeStockMode ?? 'off';
+  const negativeStockBlockFefo =
+    storeSettings?.negativeStockBlockFefo === undefined
+      ? true
+      : Boolean(storeSettings.negativeStockBlockFefo);
 
   const [formData, setFormData] = useState<ProductFormData>({
     name: '',
@@ -198,6 +205,7 @@ export function ProductForm({
     imageUrl: '',
     isComposite: false,
     components: [],
+    allowNegativeStock: false,
   });
 
   useBarcodeScanner(scannedBarcode => {
@@ -400,12 +408,14 @@ export function ProductForm({
   };
 
   const computedTotalStock = Number(formData.shopStock || 0) + Number(formData.warehouseStock || 0);
-  const stockStatusPreview =
-    computedTotalStock === 0
-      ? 'out'
-      : computedTotalStock <= Number(formData.minStock || 0)
-        ? 'low'
-        : 'good';
+  const stockStatusPreview: 'negative' | 'out' | 'low' | 'good' =
+    computedTotalStock < 0
+      ? 'negative'
+      : computedTotalStock === 0
+        ? 'out'
+        : computedTotalStock <= Number(formData.minStock || 0)
+          ? 'low'
+          : 'good';
 
   const lastInitKeyRef = useRef<string | null>(null);
   const [initialData, setInitialData] = useState<ProductFormData | null>(null);
@@ -460,6 +470,8 @@ export function ProductForm({
             p.expiryBatches?.[0]?.batchNo ||
             `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
           imageUrl: p.imageUrl || '',
+          allowNegativeStock:
+            p.allowNegativeStock === true || Number(p.allowNegativeStock || 0) === 1,
         };
       } else {
         loadedInitialData = {
@@ -486,6 +498,7 @@ export function ProductForm({
           expiryDate: '',
           batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
           imageUrl: '',
+          allowNegativeStock: false,
         };
       }
     } else {
@@ -513,6 +526,7 @@ export function ProductForm({
         expiryDate: '',
         batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
         imageUrl: '',
+        allowNegativeStock: false,
       };
     }
     setFormData(loadedInitialData);
@@ -857,7 +871,8 @@ export function ProductForm({
           isComposite: normalizedFormData.isComposite,
           components: normalizedFormData.components,
         },
-        status: (totalStock === 0
+        allowNegativeStock: Boolean(normalizedFormData.allowNegativeStock),
+        status: (totalStock <= 0
           ? 'out'
           : totalStock <= Number(normalizedFormData.minStock)
             ? 'low'
@@ -938,7 +953,8 @@ export function ProductForm({
             ]
           : [],
         salesHistory: [],
-        status: (totalStock === 0
+        allowNegativeStock: Boolean(normalizedFormData.allowNegativeStock),
+        status: (totalStock <= 0
           ? 'out'
           : totalStock <= Number(normalizedFormData.minStock)
             ? 'low'
@@ -1734,6 +1750,11 @@ export function ProductForm({
                       >
                         {computedTotalStock.toLocaleString('en-US')}
                       </motion.span>
+                      {stockStatusPreview === 'negative' && (
+                        <span className="px-2 py-1 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-lg">
+                          مخزون بالسالب
+                        </span>
+                      )}
                       {stockStatusPreview === 'out' && (
                         <span className="px-2 py-1 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg">
                           نفد
@@ -1823,6 +1844,38 @@ export function ProductForm({
                       onChange={e => setFormData({ ...formData, minStock: Number(e.target.value) })}
                       className="w-full px-4 py-2.5 bg-amber-50/50 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-amber-800 dark:text-amber-300 text-sm"
                     />
+                  </div>
+
+                  {/* السماح بالبيع بالسالب على مستوى المنتج */}
+                  <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-1.5">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        id="product-allow-negative-stock"
+                        type="checkbox"
+                        checked={Boolean(formData.allowNegativeStock)}
+                        onChange={e =>
+                          setFormData({ ...formData, allowNegativeStock: e.target.checked })
+                        }
+                        className="w-4 h-4 mt-0.5 text-amber-600 rounded border-slate-300 dark:border-slate-600"
+                      />
+                      <div className="flex-1">
+                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                          السماح بالبيع بالسالب لهذا المنتج
+                        </span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {negativeStockMode === 'off'
+                            ? 'ملاحظة: السياسة العامة في الإعدادات مغلقة حالياً، سيُفعّل هذا الإذن عند اختيار وضع «حسب المنتج».'
+                            : negativeStockMode === 'global'
+                              ? 'الوضع العام مفعّل حالياً لجميع الأصناف — حفظ هذا الخيار يُبقي الإذن جاهزاً لوضع «حسب المنتج».'
+                              : 'مفعّل على وضع «حسب المنتج» في إعدادات المتجر.'}
+                        </span>
+                        {negativeStockBlockFefo && formData.expiryDate && (
+                          <span className="block text-[11px] text-amber-700 dark:text-amber-300 font-bold mt-0.5">
+                            تنبيه: الأصناف ذات دفعات الصلاحية (FEFO) تبقى محمية حسب سياسة المتجر.
+                          </span>
+                        )}
+                      </div>
+                    </label>
                   </div>
 
                   {/* صورة المنتج */}
