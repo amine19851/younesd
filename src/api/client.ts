@@ -721,7 +721,8 @@ export type SaveSettingsResponse = {
 };
 
 export const SettingsAPI = {
-  getAll: () => apiFetch<{ success: boolean; settings: Record<string, unknown> }>('/api/settings'),
+  getAll: (options?: ApiFetchOptions) =>
+    apiFetch<{ success: boolean; settings: Record<string, unknown> }>('/api/settings', options),
   saveSettings: (settings: Record<string, unknown>) =>
     apiFetch<SaveSettingsResponse>('/api/settings', {
       method: 'POST',

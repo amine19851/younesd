@@ -229,6 +229,61 @@ export function generateShiftZReportCsv(
     lines.push('');
   }
 
+  if (
+    zReport.oversoldSummary &&
+    (zReport.oversoldSummary.oversoldSalesCount > 0 || zReport.oversoldSummary.items.length > 0)
+  ) {
+    const o = zReport.oversoldSummary;
+    lines.push('=== ملخص المبيعات بالمخزون السالب ===');
+    lines.push([escapeCsvField('البيان'), escapeCsvField('القيمة')].join(','));
+    lines.push(
+      [escapeCsvField('عدد فواتير البيع بالسالب'), escapeCsvField(o.oversoldSalesCount)].join(',')
+    );
+    lines.push(
+      [escapeCsvField('عدد الأصناف المتأثرة'), escapeCsvField(o.oversoldItemsCount)].join(',')
+    );
+    lines.push(
+      [escapeCsvField('إجمالي الكمية المباعة بالسالب'), escapeCsvField(o.totalOversoldQty)].join(
+        ','
+      )
+    );
+    lines.push(
+      [
+        escapeCsvField('أصناف بتكلفة شراء مفقودة (0 دج)'),
+        escapeCsvField(o.hasZeroCostOversold ? 'نعم' : 'لا'),
+      ].join(',')
+    );
+    lines.push('');
+
+    if (o.items.length > 0) {
+      lines.push(
+        [
+          escapeCsvField('معرف المنتج'),
+          escapeCsvField('اسم المنتج'),
+          escapeCsvField('الكمية المباعة بالسالب'),
+          escapeCsvField('عدد المرات'),
+          escapeCsvField('أدنى رصيد بعد البيع'),
+          escapeCsvField('تكلفة مفقودة'),
+          escapeCsvField('آخر فاتورة'),
+        ].join(',')
+      );
+      for (const item of o.items) {
+        lines.push(
+          [
+            escapeNumericId(item.productId),
+            escapeCsvField(item.productName),
+            escapeCsvField(Number(item.totalOversoldQty)),
+            escapeCsvField(Number(item.occurrences)),
+            escapeCsvField(Number(item.minStockAfter)),
+            escapeCsvField(item.hasMissingCost ? 'نعم (0 دج)' : 'لا'),
+            escapeNumericId(item.lastSaleDocId),
+          ].join(',')
+        );
+      }
+      lines.push('');
+    }
+  }
+
   // إضافة UTF-8 BOM لضمان العرض السليم للغة العربية في برامج الجداول كـ Excel
   return '\uFEFF' + lines.join('\n');
 }

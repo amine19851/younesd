@@ -167,4 +167,82 @@ describe('INV-CLEAN-1: DataDoctorTab diagnose response envelope unwrapping', () 
     expect(renderedRows.length).toBeGreaterThan(0);
     expect(renderedRows.length).toBeLessThan(160);
   });
+
+  it('[Wave N3] surfaces negativeStockPolicyActive warning, handles 409 confirmation, and covers deficit with purchase invoice', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    const { notify } = await import('../../../../../shared/notify');
+    const { useStore } = await import('../../../../../store/useStore');
+    const confirmSpy = vi.spyOn(notify, 'confirm').mockResolvedValueOnce(true);
+
+    vi.mocked(InventoryAPI.diagnose).mockResolvedValue({
+      success: true,
+      negativeStockPolicyActive: true,
+      data: {
+        negativeStock: [
+          {
+            id: 501,
+            name: 'عصير تفاح',
+            barcode: '501001',
+            buyPrice: 90,
+            sellPrice: 120,
+            shopStock: -4,
+            warehouseStock: 0,
+          },
+        ],
+        barcode: [],
+        loss: [],
+        zeroPrice: [],
+        zeroCost: [],
+        uncategorized: [],
+        missingImages: [],
+        duplicateNames: [],
+      },
+    });
+
+    vi.mocked(InventoryAPI.fix)
+      .mockRejectedValueOnce({
+        status: 409,
+        payload: {
+          code: 'NEGATIVE_STOCK_POLICY_ACTIVE',
+          error: 'سياسة البيع بالسالب مفعّلة',
+        },
+      })
+      .mockResolvedValueOnce({ success: true });
+
+    const onCloseModal = vi.fn();
+    render(<DataDoctorTab onCloseModal={onCloseModal} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('مخزون بالسالب')).toBeDefined();
+    });
+    fireEvent.click(screen.getByText('مخزون بالسالب'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/سياسة البيع بالسالب مفعّلة في المتجر حالياً/)).toBeDefined();
+    });
+
+    // Clicking fix -> receives 409 -> confirms -> retries with confirmAccountingVariance: true
+    fireEvent.click(screen.getByRole('button', { name: /الإصلاح السحري الجماعي/ }));
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(InventoryAPI.fix).toHaveBeenNthCalledWith(2, {
+        type: 'negativeStock',
+        confirmAccountingVariance: true,
+      });
+    });
+
+    // Clicking "تغطية بفاتورة شراء" populates pendingPurchaseDraft & closes modal
+    fireEvent.click(screen.getByRole('button', { name: 'تغطية بفاتورة شراء' }));
+    expect(useStore.getState().pendingPurchaseDraft?.items).toEqual([
+      expect.objectContaining({
+        productId: 501,
+        productName: 'عصير تفاح',
+        qty: 4,
+        unitPrice: 90,
+      }),
+    ]);
+    expect(onCloseModal).toHaveBeenCalledTimes(1);
+    useStore.getState().clearPendingPurchaseDraft?.();
+    confirmSpy.mockRestore();
+  });
 });
