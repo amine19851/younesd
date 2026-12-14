@@ -1,5 +1,5 @@
 'use strict';
-/** Thrown ONLY when a store has explicitly disabled negative selling. */
+/** Thrown when the POS stock guard rejects selling below available stock. */
 class InsufficientStockError extends Error {
   constructor({ productId, productName, available, requested }) {
     super('INSUFFICIENT_STOCK');
@@ -57,6 +57,8 @@ function assertValidQuantityValue(qtyRaw, meta = {}) {
   });
 }
 
+const STOCK_EPSILON = 1e-6;
+
 /**
  * Pure evaluation of a cart line against current stock.
  * Returns { before, after, isOversold }. Mutates nothing.
@@ -64,10 +66,11 @@ function assertValidQuantityValue(qtyRaw, meta = {}) {
 function evaluateLineStock(product, requested) {
   const before = Number(product && product.shopStock) || 0;
   const after = before - requested;
-  return { before, after, isOversold: after < 0 };
+  return { before, after, isOversold: after < -STOCK_EPSILON };
 }
 
 module.exports = {
+  STOCK_EPSILON,
   FRACTIONAL_UNIT_TYPES,
   isFractionalUnitType,
   InsufficientStockError,

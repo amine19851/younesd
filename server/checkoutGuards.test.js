@@ -21,6 +21,16 @@ describe('checkoutGuards', () => {
     expect(r.isOversold).toBe(true);
   });
 
+  it('ignores IEEE-754 floating-point dust within STOCK_EPSILON for scale quantities', () => {
+    const r = evaluateLineStock({ id: 3, name: 'وزن', shopStock: 0.1 + 0.2 }, 0.3 + 1e-12);
+    expect(r.isOversold).toBe(false);
+  });
+
+  it('flags small real shortages larger than STOCK_EPSILON', () => {
+    const r = evaluateLineStock({ id: 4, name: 'وزن', shopStock: 1.0 }, 1.001);
+    expect(r.isOversold).toBe(true);
+  });
+
   it('invalid quantities rejected', () => {
     for (const bad of [0, -1, NaN, undefined, 'x']) {
       expect(() => assertValidQty({ id: 9, qty: bad })).toThrowError(/INVALID_QTY/);
