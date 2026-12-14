@@ -10,6 +10,7 @@ import {
   Truck,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   FileSpreadsheet,
 } from 'lucide-react';
 import { useStore } from '../../../../store/useStore';
@@ -38,6 +39,24 @@ export interface ZReportProfitability {
   netMarginPercent: number;
 }
 
+export interface ZReportOversoldItem {
+  productId: string | number;
+  productName: string;
+  totalOversoldQty: number;
+  occurrences: number;
+  minStockAfter: number;
+  hasMissingCost: boolean;
+  lastSaleDocId: string;
+}
+
+export interface ZReportOversoldSummary {
+  oversoldSalesCount: number;
+  oversoldItemsCount: number;
+  totalOversoldQty: number;
+  hasZeroCostOversold: boolean;
+  items: ZReportOversoldItem[];
+}
+
 export interface ZReportData {
   shiftId: string;
   cashier: string;
@@ -52,6 +71,7 @@ export interface ZReportData {
   cashMovementsCents?: number;
   breakdown?: ZReportBreakdown;
   profitability?: ZReportProfitability;
+  oversoldSummary?: ZReportOversoldSummary;
 }
 
 interface ZReportModalProps {
@@ -551,6 +571,64 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
                 </span>
               </div>
             )}
+
+            {zReport.oversoldSummary &&
+              (zReport.oversoldSummary.oversoldSalesCount > 0 ||
+                zReport.oversoldSummary.items.length > 0) && (
+                <div
+                  data-testid="zreport-oversold-section"
+                  className="bg-amber-50/70 dark:bg-amber-950/30 print:bg-white p-4 rounded-2xl border border-amber-200 dark:border-amber-800 print:border-black space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-amber-200/80 dark:border-amber-800/80 print:border-black">
+                    <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 print:text-black font-black text-sm">
+                      <AlertTriangle
+                        size={16}
+                        className="text-amber-600 print:text-black shrink-0"
+                      />
+                      <span>أصناف بيعت بالسالب خلال الوردية</span>
+                    </div>
+                    <span className="font-mono text-xs font-black text-amber-800 dark:text-amber-300 print:text-black">
+                      {zReport.oversoldSummary.oversoldSalesCount} فاتورة /{' '}
+                      {zReport.oversoldSummary.totalOversoldQty} وحدة
+                    </span>
+                  </div>
+
+                  {zReport.oversoldSummary.hasZeroCostOversold && (
+                    <div className="p-2 rounded-lg bg-rose-100/80 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-[11px] font-bold text-rose-800 dark:text-rose-200 print:text-black print:border-black highlight-box">
+                      تنبيه: توجد أصناف بيعت بالسالب بتكلفة شراء 0 دج — الأرباح المعروضة تقريبية حتى
+                      تسجيل فاتورة الشراء.
+                    </div>
+                  )}
+
+                  <div className="space-y-2 text-xs">
+                    {zReport.oversoldSummary.items.map(item => (
+                      <div
+                        key={String(item.productId)}
+                        className="flex justify-between items-center py-1 border-b border-dashed border-amber-200/70 dark:border-amber-800/50 print:border-black last:border-b-0"
+                      >
+                        <div className="flex flex-col">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 print:text-black">
+                            {item.productName}
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 print:text-black">
+                            مرات البيع: {item.occurrences} | أدنى رصيد:{' '}
+                            <span dir="ltr" className="font-mono font-bold">
+                              {item.minStockAfter}
+                            </span>
+                            {item.hasMissingCost ? ' | تكلفة 0 دج' : ''}
+                          </span>
+                        </div>
+                        <span
+                          className="font-mono font-black text-amber-800 dark:text-amber-300 print:text-black"
+                          dir="ltr"
+                        >
+                          -{item.totalOversoldQty}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
             <div className="text-center text-[11px] text-slate-400 dark:text-slate-500 print:text-black pt-3 border-t border-slate-100 dark:border-slate-800 print:border-black">
               <p>تم إغلاق الوردية واعتماد التسوية المحاسبية بنجاح - SuperPOS</p>
