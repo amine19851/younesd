@@ -44,6 +44,10 @@ vi.mock('../../../../../db/outbox', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../../../../../api/client', () => ({
+  PosAPI: { checkout: vi.fn() },
+}));
+
 vi.mock('../../../../../lib/uuid', () => ({
   uuid: vi.fn(() => 'mock-uuid-123'),
 }));
@@ -157,7 +161,7 @@ function makeProps(
 /* ─── مساعد تشغيل الـ hook ─────────────────────────────────────────────── */
 async function runCheckout(
   props: Parameters<typeof useCheckoutSubmit>[0],
-  args: { sendWhatsApp?: boolean; addChangeToCredit?: boolean } = {}
+  args: { sendWhatsApp?: boolean; addChangeToCredit?: boolean; supervisorPin?: string } = {}
 ) {
   const { result } = renderHook(() => useCheckoutSubmit(props));
   await result.current({ sendWhatsApp: false, addChangeToCredit: false, ...args });
@@ -529,5 +533,113 @@ describe('useCheckoutSubmit', () => {
 
     expect(enqueue).not.toHaveBeenCalled();
     expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('الحد الائتماني'));
+  });
+
+  /* ─── 19. تجاوز Outbox واستدعاء PosAPI.checkout عند requirePinForNegativeStock ─── */
+  it('[Wave N3] bypasses outbox and calls PosAPI.checkout directly when requirePinForNegativeStock + oversold', async () => {
+    const { PosAPI } = await import('../../../../../api/client');
+    const { useStore } = await import('../../../../../store/useStore');
+    const getStateMock = vi.mocked(useStore.getState);
+    getStateMock.mockImplementation(
+      () =>
+        ({
+          settings: {
+            autoPrintInvoice: false,
+            autoOpenDrawer: false,
+            negativeStockMode: 'global',
+            requirePinForNegativeStock: true,
+            negativeStockBlockFefo: true,
+            negativeStockMaxCap: 0,
+          },
+        }) as never
+    );
+
+    try {
+      const zeroStockProd = makeProduct({ id: 55, name: 'عسل طبيعي', shopStock: 0 });
+      const cartItem = makeCartItem({
+        id: 55,
+        name: 'عسل طبيعي',
+        shopStock: 0,
+        qty: 2,
+        price: 300,
+      });
+      const cartLogic = makeCartLogic({
+        cart: [cartItem],
+        total: 600,
+        cashReceived: 600,
+      });
+      const onSupervisorPinError = vi.fn();
+
+      // 1. Offline block -> neither enqueue nor PosAPI.checkout
+      await runCheckout(
+        makeProps({
+          products: [zeroStockProd],
+          cartLogic,
+          isOnline: false,
+          onSupervisorPinError,
+        }),
+        { supervisorPin: '1234' }
+      );
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(PosAPI.checkout).not.toHaveBeenCalled();
+      expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('اتصالاً مباشراً'));
+
+      // 2. Online + INVALID_SUPERVISOR_PIN -> keeps modal open, sets pin error
+      vi.mocked(PosAPI.checkout).mockRejectedValueOnce({
+        status: 403,
+        payload: {
+          code: 'INVALID_SUPERVISOR_PIN',
+          error: 'رمز المشرف (PIN) غير صحيح لإتمام البيع بالسالب',
+        },
+      });
+      const setCartSessionId = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      await runCheckout(
+        makeProps({
+          products: [zeroStockProd],
+          cartLogic,
+          isOnline: true,
+          onSupervisorPinError,
+          setCartSessionId,
+          setIsCheckoutOpen,
+        }),
+        { supervisorPin: '0000' }
+      );
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(onSupervisorPinError).toHaveBeenCalledWith(
+        expect.stringContaining('رمز المشرف (PIN) غير صحيح')
+      );
+      expect(setIsCheckoutOpen).toHaveBeenCalledWith(true);
+      expect(setCartSessionId).not.toHaveBeenCalled();
+
+      // 3. Online + valid PIN -> direct PosAPI.checkout succeeds with pendingSync=false
+      vi.mocked(PosAPI.checkout).mockResolvedValueOnce({
+        success: true,
+        document: { id: 'DOC-SRV-900', details: { hasNegativeStock: true } },
+      });
+      const setDocuments = vi.fn();
+      await runCheckout(
+        makeProps({
+          products: [zeroStockProd],
+          cartLogic,
+          isOnline: true,
+          onSupervisorPinError,
+          setDocuments,
+          setCartSessionId,
+        }),
+        { supervisorPin: '482715' }
+      );
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(PosAPI.checkout).toHaveBeenLastCalledWith(
+        expect.objectContaining({ supervisorPin: '482715' })
+      );
+      expect(onSupervisorPinError).toHaveBeenLastCalledWith(null);
+      expect(setCartSessionId).toHaveBeenCalledWith('mock-uuid-123');
+      expect(setDocuments).toHaveBeenCalledOnce();
+    } finally {
+      getStateMock.mockImplementation(
+        () => ({ settings: { autoPrintInvoice: false, autoOpenDrawer: false } }) as never
+      );
+    }
   });
 });

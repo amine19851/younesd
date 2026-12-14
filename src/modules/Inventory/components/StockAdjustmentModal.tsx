@@ -8,6 +8,7 @@ import { Modal } from '../../../shared/components/Modal';
 import { useStore } from '../../../store/useStore';
 import { enqueue } from '../../../db/outbox';
 import { getProductThreshold } from '../sessions/logic/lowStock';
+import { openPurchaseInvoiceForNegativeStock } from '../utils/negativeStockPurchaseDraft';
 
 interface StockAdjustmentModalProps {
   isOpen: boolean;
@@ -48,6 +49,7 @@ export function StockAdjustmentModal({
 
   const currentShop = product.shopStock || 0;
   const currentWarehouse = product.warehouseStock || 0;
+  const hasAnyNegative = currentShop < 0 || currentWarehouse < 0;
 
   const shopDiff = Number((Number(countedShop) - currentShop).toFixed(3));
   const warehouseDiff = warehouseEnabled
@@ -71,8 +73,11 @@ export function StockAdjustmentModal({
       return;
     }
 
-    if (newShop < 0 || newWarehouse < 0) {
-      setError('لا يمكن أن يكون المخزون سالباً');
+    if (
+      (shopDiff !== 0 && newShop < 0) ||
+      (warehouseEnabled && warehouseDiff !== 0 && newWarehouse < 0)
+    ) {
+      setError('لا يمكن تعديل رصيد موقع ليصبح سالباً عبر التسوية');
       return;
     }
 
@@ -84,10 +89,12 @@ export function StockAdjustmentModal({
     setIsSubmitting(true);
     setError(null);
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       productId: product.id,
-      countedShop: newShop,
-      countedWarehouse: newWarehouse,
+      ...(shopDiff !== 0 || currentShop >= 0 ? { countedShop: newShop } : {}),
+      ...(warehouseEnabled && (warehouseDiff !== 0 || currentWarehouse >= 0)
+        ? { countedWarehouse: newWarehouse }
+        : {}),
       baseShop: currentShop,
       baseWarehouse: currentWarehouse,
       reason,
@@ -97,7 +104,7 @@ export function StockAdjustmentModal({
     const total = newShop + newWarehouse;
     const threshold = getProductThreshold(product);
     const optimisticStatus: Product['status'] =
-      total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+      total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
     const optimisticProduct: Product = {
       ...product,
       shopStock: newShop,
@@ -153,6 +160,24 @@ export function StockAdjustmentModal({
       maxWidth="max-w-md"
     >
       <div className="space-y-6">
+        {hasAnyNegative && (
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs text-amber-900 dark:text-amber-200 space-y-2">
+            <p className="font-bold leading-relaxed">
+              تنبيه محاسبي: هذا الصنف يحتوي على رصيد دفتري سالب. رفع الرصيد عبر التسوية يُسجّل ربح
+              جرد (Inventory Gain) وليس تغطية مشتريات. يمكنك تسوية الموقع الآخر بأمان أو التغطية
+              بفاتورة شراء.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                openPurchaseInvoiceForNegativeStock([product], 'stock-adjustment', onClose)
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors"
+            >
+              تغطية بفاتورة شراء بدلاً من التسوية
+            </button>
+          </div>
+        )}
         {error && (
           <div className="flex items-center gap-2 p-3 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/50 rounded-xl text-sm font-medium">
             <AlertCircle className="w-5 h-5 flex-shrink-0" />
@@ -173,7 +198,7 @@ export function StockAdjustmentModal({
               <input
                 type="number"
                 required
-                min="0"
+                min={currentShop < 0 ? undefined : '0'}
                 step="any"
                 value={countedShop}
                 onChange={e => setCountedShop(e.target.value)}
@@ -210,7 +235,7 @@ export function StockAdjustmentModal({
                 <input
                   type="number"
                   required
-                  min="0"
+                  min={currentWarehouse < 0 ? undefined : '0'}
                   step="any"
                   value={countedWarehouse}
                   onChange={e => setCountedWarehouse(e.target.value)}

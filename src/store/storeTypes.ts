@@ -88,11 +88,25 @@ export interface SalesSlice {
   setHeldCarts: (updater: ArrayUpdater<HeldCart>) => void;
 }
 
+export interface PendingPurchaseDraftItem {
+  productId?: string | number;
+  barcode?: string;
+  productName: string;
+  qty: number;
+  unitPrice: number;
+}
+
+export interface PendingPurchaseDraft {
+  items: PendingPurchaseDraftItem[];
+  source?: string;
+}
+
 export interface ProcurementSlice {
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
   supplierInvoices: SupplierInvoice[];
   supplierReturns: ErpDocument[];
+  pendingPurchaseDraft?: PendingPurchaseDraft | null;
 
   setSuppliers: (updater: ArrayUpdater<Supplier>) => Promise<void>;
   mergeSuppliersDelta: (
@@ -104,6 +118,8 @@ export interface ProcurementSlice {
   setSupplierInvoices: (updater: ArrayUpdater<SupplierInvoice>) => Promise<void>;
   upsertSupplierInvoice: (inv: SupplierInvoice) => Promise<void>;
   setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) => void;
+  setPendingPurchaseDraft?: (draft: PendingPurchaseDraft | null) => void;
+  clearPendingPurchaseDraft?: () => void;
 }
 
 export interface TreasurySlice {

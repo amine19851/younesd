@@ -21,6 +21,7 @@ import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
 import { fromCents } from '../../../../core/financial/money';
 import type { AppliedPromotion, LoyaltyPolicy } from '../../../../api/loyaltyPromoApi';
+import type { CartOversoldItem } from '../utils/stockAvailability';
 
 /**
  * حساب مبالغ الفكة الذكية المقربة بناءً على إجمالي الفاتورة الفعلي
@@ -143,6 +144,11 @@ export interface CheckoutModalProps {
   appliedPromotions?: AppliedPromotion[];
   requirePinForVoid?: boolean;
   canOverrideCreditLimit?: boolean;
+  oversoldItems?: CartOversoldItem[];
+  requirePinForNegativeStock?: boolean;
+  isOnline?: boolean;
+  supervisorPinError?: string | null;
+  onClearSupervisorPinError?: () => void;
 }
 
 export const CheckoutModal = ({
@@ -169,6 +175,11 @@ export const CheckoutModal = ({
   appliedPromotions = [],
   requirePinForVoid = false,
   canOverrideCreditLimit = false,
+  oversoldItems = [],
+  requirePinForNegativeStock = false,
+  isOnline = true,
+  supervisorPinError = null,
+  onClearSupervisorPinError,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
@@ -202,23 +213,34 @@ export const CheckoutModal = ({
   }, [cart, total]);
   const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
-  const wasOpenRef = useRef(isOpen);
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (isOpen) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (isOpen && !wasOpenRef.current) {
+      // Reset modal-only state cleanly on open transition without wiping supervisor PIN when cash/method changes
       setAddChangeToCredit(false);
       setRedeemPointsInput(0);
       setSupervisorPin('');
       setAllowOverCreditLimit(false);
+      onClearSupervisorPinError?.();
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
-    } else if (wasOpenRef.current) {
+    } else if (!isOpen && wasOpenRef.current) {
       setCashReceived?.(0);
       setCardReceived?.(0);
       setSupervisorPin('');
+      onClearSupervisorPinError?.();
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived, setCardReceived]);
+  }, [
+    isOpen,
+    total,
+    paymentMethod,
+    cash,
+    setPaymentMethod,
+    setCashReceived,
+    setCardReceived,
+    onClearSupervisorPinError,
+  ]);
 
   useEffect(() => {
     if (isOpen && paymentMethod !== 'split' && (cardReceived || 0) !== 0) {
@@ -334,7 +356,11 @@ export const CheckoutModal = ({
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
+  const hasOversoldItems = !isNetReturn && oversoldItems.length > 0;
+  const requiresNegativeStockPin = Boolean(hasOversoldItems && requirePinForNegativeStock);
+  const isOfflineBlockedForNegativePin = Boolean(requiresNegativeStockPin && isOnline === false);
   const isPinMissingForReturn = Boolean(isNetReturn && requirePinForVoid && !supervisorPin.trim());
+  const isPinMissingForNegativeStock = Boolean(requiresNegativeStockPin && !supervisorPin.trim());
   const isConfirmDisabled =
     isCreditDisabled ||
     isCashShort ||
@@ -343,7 +369,9 @@ export const CheckoutModal = ({
     isDebtSettlementEmpty ||
     isBlacklistedCreditPurchase ||
     isOverLimitBlocked ||
-    isPinMissingForReturn;
+    isPinMissingForReturn ||
+    isPinMissingForNegativeStock ||
+    isOfflineBlockedForNegativePin;
 
   const confirmingRef = useRef(false);
   const submitCheckout = useCallback(
@@ -356,7 +384,9 @@ export const CheckoutModal = ({
           sendWhatsApp,
           addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
           ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
-          ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+          ...((isNetReturn || requiresNegativeStockPin) && supervisorPin.trim()
+            ? { supervisorPin: supervisorPin.trim() }
+            : {}),
           ...(isOverLimitPurchase && canOverrideCreditLimit && allowOverCreditLimit
             ? { allowOverCreditLimit: true }
             : {}),
@@ -372,6 +402,7 @@ export const CheckoutModal = ({
       addChangeToCredit,
       effectiveRedeemPoints,
       isNetReturn,
+      requiresNegativeStockPin,
       supervisorPin,
       isOverLimitPurchase,
       canOverrideCreditLimit,
@@ -1152,25 +1183,84 @@ export const CheckoutModal = ({
                         <span>المبلغ المستلم غير كافٍ لتسديد الفاتورة نقداً.</span>
                       </motion.div>
                     )}
+                    {hasOversoldItems && (
+                      <motion.div
+                        key="oversold-warning"
+                        initial={{ opacity: 0, scale: 0.95, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                        className="flex flex-col gap-1 bg-amber-500/15 border border-amber-400/35 text-amber-200 p-2.5 rounded-xl text-xs"
+                      >
+                        <div className="flex items-center gap-2 font-bold text-amber-300">
+                          <ShieldAlert size={16} className="shrink-0" />
+                          <span>تنبيه بيع بالسالب ({oversoldItems.length} صنف):</span>
+                        </div>
+                        <ul className="space-y-0.5 text-[11px] text-amber-100/90 pr-5 list-disc">
+                          {oversoldItems.slice(0, 4).map(item => (
+                            <li key={String(item.productId)}>
+                              {item.productName}:{' '}
+                              <span dir="ltr" className="font-mono font-bold">
+                                {item.stockBefore} → {item.stockAfter}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {oversoldItems.some(item => item.hasMissingCost) && (
+                          <span className="text-[11px] text-rose-300 font-bold">
+                            تحذير: توجد أصناف بسعر شراء 0 دج — سجّل فاتورة الشراء لاحقاً لضبط
+                            الهامش.
+                          </span>
+                        )}
+                      </motion.div>
+                    )}
+                    {isOfflineBlockedForNegativePin && (
+                      <motion.div
+                        key="negative-pin-offline-warning"
+                        initial={{ opacity: 0, scale: 0.95, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                        className="flex items-center gap-2.5 bg-rose-500/20 border border-rose-500/40 text-rose-300 p-2.5 rounded-xl font-bold text-xs"
+                      >
+                        <AlertCircle size={18} className="shrink-0" />
+                        <span>
+                          يتطلب تأكيد البيع بالسالب برمز المشرف اتصالاً مباشراً بالخادم ولا يمكن
+                          حفظه أوفلاين.
+                        </span>
+                      </motion.div>
+                    )}
                   </AnimatePresence>
                 </div>
               </div>
 
               {/* Action Buttons (Pinned Sticky Footer) */}
               <div className="relative z-10 p-3.5 sm:p-4 bg-slate-900/98 backdrop-blur-md border-t border-white/10 flex flex-col gap-2 shrink-0 mt-auto shadow-2xl">
-                {isNetReturn && requirePinForVoid && (
+                {((isNetReturn && requirePinForVoid) || requiresNegativeStockPin) && (
                   <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-amber-300">
-                      رمز المشرف السري للمرتجع (PIN)
+                    <label
+                      htmlFor="checkout-supervisor-pin-input"
+                      className="text-[11px] font-bold text-amber-300"
+                    >
+                      {isNetReturn
+                        ? 'رمز المشرف السري للمرتجع (PIN)'
+                        : 'رمز المشرف السري لتأكيد البيع بالسالب (PIN)'}
                     </label>
                     <input
+                      id="checkout-supervisor-pin-input"
                       type="password"
                       inputMode="numeric"
                       value={supervisorPin}
-                      onChange={e => setSupervisorPin(e.target.value)}
+                      onChange={e => {
+                        setSupervisorPin(e.target.value);
+                        onClearSupervisorPinError?.();
+                      }}
                       placeholder="أدخل رمز المشرف..."
                       className="w-full px-3 py-2 rounded-lg bg-white/10 border border-amber-400/40 text-white text-sm font-mono focus:outline-none focus:border-amber-400"
                     />
+                    {supervisorPinError && (
+                      <span className="text-[11px] font-bold text-rose-300">
+                        {supervisorPinError}
+                      </span>
+                    )}
                   </div>
                 )}
                 {hasCustomer && (

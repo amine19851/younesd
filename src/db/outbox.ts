@@ -19,6 +19,10 @@ const DETERMINISTIC_BUSINESS_REJECTION_CODES = new Set([
   'CUSTOMER_BLACKLISTED',
   'CREDIT_LIMIT_EXCEEDED',
   'INSUFFICIENT_STOCK',
+  'NEGATIVE_STOCK_CAP_EXCEEDED',
+  'NEGATIVE_STOCK_FEFO_BLOCKED',
+  'NEGATIVE_STOCK_PIN_REQUIRED',
+  'INVALID_SUPERVISOR_PIN',
   'UNDERPAID_ANONYMOUS',
   'PRICE_BELOW_COST',
 ]);
@@ -219,12 +223,15 @@ async function runFlushPass(): Promise<void> {
 
       // 403 — forbidden for THIS item only -> quarantine it, keep flushing rest.
       if (res.status === 403) {
-        await quarantineToDeadletter(
-          freshItem,
-          finalEndpoint,
-          'Forbidden 403 — requires higher role (admin). Needs manual review.',
-          'صلاحية غير كافية (403)'
-        );
+        const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+        const code = typeof body?.code === 'string' && body.code.length > 0 ? body.code : '';
+        const reason = body?.error || body?.message || '';
+        const lastError =
+          code || reason
+            ? `Forbidden 403${code ? ` (${code})` : ''}: ${reason || 'requires higher role'}`
+            : 'Forbidden 403 — requires higher role (admin). Needs manual review.';
+        const displayReason = reason || 'صلاحية غير كافية (403)';
+        await quarantineToDeadletter(freshItem, finalEndpoint, lastError, displayReason);
         continue;
       }
 

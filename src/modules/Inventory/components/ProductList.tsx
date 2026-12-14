@@ -30,6 +30,10 @@ import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import { exportProductsToCSV } from '../utils/exportProductsCsv';
 import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
 import { toProductMetadata } from '../../../shared/utils/scaleBarcode';
+import {
+  hasNegativeStock,
+  openPurchaseInvoiceForNegativeStock,
+} from '../utils/negativeStockPurchaseDraft';
 
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
@@ -37,7 +41,7 @@ interface ProductListProps {
   onEditProduct: (id: string | number) => void;
   onDeleteProduct: (id: string | number) => void;
   onAddBatch: (id: string | number) => void;
-  statusFilter?: 'all' | 'low' | 'out' | null;
+  statusFilter?: 'all' | 'low' | 'out' | 'negative' | null;
   onClearStatusFilter?: () => void;
   onPrintLabel?: (product: Product) => void;
 }
@@ -202,6 +206,9 @@ export function ProductList({
       if (statusFilter === 'out') {
         const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
         if (total > 0) continue;
+      }
+      if (statusFilter === 'negative') {
+        if (!hasNegativeStock(item)) continue;
       }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) continue;
@@ -391,17 +398,20 @@ export function ProductList({
 
   const renderStockCell = (p: Product, field: 'shopStock' | 'warehouseStock') => {
     const threshold = getProductThreshold(p);
+    const val = Number(p[field]) || 0;
     return (
       <div
         onClick={() => setAdjustingProduct(p)}
         className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 dark:hover:bg-slate-800 ${
-          p[field] <= threshold
-            ? 'text-rose-600 dark:text-rose-400'
-            : 'text-slate-800 dark:text-slate-200'
+          val < 0
+            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+            : val <= threshold
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-slate-800 dark:text-slate-200'
         }`}
-        title="تسوية الجرد"
+        title={val < 0 ? 'مخزون سالب — بانتظار تغطية بفاتورة شراء' : 'تسوية الجرد'}
       >
-        {p[field]}
+        {val}
       </div>
     );
   };
@@ -582,6 +592,36 @@ export function ProductList({
               عرض كافة المنتجات
             </button>
           )}
+        </div>
+      )}
+
+      {statusFilter === 'negative' && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-xl flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">مخزون سالب (بانتظار الفاتورة):</span>
+            <span>عرض الأصناف ذات الرصيد السالب فقط ({filteredProducts.length} منتج)</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {filteredProducts.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  openPurchaseInvoiceForNegativeStock(filteredProducts, 'product-list-bulk')
+                }
+                className="text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+              >
+                تغطية جميع الأصناف السالبة بفاتورة شراء
+              </button>
+            )}
+            {onClearStatusFilter && (
+              <button
+                onClick={onClearStatusFilter}
+                className="text-xs bg-slate-700 hover:bg-slate-600 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+              >
+                عرض كافة المنتجات
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -781,15 +821,30 @@ export function ProductList({
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
                       <td className="p-4 text-center font-bold">
-                        {(p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
-                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black border border-slate-200 dark:border-slate-700">
-                            0 (منعدم)
-                          </span>
-                        ) : (
-                          <span className="text-slate-700 dark:text-slate-200">
-                            {(p.shopStock || 0) + (p.warehouseStock || 0)}
-                          </span>
-                        )}
+                        {(() => {
+                          const total =
+                            (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+                          if (total < 0 || hasNegativeStock(p)) {
+                            return (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-black border border-amber-300 dark:border-amber-700"
+                                dir="ltr"
+                              >
+                                {total} (سالب)
+                              </span>
+                            );
+                          }
+                          if (total <= 0) {
+                            return (
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black border border-slate-200 dark:border-slate-700">
+                                0 (منعدم)
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="text-slate-700 dark:text-slate-200">{total}</span>
+                          );
+                        })()}
                       </td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
@@ -803,6 +858,18 @@ export function ProductList({
                           >
                             <Edit className="w-4 h-4" />
                           </button>
+                          {hasNegativeStock(p) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPurchaseInvoiceForNegativeStock([p], 'product-list')
+                              }
+                              className="px-2 py-1 text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60 border border-amber-300 dark:border-amber-700 rounded-lg whitespace-nowrap"
+                              title="تغطية العجز بفاتورة شراء"
+                            >
+                              تغطية بفاتورة شراء
+                            </button>
+                          )}
                           {onPrintLabel && (
                             <button
                               onClick={() => onPrintLabel(p)}
@@ -950,8 +1017,13 @@ export function ProductList({
                               {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                             </span>
                           </div>
-                          {p.status === 'out' ||
-                          (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                          {hasNegativeStock(p) ? (
+                            <div className="absolute top-2 left-2 px-2 py-1 bg-amber-600/95 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
+                              مخزون بالسالب (
+                              {(Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0)})
+                            </div>
+                          ) : p.status === 'out' ||
+                            (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
                             <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                               منعدم الرصيد
                             </div>
@@ -1002,6 +1074,17 @@ export function ProductList({
                           >
                             <Edit className="w-3 h-3" /> تعديل
                           </button>
+                          {hasNegativeStock(p) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPurchaseInvoiceForNegativeStock([p], 'product-list-grid')
+                              }
+                              className="px-2 py-1.5 text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-200 border border-amber-300 dark:border-amber-700 rounded-lg whitespace-nowrap"
+                            >
+                              تغطية بفاتورة شراء
+                            </button>
+                          )}
                           {onPrintLabel && (
                             <button
                               onClick={() => onPrintLabel(p)}

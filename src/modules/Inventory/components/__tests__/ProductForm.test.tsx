@@ -565,4 +565,45 @@ describe('ProductForm Smoke Test', () => {
     const previewImg = document.querySelector('img[alt="صورة المنتج"]');
     expect(previewImg).toBeNull();
   });
+
+  it('[Wave N3] persists per-product allowNegativeStock toggle cleanly on product creation', async () => {
+    const { ProductsAPI } = await import('../../../../api/client');
+    vi.mocked(ProductsAPI.create).mockResolvedValueOnce({
+      success: true,
+      product: {
+        id: 'prod-neg-99',
+        name: 'قهوة مخول بالسالب',
+        barcode: '99112233',
+        category: 'مواد أساسية',
+        buyPrice: 120,
+        sellPrice: 180,
+        shopStock: 0,
+        warehouseStock: 0,
+        minStock: 2,
+        allowNegativeStock: true,
+        status: 'out',
+      },
+    });
+
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/عصير برتقال/i), {
+      target: { value: 'قهوة مخول بالسالب' },
+    });
+    const negToggle = document.getElementById('product-allow-negative-stock') as HTMLInputElement;
+    expect(negToggle).not.toBeNull();
+    expect(negToggle.checked).toBe(false);
+    fireEvent.click(negToggle);
+    expect(negToggle.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /حفظ|إضافة المنتج|تحديث المنتج/i }));
+    await waitFor(() => {
+      expect(ProductsAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'قهوة مخول بالسالب',
+          allowNegativeStock: true,
+        })
+      );
+    });
+  });
 });

@@ -93,4 +93,41 @@ describe('ZReportModal Component', () => {
     expect(exportBtn).toBeTruthy();
     expect(() => fireEvent.click(exportBtn)).not.toThrow();
   });
+
+  it('hides oversold section when absent and renders it with zero-cost warning when present', () => {
+    const { queryByTestId, rerender, getByText } = render(
+      <ZReportModal isOpen={true} onClose={vi.fn()} zReport={mockReport} />
+    );
+    expect(queryByTestId('zreport-oversold-section')).toBeNull();
+
+    rerender(
+      <ZReportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        zReport={{
+          ...mockReport,
+          oversoldSummary: {
+            oversoldSalesCount: 2,
+            oversoldItemsCount: 1,
+            totalOversoldQty: 4,
+            hasZeroCostOversold: true,
+            items: [
+              {
+                productId: 12,
+                productName: 'زيت نباتي',
+                totalOversoldQty: 4,
+                occurrences: 2,
+                minStockAfter: -4,
+                hasMissingCost: true,
+                lastSaleDocId: 'DOC-SALE-12',
+              },
+            ],
+          },
+        }}
+      />
+    );
+    expect(getByText('أصناف بيعت بالسالب خلال الوردية')).toBeTruthy();
+    expect(getByText('زيت نباتي')).toBeTruthy();
+    expect(getByText(/بتكلفة شراء 0 دج/)).toBeTruthy();
+  });
 });

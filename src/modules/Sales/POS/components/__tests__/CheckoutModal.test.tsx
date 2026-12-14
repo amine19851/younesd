@@ -172,4 +172,100 @@ describe('CheckoutModal', () => {
       allowOverCreditLimit: true,
     });
   });
+
+  it('displays oversold warning, preserves supervisor PIN across cash changes, and blocks offline PIN confirm', async () => {
+    mockOnConfirmSale.mockClear();
+    const { rerender } = render(
+      <CheckoutModal
+        {...defaultProps}
+        cashReceived={100}
+        oversoldItems={[
+          {
+            productId: 10,
+            productName: 'سكر أبيض',
+            stockBefore: 0,
+            requestedQty: 2,
+            stockAfter: -2,
+            oversoldQty: 2,
+            hasMissingCost: true,
+          },
+        ]}
+        requirePinForNegativeStock={true}
+        isOnline={true}
+      />
+    );
+
+    expect(screen.getByText(/تنبيه بيع بالسالب \(1 صنف\)/)).toBeTruthy();
+    expect(screen.getByText(/بسعر شراء 0 دج/)).toBeTruthy();
+
+    const confirmBtn = screen
+      .getByText('إتمام العملية وطباعة الفاتورة')
+      .closest('button') as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    const pinInput = document.getElementById('checkout-supervisor-pin-input') as HTMLInputElement;
+    fireEvent.change(pinInput, { target: { value: '9988' } });
+    expect(confirmBtn.disabled).toBe(false);
+
+    // Changing cash prop should NOT wipe supervisorPin
+    rerender(
+      <CheckoutModal
+        {...defaultProps}
+        cashReceived={600}
+        oversoldItems={[
+          {
+            productId: 10,
+            productName: 'سكر أبيض',
+            stockBefore: 0,
+            requestedQty: 2,
+            stockAfter: -2,
+            oversoldQty: 2,
+            hasMissingCost: true,
+          },
+        ]}
+        requirePinForNegativeStock={true}
+        isOnline={true}
+      />
+    );
+    expect(
+      (document.getElementById('checkout-supervisor-pin-input') as HTMLInputElement).value
+    ).toBe('9988');
+
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+    expect(mockOnConfirmSale).toHaveBeenLastCalledWith({
+      sendWhatsApp: false,
+      addChangeToCredit: false,
+      supervisorPin: '9988',
+    });
+
+    // Offline disables confirmation when negative stock PIN is required
+    rerender(
+      <CheckoutModal
+        {...defaultProps}
+        cashReceived={100}
+        oversoldItems={[
+          {
+            productId: 10,
+            productName: 'سكر أبيض',
+            stockBefore: 0,
+            requestedQty: 2,
+            stockAfter: -2,
+            oversoldQty: 2,
+            hasMissingCost: false,
+          },
+        ]}
+        requirePinForNegativeStock={true}
+        isOnline={false}
+      />
+    );
+    expect(
+      screen.getByText(/يتطلب تأكيد البيع بالسالب برمز المشرف اتصالاً مباشراً بالخادم/)
+    ).toBeTruthy();
+    expect(
+      (screen.getByText('إتمام العملية وطباعة الفاتورة').closest('button') as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+  });
 });

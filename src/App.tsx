@@ -304,7 +304,6 @@ function App() {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
-  const allowNegativeStock = false;
 
   // إعدادات الخادم والاتصال
   const defaultIp =
@@ -385,11 +384,6 @@ function App() {
         });
     }
   }, []);
-
-  // تحديث الإعدادات عند تغير حالة المخزون السالب
-  useEffect(() => {
-    updateSettings({ allowNegativeStock });
-  }, [allowNegativeStock, updateSettings]);
 
   // تحميل البيانات الأولية من الخادم
   useEffect(() => {
@@ -675,7 +669,7 @@ function App() {
                 case 'pos':
                   return (
                     <POSErrorBoundary>
-                      <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />
+                      <POSModule lang={lang} />
                     </POSErrorBoundary>
                   );
                 case 'treasury':
@@ -699,7 +693,7 @@ function App() {
                 default:
                   return (
                     <POSErrorBoundary>
-                      <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />
+                      <POSModule lang={lang} />
                     </POSErrorBoundary>
                   );
               }

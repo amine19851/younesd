@@ -10,6 +10,7 @@ describe('ShiftsSettings — Policy Controls & Lock Date', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useStore.setState({
+      currentUser: null,
       settings: {
         ...DEFAULT_SETTINGS,
         requirePinForVoid: false,
@@ -21,7 +22,7 @@ describe('ShiftsSettings — Policy Controls & Lock Date', () => {
     });
   });
 
-  it('enables policy toggles and keeps allowNegativeStock permanently disabled', async () => {
+  it('enables policy toggles and configurable 3-mode negative stock policy card', async () => {
     const saveSpy = vi.fn().mockResolvedValue({ success: true });
     useStore.setState({ saveSettings: saveSpy });
 
@@ -30,15 +31,16 @@ describe('ShiftsSettings — Policy Controls & Lock Date', () => {
     expect(screen.getByText('طلب رمز المشرف لإلغاء الفواتير')).toBeInTheDocument();
     expect(screen.getByText('إلزام تطابق الدرج عند إغلاق الوردية')).toBeInTheDocument();
     expect(screen.getByText('إلزام فتح وردية قبل البيع (نقاط البيع)')).toBeInTheDocument();
-    expect(screen.getByText('السماح بالبيع بالسالب (Negative Stock)')).toBeInTheDocument();
-    expect(screen.getByText('معطل — الخادم يمنع البيع بالسالب دائماً')).toBeInTheDocument();
+    expect(screen.getByText('سياسة البيع بالسالب الاختياري (Negative Stock)')).toBeInTheDocument();
+    expect(screen.getByText('معطّل (افتراضي آمن)')).toBeInTheDocument();
 
     const checkboxes = screen.getAllByRole('checkbox');
-    expect(checkboxes.length).toBe(4);
+    expect(checkboxes.length).toBe(5);
     expect(checkboxes[0]).not.toBeDisabled(); // requirePinForVoid
     expect(checkboxes[1]).not.toBeDisabled(); // enforceShiftBalance
     expect(checkboxes[2]).not.toBeDisabled(); // enforceOpenShift
-    expect(checkboxes[3]).toBeDisabled(); // allowNegativeStock stays locked off
+    expect(checkboxes[3]).toBeDisabled(); // negativeStockBlockFefo disabled while mode is 'off'
+    expect(checkboxes[4]).toBeDisabled(); // requirePinForNegativeStock disabled while mode is 'off'
 
     fireEvent.click(checkboxes[0]!);
     await waitFor(() => {
@@ -54,11 +56,49 @@ describe('ShiftsSettings — Policy Controls & Lock Date', () => {
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledWith({ enforceOpenShift: true });
     });
+
+    // Enable per_product negative stock mode and configure cap + FEFO + PIN
+    const perProductRadio = screen.getByRole('radio', { name: /حسب المنتج/i });
+    fireEvent.click(perProductRadio);
+    expect(checkboxes[3]).not.toBeDisabled();
+    expect(checkboxes[4]).not.toBeDisabled();
+
+    const capInput = document.getElementById('negative-stock-max-cap-input') as HTMLInputElement;
+    fireEvent.change(capInput, { target: { value: '10' } });
+    fireEvent.click(checkboxes[3]!); // toggle blockFefo false
+    fireEvent.click(checkboxes[4]!); // toggle requirePin true
+
+    fireEvent.click(screen.getByRole('button', { name: /حفظ سياسة البيع بالسالب/i }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({
+        negativeStockMode: 'per_product',
+        negativeStockMaxCap: 10,
+        negativeStockBlockFefo: false,
+        requirePinForNegativeStock: true,
+      });
+    });
+  });
+
+  it('locks negative stock controls for non-admin users', () => {
+    useStore.setState({
+      currentUser: {
+        id: 2,
+        fullName: 'Cashier',
+        role: { id: 2, name: 'cashier', permissions: [] },
+      },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        negativeStockMode: 'global',
+      },
+    });
+    render(<ShiftsSettings />);
+    expect(screen.getByRole('button', { name: /حفظ سياسة البيع بالسالب/i })).toBeDisabled();
   });
 
   it('enables lockDate input and saves or clears lock date via saveSettings', async () => {
     const saveSpy = vi.fn().mockResolvedValue({ success: true });
     useStore.setState({
+      currentUser: null,
       settings: {
         ...DEFAULT_SETTINGS,
         lockDate: '2026-10-01',

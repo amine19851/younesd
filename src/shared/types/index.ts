@@ -50,6 +50,7 @@ export interface Product {
   isNew?: boolean;
   wholesaleBarcode?: string;
   linkMargin?: boolean;
+  allowNegativeStock?: boolean;
 }
 
 export interface Customer {

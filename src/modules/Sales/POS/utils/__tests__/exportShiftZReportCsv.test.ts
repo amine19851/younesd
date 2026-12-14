@@ -115,6 +115,37 @@ describe('exportShiftZReportCsv Utility', () => {
 
       const csv = generateShiftZReportCsv(balancedReport);
       expect(csv).toContain('متطابق تماماً (0 دج)');
+      expect(csv).not.toContain('ملخص المبيعات بالمخزون السالب');
+    });
+
+    it('exports oversoldSummary section cleanly preserving negative stock numbers', () => {
+      const reportWithOversold: ZReportData = {
+        ...mockZReport,
+        oversoldSummary: {
+          oversoldSalesCount: 1,
+          oversoldItemsCount: 1,
+          totalOversoldQty: 3,
+          hasZeroCostOversold: true,
+          items: [
+            {
+              productId: 77,
+              productName: 'حليب علب',
+              totalOversoldQty: 3,
+              occurrences: 1,
+              minStockAfter: -3,
+              hasMissingCost: true,
+              lastSaleDocId: 'DOC-SALE-77',
+            },
+          ],
+        },
+      };
+
+      const csv = generateShiftZReportCsv(reportWithOversold, 'سوبرماركت التوفيق');
+      expect(csv).toContain('=== ملخص المبيعات بالمخزون السالب ===');
+      expect(csv).toContain('حليب علب');
+      expect(csv).toContain('"-3"');
+      expect(csv).toContain('نعم (0 دج)');
+      expect(csv).toContain('"=""DOC-SALE-77"""');
     });
   });
 });

@@ -3,6 +3,14 @@
  * Ensures strict round-trip typecasting between SQLite text storage and frontend types.
  */
 
+export type NegativeStockMode = 'off' | 'per_product' | 'global';
+export const VALID_NEGATIVE_STOCK_MODES = new Set<NegativeStockMode>([
+  'off',
+  'per_product',
+  'global',
+]);
+export const MAX_NEGATIVE_STOCK_CAP = 1000000;
+
 export interface AppSettings {
   // Store Identity
   storeName: string;
@@ -51,6 +59,10 @@ export interface AppSettings {
   enforceShiftBalance: boolean;
   enforceOpenShift: boolean;
   allowNegativeStock: boolean;
+  negativeStockMode: NegativeStockMode;
+  negativeStockMaxCap: number;
+  negativeStockBlockFefo: boolean;
+  requirePinForNegativeStock: boolean;
   lockDate: string;
   returnWindowHours: number;
   quickReturnMaxCashDzd: number;
@@ -109,7 +121,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   requirePinForVoid: false,
   enforceShiftBalance: false,
   enforceOpenShift: false,
-  allowNegativeStock: false, // Server enforces strict negative-stock rejection
+  allowNegativeStock: false,
+  negativeStockMode: 'off',
+  negativeStockMaxCap: 0,
+  negativeStockBlockFefo: true,
+  requirePinForNegativeStock: false,
   lockDate: '',
   returnWindowHours: 24,
   quickReturnMaxCashDzd: 0,
@@ -195,6 +211,10 @@ export const ALLOWLISTED_KEYS = new Set([
   'barcodeSound',
   'lockDate',
   'allowNegativeStock',
+  'negativeStockMode',
+  'negativeStockMaxCap',
+  'negativeStockBlockFefo',
+  'requirePinForNegativeStock',
   'printMode',
   'printerIp',
   'printerPort',
@@ -248,6 +268,8 @@ const BOOLEAN_KEYS = new Set([
   'enforceShiftBalance',
   'enforceOpenShift',
   'allowNegativeStock',
+  'negativeStockBlockFefo',
+  'requirePinForNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',
   'loyaltyEnabled',
@@ -265,6 +287,7 @@ const NUMBER_KEYS = new Set([
   'loyaltyMinRedeemPoints',
   'returnWindowHours',
   'quickReturnMaxCashDzd',
+  'negativeStockMaxCap',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
@@ -298,8 +321,17 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   for (const key of BOOLEAN_KEYS) {
     result[key] = parseBoolean(raw[key], DEFAULT_SETTINGS[key] as boolean);
   }
-  // Server POS checkout strictly rejects negative stock; prevent legacy DB rows from re-enabling it client-side
-  result.allowNegativeStock = false;
+  const rawNegMode = typeof raw.negativeStockMode === 'string' ? raw.negativeStockMode.trim() : '';
+  if (VALID_NEGATIVE_STOCK_MODES.has(rawNegMode as NegativeStockMode)) {
+    result.negativeStockMode = rawNegMode as NegativeStockMode;
+  } else {
+    result.negativeStockMode = parseBoolean(raw.allowNegativeStock, false) ? 'global' : 'off';
+  }
+  result.allowNegativeStock = result.negativeStockMode !== 'off';
+  result.negativeStockMaxCap =
+    Number.isFinite(result.negativeStockMaxCap) && result.negativeStockMaxCap > 0
+      ? Math.min(Math.round(result.negativeStockMaxCap * 1000) / 1000, MAX_NEGATIVE_STOCK_CAP)
+      : 0;
 
   const rawPaperSize = String(raw.paperSize ?? '');
   result.paperSize = VALID_PAPER_SIZES.has(rawPaperSize)
@@ -333,7 +365,16 @@ export function sanitizeSettingsForServer(
     if (BOOLEAN_KEYS.has(key)) {
       result[key] = parseBoolean(value, false);
     } else if (NUMBER_KEYS.has(key)) {
-      result[key] = parseNumber(value, 0);
+      const parsedNum = parseNumber(value, 0);
+      result[key] =
+        key === 'negativeStockMaxCap'
+          ? parsedNum > 0
+            ? Math.min(Math.round(parsedNum * 1000) / 1000, MAX_NEGATIVE_STOCK_CAP)
+            : 0
+          : parsedNum;
+    } else if (key === 'negativeStockMode') {
+      const trimmed = String(value).trim();
+      result[key] = VALID_NEGATIVE_STOCK_MODES.has(trimmed as NegativeStockMode) ? trimmed : 'off';
     } else {
       result[key] = String(value);
     }

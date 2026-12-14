@@ -24,6 +24,7 @@ import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditPr
 import { SmartMergeModal } from './SmartMergeModal';
 import type { Product } from '../../../../shared/types';
 import { resolveVirtualTableSlice } from '../../../../shared/utils/virtualTableSlice';
+import { openPurchaseInvoiceForNegativeStock } from '../../utils/negativeStockPurchaseDraft';
 
 type IssueKey =
   | 'loss'
@@ -38,13 +39,15 @@ type IssueKey =
 type DiagnosisData = Record<IssueKey, Product[]>;
 type FixResponse = { success?: boolean };
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-interface DataDoctorTabProps {}
+interface DataDoctorTabProps {
+  onCloseModal?: () => void;
+}
 
-export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
+export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) => {
   const [loading, setLoading] = useState(true);
   const [fixing, setFixing] = useState<string | null>(null);
   const [data, setData] = useState<DiagnosisData | null>(null);
+  const [negativeStockPolicyActive, setNegativeStockPolicyActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // New States for Expert Features
@@ -118,6 +121,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
       const safe = Object.fromEntries(
         KEYS.map(k => [k, Array.isArray(envelope[k]) ? (envelope[k] as Product[]) : []])
       ) as DiagnosisData;
+      setNegativeStockPolicyActive(Boolean(res?.negativeStockPolicyActive));
       setData(safe);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -158,6 +162,41 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         notify.error('تعذر تنفيذ الإصلاح التلقائي.');
       }
     } catch (err: unknown) {
+      const errObj = err as {
+        status?: unknown;
+        payload?: { code?: unknown; error?: unknown };
+      } | null;
+      const errCode =
+        errObj?.payload && typeof errObj.payload === 'object' ? errObj.payload.code : undefined;
+      if (
+        type === 'negativeStock' &&
+        errObj?.status === 409 &&
+        errCode === 'NEGATIVE_STOCK_POLICY_ACTIVE'
+      ) {
+        const confirmed = await notify.confirm(
+          `${String(errObj.payload?.error || 'سياسة البيع بالسالب مفعّلة في المتجر.')}\n\nسيؤدي تصفير المخزون السالب يدوياً إلى تسجيل فارق محاسبي (Inventory Gain) بدلاً من تغطيته بفاتورة شراء. هل تريد المتابعة وتصفير الأرصدة السالبة على مسؤوليتك؟`
+        );
+        if (confirmed) {
+          try {
+            const forced = (await InventoryAPI.fix({
+              type: 'negativeStock',
+              confirmAccountingVariance: true,
+            })) as FixResponse;
+            if (forced.success) {
+              await fetchDiagnosis();
+              await refreshLocalProducts();
+              return;
+            }
+          } catch (forcedErr) {
+            logger.error(forcedErr);
+            notify.error(
+              forcedErr instanceof Error ? forcedErr.message : 'فشل تصفير المخزون السالب.'
+            );
+            return;
+          }
+        }
+        return;
+      }
       logger.error(err);
       notify.error(err instanceof Error ? err.message : 'فشل تنفيذ الإصلاح التلقائي.');
     } finally {
@@ -274,18 +313,31 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
             </div>
           </div>
           {selectedIssue === 'negativeStock' && (
-            <button
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('negativeStock', e)}
-              disabled={fixing === 'negativeStock'}
-              className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm shadow-red-600/20"
-            >
-              {fixing === 'negativeStock' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Sparkles className="w-4 h-4" />
+            <div className="flex flex-wrap items-center gap-2">
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPurchaseInvoiceForNegativeStock(items, 'data-doctor-bulk', onCloseModal)
+                  }
+                  className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm"
+                >
+                  تغطية الكل بفاتورة شراء
+                </button>
               )}
-              الإصلاح السحري الجماعي
-            </button>
+              <button
+                onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('negativeStock', e)}
+                disabled={fixing === 'negativeStock'}
+                className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm shadow-red-600/20"
+              >
+                {fixing === 'negativeStock' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                الإصلاح السحري الجماعي
+              </button>
+            </div>
           )}
           {selectedIssue === 'barcode' && (
             <button
@@ -302,6 +354,13 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
             </button>
           )}
         </div>
+
+        {selectedIssue === 'negativeStock' && negativeStockPolicyActive && (
+          <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs text-amber-900 dark:text-amber-200 font-bold leading-relaxed">
+            سياسة البيع بالسالب مفعّلة في المتجر حالياً — الأرصدة السالبة هنا تمثل مبيعات بانتظار
+            فاتورة الشراء. يُنصح باستخدام «تغطية بفاتورة شراء» بدلاً من التصفير اليدوي.
+          </div>
+        )}
 
         <div
           ref={drilldownScrollRef}
@@ -363,14 +422,44 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                       دج
                     </td>
                     <td className="p-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}
-                      >
-                        {item.shopStock ?? 0} حبة
-                      </span>
+                      {(() => {
+                        const shop = Number(item.shopStock ?? 0);
+                        const wh = Number(item.warehouseStock ?? 0);
+                        const hasNeg = shop < 0 || wh < 0;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`px-2.5 py-1 rounded-lg font-bold text-xs ${hasNeg ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}
+                            >
+                              {shop} حبة
+                            </span>
+                            {wh < 0 && (
+                              <span className="px-2 py-1 rounded-lg font-bold text-xs bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                مستودع: {wh}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="p-4 text-center">
                       <div className="flex items-center justify-center gap-2">
+                        {selectedIssue === 'negativeStock' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPurchaseInvoiceForNegativeStock(
+                                [item],
+                                'data-doctor-row',
+                                onCloseModal
+                              )
+                            }
+                            className="px-2.5 py-1.5 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-600 hover:text-white rounded-xl text-xs font-bold transition-all shadow-sm whitespace-nowrap"
+                            title="تغطية بفاتورة شراء"
+                          >
+                            تغطية بفاتورة شراء
+                          </button>
+                        )}
                         <button
                           onClick={() => setEditingProduct(item)}
                           className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"

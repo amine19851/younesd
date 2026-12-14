@@ -20,8 +20,9 @@ import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
 import {
   buildMergedHeldCart,
-  canBypassStockGuard,
-  checkCartStockAvailability,
+  evaluateCartStockPolicy,
+  resolveNegativeStockPolicy,
+  MISC_PRODUCT_BARCODE,
 } from './utils/stockAvailability';
 import type {
   Product,
@@ -116,7 +117,7 @@ const computeCustomerDebtAfterPayment = (customer: Customer, amountCents: number
 };
 
 export default function POSModule({
-  allowNegativeStock = false,
+  allowNegativeStock,
   lang: _lang = 'ar',
 }: {
   allowNegativeStock?: boolean;
@@ -157,6 +158,7 @@ export default function POSModule({
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [supervisorPinError, setSupervisorPinError] = useState<string | null>(null);
   const [isDiscountOpen, setIsDiscountOpen] = useState(false);
   const [isDebtPaymentModalOpen, setIsDebtPaymentModalOpen] = useState(false);
 
@@ -452,6 +454,28 @@ export default function POSModule({
 
   const cashierName = currentUser?.fullName || 'System';
 
+  const negativeStockPolicy = useMemo(
+    () => resolveNegativeStockPolicy(storeSettings, allowNegativeStock),
+    [storeSettings, allowNegativeStock]
+  );
+
+  const cartStockPolicy = useMemo(
+    () => evaluateCartStockPolicy(cartLogic.cart, products, negativeStockPolicy),
+    [cartLogic.cart, products, negativeStockPolicy]
+  );
+
+  const oversoldItems = useMemo(
+    () => (!cartLogic.isReturnMode && cartStockPolicy.ok ? cartStockPolicy.oversoldItems : []),
+    [cartLogic.isReturnMode, cartStockPolicy]
+  );
+
+  const requiresCheckoutModalForPin =
+    !cartLogic.isReturnMode && negativeStockPolicy.requirePin && oversoldItems.length > 0;
+  const requiresCheckoutModalRef = useRef(requiresCheckoutModalForPin);
+  useEffect(() => {
+    requiresCheckoutModalRef.current = requiresCheckoutModalForPin;
+  }, [requiresCheckoutModalForPin]);
+
   const promoEvaluation = useMemo(() => {
     if (cartLogic.isReturnMode) {
       return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
@@ -480,6 +504,8 @@ export default function POSModule({
     promoDiscountDzd: promoEvaluation.promotionDiscountDzd,
     loyaltyPolicy,
     taxPolicy,
+    isOnline,
+    onSupervisorPinError: setSupervisorPinError,
   });
 
   const cartLogicRef = useRef<
@@ -495,15 +521,11 @@ export default function POSModule({
       const item = cartLogic.cart.find((i: CartItem) => i.cartItemId === cartItemId);
       if (!item) return;
 
-      if (
-        newQty > 0 &&
-        newQty > item.qty &&
-        !canBypassStockGuard(item, { allowNegativeStock, isReturnMode: false })
-      ) {
+      if (newQty > 0 && newQty > item.qty && item.barcode !== MISC_PRODUCT_BARCODE) {
         const candidateCart = cartLogic.cart.map((i: CartItem) =>
           i.cartItemId === cartItemId ? { ...i, qty: newQty } : i
         );
-        const stockCheck = checkCartStockAvailability(candidateCart, products);
+        const stockCheck = evaluateCartStockPolicy(candidateCart, products, negativeStockPolicy);
         if (!stockCheck.ok) {
           posSounds.playError();
           notify.warning(stockCheck.message);
@@ -513,7 +535,7 @@ export default function POSModule({
 
       cartLogic.updateQty(cartItemId, newQty);
     },
-    [allowNegativeStock, cartLogic, products]
+    [negativeStockPolicy, cartLogic, products]
   );
 
   const handleUpdateQtyImplRef = useRef(handleUpdateQty);
@@ -708,6 +730,7 @@ export default function POSModule({
     isAnyModalOpen,
     onReprintLastReceiptRef: handleReprintLastReceiptRef,
     onOpenCashDrawerRef: handleOpenCashDrawerRef,
+    requiresCheckoutModalRef,
   });
 
   const handleOpenCustomerSelect = useCallback(() => {
@@ -990,9 +1013,7 @@ export default function POSModule({
           Boolean(i.isWholesale) === Boolean(options?.isWholesale) &&
           (i.packBarcode || '') === (options?.packBarcode || '')
       );
-      if (
-        !canBypassStockGuard(product, { allowNegativeStock, isReturnMode: cartLogic.isReturnMode })
-      ) {
+      if (!cartLogic.isReturnMode && product.barcode !== MISC_PRODUCT_BARCODE) {
         const candidateCart = [
           ...cartLogic.cart,
           {
@@ -1000,7 +1021,7 @@ export default function POSModule({
             qty,
           },
         ];
-        const stockCheck = checkCartStockAvailability(candidateCart, products);
+        const stockCheck = evaluateCartStockPolicy(candidateCart, products, negativeStockPolicy);
         if (!stockCheck.ok) {
           posSounds.playError();
           notify.warning(stockCheck.message);
@@ -1017,7 +1038,7 @@ export default function POSModule({
         setActiveCartItemId(existingItem.cartItemId);
       }
     },
-    [allowNegativeStock, cartLogic, products]
+    [negativeStockPolicy, cartLogic, products]
   );
 
   const handleProductSelectImplRef = useRef(handleProductSelect);
@@ -1047,10 +1068,16 @@ export default function POSModule({
   }, [setCartIsReturnMode]);
 
   const handleDirectCashSale = useCallback(() => {
+    if (requiresCheckoutModalForPin) {
+      setSupervisorPinError(null);
+      setIsCheckoutOpen(true);
+      return;
+    }
     void handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-  }, []);
+  }, [requiresCheckoutModalForPin]);
 
   const handleOpenCheckout = useCallback(() => {
+    setSupervisorPinError(null);
     setIsCheckoutOpen(true);
   }, []);
 
@@ -1107,6 +1134,8 @@ export default function POSModule({
             taxPolicy={taxPolicy}
             isCartExpanded={isCartExpanded}
             onToggleExpandCart={handleToggleExpandCart}
+            oversoldItems={oversoldItems}
+            requirePinForNegativeStock={negativeStockPolicy.requirePin}
           />
         </div>
 
@@ -1463,7 +1492,10 @@ export default function POSModule({
       <CheckoutModal
         isOpen={isCheckoutOpen}
         isSubmitting={isSubmitting}
-        onClose={() => setIsCheckoutOpen(false)}
+        onClose={() => {
+          setSupervisorPinError(null);
+          setIsCheckoutOpen(false);
+        }}
         cart={cartLogic.cart}
         total={cartLogic.total}
         cashReceived={cartLogic.cashReceived}
@@ -1488,6 +1520,11 @@ export default function POSModule({
         canOverrideCreditLimit={
           currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager'
         }
+        oversoldItems={oversoldItems}
+        requirePinForNegativeStock={negativeStockPolicy.requirePin}
+        isOnline={isOnline}
+        supervisorPinError={supervisorPinError}
+        onClearSupervisorPinError={() => setSupervisorPinError(null)}
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
@@ -1509,11 +1546,10 @@ export default function POSModule({
         onClose={() => setIsHeldCartsOpen(false)}
         activeCartItemsCount={cartLogic.cart.length}
         onBeforeResume={(resumedCart, mode = 'replace') => {
-          if (allowNegativeStock) return true;
           if (mode === 'merge' && cartLogic.cart.length > 0) {
             if (cartLogic.isReturnMode) return true;
             const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, false);
-            const stockCheck = checkCartStockAvailability(merged, products);
+            const stockCheck = evaluateCartStockPolicy(merged, products, negativeStockPolicy);
             if (!stockCheck.ok) {
               posSounds.playError();
               notify.warning(stockCheck.message);
@@ -1522,7 +1558,11 @@ export default function POSModule({
             return true;
           }
           if (resumedCart.isReturnMode) return true;
-          const stockCheck = checkCartStockAvailability(resumedCart.cart, products);
+          const stockCheck = evaluateCartStockPolicy(
+            resumedCart.cart,
+            products,
+            negativeStockPolicy
+          );
           if (!stockCheck.ok) {
             posSounds.playError();
             notify.warning(stockCheck.message);
@@ -1534,8 +1574,8 @@ export default function POSModule({
           if (mode === 'merge' && cartLogic.cart.length > 0) {
             const targetReturnMode = cartLogic.isReturnMode;
             const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, targetReturnMode);
-            if (!allowNegativeStock && !targetReturnMode) {
-              const stockCheck = checkCartStockAvailability(merged, products);
+            if (!targetReturnMode) {
+              const stockCheck = evaluateCartStockPolicy(merged, products, negativeStockPolicy);
               if (!stockCheck.ok) {
                 posSounds.playError();
                 notify.warning(stockCheck.message);
@@ -1553,8 +1593,12 @@ export default function POSModule({
               );
             }
           } else {
-            if (!allowNegativeStock && !resumedCart.isReturnMode) {
-              const stockCheck = checkCartStockAvailability(resumedCart.cart, products);
+            if (!resumedCart.isReturnMode) {
+              const stockCheck = evaluateCartStockPolicy(
+                resumedCart.cart,
+                products,
+                negativeStockPolicy
+              );
               if (!stockCheck.ok) {
                 posSounds.playError();
                 notify.warning(stockCheck.message);

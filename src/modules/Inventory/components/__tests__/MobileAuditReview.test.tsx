@@ -272,4 +272,49 @@ describe('MobileAuditReview UI Component', () => {
       );
     });
   });
+
+  it('[Wave N3] displays negative book-stock badge + warning banner and prompts confirmation on approve', async () => {
+    vi.mocked(MobileAPI.getPendingCounts).mockResolvedValueOnce({
+      success: true,
+      counts: [
+        {
+          id: 201,
+          event_id: 'evt-neg-201',
+          device_id: 'device-1',
+          barcode: '613999000999',
+          product_id: 99,
+          product_name: 'معجون أسنان',
+          current_stock: -3,
+          counted_quantity: 2,
+          status: 'pending',
+          created_at: 1700000300,
+        },
+      ],
+    });
+    vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+    vi.mocked(MobileAPI.approveCount).mockResolvedValueOnce({
+      success: true,
+      approved: true,
+      newStock: 2,
+    });
+
+    render(<MobileAuditReview lang="ar" />);
+    await waitFor(() => {
+      expect(screen.getByText('معجون أسنان')).toBeDefined();
+    });
+
+    expect(screen.getByText('رصيد دفتري سالب')).toBeDefined();
+    expect(screen.getByText(/\+5 \(تغطية جردية\)/)).toBeDefined();
+    expect(
+      screen.getByRole('button', { name: /تغطية الأصناف السالبة بفاتورة شراء/ })
+    ).toBeDefined();
+
+    fireEvent.click(screen.getByTitle('اعتماد القراءة وتحديث المخزون'));
+    await waitFor(() => {
+      expect(notify.confirm).toHaveBeenCalledWith(
+        expect.stringContaining('رصيده الدفتري سالب (-3)')
+      );
+      expect(MobileAPI.approveCount).toHaveBeenCalledWith(201);
+    });
+  });
 });

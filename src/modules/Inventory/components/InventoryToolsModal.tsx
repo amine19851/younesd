@@ -80,7 +80,7 @@ export const InventoryToolsModal = ({
           {/* Content */}
           <div className="flex-1 overflow-hidden p-6 bg-slate-100 dark:bg-slate-950">
             <div className="h-full bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
-              {activeTab === 'doctor' && <DataDoctorTab />}
+              {activeTab === 'doctor' && <DataDoctorTab onCloseModal={onClose} />}
               {activeTab === 'categorize' && <BulkCategorizeTab />}
             </div>
           </div>

@@ -61,6 +61,12 @@ export const parseProduct = (p: unknown): Product => {
     expiryBatches: toArr(base.expiryBatches) as Product['expiryBatches'],
     salesHistory: toArr(base.salesHistory) as Product['salesHistory'],
     metadata: toObj(base.metadata),
+    allowNegativeStock:
+      base.allowNegativeStock === true ||
+      base.allowNegativeStock === 1 ||
+      base.allowNegativeStock === '1' ||
+      (typeof base.allowNegativeStock === 'string' &&
+        base.allowNegativeStock.trim().toLowerCase() === 'true'),
   };
 };
 
