@@ -405,11 +405,18 @@ router.post(
       paymentAmountCents = Math.round(amount * 100);
     }
 
-    if (typeof paymentAmountCents !== 'number' || paymentAmountCents <= 0) {
+    if (
+      typeof paymentAmountCents !== 'number' ||
+      !Number.isInteger(paymentAmountCents) ||
+      paymentAmountCents <= 0
+    ) {
       return res.status(400).json({ error: 'amountCents must be a positive integer' });
     }
 
-    const rejected = rejectNonWholeDinars(res, { amount, amountCents });
+    const rejected = rejectNonWholeDinars(res, {
+      amount,
+      amountCents: paymentAmountCents / 100,
+    });
     if (rejected) return;
 
     const respondDuplicate = documentId => {

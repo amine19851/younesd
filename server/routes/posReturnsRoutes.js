@@ -187,6 +187,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             )
             .all(originalDocId);
           const priorReturnedByProduct = new Map();
+          let priorRefundedAmountCents = 0;
           const activePriorReturns = [];
           let recordedPriorLineCogsCents = 0;
           let hasAmbiguousPriorReturn = false;
@@ -213,6 +214,12 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
             if (!Array.isArray(d.items) || d.items.length === 0) {
               hasAmbiguousPriorReturn = true;
+              if (r.status !== 'cancelled' && r.status !== 'ملغاة') {
+                priorRefundedAmountCents += Math.max(
+                  0,
+                  readMoneyCents(r, 'amountCents', 'amount') || 0
+                );
+              }
               continue;
             }
 
@@ -364,12 +371,21 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
               if (!reversalProven) {
                 hasAmbiguousPriorReturn = true;
+                priorRefundedAmountCents += Math.max(
+                  0,
+                  readMoneyCents(r, 'amountCents', 'amount') || 0
+                );
                 for (const [pk, q] of docItemQtyByProduct.entries()) {
                   priorReturnedByProduct.set(pk, (priorReturnedByProduct.get(pk) || 0) + q);
                 }
               }
               continue;
             }
+
+            priorRefundedAmountCents += Math.max(
+              0,
+              readMoneyCents(r, 'amountCents', 'amount') || 0
+            );
 
             for (const [pk, q] of docItemQtyByProduct.entries()) {
               priorReturnedByProduct.set(pk, (priorReturnedByProduct.get(pk) || 0) + q);
@@ -754,6 +770,20 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             throw err;
           }
 
+          const origDocTotalCents = Math.max(
+            0,
+            readMoneyCents(origDoc, 'amountCents', 'amount') || 0
+          );
+          const origRawSubtotalCents = origItems.reduce((acc, it) => {
+            const pCents = readJsonMoneyCents(it, 'priceCents', 'price');
+            const q = Math.abs(Number(it?.qty ?? it?.quantity) || 0);
+            return addCents(acc, mulCents(Math.max(0, pCents), q));
+          }, 0);
+          const legacyNetRatio =
+            origDocTotalCents > 0 && origRawSubtotalCents > origDocTotalCents
+              ? origDocTotalCents / origRawSubtotalCents
+              : 1;
+
           const runningReturnedByProduct = new Map();
 
           items.forEach(reqItem => {
@@ -787,7 +817,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               ) {
                 paidLineTotalCents += Math.round(Number(line.effectiveLineTotalCents));
               } else {
-                paidLineTotalCents += mulCents(lPriceCents, lQty);
+                paidLineTotalCents += Math.round(mulCents(lPriceCents, lQty) * legacyNetRatio);
                 usedFallback = true;
               }
 
@@ -881,6 +911,42 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               componentAllocations: componentBatchAllocations,
             });
           });
+
+          if (origDocTotalCents > 0) {
+            const remainingRefundableCents = Math.max(
+              0,
+              origDocTotalCents - priorRefundedAmountCents
+            );
+            if (refundAmountCents > remainingRefundableCents) {
+              if (remainingRefundableCents <= 0) {
+                const err = new Error('إجمالي المبلغ المسترد يتجاوز قيمة الفاتورة الأصلية');
+                err.code = 'REFUND_EXCEEDS_ORIGINAL_INVOICE';
+                throw err;
+              }
+              const cappedWholeCents = Math.floor(remainingRefundableCents / 100) * 100;
+              if (cappedWholeCents <= 0) {
+                const err = new Error('إجمالي المبلغ المسترد يتجاوز قيمة الفاتورة الأصلية');
+                err.code = 'REFUND_EXCEEDS_ORIGINAL_INVOICE';
+                throw err;
+              }
+              const cappedAllocations = allocateWholeDinarLineTotals(
+                returnDetails.map(d => d.lineRefundCents),
+                cappedWholeCents
+              );
+              returnDetails.forEach((d, idx) => {
+                const nextLineCents = cappedAllocations[idx] ?? 0;
+                d.lineRefundCents = nextLineCents;
+                d.lineRefund = fromCents(nextLineCents);
+                d.refundPrice = fromCents(
+                  d.returnQty > 0 ? Math.round(nextLineCents / d.returnQty) : 0
+                );
+                if (stockUpdates[idx]) {
+                  stockUpdates[idx].lineRefundCents = nextLineCents;
+                }
+              });
+              refundAmountCents = cappedWholeCents;
+            }
+          }
 
           const afterCumulativeCogsCents = priorCumulativeCogsCents + cogsAmountCents;
           const targetCumulativeLedgerCogsCents = Math.min(
@@ -1275,6 +1341,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         if (
           error.code === 'RETURN_PERIOD_EXPIRED' ||
           error.code === 'INVOICE_CANCELLED' ||
+          error.code === 'REFUND_EXCEEDS_ORIGINAL_INVOICE' ||
           error.code === 'COGS_ALREADY_OVER_REVERSED' ||
           error.code === 'AMBIGUOUS_RETURN_COGS' ||
           error.code === 'AMBIGUOUS_SALE_COGS' ||
@@ -1368,7 +1435,14 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
           let linkedOrigSoldByProd = null;
           let linkedOrigMaxPriceCentsByProd = null;
+          let linkedOrigPaidCentsByProd = null;
           let linkedPriorReturnedByProd = null;
+          let linkedPriorRefundedCentsByProd = null;
+          let linkedOrigCustomerId = null;
+          let linkedOrigTotalCents = 0;
+          let linkedPriorRefundedCents = 0;
+          let linkedOrigTvaEnabled = false;
+          let linkedOrigTvaMode = null;
           if (originalDocId) {
             const origDoc = db
               .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
@@ -1394,7 +1468,16 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               );
             }
 
+            const origMeta = safeJsonParse(origDoc.metadata, {});
+            linkedOrigCustomerId = origMeta.customerId ?? null;
+            linkedOrigTotalCents = Math.max(
+              0,
+              readMoneyCents(origDoc, 'amountCents', 'amount') || 0
+            );
+
             const origParsed = safeJsonParse(origDoc.details, {});
+            linkedOrigTvaEnabled = origParsed.tvaEnabled === true;
+            linkedOrigTvaMode = origParsed.tvaMode || null;
             const origItems = Array.isArray(origParsed) ? origParsed : origParsed.cart || [];
             const origDiscountCents = readJsonMoneyCents(origParsed, 'discountCents', 'discount');
             const origPromoDiscountCents = readJsonMoneyCents(
@@ -1422,6 +1505,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
             linkedOrigSoldByProd = new Map();
             linkedOrigMaxPriceCentsByProd = new Map();
+            linkedOrigPaidCentsByProd = new Map();
             for (const origIt of origItems) {
               const pid = String(origIt?.id ?? origIt?.productId ?? '').trim();
               const q = Math.abs(Number(origIt?.qty ?? origIt?.quantity) || 0);
@@ -1433,15 +1517,29 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               if (effectiveCappedCents > prevMax) {
                 linkedOrigMaxPriceCentsByProd.set(pid, effectiveCappedCents);
               }
+              const linePaidCents =
+                origIt?.effectiveLineTotalCents !== undefined &&
+                origIt?.effectiveLineTotalCents !== null
+                  ? Math.round(Number(origIt.effectiveLineTotalCents))
+                  : Math.round(mulCents(Math.max(0, lineUnitCents), q) * effectiveRatio);
+              linkedOrigPaidCentsByProd.set(
+                pid,
+                (linkedOrigPaidCentsByProd.get(pid) || 0) + linePaidCents
+              );
             }
 
             linkedPriorReturnedByProd = new Map();
+            linkedPriorRefundedCentsByProd = new Map();
             const priorRows = db
               .prepare(
-                "SELECT status, details FROM documents WHERE type = 'return' AND status != 'cancelled' AND json_valid(details) = 1 AND json_extract(details, '$.originalDocId') = ?"
+                "SELECT status, amount, amountCents, details FROM documents WHERE type = 'return' AND status NOT IN ('cancelled', 'ملغاة') AND json_valid(details) = 1 AND json_extract(details, '$.originalDocId') = ?"
               )
               .all(originalDocId);
             for (const pr of priorRows) {
+              linkedPriorRefundedCents += Math.max(
+                0,
+                readMoneyCents(pr, 'amountCents', 'amount') || 0
+              );
               const pd = safeJsonParse(pr.details, {});
               const pItems = Array.isArray(pd.items) ? pd.items : [];
               for (const pit of pItems) {
@@ -1452,6 +1550,18 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                     pid,
                     (linkedPriorReturnedByProd.get(pid) || 0) + pq
                   );
+                }
+                if (pid) {
+                  const pRefCents = Math.max(
+                    0,
+                    readJsonMoneyCents(pit, 'lineRefundCents', 'lineRefund') || 0
+                  );
+                  if (pRefCents > 0) {
+                    linkedPriorRefundedCentsByProd.set(
+                      pid,
+                      (linkedPriorRefundedCentsByProd.get(pid) || 0) + pRefCents
+                    );
+                  }
                 }
               }
             }
@@ -1612,20 +1722,85 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           const lineSubtotals = parsedLines.map(l => mulCents(l.lineSellCents, l.qty));
           const lineDiscounts = allocateDiscountCents(lineSubtotals, discountCents);
           const discountedTotals = lineSubtotals.map((s, i) => subCents(s, lineDiscounts[i]));
-          const exclusiveTaxResult = calculateExclusiveOrderTaxCents(
-            parsedLines.map((l, idx) => ({
-              taxRatePct: l.taxRatePct,
-              discountedLineTotalCents: discountedTotals[idx] ?? 0,
-            })),
-            taxPolicy
-          );
-          const preSettlementRefundCents =
-            taxPolicy.tvaEnabled && taxPolicy.tvaMode === 'exclusive'
-              ? addCents(netBeforeRoundCents, exclusiveTaxResult.addedTaxCents)
-              : netBeforeRoundCents;
+          const shouldApplyExclusiveTax =
+            taxPolicy.tvaEnabled &&
+            taxPolicy.tvaMode === 'exclusive' &&
+            (!originalDocId || (linkedOrigTvaEnabled && linkedOrigTvaMode === 'exclusive'));
+          const exclusiveTaxResult = shouldApplyExclusiveTax
+            ? calculateExclusiveOrderTaxCents(
+                parsedLines.map((l, idx) => ({
+                  taxRatePct: l.taxRatePct,
+                  discountedLineTotalCents: discountedTotals[idx] ?? 0,
+                })),
+                taxPolicy
+              )
+            : { addedTaxCents: 0 };
+          const preSettlementRefundCents = shouldApplyExclusiveTax
+            ? addCents(netBeforeRoundCents, exclusiveTaxResult.addedTaxCents)
+            : netBeforeRoundCents;
 
           const settlement = settleTotalCents(preSettlementRefundCents);
-          const refundAmountCents = settlement.settledTotalCents;
+          let refundAmountCents = settlement.settledTotalCents;
+
+          if (linkedOrigPaidCentsByProd) {
+            const requestedByProdCents = new Map();
+            const scaleByProd = new Map();
+            parsedLines.forEach((l, idx) => {
+              const pid = String(l.prod.id);
+              requestedByProdCents.set(
+                pid,
+                (requestedByProdCents.get(pid) || 0) + (discountedTotals[idx] ?? 0)
+              );
+              if (l.isScaleItem) scaleByProd.set(pid, true);
+            });
+            for (const [pid, reqCents] of requestedByProdCents.entries()) {
+              const origPaidProdCents = linkedOrigPaidCentsByProd.get(pid) || 0;
+              const priorProdCents = linkedPriorRefundedCentsByProd?.get(pid) || 0;
+              const remainingProdCents = Math.max(0, origPaidProdCents - priorProdCents);
+              const prodSlack = scaleByProd.get(pid) ? 500 : 0;
+              if (origPaidProdCents > 0 && reqCents > remainingProdCents + prodSlack) {
+                throw new AppError(
+                  'قيمة إرجاع الصنف تتجاوز المبلغ المتبقي القابل للاسترداد في الفاتورة الأصلية',
+                  400,
+                  'REFUND_EXCEEDS_ORIGINAL_INVOICE'
+                );
+              }
+            }
+          }
+
+          if (originalDocId && linkedOrigTotalCents > 0) {
+            const remainingInvoiceRefundableCents = Math.max(
+              0,
+              linkedOrigTotalCents - linkedPriorRefundedCents
+            );
+            if (refundAmountCents > remainingInvoiceRefundableCents) {
+              if (remainingInvoiceRefundableCents <= 0) {
+                throw new AppError(
+                  'إجمالي المبلغ المسترد يتجاوز قيمة الفاتورة الأصلية',
+                  400,
+                  'REFUND_EXCEEDS_ORIGINAL_INVOICE'
+                );
+              }
+              if (hasScaleLine && refundAmountCents - remainingInvoiceRefundableCents <= 500) {
+                const clampedWholeCents = Math.floor(remainingInvoiceRefundableCents / 100) * 100;
+                if (clampedWholeCents <= 0) {
+                  throw new AppError(
+                    'إجمالي المبلغ المسترد يتجاوز قيمة الفاتورة الأصلية',
+                    400,
+                    'REFUND_EXCEEDS_ORIGINAL_INVOICE'
+                  );
+                }
+                refundAmountCents = clampedWholeCents;
+              } else {
+                throw new AppError(
+                  'إجمالي المبلغ المسترد يتجاوز قيمة الفاتورة الأصلية',
+                  400,
+                  'REFUND_EXCEEDS_ORIGINAL_INVOICE'
+                );
+              }
+            }
+          }
+
           const ledgerCogsCents = ceilToDinarCents(totalCogsCents);
 
           const allocatedRefunds = allocateWholeDinarLineTotals(
@@ -1642,12 +1817,19 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
           let refundMethod =
             rawRefundMethod === 'credit' || paymentMethod === 'credit' ? 'credit' : 'cash';
+          let forcedCreditOverride = false;
+          const effectiveCustomerId = customerId ?? linkedOrigCustomerId ?? null;
           let customerRow = null;
-          if (customerId) {
-            customerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+          if (effectiveCustomerId) {
+            customerRow = db
+              .prepare('SELECT * FROM customers WHERE id = ?')
+              .get(effectiveCustomerId);
             if (customerRow) {
               const curDebt = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
-              if (curDebt > 0) refundMethod = 'credit';
+              if (curDebt > 0) {
+                if (refundMethod !== 'credit') forcedCreditOverride = true;
+                refundMethod = 'credit';
+              }
             }
           }
 
@@ -1837,7 +2019,8 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           };
           const returnMetadata = {
             refundMethod,
-            ...(customerId ? { customerId: Number(customerId) } : {}),
+            ...(forcedCreditOverride ? { forcedCreditOverride: true } : {}),
+            ...(effectiveCustomerId ? { customerId: Number(effectiveCustomerId) } : {}),
             ...(creditAccount === 'Cash' && shift ? { shiftId: shift.id } : {}),
           };
 
@@ -1904,16 +2087,16 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                 fromCents(newCred),
                 fromCents(nextLtvCents),
                 nextLtvCents,
-                customerId
+                effectiveCustomerId
               );
             } else {
               db.prepare(
                 'UPDATE customers SET lifetimeValue = ?, lifetimeValueCents = ? WHERE id = ?'
-              ).run(fromCents(nextLtvCents), nextLtvCents, customerId);
+              ).run(fromCents(nextLtvCents), nextLtvCents, effectiveCustomerId);
             }
 
             reverseLoyaltyOnReturn(db, {
-              customerId,
+              customerId: effectiveCustomerId,
               returnDocId: docId,
               originalDocId: null,
               refundAmountCents,

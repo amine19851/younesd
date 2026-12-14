@@ -241,10 +241,19 @@ export function parseBarcodeOrScale(
             toProductMetadata(scaleProduct.metadata).scaleBarcodeType === 'price';
 
           if (isPrice) {
-            const unitPrice =
-              scaleProduct.sellPrice ||
-              (scaleProduct.sellPriceCents ? scaleProduct.sellPriceCents / 100 : 0);
-            const qty = unitPrice > 0 ? Number((numValue / unitPrice).toFixed(3)) : 1;
+            const sellPriceCents =
+              typeof scaleProduct.sellPriceCents === 'number' &&
+              Number.isFinite(scaleProduct.sellPriceCents)
+                ? Math.round(scaleProduct.sellPriceCents)
+                : typeof scaleProduct.sellPrice === 'number' &&
+                    Number.isFinite(scaleProduct.sellPrice)
+                  ? Math.round(scaleProduct.sellPrice * 100)
+                  : 0;
+            const totalPriceCents = numValue * 100;
+            const qty =
+              sellPriceCents > 0
+                ? Math.max(1, Math.round((totalPriceCents * 1000) / sellPriceCents)) / 1000
+                : 1;
             return { product: scaleProduct, qty, isScale: true, totalPrice: numValue };
           }
 
