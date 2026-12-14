@@ -181,9 +181,9 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       const docId = 'DOC-SPAY-' + uuid();
       const paymentRef = params.reference || `PAY-${paymentSupplier.id}-${Date.now()}`;
 
-      // 1) تخصيص وسداد الفواتير المحددة وتحديث حالتها في المتجر وDexie (المرحلة 4)
+      // 1) تحديث فواتير المورد محلياً ثم إرسالها مع الدفعة عبر طلب ذري واحد (Decision Lock #11)
       if (params.allocatedInvoices && params.allocatedInvoices.length > 0) {
-        const { updatedInvoices, allocationResults } = allocatePaymentToSpecificInvoices(
+        const { updatedInvoices } = allocatePaymentToSpecificInvoices(
           params.allocatedInvoices.map(a => ({
             invoiceId: a.invoiceId,
             amount: a.allocatedAmount,
@@ -192,23 +192,6 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         );
 
         await setSupplierInvoices(updatedInvoices);
-
-        // إرسال مهام المزامنة عبر الـ outbox لكل فاتورة سُددت
-        for (const allocRes of allocationResults) {
-          void enqueue({
-            endpoint: `/api/supplier-invoices/${allocRes.invoiceId}/payment`,
-            method: 'POST',
-            payload: {
-              invoiceId: allocRes.invoiceId,
-              supplierId: paymentSupplier.id,
-              allocatedAmount: allocRes.allocatedAmount,
-              newPaidAmount: allocRes.newPaid,
-              newStatus: allocRes.newStatus,
-              paymentRef,
-            },
-            idempotencyKey: `SUP-INV-PAY-${allocRes.invoiceId}-${docId}`,
-          });
-        }
       }
 
       const newDoc: ErpDocument = {
