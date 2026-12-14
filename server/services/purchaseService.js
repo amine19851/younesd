@@ -1126,6 +1126,152 @@ function upsertSupplierInvoice({ body, idempotencyKey }) {
 }
 
 /**
+ * Atomically settles a supplier invoice inside an active DB transaction using a conditional UPDATE
+ * so paidAmountCents never exceeds totalAmountCents and fractional totals normalize in-place.
+ */
+function settleSupplierInvoiceRowInTx(
+  dbInstance,
+  { invoiceId, supplierId = null, allocatedAmount, allocatedAmountCents, newPaidAmount }
+) {
+  const resolvedInvoiceId = String(invoiceId);
+  const existing = dbInstance
+    .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
+    .get(resolvedInvoiceId);
+  if (!existing) {
+    const err = new Error('SUPPLIER_INVOICE_NOT_FOUND');
+    err.statusCode = 404;
+    err.code = 'SUPPLIER_INVOICE_NOT_FOUND';
+    throw err;
+  }
+  if (supplierId && String(existing.supplierId) !== String(supplierId)) {
+    const err = new Error('SUPPLIER_INVOICE_NOT_FOUND');
+    err.statusCode = 404;
+    err.code = 'SUPPLIER_INVOICE_NOT_FOUND';
+    throw err;
+  }
+  if (existing.status === 'cancelled' || existing.status === 'ملغاة') {
+    const err = new Error('لا يمكن تسجيل دفعة على فاتورة مورد ملغاة');
+    err.statusCode = 409;
+    err.code = 'INVOICE_CANCELLED';
+    throw err;
+  }
+
+  const rawTotalCents = Math.max(0, Number(existing.totalAmountCents || 0));
+  const normalizedTotalCents = ceilToDinarCents(rawTotalCents);
+  const roundingDeltaCents = normalizedTotalCents - rawTotalCents;
+  const currentPaidCents = Math.max(0, Number(existing.paidAmountCents || 0));
+
+  let payDeltaCents;
+  let requestedCents;
+  if (newPaidAmount !== undefined && newPaidAmount !== null) {
+    const parsedNewPaid = Number(newPaidAmount);
+    if (!Number.isFinite(parsedNewPaid) || parsedNewPaid < 0) {
+      const err = new Error('قيمة المبلغ المدفوع غير صالحة');
+      err.statusCode = 400;
+      err.code = 'INVALID_AMOUNT';
+      throw err;
+    }
+    const targetPaidCents = toCents(parsedNewPaid);
+    payDeltaCents = targetPaidCents - currentPaidCents;
+    requestedCents = targetPaidCents;
+  } else {
+    const resolvedAllocCents =
+      allocatedAmountCents !== undefined && allocatedAmountCents !== null
+        ? Number(allocatedAmountCents)
+        : allocatedAmount !== undefined && allocatedAmount !== null
+          ? toCents(Number(allocatedAmount))
+          : NaN;
+    if (!Number.isInteger(resolvedAllocCents) || resolvedAllocCents <= 0) {
+      const err = new Error('المبلغ المخصص للسداد يجب أن يكون أكبر من الصفر');
+      err.statusCode = 400;
+      err.code = 'INVALID_AMOUNT';
+      throw err;
+    }
+    payDeltaCents = resolvedAllocCents;
+    requestedCents = resolvedAllocCents;
+  }
+
+  let nextNotes = existing.notes;
+  if (roundingDeltaCents !== 0) {
+    let notesObj = {};
+    if (typeof existing.notes === 'string' && existing.notes.trim().startsWith('{')) {
+      try {
+        notesObj = JSON.parse(existing.notes);
+      } catch {
+        notesObj = { rawNotes: existing.notes };
+      }
+    } else if (existing.notes) {
+      notesObj = { rawNotes: existing.notes };
+    }
+    notesObj.originalTotalAmountCents = notesObj.originalTotalAmountCents ?? rawTotalCents;
+    notesObj.roundingAdjustmentCents = addCents(
+      Number(notesObj.roundingAdjustmentCents || 0),
+      roundingDeltaCents
+    );
+    nextNotes = JSON.stringify(notesObj);
+  }
+
+  // Conditional atomic UPDATE: rejects over-settlement if balance moved concurrently or exceeds normalized total
+  const updateResult = dbInstance
+    .prepare(
+      `UPDATE supplier_invoices
+       SET totalAmountCents = ?,
+           paidAmountCents = paidAmountCents + ?,
+           dueAmountCents = MAX(0, ? - (paidAmountCents + ?)),
+           status = CASE
+             WHEN (? - (paidAmountCents + ?)) <= 0 THEN 'مدفوعة'
+             WHEN (paidAmountCents + ?) > 0 THEN 'دفع جزئي'
+             ELSE 'غير مدفوعة'
+           END,
+           notes = ?,
+           updated_at = datetime('now')
+       WHERE id = ?
+         AND status NOT IN ('cancelled', 'ملغاة')
+         AND (paidAmountCents + ?) >= 0
+         AND (paidAmountCents + ?) <= ?`
+    )
+    .run(
+      normalizedTotalCents,
+      payDeltaCents,
+      normalizedTotalCents,
+      payDeltaCents,
+      normalizedTotalCents,
+      payDeltaCents,
+      payDeltaCents,
+      nextNotes,
+      resolvedInvoiceId,
+      payDeltaCents,
+      payDeltaCents,
+      normalizedTotalCents
+    );
+
+  if (updateResult.changes === 0) {
+    const outstandingCents = Math.max(0, normalizedTotalCents - currentPaidCents);
+    const err = new Error(
+      `المبلغ المطلوب سداده (${fromCents(requestedCents)} دج) يتجاوز المتبقي على فاتورة المورد (${fromCents(outstandingCents)} دج)`
+    );
+    err.statusCode = 409;
+    err.code = 'SUPPLIER_PAYMENT_EXCEEDS_BALANCE';
+    err.outstandingCents = outstandingCents;
+    err.requestedCents = requestedCents;
+    throw err;
+  }
+
+  const rawUpdated = dbInstance
+    .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
+    .get(resolvedInvoiceId);
+  const invItems = dbInstance
+    .prepare('SELECT * FROM supplier_invoice_items WHERE invoiceId = ?')
+    .all(resolvedInvoiceId);
+  return {
+    invoice: formatSupplierInvoiceRow(rawUpdated, invItems),
+    rawUpdated,
+    roundingDeltaCents,
+    payDeltaCents,
+  };
+}
+
+/**
  * Records a payment or paid-amount override against a supplier invoice atomically.
  */
 function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey }) {
@@ -1134,75 +1280,23 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey }) {
     return { duplicate: true, payload: seen };
   }
 
-  const resolvedInvoiceId = String(invoiceId);
-  const { allocatedAmount, newPaidAmount } = body || {};
+  const { allocatedAmount, allocatedAmountCents, newPaidAmount } = body || {};
   let updatedInvoice = null;
 
   try {
     db.transaction(() => {
-      const existing = db
-        .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
-        .get(resolvedInvoiceId);
-      if (!existing) {
-        const err = new Error('SUPPLIER_INVOICE_NOT_FOUND');
-        err.statusCode = 404;
-        throw err;
+      const innerSeen = findIdempotentReplay(idempotencyKey);
+      if (innerSeen) {
+        updatedInvoice = innerSeen.invoice;
+        return;
       }
-      if (existing.status === 'cancelled' || existing.status === 'ملغاة') {
-        const err = new Error('لا يمكن تسجيل دفعة على فاتورة مورد ملغاة');
-        err.statusCode = 409;
-        err.code = 'INVOICE_CANCELLED';
-        throw err;
-      }
-
-      const totalAmountCents = ceilToDinarCents(existing.totalAmountCents || 0);
-      const currentPaidCents = existing.paidAmountCents || 0;
-      let nextPaidCents;
-
-      if (newPaidAmount !== undefined && newPaidAmount !== null) {
-        const parsedNewPaid = Number(newPaidAmount);
-        if (!Number.isFinite(parsedNewPaid) || parsedNewPaid < 0) {
-          const err = new Error('قيمة المبلغ المدفوع غير صالحة');
-          err.statusCode = 400;
-          err.code = 'INVALID_AMOUNT';
-          throw err;
-        }
-        nextPaidCents = toCents(parsedNewPaid);
-      } else {
-        const parsedAllocated = Number(allocatedAmount);
-        if (!Number.isFinite(parsedAllocated) || parsedAllocated <= 0) {
-          const err = new Error('المبلغ المخصص للسداد يجب أن يكون أكبر من الصفر');
-          err.statusCode = 400;
-          err.code = 'INVALID_AMOUNT';
-          throw err;
-        }
-        nextPaidCents = currentPaidCents + toCents(parsedAllocated);
-      }
-
-      if (nextPaidCents < 0 || nextPaidCents > totalAmountCents) {
-        const err = new Error('إجمالي المبلغ المسدد يتجاوز القيمة الإجمالية لفاتورة المورد');
-        err.statusCode = 400;
-        err.code = 'ALLOCATION_EXCEEDS_INVOICE_TOTAL';
-        throw err;
-      }
-
-      const nextDueCents = Math.max(0, totalAmountCents - nextPaidCents);
-      const resolvedStatus =
-        nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة';
-
-      db.prepare(
-        `UPDATE supplier_invoices
-         SET paidAmountCents = ?, dueAmountCents = ?, status = ?, updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(nextPaidCents, nextDueCents, resolvedStatus, resolvedInvoiceId);
-
-      const rawUpdated = db
-        .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
-        .get(resolvedInvoiceId);
-      const invItems = db
-        .prepare('SELECT * FROM supplier_invoice_items WHERE invoiceId = ?')
-        .all(resolvedInvoiceId);
-      updatedInvoice = formatSupplierInvoiceRow(rawUpdated, invItems);
+      const res = settleSupplierInvoiceRowInTx(db, {
+        invoiceId,
+        allocatedAmount,
+        allocatedAmountCents,
+        newPaidAmount,
+      });
+      updatedInvoice = res.invoice;
 
       if (idempotencyKey) {
         idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
@@ -1231,5 +1325,6 @@ module.exports = {
   updatePurchaseOrder,
   listSupplierInvoices,
   upsertSupplierInvoice,
+  settleSupplierInvoiceRowInTx,
   recordSupplierInvoicePayment,
 };
