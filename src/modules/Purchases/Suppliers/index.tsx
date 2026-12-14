@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   User,
@@ -62,9 +62,18 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const setSupplierReturns = useStore((s: AppState) => s.setSupplierReturns);
   const products = useStore((s: AppState) => s.products) as Product[];
   const updateProductsDelta = useStore((s: AppState) => s.updateProductsDelta);
+  const pendingPurchaseDraft = useStore((s: AppState) => s.pendingPurchaseDraft);
 
   const [view, setView] = useState<View>({ mode: 'list' });
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
+
+  useEffect(() => {
+    if (pendingPurchaseDraft && pendingPurchaseDraft.items.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTab('purchaseOrders');
+      setView({ mode: 'list' });
+    }
+  }, [pendingPurchaseDraft]);
   const [search, setSearch] = useState('');
   const [kpiFilter, setKpiFilter] = useState<'all' | 'withDebt' | 'overdue'>('all');
 

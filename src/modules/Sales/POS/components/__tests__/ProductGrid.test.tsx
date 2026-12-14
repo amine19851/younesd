@@ -720,4 +720,65 @@ describe('ProductGrid', () => {
       false
     );
   });
+
+  /* ─── 26. شارة الرصيد السالب الفعلي وقواعد per_product و FEFO ─── */
+  it('renders actual negative stock badge and respects per_product + FEFO settings from store', async () => {
+    const storeMod = await import('../../../../../store/useStore');
+    const useStoreMock = vi.mocked(storeMod.useStore);
+    useStoreMock.mockImplementation(((sel: (s: Record<string, unknown>) => unknown) =>
+      sel({
+        settings: {
+          allowNegativeStock: true,
+          negativeStockMode: 'per_product',
+          negativeStockMaxCap: 5,
+          negativeStockBlockFefo: true,
+        },
+        upsertProduct: vi.fn(),
+      })) as never);
+
+    try {
+      const allowedNegative = makeProduct({
+        id: 901,
+        name: 'منتج مسموح سالب',
+        barcode: '901001',
+        shopStock: -3,
+        allowNegativeStock: true,
+      });
+      const blockedNormal = makeProduct({
+        id: 902,
+        name: 'منتج ممنوع سالب',
+        barcode: '902001',
+        shopStock: 0,
+        allowNegativeStock: false,
+      });
+      const fefoBlocked = makeProduct({
+        id: 903,
+        name: 'منتج صلاحية محظور',
+        barcode: '903001',
+        shopStock: 0,
+        allowNegativeStock: true,
+        expiryBatches: [{ batchNo: 'B1', qty: 0, expiryDate: '2026-12-30' }],
+      });
+
+      const { onProductSelect } = renderProductGrid({
+        products: [allowedNegative, blockedNormal, fefoBlocked],
+      });
+
+      const tiles = screen.getAllByTestId('product-tile');
+      expect(tiles[0]).toHaveTextContent('-3');
+
+      fireEvent.click(tiles[0]!); // allowed -> calls onProductSelect
+      fireEvent.click(tiles[1]!); // per_product=false -> blocked
+      fireEvent.click(tiles[2]!); // FEFO batch -> blocked
+
+      expect(onProductSelect).toHaveBeenCalledTimes(1);
+      expect(onProductSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 901 }), 1, false);
+    } finally {
+      useStoreMock.mockImplementation(((sel: (s: Record<string, unknown>) => unknown) =>
+        sel({
+          settings: { allowNegativeStock: false },
+          upsertProduct: vi.fn(),
+        })) as never);
+    }
+  });
 });
