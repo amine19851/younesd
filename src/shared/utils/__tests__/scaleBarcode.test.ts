@@ -194,5 +194,34 @@ describe('scaleBarcode - EAN-13 Checksum and Variable Scale Parser', () => {
       const resPrimary = parseBarcodeOrScale('6130002001', [juice]);
       expect(resPrimary).toEqual({ product: juice, qty: 1, isScale: false });
     });
+
+    it('prefers sellPriceCents over legacy sellPrice and clamps sub-gram price barcode weight to 0.001 instead of 0 or 1', () => {
+      const staleLegacyProduct: Product = {
+        id: 'prod-scale-cents',
+        barcode: '00777',
+        name: 'زعفران بالميزان',
+        buyPrice: 2000,
+        sellPrice: 10, // stale legacy dinars
+        sellPriceCents: 250000, // authoritative 2500 DZD/kg
+        minStock: 1,
+        shopStock: 5,
+        warehouseStock: 0,
+        category: 'توابل',
+      };
+
+      // 1 DZD at 2500 DZD/kg -> 0.0004 kg -> clamped up to minimum 0.001 kg (not 0 and not 1 kg)
+      const tiny = parseBarcodeOrScale('2200777000010', [staleLegacyProduct]);
+      expect(tiny).toEqual({
+        product: staleLegacyProduct,
+        qty: 0.001,
+        isScale: true,
+        totalPrice: 1,
+      });
+
+      // 1000 DZD at 2500 DZD/kg -> 0.400 kg (if legacy sellPrice=10 had been used, qty would be 100!)
+      const normal = parseBarcodeOrScale('2200777010000', [staleLegacyProduct]);
+      expect(normal?.qty).toBe(0.4);
+      expect(normal?.totalPrice).toBe(1000);
+    });
   });
 });

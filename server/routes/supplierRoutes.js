@@ -304,7 +304,14 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const { reference, paymentMethod: rawPaymentMethod } = req.body;
-    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+    const idempotencyKey = extractIdempotencyKey(req);
+    if (!idempotencyKey) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        error: 'idempotencyKey required',
+      });
+    }
 
     const methodNorm = String(rawPaymentMethod || 'cash')
       .trim()
@@ -336,7 +343,7 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
 
     const rejected = rejectNonWholeDinars(res, {
       amount: req.body.amount,
-      amountCents: paymentAmountCents,
+      amountCents: paymentAmountCents / 100,
     });
     if (rejected) return;
 
@@ -495,7 +502,7 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
-    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    const idemKey = extractIdempotencyKey(req);
     if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
       const again = idem.findOp(idemKey);
       if (again) {
@@ -511,7 +518,14 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const { reference } = req.body;
-    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+    const idempotencyKey = extractIdempotencyKey(req);
+    if (!idempotencyKey) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        error: 'idempotencyKey required',
+      });
+    }
 
     let returnAmountCents = req.body.amountCents;
     if (returnAmountCents == null && typeof req.body.amount === 'number' && req.body.amount > 0) {
@@ -530,7 +544,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
 
     const rejected = rejectNonWholeDinars(res, {
       amount: req.body.amount,
-      amountCents: returnAmountCents,
+      amountCents: returnAmountCents / 100,
     });
     if (rejected) return;
 
@@ -796,7 +810,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
-    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    const idemKey = extractIdempotencyKey(req);
     if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
       const again = idem.findOp(idemKey);
       if (again) {
