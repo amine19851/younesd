@@ -29,6 +29,7 @@ const {
   normalizeCancelReason,
   enforceVoidPinPolicy,
 } = require('./posRouteHelpers');
+const { verifySupervisorPin } = require('../services/auth.service');
 const { createPosReturnsRouter } = require('./posReturnsRoutes');
 
 let _io = null;
@@ -328,7 +329,32 @@ router.post(
           error: 'نقطة البيع مقفلة عن بُعد من طرف المدير (POS is remotely locked)',
         });
       }
-      const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
+      const rawSupervisorPin =
+        typeof req.body?.supervisorPin === 'string'
+          ? req.body.supervisorPin.trim()
+          : typeof req.body?.pin === 'string'
+            ? req.body.pin.trim()
+            : '';
+      let negativeStockAuth = {
+        supervisorPinSupplied: false,
+        supervisorVerified: false,
+        supervisor: null,
+      };
+      if (rawSupervisorPin.length > 0) {
+        const pinCheck = await verifySupervisorPin(db, rawSupervisorPin);
+        negativeStockAuth = {
+          supervisorPinSupplied: true,
+          supervisorVerified: Boolean(pinCheck.ok),
+          supervisor: pinCheck.ok ? pinCheck.supervisor : null,
+        };
+      }
+      const result = posService.createSale(req.body, {
+        db,
+        req,
+        io,
+        broadcastLiveTicker,
+        negativeStockAuth,
+      });
       res.json(result);
     } catch (err) {
       if (isStockLedgerError(err)) {
@@ -348,6 +374,26 @@ router.post(
           payload.productName = err.productName;
           payload.available = err.available;
           payload.requested = err.requested;
+        } else if (err.code === 'NEGATIVE_STOCK_CAP_EXCEEDED') {
+          payload.success = false;
+          payload.productId = err.productId;
+          payload.productName = err.productName;
+          payload.available = err.available;
+          payload.requested = err.requested;
+          payload.maxCap = err.maxCap;
+          payload.projectedStock = err.projectedStock;
+        } else if (err.code === 'NEGATIVE_STOCK_FEFO_BLOCKED') {
+          payload.success = false;
+          payload.productId = err.productId;
+          payload.productName = err.productName;
+          payload.available = err.available;
+          payload.requested = err.requested;
+        } else if (
+          err.code === 'NEGATIVE_STOCK_PIN_REQUIRED' ||
+          err.code === 'INVALID_SUPERVISOR_PIN'
+        ) {
+          payload.success = false;
+          if (err.oversoldItems) payload.oversoldItems = err.oversoldItems;
         } else if (err.code === 'INVALID_QTY') {
           payload.success = false;
           payload.productId = err.productId;

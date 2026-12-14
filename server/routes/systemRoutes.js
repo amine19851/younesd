@@ -29,6 +29,11 @@ const {
   runInteractionWithTimeout,
 } = require('../services/aiService');
 const { computeDisplayPairToken } = require('../services/socketService');
+const {
+  VALID_NEGATIVE_STOCK_MODES,
+  MAX_NEGATIVE_STOCK_CAP,
+  getNegativeStockPolicy,
+} = require('../services/negativeStockPolicyService');
 const { backupsDir } = require('../config/paths');
 
 let _io = null;
@@ -255,6 +260,9 @@ const BOOLEAN_POLICY_KEYS = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'allowNegativeStock',
+  'negativeStockBlockFefo',
+  'requirePinForNegativeStock',
 ]);
 
 // 2. Update settings
@@ -280,6 +288,32 @@ router.post('/settings', requireRole('admin'), (req, res) => {
             success: false,
             code: 'INVALID_QUICK_RETURN_LIMIT',
             error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
+          });
+        }
+      }
+      if (key === 'negativeStockMode') {
+        if (typeof value !== 'string' || !VALID_NEGATIVE_STOCK_MODES.has(value.trim())) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_NEGATIVE_STOCK_MODE',
+            error: 'وضع سياسة البيع بالسالب غير صالح؛ القيم المسموحة: off, per_product, global',
+          });
+        }
+      }
+      if (key === 'negativeStockMaxCap') {
+        if (typeof value === 'boolean') {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_NEGATIVE_STOCK_CAP',
+            error: 'الحد الأقصى للبيع بالسالب يجب أن يكون رقماً غير سالب لا يتجاوز 1000000',
+          });
+        }
+        const rawCap = value === '' || value === null || value === undefined ? 0 : Number(value);
+        if (!Number.isFinite(rawCap) || rawCap < 0 || rawCap > MAX_NEGATIVE_STOCK_CAP) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_NEGATIVE_STOCK_CAP',
+            error: 'الحد الأقصى للبيع بالسالب يجب أن يكون رقماً غير سالب لا يتجاوز 1000000',
           });
         }
       }
@@ -321,6 +355,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
     }
 
     const updateStmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    const derivedBroadcast = {};
     db.transaction(() => {
       for (const [key, value] of Object.entries(settingsToUpdate)) {
         if (key === '_secrets') continue;
@@ -345,6 +380,11 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           enforceShiftBalance: 'UPDATE_SECURITY_POLICY_SETTING',
           returnWindowHours: 'UPDATE_SECURITY_POLICY_SETTING',
           quickReturnMaxCashDzd: 'UPDATE_SECURITY_POLICY_SETTING',
+          allowNegativeStock: 'UPDATE_NEGATIVE_STOCK_POLICY',
+          negativeStockMode: 'UPDATE_NEGATIVE_STOCK_POLICY',
+          negativeStockMaxCap: 'UPDATE_NEGATIVE_STOCK_POLICY',
+          negativeStockBlockFefo: 'UPDATE_NEGATIVE_STOCK_POLICY',
+          requirePinForNegativeStock: 'UPDATE_NEGATIVE_STOCK_POLICY',
         };
         if (Object.prototype.hasOwnProperty.call(AUDITED_SETTING_ACTIONS, key)) {
           const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -395,6 +435,11 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         }
         if (key === 'lockDate') {
           storedValue = value === null || value === undefined ? '' : String(value).trim();
+        } else if (key === 'negativeStockMode') {
+          storedValue = String(value).trim();
+        } else if (key === 'negativeStockMaxCap') {
+          const rawCap = value === '' || value === null || value === undefined ? 0 : Number(value);
+          storedValue = String(rawCap);
         } else if (BOOLEAN_POLICY_KEYS.has(key)) {
           const isTrue = value === true || value === 'true' || value === 1 || value === '1';
           storedValue = isTrue ? 'true' : 'false';
@@ -402,6 +447,29 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           storedValue = typeof value === 'string' ? value : JSON.stringify(value);
         }
         updateStmt.run(key, storedValue);
+      }
+
+      if (
+        settingsToUpdate &&
+        Object.prototype.hasOwnProperty.call(settingsToUpdate, 'negativeStockMode')
+      ) {
+        const normMode = String(settingsToUpdate.negativeStockMode).trim();
+        const derivedAllow = normMode !== 'off' ? 'true' : 'false';
+        updateStmt.run('allowNegativeStock', derivedAllow);
+        derivedBroadcast.negativeStockMode = normMode;
+        derivedBroadcast.allowNegativeStock = derivedAllow;
+      } else if (
+        settingsToUpdate &&
+        Object.prototype.hasOwnProperty.call(settingsToUpdate, 'allowNegativeStock')
+      ) {
+        const rawAllow = settingsToUpdate.allowNegativeStock;
+        const isTrue =
+          rawAllow === true || rawAllow === 'true' || rawAllow === 1 || rawAllow === '1';
+        const derivedMode = isTrue ? 'global' : 'off';
+        const derivedAllow = isTrue ? 'true' : 'false';
+        updateStmt.run('negativeStockMode', derivedMode);
+        derivedBroadcast.allowNegativeStock = derivedAllow;
+        derivedBroadcast.negativeStockMode = derivedMode;
       }
     })();
     const responsePayload = { success: true, message: 'Settings saved successfully' };
@@ -445,6 +513,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
     if (Object.keys(updatedSecretsStatus).length > 0) {
       safeBroadcastSettings._secrets = updatedSecretsStatus;
     }
+    Object.assign(safeBroadcastSettings, derivedBroadcast);
     if (Object.keys(safeBroadcastSettings).length > 0) {
       io.emit('settings_updated', safeBroadcastSettings);
     }
@@ -659,22 +728,7 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
 const { requireIdempotency, sealIdempotencyKey } = require('../middleware/idempotencyMiddleware');
 
 function isNegativeStockPolicyActive(dbInstance) {
-  try {
-    const modeRow = dbInstance
-      .prepare("SELECT value FROM settings WHERE key = 'negativeStockMode'")
-      .get();
-    if (modeRow && modeRow.value !== undefined && modeRow.value !== null) {
-      const mode = String(modeRow.value).trim();
-      if (mode === 'global' || mode === 'per_product') return true;
-      if (mode === 'off') return false;
-    }
-    const legacyRow = dbInstance
-      .prepare("SELECT value FROM settings WHERE key = 'allowNegativeStock'")
-      .get();
-    return String(legacyRow?.value || '').trim() === 'true';
-  } catch {
-    return false;
-  }
+  return getNegativeStockPolicy(dbInstance).allowNegativeStock;
 }
 
 router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req, res) => {

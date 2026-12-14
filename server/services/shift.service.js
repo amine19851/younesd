@@ -201,6 +201,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     const buildReport = (expectedCashCents, actualCents, differenceCents, closedAt) => {
       let breakdown = null;
       let profitability = null;
+      let oversoldSummary = null;
       try {
         breakdown = repo.getShiftReconciliation(shiftId);
       } catch {
@@ -210,6 +211,11 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
         profitability = repo.getShiftProfitability(shiftId);
       } catch {
         profitability = null;
+      }
+      try {
+        oversoldSummary = repo.getShiftOversoldSummary(shiftId);
+      } catch {
+        oversoldSummary = null;
       }
 
       return {
@@ -242,6 +248,13 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
           netProfitCents: sumSalesCents,
           grossMarginPercent: 100,
           netMarginPercent: 100,
+        },
+        oversoldSummary: oversoldSummary || {
+          oversoldSalesCount: 0,
+          oversoldItemsCount: 0,
+          totalOversoldQty: 0,
+          hasZeroCostOversold: false,
+          items: [],
         },
       };
     };

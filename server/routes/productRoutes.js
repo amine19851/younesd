@@ -35,6 +35,7 @@ const {
 } = require('../services/batchStockService');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { deleteEntityAttachments } = require('../services/ocrService');
+const { normalizeAllowNegativeStockFlag } = require('../services/negativeStockPolicyService');
 
 function syncProductBatches(
   dbInstance,
@@ -421,7 +422,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
             sellPrice = COALESCE(?, sellPrice), creditPrice = COALESCE(?, creditPrice),
             wholesalePrice = COALESCE(?, wholesalePrice), semiWholesalePrice = COALESCE(?, semiWholesalePrice),
             shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, minStock = COALESCE(?, minStock),
-            expiryBatches = ?, status = COALESCE(?, ?), imageUrl = COALESCE(?, imageUrl), updated_at = datetime('now')
+            expiryBatches = ?, status = COALESCE(?, ?), imageUrl = COALESCE(?, imageUrl),
+            allowNegativeStock = COALESCE(?, allowNegativeStock), updated_at = datetime('now')
           WHERE id = ?
         `
         ).run(
@@ -443,6 +445,9 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.status ?? null,
           autoStatus,
           p.imageUrl,
+          p.allowNegativeStock !== undefined
+            ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
+            : null,
           existingId
         );
         newProductId = existingId;
@@ -465,8 +470,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           INSERT INTO products (
             barcode, wholesaleBarcode, name, category, unitType, unitsPerPack,
             buyPrice, sellPrice, creditPrice, wholesalePrice, semiWholesalePrice,
-            shopStock, warehouseStock, minStock, expiryBatches, salesHistory, status, imageUrl, metadata, idempotencyKey
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            shopStock, warehouseStock, minStock, expiryBatches, salesHistory, status, imageUrl, metadata, idempotencyKey, allowNegativeStock
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         const info = stmt.run(
           p.barcode || '',
@@ -488,7 +493,10 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.status || 'good',
           p.imageUrl || '',
           JSON.stringify(p.metadata || {}),
-          p.idempotencyKey || null
+          p.idempotencyKey || null,
+          p.allowNegativeStock !== undefined
+            ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
+            : 0
         );
         newProductId = info.lastInsertRowid;
         syncProductBatches(db, newProductId, p.expiryBatches, p.buyPrice || 0);
@@ -706,12 +714,18 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
               ? 'low'
               : 'good';
 
+      const oldAllowNegativeStock = Number(oldProduct.allowNegativeStock || 0) === 1 ? 1 : 0;
+      const effectiveAllowNegativeStock =
+        p.allowNegativeStock !== undefined
+          ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
+          : oldAllowNegativeStock;
+
       const stmt = db.prepare(`
         UPDATE products SET
           barcode = ?, wholesaleBarcode = ?, name = ?, category = ?, unitType = ?, unitsPerPack = ?,
           buyPrice = ?, buyPriceCents = ?, sellPrice = ?, creditPrice = ?, wholesalePrice = ?, semiWholesalePrice = ?,
           shopStock = ?, warehouseStock = ?, minStock = ?, expiryBatches = ?, salesHistory = ?, status = ?,
-          imageUrl = ?, metadata = ?
+          imageUrl = ?, metadata = ?, allowNegativeStock = ?
         WHERE id = ?
       `);
       stmt.run(
@@ -739,8 +753,24 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
         p.status !== undefined ? p.status : autoStatus,
         p.imageUrl !== undefined ? p.imageUrl : (oldProduct.imageUrl ?? null),
         resolvedMetadata,
+        effectiveAllowNegativeStock,
         id
       );
+
+      if (effectiveAllowNegativeStock !== oldAllowNegativeStock) {
+        logAudit(
+          req.user?.username || 'system',
+          'UPDATE_PRODUCT_NEGATIVE_STOCK_FLAG',
+          'product',
+          String(id),
+          {
+            productName: p.name !== undefined ? p.name : oldProduct.name,
+            oldValue: oldAllowNegativeStock,
+            newValue: effectiveAllowNegativeStock,
+          },
+          req.ip
+        );
+      }
 
       let batchSyncDelta = null;
       if (p.expiryBatches !== undefined) {

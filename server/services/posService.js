@@ -26,6 +26,10 @@ const { getTodayAlgiers } = require('../services/profitService');
 const { ShiftsRepository } = require('../repositories/shifts.repository');
 const { deductBatchFEFO } = require('../services/fefoService');
 const {
+  getNegativeStockPolicy,
+  evaluateNegativeStockPermission,
+} = require('./negativeStockPolicyService');
+const {
   getLoyaltyPolicy,
   calculateEarnedPoints,
   calculateRedemptionDiscountCents,
@@ -134,7 +138,17 @@ function preloadCartProducts(db, items) {
 }
 
 function createSale(payload, ctx) {
-  const { db, req, io, broadcastLiveTicker } = ctx;
+  const {
+    db,
+    req,
+    io,
+    broadcastLiveTicker,
+    negativeStockAuth = {
+      supervisorPinSupplied: false,
+      supervisorVerified: false,
+      supervisor: null,
+    },
+  } = ctx;
 
   const {
     cart,
@@ -384,8 +398,39 @@ function createSale(payload, ctx) {
     let resultDoc;
     let changedProducts = [];
 
-    // Policy: strictly reject negative selling to prevent partial stock mutation.
+    // Policy: enforce server-authoritative negative stock mode (off | per_product | global).
     db.transaction(() => {
+      const negativeStockPolicy = getNegativeStockPolicy(db);
+      const oversoldItems = [];
+      const throwNegativeStockRejection = (
+        evalResult,
+        { productId, productName, available, requested }
+      ) => {
+        if (evalResult.code === 'NEGATIVE_STOCK_FEFO_BLOCKED') {
+          const e = new AppError(evalResult.message, 409, 'NEGATIVE_STOCK_FEFO_BLOCKED');
+          e.productId = productId;
+          e.productName = productName;
+          e.available = available;
+          e.requested = requested;
+          throw e;
+        }
+        if (evalResult.code === 'NEGATIVE_STOCK_CAP_EXCEEDED') {
+          const e = new AppError(evalResult.message, 409, 'NEGATIVE_STOCK_CAP_EXCEEDED');
+          e.productId = productId;
+          e.productName = productName;
+          e.available = available;
+          e.requested = requested;
+          e.maxCap = evalResult.maxCap;
+          e.projectedStock = evalResult.projectedStock;
+          throw e;
+        }
+        throw new InsufficientStockError({
+          productId,
+          productName,
+          available,
+          requested,
+        });
+      };
       const candidateSaleActorId = req?.user?.id ?? req?.user?.uid ?? null;
       const verifiedSaleActorId =
         candidateSaleActorId !== null &&
@@ -473,6 +518,7 @@ function createSale(payload, ctx) {
 
         let lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
         let compositeComponents = [];
+        let lineOversoldMeta = null;
 
         if (isComposite) {
           lineBuyCents = 0; // Calculate dynamically from components
@@ -494,16 +540,41 @@ function createSale(payload, ctx) {
             const reqQty = comp.quantity * qty;
             const subBuyCents = requireCents(subProd, 'buyPriceCents', `مكوّن ${subProd.name}`);
             const currentSubStock = getLiveShopStock(subProd);
-            const { before, isOversold } = evaluateLineStock(
+            const { before, after, isOversold } = evaluateLineStock(
               { shopStock: currentSubStock },
               reqQty
             );
+            let compOversoldQty = 0;
             if (isOversold) {
-              throw new InsufficientStockError({
-                productId: subProd.id,
-                productName: `[مكون] ${subProd.name}`,
-                available: before,
+              const evalRes = evaluateNegativeStockPermission(db, {
+                product: subProd,
+                before,
+                after,
                 requested: reqQty,
+                policy: negativeStockPolicy,
+                productDisplayName: `[مكون] ${subProd.name}`,
+              });
+              if (!evalRes.allowed) {
+                throwNegativeStockRejection(evalRes, {
+                  productId: subProd.id,
+                  productName: `[مكون] ${subProd.name}`,
+                  available: before,
+                  requested: reqQty,
+                });
+              }
+              compOversoldQty = evalRes.oversoldQty;
+              oversoldItems.push({
+                productId: subProd.id,
+                productName: subProd.name,
+                qty: reqQty,
+                stockBefore: before,
+                stockAfter: Math.round(after * 1e6) / 1e6,
+                oversoldQty: evalRes.oversoldQty,
+                costCents: subBuyCents,
+                hasMissingCost: subBuyCents === 0,
+                isComponent: true,
+                parentProductId: prod.id,
+                parentProductName: prod.name,
               });
             }
             reserveShopStock(subProd, reqQty);
@@ -513,17 +584,52 @@ function createSale(payload, ctx) {
               reqQty,
               subBuyCents,
               unitQty: Number(comp.quantity),
+              isOversold,
+              oversoldQty: compOversoldQty,
+              stockBefore: before,
+              stockAfter: Math.round(after * 1e6) / 1e6,
             });
           });
         } else {
           const currentProdStock = getLiveShopStock(prod);
-          const { before, isOversold } = evaluateLineStock({ shopStock: currentProdStock }, qty);
+          const { before, after, isOversold } = evaluateLineStock(
+            { shopStock: currentProdStock },
+            qty
+          );
           if (isOversold) {
-            throw new InsufficientStockError({
+            const evalRes = evaluateNegativeStockPermission(db, {
+              product: prod,
+              before,
+              after,
+              requested: qty,
+              policy: negativeStockPolicy,
+              productDisplayName: prod.name,
+            });
+            if (!evalRes.allowed) {
+              throwNegativeStockRejection(evalRes, {
+                productId: prod.id,
+                productName: prod.name,
+                available: before,
+                requested: qty,
+              });
+            }
+            const stockAfterRounded = Math.round(after * 1e6) / 1e6;
+            lineOversoldMeta = {
+              soldNegative: true,
+              oversoldQty: evalRes.oversoldQty,
+              stockBefore: before,
+              stockAfter: stockAfterRounded,
+              ...(lineBuyCents === 0 ? { hasMissingCost: true } : {}),
+            };
+            oversoldItems.push({
               productId: prod.id,
               productName: prod.name,
-              available: before,
-              requested: qty,
+              qty,
+              stockBefore: before,
+              stockAfter: stockAfterRounded,
+              oversoldQty: evalRes.oversoldQty,
+              costCents: lineBuyCents,
+              hasMissingCost: lineBuyCents === 0,
             });
           }
           reserveShopStock(prod, qty);
@@ -658,8 +764,23 @@ function createSale(payload, ctx) {
                   quantity: unitQty,
                   costCents: subBuyCents,
                 })),
+                ...(compositeComponents.some(c => c.isOversold)
+                  ? {
+                      soldNegative: true,
+                      oversoldComponents: compositeComponents
+                        .filter(c => c.isOversold)
+                        .map(c => ({
+                          productId: c.subProd.id,
+                          productName: c.subProd.name,
+                          oversoldQty: c.oversoldQty,
+                          stockBefore: c.stockBefore,
+                          stockAfter: c.stockAfter,
+                        })),
+                    }
+                  : {}),
               }
             : {}),
+          ...(lineOversoldMeta ? lineOversoldMeta : {}),
           ...(lineBatchAllocations.length > 0 ? { batchAllocations: lineBatchAllocations } : {}),
           ...(componentBatchAllocations.length > 0 ? { componentBatchAllocations } : {}),
         });
@@ -675,6 +796,22 @@ function createSale(payload, ctx) {
           });
         }
       });
+
+      if (
+        oversoldItems.length > 0 &&
+        negativeStockPolicy.requirePin &&
+        !negativeStockAuth.supervisorVerified
+      ) {
+        const pinErrCode = negativeStockAuth.supervisorPinSupplied
+          ? 'INVALID_SUPERVISOR_PIN'
+          : 'NEGATIVE_STOCK_PIN_REQUIRED';
+        const pinErrMsg = negativeStockAuth.supervisorPinSupplied
+          ? 'رمز المشرف (PIN) غير صحيح لإتمام البيع بالسالب'
+          : 'يتطلب البيع بالسالب إدخال رمز المشرف (PIN) للتأكيد';
+        const pinErr = new AppError(pinErrMsg, 403, pinErrCode);
+        pinErr.oversoldItems = oversoldItems;
+        throw pinErr;
+      }
 
       // === M2 + Wave C: server-authoritative discounts (manual + promotions + loyalty redemption) ===
       const subtotalCents = cartTotalCents;
@@ -996,6 +1133,9 @@ function createSale(payload, ctx) {
         }
       }
 
+      const hasNegativeStock = oversoldItems.length > 0;
+      const hasZeroCostOversold = oversoldItems.some(o => o.hasMissingCost);
+
       const details = {
         source: 'Server-Authoritative Checkout',
         cart: realCart,
@@ -1029,6 +1169,17 @@ function createSale(payload, ctx) {
         markupPct: authoritativeCreditMarkupPct,
         belowCogs,
         paymentMethod,
+        ...(hasNegativeStock
+          ? {
+              hasNegativeStock: true,
+              negativeStockModeUsed: negativeStockPolicy.mode,
+              oversoldItems,
+              hasZeroCostOversold,
+              ...(negativeStockAuth.supervisor
+                ? { negativeStockSupervisor: negativeStockAuth.supervisor }
+                : {}),
+            }
+          : {}),
       };
 
       if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
@@ -1051,6 +1202,12 @@ function createSale(payload, ctx) {
           `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
       }
 
+      if (hasNegativeStock) {
+        details.auditNote =
+          (details.auditNote ? details.auditNote + '; ' : '') +
+          `NEGATIVE_STOCK_SALE (${negativeStockPolicy.mode}): ${oversoldItems.length} item(s)`;
+      }
+
       const fallbackActorId = req?.user?.id ?? req?.user?.uid ?? null;
       const shiftLookupActorId = verifiedSaleActorId ?? fallbackActorId;
       const shift = shiftLookupActorId
@@ -1060,6 +1217,7 @@ function createSale(payload, ctx) {
         : undefined;
       const metadata = customerId ? { customerId: Number(customerId) } : {};
       if (shift) metadata.shiftId = shift.id;
+      if (hasNegativeStock) metadata.hasNegativeStock = true;
       const isDebtSettlementDoc =
         realCart.length === 0 && !isReturn && Boolean(customerId) && amountPaidCents > 0;
       const resolvedDocType = isDebtSettlementDoc ? 'payment' : isReturn ? 'return' : 'sale';
@@ -1210,6 +1368,22 @@ function createSale(payload, ctx) {
             items: realCart.map(i => ({ id: i.id, qty: i.qty })),
           },
           req.ip
+        );
+      }
+      if (oversoldItems.length > 0) {
+        logAudit(
+          req?.user ? req.user.username || req.user.fullName : 'system',
+          'NEGATIVE_STOCK_SALE',
+          'document',
+          docId,
+          {
+            mode: negativeStockPolicy.mode,
+            amount: effectiveTotal,
+            hasZeroCostOversold,
+            supervisor: negativeStockAuth.supervisor || null,
+            oversoldItems,
+          },
+          req?.ip || null
         );
       }
     })();
