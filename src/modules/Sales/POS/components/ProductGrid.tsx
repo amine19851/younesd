@@ -28,6 +28,8 @@ import {
   buildProductsByIdMap,
   canBypassStockGuard,
   getEffectiveShopStock,
+  resolveNegativeStockPolicy,
+  type NegativeStockPolicyConfig,
 } from '../utils/stockAvailability';
 
 // 1. مكون البطاقة المعزول (يمنع التشنج)
@@ -62,6 +64,7 @@ const MemoizedProductCard = React.memo(
     onEdit,
     isFocused,
     allowNegativeStock,
+    negativeStockPolicy,
     isReturnMode = false,
     effectiveStock,
     showImage = true,
@@ -74,6 +77,7 @@ const MemoizedProductCard = React.memo(
     onEdit?: (p: Product) => void;
     isFocused?: boolean;
     allowNegativeStock?: boolean;
+    negativeStockPolicy?: NegativeStockPolicyConfig;
     isReturnMode?: boolean;
     effectiveStock?: number;
     showImage?: boolean;
@@ -91,10 +95,27 @@ const MemoizedProductCard = React.memo(
     }, [isFocused]);
 
     const availableStock = effectiveStock ?? product.shopStock;
+    const isNegative = availableStock < 0;
     const isOut = availableStock <= 0;
-    const isDisabled = isOut && !canBypassStockGuard(product, { allowNegativeStock, isReturnMode });
+    const canSellBeyondStock = canBypassStockGuard(product, {
+      allowNegativeStock,
+      negativeStockMode: negativeStockPolicy?.mode,
+      blockFefo: negativeStockPolicy?.blockFefo,
+      isReturnMode,
+    });
+    const exceedsCapOnAdd =
+      !isReturnMode &&
+      product.barcode !== '999999999' &&
+      (negativeStockPolicy?.maxCap ?? 0) > 0 &&
+      availableStock - 1 < -((negativeStockPolicy?.maxCap ?? 0) + 1e-6);
+    const isDisabled = isOut && (!canSellBeyondStock || exceedsCapOnAdd);
     const minSt = product.minStock || 5;
     const isLow = !isOut && availableStock <= minSt;
+    const stockBadgeTitle = isNegative
+      ? 'مخزون سالب — بانتظار تغطية بفاتورة شراء'
+      : isOut && !isDisabled && !isReturnMode
+        ? 'نفد — البيع بالسالب مسموح'
+        : undefined;
 
     const cardHeight = !showImage
       ? density === 'compact'
@@ -168,16 +189,21 @@ const MemoizedProductCard = React.memo(
 
             {/* Stock badge */}
             <span
+              title={stockBadgeTitle}
               className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
             ${
-              isOut
-                ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
-                : isLow
-                  ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
-                  : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
+              isNegative
+                ? 'bg-amber-500/90 text-white border-amber-600/60'
+                : isOut
+                  ? !isDisabled && !isReturnMode
+                    ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-300/60 dark:border-amber-700/60'
+                    : 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
+                  : isLow
+                    ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
+                    : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
             }`}
             >
-              {isOut ? 'نفد' : availableStock}
+              {isNegative ? availableStock : isOut ? 'نفد' : availableStock}
             </span>
 
             {/* Cart qty badge */}
@@ -207,16 +233,21 @@ const MemoizedProductCard = React.memo(
         ) : (
           <div className="px-3 pt-2 pb-1 flex items-center justify-between">
             <span
+              title={stockBadgeTitle}
               className={`text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
             ${
-              isOut
-                ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
-                : isLow
-                  ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
-                  : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
+              isNegative
+                ? 'bg-amber-500/90 text-white border-amber-600/60'
+                : isOut
+                  ? !isDisabled && !isReturnMode
+                    ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-300/60 dark:border-amber-700/60'
+                    : 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
+                  : isLow
+                    ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
+                    : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
             }`}
             >
-              {isOut ? 'نفد' : availableStock}
+              {isNegative ? availableStock : isOut ? 'نفد' : availableStock}
             </span>
             <div className="flex items-center gap-1">
               {inCartQty > 0 && (
@@ -301,11 +332,12 @@ export const ProductGrid = React.memo(
     resetSignal,
     isAnyModalOpen = false,
   }: ProductGridProps) => {
-    const storeAllowNegativeStock = useStore(
-      (state: AppState) => state.settings?.allowNegativeStock ?? false
+    const storeSettings = useStore((state: AppState) => state.settings);
+    const negativeStockPolicy = useMemo(
+      () => resolveNegativeStockPolicy(storeSettings, propAllowNegativeStock),
+      [storeSettings, propAllowNegativeStock]
     );
-    const allowNegativeStock =
-      propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
+    const allowNegativeStock = negativeStockPolicy.mode !== 'off';
     const scaleWeightPrefixesRaw = useStore(
       (state: AppState) => state.settings?.scaleWeightPrefixes
     );
@@ -686,7 +718,12 @@ export const ProductGrid = React.memo(
           const isOutOfStock = getEffectiveShopStock(selectedProduct, productsById) <= 0;
           if (
             isOutOfStock &&
-            !canBypassStockGuard(selectedProduct, { allowNegativeStock, isReturnMode })
+            !canBypassStockGuard(selectedProduct, {
+              allowNegativeStock,
+              negativeStockMode: negativeStockPolicy.mode,
+              blockFefo: negativeStockPolicy.blockFefo,
+              isReturnMode,
+            })
           ) {
             posSounds.playError();
             notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
@@ -713,7 +750,12 @@ export const ProductGrid = React.memo(
           const isOutOfStock = getEffectiveShopStock(result.product, productsById) <= 0;
           if (
             isOutOfStock &&
-            !canBypassStockGuard(result.product, { allowNegativeStock, isReturnMode })
+            !canBypassStockGuard(result.product, {
+              allowNegativeStock,
+              negativeStockMode: negativeStockPolicy.mode,
+              blockFefo: negativeStockPolicy.blockFefo,
+              isReturnMode,
+            })
           ) {
             posSounds.playError();
             notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
@@ -738,7 +780,12 @@ export const ProductGrid = React.memo(
           const isOutOfStock = getEffectiveShopStock(singleProduct, productsById) <= 0;
           if (
             isOutOfStock &&
-            !canBypassStockGuard(singleProduct, { allowNegativeStock, isReturnMode })
+            !canBypassStockGuard(singleProduct, {
+              allowNegativeStock,
+              negativeStockMode: negativeStockPolicy.mode,
+              blockFefo: negativeStockPolicy.blockFefo,
+              isReturnMode,
+            })
           ) {
             posSounds.playError();
             notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
@@ -1224,6 +1271,7 @@ export const ProductGrid = React.memo(
                           onEdit={canQuickEdit ? setEditingProduct : undefined}
                           isFocused={index === focusedIndex}
                           allowNegativeStock={allowNegativeStock}
+                          negativeStockPolicy={negativeStockPolicy}
                           isReturnMode={isReturnMode}
                           effectiveStock={getEffectiveShopStock(product, productsById)}
                           showImage={displayConfig.showProductImages}
@@ -1259,6 +1307,7 @@ export const ProductGrid = React.memo(
                     onEdit={canQuickEdit ? setEditingProduct : undefined}
                     isFocused={index === focusedIndex}
                     allowNegativeStock={allowNegativeStock}
+                    negativeStockPolicy={negativeStockPolicy}
                     isReturnMode={isReturnMode}
                     effectiveStock={getEffectiveShopStock(product, productsById)}
                     showImage={displayConfig.showProductImages}
