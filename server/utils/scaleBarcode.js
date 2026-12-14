@@ -1,3 +1,5 @@
+const { readMoneyCents } = require('../money');
+
 function calculateEan13Checksum(first12) {
   const clean = String(first12 || '').trim();
   if (!/^\d{12}$/.test(clean)) return -1;
@@ -118,7 +120,10 @@ function parseScaleBarcodeWithDb(db, rawBarcode) {
   const product = findProductByScaleItemCode(db, itemCode);
   if (!product) return null;
 
-  if (isWeight) {
+  const meta = safeParseMeta(product.metadata);
+  const resolvedIsPrice = isPrice || meta.scaleBarcodeType === 'price';
+
+  if (!resolvedIsPrice) {
     const weightKg = Number((numValue / 1000).toFixed(3));
     return {
       product,
@@ -128,13 +133,18 @@ function parseScaleBarcodeWithDb(db, rawBarcode) {
   }
 
   const totalPrice = numValue;
-  const sellPrice = Number(product.sellPrice) || (Number(product.sellPriceCents) || 0) / 100;
-  const computedQty = sellPrice > 0 ? Number((totalPrice / sellPrice).toFixed(3)) : 1;
+  const totalPriceCents = numValue * 100;
+  const sellPriceCents = readMoneyCents(product, 'sellPriceCents', 'sellPrice');
+  const qty =
+    sellPriceCents > 0
+      ? Math.max(1, Math.round((totalPriceCents * 1000) / sellPriceCents)) / 1000
+      : 1;
   return {
     product,
-    qty: computedQty > 0 ? computedQty : 1,
+    qty,
     isScale: true,
     totalPrice,
+    totalPriceCents,
   };
 }
 

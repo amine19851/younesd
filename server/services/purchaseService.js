@@ -408,10 +408,22 @@ function postPurchaseLedgerEntries(
       'Inventory',
       totalAmount,
       0,
+      roundedTotalCents,
+      0,
       `وصل استلام مشتريات - ${docId}`,
       docId
     );
-    insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
+    insertLedger.run(
+      `LED-${docId}-2`,
+      nowStr,
+      'AccountsPayable',
+      0,
+      totalAmount,
+      0,
+      roundedTotalCents,
+      apDesc,
+      docId
+    );
     return;
   }
 
@@ -429,6 +441,8 @@ function postPurchaseLedgerEntries(
       'Inventory',
       fromCents(invLedgerCents),
       0,
+      invLedgerCents,
+      0,
       `وصل استلام مشتريات - ${docId}`,
       docId
     );
@@ -439,6 +453,8 @@ function postPurchaseLedgerEntries(
       nowStr,
       'TaxPayable',
       fromCents(taxLedgerCents),
+      0,
+      taxLedgerCents,
       0,
       `ضريبة TVA مشتريات - ${docId}`,
       docId
@@ -451,6 +467,8 @@ function postPurchaseLedgerEntries(
       'StampDuty',
       fromCents(stampLedgerCents),
       0,
+      stampLedgerCents,
+      0,
       `طابع جبائي مشتريات - ${docId}`,
       docId
     );
@@ -462,6 +480,8 @@ function postPurchaseLedgerEntries(
       'PurchaseDiscounts',
       0,
       fromCents(discLedgerCents),
+      0,
+      discLedgerCents,
       `خصم تجاري مكتسب - ${docId}`,
       docId
     );
@@ -473,6 +493,8 @@ function postPurchaseLedgerEntries(
     'AccountsPayable',
     0,
     fromCents(apCreditCents),
+    0,
+    apCreditCents,
     apDesc,
     docId
   );
@@ -487,6 +509,8 @@ function postPurchaseLedgerEntries(
       'rounding_adjustment',
       ledgerRoundingDiffCents > 0 ? fromCents(ledgerRoundingDiffCents) : 0,
       ledgerRoundingDiffCents < 0 ? fromCents(-ledgerRoundingDiffCents) : 0,
+      ledgerRoundingDiffCents > 0 ? ledgerRoundingDiffCents : 0,
+      ledgerRoundingDiffCents < 0 ? -ledgerRoundingDiffCents : 0,
       `تسوية تدوير فاتورة مشتريات - ${docId}`,
       docId
     );
@@ -502,14 +526,55 @@ function postCogsVarianceLedgerEntries(insertLedger, { docId, nowStr, totalCogsV
         100;
   if (cogsVarWholeCents === 0) return;
 
-  const absVarDzd = fromCents(Math.abs(cogsVarWholeCents));
+  const absVarCents = Math.abs(cogsVarWholeCents);
+  const absVarDzd = fromCents(absVarCents);
   const varDesc = `تسوية تكلفة مبيعات سالبة - ${docId}`;
   if (cogsVarWholeCents > 0) {
-    insertLedger.run(`LED-${docId}-COGSVAR-1`, nowStr, 'COGS', absVarDzd, 0, varDesc, docId);
-    insertLedger.run(`LED-${docId}-COGSVAR-2`, nowStr, 'Inventory', 0, absVarDzd, varDesc, docId);
+    insertLedger.run(
+      `LED-${docId}-COGSVAR-1`,
+      nowStr,
+      'COGS',
+      absVarDzd,
+      0,
+      absVarCents,
+      0,
+      varDesc,
+      docId
+    );
+    insertLedger.run(
+      `LED-${docId}-COGSVAR-2`,
+      nowStr,
+      'Inventory',
+      0,
+      absVarDzd,
+      0,
+      absVarCents,
+      varDesc,
+      docId
+    );
   } else {
-    insertLedger.run(`LED-${docId}-COGSVAR-1`, nowStr, 'Inventory', absVarDzd, 0, varDesc, docId);
-    insertLedger.run(`LED-${docId}-COGSVAR-2`, nowStr, 'COGS', 0, absVarDzd, varDesc, docId);
+    insertLedger.run(
+      `LED-${docId}-COGSVAR-1`,
+      nowStr,
+      'Inventory',
+      absVarDzd,
+      0,
+      absVarCents,
+      0,
+      varDesc,
+      docId
+    );
+    insertLedger.run(
+      `LED-${docId}-COGSVAR-2`,
+      nowStr,
+      'COGS',
+      0,
+      absVarDzd,
+      0,
+      absVarCents,
+      varDesc,
+      docId
+    );
   }
 }
 
@@ -639,7 +704,7 @@ function recordPurchaseReceipt({ body, idempotencyKey, actor }) {
       }
 
       const insertLedger = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       postPurchaseLedgerEntries(insertLedger, {
         docId,
@@ -912,14 +977,19 @@ function upsertSupplierInvoice({ body, idempotencyKey }) {
     throw err;
   }
 
-  const resolvedTotalCents =
+  const rawTotalCents =
     typeof totalAmountCents === 'number'
       ? Math.round(totalAmountCents)
       : toCents(Number(totalAmount) || 0);
-  const resolvedPaidCents =
+  const resolvedTotalCents = ceilToDinarCents(Math.max(0, rawTotalCents));
+  const rawPaidCents =
     typeof paidAmountCents === 'number'
       ? Math.round(paidAmountCents)
       : toCents(Number(paidAmount) || 0);
+  const resolvedPaidCents = Math.min(
+    resolvedTotalCents,
+    ceilToDinarCents(Math.max(0, rawPaidCents))
+  );
   const resolvedDueCents = Math.max(0, resolvedTotalCents - resolvedPaidCents);
 
   let savedInvoice;
@@ -1085,7 +1155,7 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey }) {
         throw err;
       }
 
-      const totalAmountCents = existing.totalAmountCents || 0;
+      const totalAmountCents = ceilToDinarCents(existing.totalAmountCents || 0);
       const currentPaidCents = existing.paidAmountCents || 0;
       let nextPaidCents;
 

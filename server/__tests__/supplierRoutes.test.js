@@ -167,6 +167,7 @@ describe('Supplier Routes', () => {
       body: JSON.stringify({
         amountCents: 5000,
         reference: 'PAY123',
+        idempotencyKey: 'supp-pay-4',
       }),
     });
     expect(res.status).toBe(200);
@@ -248,7 +249,7 @@ describe('Supplier Routes', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ amountCents: -500 }),
+      body: JSON.stringify({ amountCents: -500, idempotencyKey: 'supp-pay-neg' }),
     });
     expect(resNegative.status).toBe(400);
 
@@ -259,7 +260,7 @@ describe('Supplier Routes', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ amountCents: 1000 }),
+      body: JSON.stringify({ amountCents: 1000, idempotencyKey: 'supp-pay-404' }),
     });
     expect(resNotFound.status).toBe(404);
   });
@@ -279,6 +280,7 @@ describe('Supplier Routes', () => {
       body: JSON.stringify({
         amountCents: 2000,
         reference: 'RET123',
+        idempotencyKey: 'supp-ret-5',
       }),
     });
     expect(res.status).toBe(200);

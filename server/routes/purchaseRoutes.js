@@ -180,6 +180,13 @@ router.post(
   lockDateGuard,
   (req, res) => {
     const idempotencyKey = extractIdempotencyKey(req);
+    if (!idempotencyKey) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        error: 'idempotencyKey required',
+      });
+    }
     const seen = purchaseService.findIdempotentReplay(idempotencyKey);
     if (seen) {
       return res.json({ success: true, duplicate: true, ...seen });
