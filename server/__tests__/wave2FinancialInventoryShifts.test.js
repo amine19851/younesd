@@ -716,7 +716,7 @@ describe('Wave 2: Financial, Inventory, Procurement & Shifts Integrity Suite', (
       .get(supPayRes.body.docId);
     expect(safeLedger.account).toBe('Safe');
 
-    // Overpayment without allowAdvancePayment must be rejected (400)
+    // Overpayment without allowAdvancePayment must be rejected (409)
     const overPayRes = await request(app)
       .post('/api/suppliers/supp-w2-1/payment')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -725,7 +725,8 @@ describe('Wave 2: Financial, Inventory, Procurement & Shifts Integrity Suite', (
         paymentMethod: 'cash',
         idempotencyKey: 'w2-suppay-over',
       });
-    expect(overPayRes.status).toBe(400);
+    expect(overPayRes.status).toBe(409);
+    expect(overPayRes.body.code).toBe('SUPPLIER_PAYMENT_EXCEEDS_BALANCE');
 
     // Supplier return: insufficient stock rejected (409), mismatch rejected (400), valid shop return succeeds
     const tooMuchRet = await request(app)
