@@ -175,8 +175,10 @@ describe('Phase 2 Audit Regressions: Loans, Assets Batch, Returns, Suppliers & C
       .post('/api/supplier-invoices/INV-P2-1/payment')
       .set('x-test-role', 'manager')
       .send({ allocatedAmount: 900, idempotencyKey: 'p2-inv-over' });
-    expect(overRes.status).toBe(400);
-    expect(overRes.body.code).toBe('ALLOCATION_EXCEEDS_INVOICE_TOTAL');
+    expect(overRes.status).toBe(409);
+    expect(overRes.body.code).toBe('SUPPLIER_PAYMENT_EXCEEDS_BALANCE');
+    expect(overRes.body.outstandingCents).toBe(80000);
+    expect(overRes.body.requestedCents).toBe(90000);
 
     const canRes = await request(app)
       .post('/api/supplier-invoices/INV-P2-CAN/payment')

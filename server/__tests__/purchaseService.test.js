@@ -494,7 +494,7 @@ describe('purchaseService unit tests', () => {
           body: { allocatedAmount: 300 },
         })
       ).toThrowError(
-        expect.objectContaining({ statusCode: 400, code: 'ALLOCATION_EXCEEDS_INVOICE_TOTAL' })
+        expect.objectContaining({ statusCode: 409, code: 'SUPPLIER_PAYMENT_EXCEEDS_BALANCE' })
       );
 
       // Final payment
