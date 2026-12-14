@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import { normalizeArabicNumerals } from '../../../shared/utils/normalizeArabic';
 import { apiFetch, AppError } from '../../../api/client';
+import { VALID_NEGATIVE_STOCK_MODES, type NegativeStockMode } from '../parseSettings';
 import {
   Shield,
   Lock,
@@ -33,6 +34,34 @@ export default function ShiftsSettings() {
   const enforceShiftBalance = Boolean(settings.enforceShiftBalance);
   const enforceOpenShift = Boolean(settings.enforceOpenShift);
 
+  const storedNegativeMode: NegativeStockMode =
+    typeof settings.negativeStockMode === 'string' &&
+    VALID_NEGATIVE_STOCK_MODES.has(settings.negativeStockMode as NegativeStockMode)
+      ? (settings.negativeStockMode as NegativeStockMode)
+      : settings.allowNegativeStock
+        ? 'global'
+        : 'off';
+  const storedNegativeMaxCap = Number(settings.negativeStockMaxCap) || 0;
+  const storedNegativeBlockFefo =
+    settings.negativeStockBlockFefo === undefined ? true : Boolean(settings.negativeStockBlockFefo);
+  const storedRequirePinForNegative = Boolean(settings.requirePinForNegativeStock);
+
+  const [negModeInput, setNegModeInput] = useState<NegativeStockMode>(storedNegativeMode);
+  const [negMaxCapInput, setNegMaxCapInput] = useState(String(storedNegativeMaxCap));
+  const [negBlockFefoInput, setNegBlockFefoInput] = useState<boolean>(storedNegativeBlockFefo);
+  const [negRequirePinInput, setNegRequirePinInput] = useState<boolean>(
+    storedRequirePinForNegative
+  );
+  const currentNegPolicyKey = `${storedNegativeMode}:${storedNegativeMaxCap}:${storedNegativeBlockFefo}:${storedRequirePinForNegative}`;
+  const [prevNegPolicyKey, setPrevNegPolicyKey] = useState(currentNegPolicyKey);
+  if (currentNegPolicyKey !== prevNegPolicyKey) {
+    setPrevNegPolicyKey(currentNegPolicyKey);
+    setNegModeInput(storedNegativeMode);
+    setNegMaxCapInput(String(storedNegativeMaxCap));
+    setNegBlockFefoInput(storedNegativeBlockFefo);
+    setNegRequirePinInput(storedRequirePinForNegative);
+  }
+
   const storedReturnWindowHours = Number(settings.returnWindowHours) || 24;
   const storedQuickReturnMaxCashDzd = Number(settings.quickReturnMaxCashDzd) || 0;
   const [returnWindowInput, setReturnWindowInput] = useState(String(storedReturnWindowHours));
@@ -48,6 +77,25 @@ export default function ShiftsSettings() {
     setReturnWindowInput(String(storedReturnWindowHours));
     setQuickReturnCapInput(String(storedQuickReturnMaxCashDzd));
   }
+
+  const handleSaveNegativeStockPolicy = async () => {
+    const rawCap = Number(negMaxCapInput);
+    const parsedCap =
+      Number.isFinite(rawCap) && rawCap > 0
+        ? Math.min(Math.round(rawCap * 1000) / 1000, 1000000)
+        : 0;
+    setSavingSettingKey('negativeStockPolicy');
+    try {
+      await saveSettings({
+        negativeStockMode: negModeInput,
+        negativeStockMaxCap: parsedCap,
+        negativeStockBlockFefo: negBlockFefoInput,
+        requirePinForNegativeStock: negRequirePinInput,
+      });
+    } finally {
+      setSavingSettingKey(null);
+    }
+  };
 
   const handleSaveReturnPolicy = async () => {
     const parsedWindow = Math.max(1, Math.min(8760, Math.round(Number(returnWindowInput) || 24)));
@@ -319,25 +367,161 @@ export default function ShiftsSettings() {
               </div>
             </label>
 
-            <div className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl opacity-80">
-              <input
-                type="checkbox"
-                checked={false}
-                disabled={true}
-                className="w-5 h-5 mt-0.5 text-slate-400 rounded border-slate-300 dark:border-slate-600 cursor-not-allowed"
-              />
-              <div className="flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                    السماح بالبيع بالسالب (Negative Stock)
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">
-                    معطل — الخادم يمنع البيع بالسالب دائماً
-                  </span>
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl space-y-4">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      سياسة البيع بالسالب الاختياري (Negative Stock)
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                        negModeInput === 'off'
+                          ? 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
+                          : 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {negModeInput === 'off'
+                        ? 'معطّل (افتراضي آمن)'
+                        : negModeInput === 'per_product'
+                          ? 'مفعّل حسب المنتج'
+                          : 'مفعّل للجميع (عام)'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    يسمح بالبيع مؤقتاً عند وصول بضاعة قبل إدخال فاتورة الشراء، مع رصد الكميات
+                    السالبة في تقرير الوردية والمخزون لتغطيتها لاحقاً.
+                  </p>
                 </div>
-                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  معطل حمايةً لسلامة المخزون؛ خادم نقاط البيع يرفض إتمام بيع أي منتج برصيد منعدم.
-                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      value: 'off',
+                      title: 'معطّل (مغلق)',
+                      desc: 'يمنع البيع تماماً عند نفاد المخزون.',
+                    },
+                    {
+                      value: 'per_product',
+                      title: 'حسب المنتج',
+                      desc: 'فقط للأصناف المفعّل بها من بطاقة المنتج.',
+                    },
+                    {
+                      value: 'global',
+                      title: 'مفتوح عام',
+                      desc: 'يسمح لكل الأصناف وفق قيود السقف والـ FEFO.',
+                    },
+                  ] as const
+                ).map(option => {
+                  const selected = negModeInput === option.value;
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-400 dark:border-amber-700'
+                          : 'bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                      } ${!canEdit ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="negativeStockMode"
+                        value={option.value}
+                        checked={selected}
+                        disabled={savingSettingKey === 'negativeStockPolicy' || !canEdit}
+                        onChange={() => setNegModeInput(option.value)}
+                        className="mt-1 text-amber-600 focus:ring-amber-500"
+                      />
+                      <div>
+                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                          {option.title}
+                        </span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {option.desc}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label
+                    htmlFor="negative-stock-max-cap-input"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    الحد الأقصى للكمية السالبة لكل منتج (0 = بدون سقف)
+                  </label>
+                  <input
+                    id="negative-stock-max-cap-input"
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    step="any"
+                    value={negMaxCapInput}
+                    onChange={e => setNegMaxCapInput(e.target.value)}
+                    disabled={
+                      negModeInput === 'off' ||
+                      savingSettingKey === 'negativeStockPolicy' ||
+                      !canEdit
+                    }
+                    className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
+                  />
+                </div>
+                <div className="space-y-2 flex flex-col justify-center">
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      id="negative-stock-block-fefo"
+                      type="checkbox"
+                      checked={negBlockFefoInput}
+                      disabled={
+                        negModeInput === 'off' ||
+                        savingSettingKey === 'negativeStockPolicy' ||
+                        !canEdit
+                      }
+                      onChange={e => setNegBlockFefoInput(e.target.checked)}
+                      className="w-4 h-4 text-amber-600 rounded border-slate-300 dark:border-slate-600 disabled:opacity-50"
+                    />
+                    <span>حظر البيع بالسالب لمنتجات دفعات الصلاحية (FEFO)</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      id="negative-stock-require-pin"
+                      type="checkbox"
+                      checked={negRequirePinInput}
+                      disabled={
+                        negModeInput === 'off' ||
+                        savingSettingKey === 'negativeStockPolicy' ||
+                        !canEdit
+                      }
+                      onChange={e => setNegRequirePinInput(e.target.checked)}
+                      className="w-4 h-4 text-amber-600 rounded border-slate-300 dark:border-slate-600 disabled:opacity-50"
+                    />
+                    <span>طلب رمز المشرف (PIN) عند البيع بالسالب (اتصال مباشر فقط)</span>
+                  </label>
+                </div>
+              </div>
+
+              {negModeInput !== 'off' && (
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                  ملاحظة محاسبية: أي صنف يُباع بالسالب سيظهر في تقرير إغلاق الوردية (Z-Report) وفي
+                  تبويب «مخزون سالب» بالمخزون مع زر «تغطية بفاتورة شراء» لتسوية تكلفته لاحقاً.
+                </div>
+              )}
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleSaveNegativeStockPolicy}
+                  disabled={savingSettingKey === 'negativeStockPolicy' || !canEdit}
+                  className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  حفظ سياسة البيع بالسالب
+                </button>
               </div>
             </div>
           </div>
