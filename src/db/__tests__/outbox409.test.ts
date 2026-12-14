@@ -500,5 +500,75 @@ describe('OUTBOX-409-1: Checkout Business Rejection Preservation & Quarantine', 
         expect.any(Object)
       );
     });
+
+    it('[Wave N3] quarantines 409 NEGATIVE_STOCK_CAP_EXCEEDED / NEGATIVE_STOCK_FEFO_BLOCKED and preserves 403 PIN error details without force-logout', async () => {
+      const logoutSpy = vi.fn();
+      window.addEventListener('force-logout', logoutSpy);
+      try {
+        vi.stubGlobal('navigator', { onLine: false });
+        await enqueue({
+          endpoint: '/api/checkout',
+          method: 'POST',
+          payload: { total: 100 },
+          idempotencyKey: 'idem-neg-cap-409',
+          rollback: { type: 'checkout_optimistic', clientDocId: 'DOC-TMP-CAP' },
+        });
+        await enqueue({
+          endpoint: '/api/checkout',
+          method: 'POST',
+          payload: { total: 200 },
+          idempotencyKey: 'idem-neg-fefo-409',
+          rollback: { type: 'checkout_optimistic', clientDocId: 'DOC-TMP-FEFO' },
+        });
+        await enqueue({
+          endpoint: '/api/checkout',
+          method: 'POST',
+          payload: { total: 300 },
+          idempotencyKey: 'idem-neg-pin-403',
+          rollback: { type: 'checkout_optimistic', clientDocId: 'DOC-TMP-PIN' },
+        });
+
+        fetchMock
+          .mockResolvedValueOnce({
+            status: 409,
+            ok: false,
+            json: async () => ({
+              code: 'NEGATIVE_STOCK_CAP_EXCEEDED',
+              error: 'تجاوز الحد الأقصى المسموح للبيع بالسالب',
+            }),
+          })
+          .mockResolvedValueOnce({
+            status: 409,
+            ok: false,
+            json: async () => ({
+              code: 'NEGATIVE_STOCK_FEFO_BLOCKED',
+              error: 'لا يمكن البيع بالسالب لمنتج يخضع لـ FEFO',
+            }),
+          })
+          .mockResolvedValueOnce({
+            status: 403,
+            ok: false,
+            json: async () => ({
+              code: 'NEGATIVE_STOCK_PIN_REQUIRED',
+              error: 'يتطلب البيع بالسالب إدخال رمز المشرف (PIN)',
+            }),
+          });
+
+        vi.stubGlobal('navigator', { onLine: true });
+        await flushOutbox();
+
+        const rows = await db.outbox.toArray();
+        expect(rows).toHaveLength(3);
+        expect(rows.every(r => r.status === 'deadletter')).toBe(true);
+        expect(rows[0]?.lastError).toContain('NEGATIVE_STOCK_CAP_EXCEEDED');
+        expect(rows[1]?.lastError).toContain('NEGATIVE_STOCK_FEFO_BLOCKED');
+        expect(rows[2]?.lastError).toContain('NEGATIVE_STOCK_PIN_REQUIRED');
+        expect(rows[2]?.lastError).toContain('يتطلب البيع بالسالب إدخال رمز المشرف');
+        expect(mockRollbackOutboxItem).toHaveBeenCalledTimes(3);
+        expect(logoutSpy).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('force-logout', logoutSpy);
+      }
+    });
   });
 });
