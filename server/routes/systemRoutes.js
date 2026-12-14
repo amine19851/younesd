@@ -14,6 +14,7 @@ const { reconcileBatchesAfterStockChange } = require('../services/costingService
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
 const { sendInternalError } = require('../utils/sendInternalError');
+const { getNowAlgiersStamp } = require('../utils/time');
 
 const {
   createBackup,
@@ -265,8 +266,16 @@ const BOOLEAN_POLICY_KEYS = new Set([
   'requirePinForNegativeStock',
 ]);
 
+function isValidQuickReturnMaxCashDzd(value) {
+  if (typeof value === 'boolean' || value === '' || value === null || value === undefined) {
+    return false;
+  }
+  const maxCash = Number(value);
+  return Number.isInteger(maxCash) && (maxCash === -1 || (maxCash >= 0 && maxCash <= 100000000));
+}
+
 // 2. Update settings
-router.post('/settings', requireRole('admin'), (req, res) => {
+router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
   const settingsToUpdate = req.body;
   try {
     const ignoredKeys = [];
@@ -282,11 +291,10 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         }
       }
       if (key === 'quickReturnMaxCashDzd') {
-        const maxCash = Number(value);
-        if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+        if (!isValidQuickReturnMaxCashDzd(value)) {
           return res.status(400).json({
             success: false,
-            code: 'INVALID_QUICK_RETURN_LIMIT',
+            code: 'INVALID_SETTING_VALUE',
             error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
           });
         }
@@ -407,7 +415,12 @@ router.post('/settings', requireRole('admin'), (req, res) => {
             AUDITED_SETTING_ACTIONS[key],
             'setting',
             key,
-            { oldValue: oldVal, newValue: loggedNewVal },
+            {
+              field: key,
+              oldValue: oldVal,
+              newValue: loggedNewVal,
+              timestamp: getNowAlgiersStamp(true),
+            },
             req.ip
           );
         }
@@ -424,11 +437,10 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           }
         }
         if (key === 'quickReturnMaxCashDzd') {
-          const maxCash = Number(value);
-          if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+          if (!isValidQuickReturnMaxCashDzd(value)) {
             return res.status(400).json({
               success: false,
-              code: 'INVALID_QUICK_RETURN_LIMIT',
+              code: 'INVALID_SETTING_VALUE',
               error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
             });
           }
