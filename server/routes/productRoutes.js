@@ -23,6 +23,7 @@ const { sendInternalError } = require('../utils/sendInternalError');
 const {
   computeWeightedAverageCostCents,
   mergeExpiryBatchesWithLocation,
+  reconcileBatchesAfterStockChange,
 } = require('../services/costingService');
 const {
   recordInventoryVarianceDocAndLedger,
@@ -350,22 +351,46 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           defaultMergeLoc
         );
 
-        const existingQty =
-          (Number(existingProd?.shopStock) || 0) + (Number(existingProd?.warehouseStock) || 0);
-        const addedQty = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+        const existingShop = Number(existingProd?.shopStock) || 0;
+        const existingWarehouse = Number(existingProd?.warehouseStock) || 0;
+        const existingQty = existingShop + existingWarehouse;
+        const existingPositiveQty = Math.max(0, existingShop) + Math.max(0, existingWarehouse);
+        const addedShop = Number(p.shopStock) || 0;
+        const addedWarehouse = Number(p.warehouseStock) || 0;
+        const addedQty = addedShop + addedWarehouse;
+        const coveredShop =
+          existingShop < 0 ? Math.min(Math.max(0, addedShop), Math.abs(existingShop)) : 0;
+        const coveredWarehouse =
+          existingWarehouse < 0
+            ? Math.min(Math.max(0, addedWarehouse), Math.abs(existingWarehouse))
+            : 0;
+        const surplusAddedQty = Math.max(0, addedQty - coveredShop - coveredWarehouse);
         const existingBuyCents =
           existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0);
         const incomingBuyCents =
           p.buyPrice !== undefined && p.buyPrice !== null ? toCents(p.buyPrice) : existingBuyCents;
-        const resolvedMergeBuyCents =
-          addedQty > 0 && p.buyPrice !== undefined && p.buyPrice !== null
-            ? computeWeightedAverageCostCents({
-                existingQty,
-                existingCostCents: existingBuyCents,
-                addedQty,
-                addedCostCents: incomingBuyCents,
-              })
-            : incomingBuyCents;
+        let resolvedMergeBuyCents = incomingBuyCents;
+        if (addedQty > 0 && p.buyPrice !== undefined && p.buyPrice !== null) {
+          if (existingPositiveQty > 0 && surplusAddedQty > 0) {
+            resolvedMergeBuyCents = computeWeightedAverageCostCents({
+              existingQty: existingPositiveQty,
+              existingCostCents: existingBuyCents,
+              addedQty: surplusAddedQty,
+              addedCostCents: incomingBuyCents,
+            });
+          } else if (existingPositiveQty > 0 && surplusAddedQty === 0) {
+            resolvedMergeBuyCents = existingBuyCents;
+          } else if (surplusAddedQty > 0) {
+            resolvedMergeBuyCents = incomingBuyCents;
+          } else if (
+            (existingShop + addedShop < 0 || existingWarehouse + addedWarehouse < 0) &&
+            existingBuyCents > 0
+          ) {
+            resolvedMergeBuyCents = existingBuyCents;
+          } else {
+            resolvedMergeBuyCents = incomingBuyCents;
+          }
+        }
         const resolvedMergeBuyPrice =
           p.buyPrice !== undefined && p.buyPrice !== null
             ? fromCents(resolvedMergeBuyCents)
@@ -430,6 +455,11 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
             defaultMergeLoc
           );
         }
+        reconcileBatchesAfterStockChange(db, {
+          productId: existingId,
+          newShopStock: existingShop + addedShop,
+          newWarehouseStock: existingWarehouse + addedWarehouse,
+        });
       } else {
         const stmt = db.prepare(`
           INSERT INTO products (
@@ -606,12 +636,11 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
         throw err;
       }
 
-      const effectiveShopStock =
-        p.shopStock !== undefined ? Number(p.shopStock) : (oldProduct.shopStock ?? 0);
+      const oldShopStock = Number(oldProduct.shopStock) || 0;
+      const oldWarehouseStock = Number(oldProduct.warehouseStock) || 0;
+      const effectiveShopStock = p.shopStock !== undefined ? Number(p.shopStock) : oldShopStock;
       const effectiveWarehouseStock =
-        p.warehouseStock !== undefined
-          ? Number(p.warehouseStock)
-          : (oldProduct.warehouseStock ?? 0);
+        p.warehouseStock !== undefined ? Number(p.warehouseStock) : oldWarehouseStock;
       const effectiveBuyPrice =
         p.buyPrice !== undefined ? Number(p.buyPrice) : (oldProduct.buyPrice ?? 0);
       const effectiveSellPrice =
@@ -619,11 +648,15 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
       const effectiveMinStock =
         p.minStock !== undefined ? Number(p.minStock) : (oldProduct.minStock ?? 5);
 
+      const invalidNegativeShop = effectiveShopStock < 0 && effectiveShopStock !== oldShopStock;
+      const invalidNegativeWarehouse =
+        effectiveWarehouseStock < 0 && effectiveWarehouseStock !== oldWarehouseStock;
+
       if (
         !Number.isFinite(effectiveShopStock) ||
-        effectiveShopStock < 0 ||
+        invalidNegativeShop ||
         !Number.isFinite(effectiveWarehouseStock) ||
-        effectiveWarehouseStock < 0 ||
+        invalidNegativeWarehouse ||
         !Number.isFinite(effectiveBuyPrice) ||
         effectiveBuyPrice < 0 ||
         !Number.isFinite(effectiveSellPrice) ||
@@ -730,21 +763,31 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
       }
 
       if (oldProduct) {
-        const oldShopStock = Number(oldProduct.shopStock) || 0;
-        const oldWarehouseStock = Number(oldProduct.warehouseStock) || 0;
         const shopDiff = effectiveShopStock - oldShopStock;
         const warehouseDiff = effectiveWarehouseStock - oldWarehouseStock;
+        if (p.expiryBatches === undefined && (shopDiff !== 0 || warehouseDiff !== 0)) {
+          reconcileBatchesAfterStockChange(db, {
+            productId: oldProduct.id,
+            newShopStock: effectiveShopStock,
+            newWarehouseStock: effectiveWarehouseStock,
+          });
+        }
         const netQtyDiff = shopDiff + warehouseDiff;
         const oldBuyCents =
           typeof oldProduct.buyPriceCents === 'number'
             ? oldProduct.buyPriceCents
             : toCents(oldProduct.buyPrice || 0);
-        const oldValCents = mulCents(oldBuyCents, oldShopStock + oldWarehouseStock);
-        const newValCents = mulCents(effectiveBuyCents, totalStockAfterEdit);
+        const oldTotalStock = oldShopStock + oldWarehouseStock;
+        const isPureReval = netQtyDiff === 0;
+        const oldValCents = isPureReval
+          ? mulCents(oldBuyCents, Math.max(0, oldTotalStock))
+          : mulCents(oldBuyCents, oldTotalStock);
+        const newValCents = isPureReval
+          ? mulCents(effectiveBuyCents, Math.max(0, totalStockAfterEdit))
+          : mulCents(effectiveBuyCents, totalStockAfterEdit);
         const totalValueDeltaCents = newValCents - oldValCents;
 
         if (totalValueDeltaCents !== 0) {
-          const isPureReval = netQtyDiff === 0;
           adjDoc = recordInventoryVarianceDocAndLedger(db, {
             rawValueCents: totalValueDeltaCents,
             unitCostCents: effectiveBuyCents,
@@ -849,11 +892,14 @@ router.delete('/products/:id', requireRole('admin'), (req, res) => {
     }
     const shopQty = Number(prod.shopStock) || 0;
     const warehouseQty = Number(prod.warehouseStock) || 0;
-    if (!forceDelete && (shopQty > 0 || warehouseQty > 0)) {
+    if (!forceDelete && (shopQty !== 0 || warehouseQty !== 0)) {
+      const hasNegativeStock = shopQty < 0 || warehouseQty < 0;
       return res.status(409).json({
         success: false,
         code: 'PRODUCT_HAS_STOCK',
-        error: `لا يمكن حذف المنتج "${prod.name}" لوجود رصيد متوفر (${shopQty + warehouseQty})`,
+        error: hasNegativeStock
+          ? `لا يمكن حذف المنتج "${prod.name}" لوجود رصيد سالب قيد التسوية (${shopQty + warehouseQty})`
+          : `لا يمكن حذف المنتج "${prod.name}" لوجود رصيد متوفر (${shopQty + warehouseQty})`,
       });
     }
 

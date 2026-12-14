@@ -15,8 +15,9 @@ const { fromCents, toCents, addCents, subCents, mulCents } = require('../money')
 const AppError = require('../errors/AppError');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const {
-  computeWeightedAverageCostCents,
+  computePurchaseCostingAndVariance,
   mergeExpiryBatchesWithLocation,
+  reconcileBatchesAfterStockChange,
 } = require('../services/costingService');
 const {
   emitDocumentsDelta,
@@ -130,6 +131,8 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         'UPDATE products SET buyPrice=?, buyPriceCents=?, warehouseStock=?, expiryBatches=? WHERE id=?'
       );
       const purchaseLineItems = [];
+      let totalCogsVarianceCents = 0;
+      const coveredNegativeItems = [];
 
       productsList.forEach(p => {
         if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
@@ -150,28 +153,47 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
           typeof existing.buyPriceCents === 'number'
             ? existing.buyPriceCents
             : toCents(existing.buyPrice || 0);
-        const resolvedBuyPrice =
-          p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice))
-            ? Number(p.buyPrice)
-            : Number(existing.buyPrice || 0);
-        const unitBuyCents = toCents(resolvedBuyPrice);
-        const existingTotalQty =
-          (Number(existing.shopStock) || 0) + (Number(existing.warehouseStock) || 0);
-        const wacBuyCents =
-          qtyAdded > 0 && p.buyPrice !== undefined && p.buyPrice !== null
-            ? computeWeightedAverageCostCents({
-                existingQty: existingTotalQty,
+        const hasExplicitBuyPrice =
+          p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice));
+        const unitBuyCents = hasExplicitBuyPrice ? toCents(Number(p.buyPrice)) : existingBuyCents;
+        const targetLoc =
+          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+        const oldShop = Number(existing.shopStock) || 0;
+        const oldWarehouse = Number(existing.warehouseStock) || 0;
+        const costing =
+          qtyAdded > 0
+            ? computePurchaseCostingAndVariance({
+                existingShopStock: oldShop,
+                existingWarehouseStock: oldWarehouse,
+                targetLocation: targetLoc,
                 existingCostCents: existingBuyCents,
                 addedQty: qtyAdded,
                 addedCostCents: unitBuyCents,
               })
-            : unitBuyCents;
+            : {
+                wacCostCents: unitBuyCents,
+                coveredNegativeQty: 0,
+                surplusQty: 0,
+                cogsVarianceCents: 0,
+              };
+        const wacBuyCents = hasExplicitBuyPrice ? costing.wacCostCents : existingBuyCents;
         const wacBuyPrice = fromCents(wacBuyCents);
         const lineTotalCents = mulCents(unitBuyCents, qtyAdded);
         totalAmountCents = addCents(totalAmountCents, lineTotalCents);
 
-        const targetLoc =
-          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+        if (costing.coveredNegativeQty > 0) {
+          totalCogsVarianceCents += costing.cogsVarianceCents;
+          coveredNegativeItems.push({
+            productId: existing.id,
+            name: existing.name,
+            location: targetLoc,
+            coveredQty: costing.coveredNegativeQty,
+            previousCostCents: existingBuyCents,
+            newCostCents: unitBuyCents,
+            cogsVarianceCents: costing.cogsVarianceCents,
+          });
+        }
+
         const mergedBatches = mergeExpiryBatchesWithLocation(
           existing.expiryBatches,
           [
@@ -198,11 +220,15 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             ? JSON.parse(p.expiryBatches || '[]')
             : p.expiryBatches || [];
 
+        const newShopStock = targetLoc === 'shop' ? oldShop + qtyAdded : oldShop;
+        const newWarehouseStock =
+          targetLoc === 'warehouse' ? oldWarehouse + qtyAdded : oldWarehouse;
+
         if (targetLoc === 'warehouse') {
           updateWarehouseProductStmt.run(
             wacBuyPrice,
             wacBuyCents,
-            (existing.warehouseStock || 0) + qtyAdded,
+            newWarehouseStock,
             JSON.stringify(mergedBatches),
             existing.id
           );
@@ -210,7 +236,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
           updateShopProductStmt.run(
             wacBuyPrice,
             wacBuyCents,
-            (existing.shopStock || 0) + qtyAdded,
+            newShopStock,
             JSON.stringify(mergedBatches),
             existing.id
           );
@@ -290,6 +316,12 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             }
           }
         }
+
+        reconcileBatchesAfterStockChange(db, {
+          productId: existing.id,
+          newShopStock,
+          newWarehouseStock,
+        });
 
         changedProductIds.push(existing.id);
         purchaseLineItems.push({
@@ -373,6 +405,9 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         roundedTotalCents,
         roundingVarianceCents,
         items: purchaseLineItems,
+        ...(coveredNegativeItems.length > 0
+          ? { cogsVarianceCents: totalCogsVarianceCents, coveredNegativeItems }
+          : {}),
       };
       const rawSupplierInvoiceId = req.body?.supplierInvoiceId || req.body?.invoiceId || null;
       const rawPurchasePoId = req.body?.poId || req.body?.purchaseOrderId || null;
@@ -527,6 +562,40 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             `تسوية تدوير فاتورة مشتريات - ${docId}`,
             docId
           );
+        }
+      }
+
+      const cogsVarWholeCents =
+        totalCogsVarianceCents === 0
+          ? 0
+          : Math.sign(totalCogsVarianceCents) *
+            Math.round(Math.abs(totalCogsVarianceCents) / 100) *
+            100;
+      if (cogsVarWholeCents !== 0) {
+        const absVarDzd = fromCents(Math.abs(cogsVarWholeCents));
+        const varDesc = `تسوية تكلفة مبيعات سالبة - ${docId}`;
+        if (cogsVarWholeCents > 0) {
+          insertLedger.run(`LED-${docId}-COGSVAR-1`, nowStr, 'COGS', absVarDzd, 0, varDesc, docId);
+          insertLedger.run(
+            `LED-${docId}-COGSVAR-2`,
+            nowStr,
+            'Inventory',
+            0,
+            absVarDzd,
+            varDesc,
+            docId
+          );
+        } else {
+          insertLedger.run(
+            `LED-${docId}-COGSVAR-1`,
+            nowStr,
+            'Inventory',
+            absVarDzd,
+            0,
+            varDesc,
+            docId
+          );
+          insertLedger.run(`LED-${docId}-COGSVAR-2`, nowStr, 'COGS', 0, absVarDzd, varDesc, docId);
         }
       }
 

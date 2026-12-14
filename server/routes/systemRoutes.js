@@ -639,6 +639,7 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
 
     res.json({
       success: true,
+      negativeStockPolicyActive: isNegativeStockPolicyActive(db),
       data: {
         loss: lossProducts,
         barcode: barcodeProducts,
@@ -657,9 +658,41 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
 
 const { requireIdempotency, sealIdempotencyKey } = require('../middleware/idempotencyMiddleware');
 
+function isNegativeStockPolicyActive(dbInstance) {
+  try {
+    const modeRow = dbInstance
+      .prepare("SELECT value FROM settings WHERE key = 'negativeStockMode'")
+      .get();
+    if (modeRow && modeRow.value !== undefined && modeRow.value !== null) {
+      const mode = String(modeRow.value).trim();
+      if (mode === 'global' || mode === 'per_product') return true;
+      if (mode === 'off') return false;
+    }
+    const legacyRow = dbInstance
+      .prepare("SELECT value FROM settings WHERE key = 'allowNegativeStock'")
+      .get();
+    return String(legacyRow?.value || '').trim() === 'true';
+  } catch {
+    return false;
+  }
+}
+
 router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req, res) => {
   const { type } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
   try {
+    if (
+      type === 'negativeStock' &&
+      isNegativeStockPolicyActive(db) &&
+      req.body?.confirmAccountingVariance !== true
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: 'NEGATIVE_STOCK_POLICY_ACTIVE',
+        requiresConfirmation: true,
+        error:
+          'البيع بالسالب مفعّل حالياً؛ تصفير الأرصدة السالبة تلقائياً ينشئ أرباح مخزون وهمية قبل وصول فواتير الموردين. لتنفيذ التصفير القسري يرجى إرسال confirmAccountingVariance: true.',
+      });
+    }
     const updateBarcodeStmt = db.prepare('UPDATE products SET barcode = ? WHERE id = ?');
 
     db.transaction(() => {
