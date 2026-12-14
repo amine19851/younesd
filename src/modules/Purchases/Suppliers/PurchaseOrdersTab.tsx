@@ -38,6 +38,7 @@ import { ProductsAPI, AppError } from '../../../api/client';
 import { logger } from '../../../shared/utils/logger';
 
 type NewPoItem = {
+  productId?: string | number;
   barcode?: string;
   productName: string;
   qty: number;
@@ -62,6 +63,8 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const setSupplierInvoices = useStore((state: AppState) => state.setSupplierInvoices);
   const products = useStore((state: AppState) => state.products) as Product[];
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
+  const pendingPurchaseDraft = useStore((state: AppState) => state.pendingPurchaseDraft);
+  const clearPendingPurchaseDraft = useStore((state: AppState) => state.clearPendingPurchaseDraft);
 
   const [search, setSearch] = useState('');
 
@@ -91,6 +94,24 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     expiryDate: '',
   });
   const [syncWithInventory, setSyncWithInventory] = useState(true);
+
+  useEffect(() => {
+    if (!pendingPurchaseDraft || pendingPurchaseDraft.items.length === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNewPoItems(
+      pendingPurchaseDraft.items.map(item => ({
+        ...(item.productId !== undefined ? { productId: item.productId } : {}),
+        ...(item.barcode ? { barcode: item.barcode } : {}),
+        productName: item.productName,
+        qty: Math.max(1, Number(item.qty) || 1),
+        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+      }))
+    );
+    setSyncWithInventory(true);
+    setNewPoSupplier(prev => (prev !== '' && prev !== undefined ? prev : (suppliers[0]?.id ?? '')));
+    setIsNewModalOpen(true);
+    clearPendingPurchaseDraft?.();
+  }, [pendingPurchaseDraft, suppliers, clearPendingPurchaseDraft]);
 
   // حالات مراقبة تغير الأسعار وحماية الهامش الربحي (P6)
   const [isPriceModalOpen, setIsPriceModalOpen] = useState(false);
@@ -536,7 +557,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
       newPoItems.forEach((item: NewPoItem) => {
         const existingProduct = products.find(
-          (p: Product) => p.name === item.productName || p.barcode === item.barcode
+          (p: Product) =>
+            (item.productId !== undefined && String(p.id) === String(item.productId)) ||
+            (item.barcode && p.barcode === item.barcode) ||
+            p.name === item.productName
         );
         if (existingProduct) {
           const key = String(existingProduct.id);
