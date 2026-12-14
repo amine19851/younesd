@@ -7,6 +7,7 @@ const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
 const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
 const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
+const { reconcileBatchesAfterStockChange } = require('../services/costingService');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
 
@@ -303,7 +304,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
         const nextTotal = countRow.counted_quantity + oldWarehouse;
         const minThreshold =
           product.minStock != null && product.minStock > 0 ? product.minStock : 10;
-        const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
+        const newStatus = nextTotal <= 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
 
         updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
 
@@ -315,6 +316,11 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
             location: 'shop',
           });
         }
+        reconcileBatchesAfterStockChange(db, {
+          productId: product.id,
+          newShopStock: countRow.counted_quantity,
+          newWarehouseStock: oldWarehouse,
+        });
 
         if (diff !== 0) {
           const valuationRateCents =
@@ -544,7 +550,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
       const diff = countRow.counted_quantity - oldShop;
       const nextTotal = countRow.counted_quantity + oldWarehouse;
       const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
-      const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
+      const newStatus = nextTotal <= 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
       db.prepare(
         "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
       ).run(countRow.counted_quantity, newStatus, product.id);
@@ -557,6 +563,11 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
           location: 'shop',
         });
       }
+      reconcileBatchesAfterStockChange(db, {
+        productId: product.id,
+        newShopStock: countRow.counted_quantity,
+        newWarehouseStock: oldWarehouse,
+      });
 
       // Record inventory adjustment in stock_ledger, inventory_adjustments, and ledger if there is a difference
       if (diff !== 0) {
