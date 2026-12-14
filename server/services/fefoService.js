@@ -161,16 +161,39 @@ function restoreBatchFEFO(dbInstance, productId, qtyToRestore, allocations = [],
     }
   } else if (remaining > 0) {
     // Fallback only for legacy sales that predated batchAllocations tracking
-    const targetBatch = dbInstance
+    // Cap restoration so active batch quantities never exceed positive stock in the location
+    const stockCol = location === 'warehouse' ? 'warehouseStock' : 'shopStock';
+    const prodRow = dbInstance
+      .prepare(`SELECT COALESCE(${stockCol}, 0) AS locStock FROM products WHERE id = ?`)
+      .get(productId);
+    const locStockCents = prodRow
+      ? Math.max(0, Math.round((Number(prodRow.locStock) || 0) * 100))
+      : remaining;
+    const batchSumRow = dbInstance
       .prepare(
-        `SELECT id FROM product_batches
-         WHERE productId = ? AND COALESCE(location, 'shop') = ?
-         ORDER BY CASE WHEN expiryDate >= date('now', 'localtime') THEN 0 ELSE 1 END ASC, expiryDate ASC
-         LIMIT 1`
+        `SELECT COALESCE(SUM(quantityCents), 0) AS totalCents
+         FROM product_batches
+         WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0`
       )
       .get(productId, location);
-    if (targetBatch) {
-      addQtyById.run(remaining, targetBatch.id);
+    const currentBatchCents = Number(batchSumRow?.totalCents || 0);
+    const maxRestorableCents = Math.max(0, locStockCents - currentBatchCents);
+    const cappedRestoreCents = Math.min(remaining, maxRestorableCents);
+
+    if (cappedRestoreCents > 0) {
+      const targetBatch = dbInstance
+        .prepare(
+          `SELECT id FROM product_batches
+           WHERE productId = ? AND COALESCE(location, 'shop') = ?
+           ORDER BY CASE WHEN quantityCents > 0 THEN 0 ELSE 1 END ASC,
+                    CASE WHEN expiryDate >= date('now', 'localtime') THEN 0 ELSE 1 END ASC,
+                    expiryDate ASC
+           LIMIT 1`
+        )
+        .get(productId, location);
+      if (targetBatch) {
+        addQtyById.run(cappedRestoreCents, targetBatch.id);
+      }
     }
   }
 

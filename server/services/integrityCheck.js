@@ -265,7 +265,66 @@ module.exports = {
       }
     );
 
-    addCheck('negative_stock', 'Products with negative stock', 'warning', () => {
+    const getNegativeStockMode = () => {
+      try {
+        if (!hasTable('settings')) return 'off';
+        const modeRow = db
+          .prepare("SELECT value FROM settings WHERE key = 'negativeStockMode'")
+          .get();
+        const mode = String(modeRow?.value || '').trim();
+        if (mode === 'global' || mode === 'per_product' || mode === 'off') return mode;
+        const legacyRow = db
+          .prepare("SELECT value FROM settings WHERE key = 'allowNegativeStock'")
+          .get();
+        return String(legacyRow?.value || '').trim() === 'true' ? 'global' : 'off';
+      } catch {
+        return 'off';
+      }
+    };
+
+    const negativeStockMode = getNegativeStockMode();
+    const hasAllowNegativeCol = hasColumn('products', 'allowNegativeStock');
+    let negativeCheckSeverity = 'warning';
+    if (negativeStockMode === 'global') {
+      negativeCheckSeverity = 'info';
+    } else if (negativeStockMode === 'per_product') {
+      if (hasAllowNegativeCol) {
+        const unauthorizedRow = db
+          .prepare(
+            `SELECT 1 AS hit FROM products
+             WHERE (shopStock < 0 OR warehouseStock < 0)
+               AND COALESCE(allowNegativeStock, 0) = 0
+             LIMIT 1`
+          )
+          .get();
+        negativeCheckSeverity = unauthorizedRow ? 'warning' : 'info';
+      } else {
+        negativeCheckSeverity = 'info';
+      }
+    }
+
+    addCheck('negative_stock', 'Products with negative stock', negativeCheckSeverity, () => {
+      if (
+        negativeStockMode === 'per_product' &&
+        hasAllowNegativeCol &&
+        negativeCheckSeverity === 'warning'
+      ) {
+        const rows = db
+          .prepare(
+            `
+          SELECT id
+          FROM products
+          WHERE (shopStock < 0 OR warehouseStock < 0)
+            AND COALESCE(allowNegativeStock, 0) = 0
+        `
+          )
+          .all();
+        return {
+          count: rows.length,
+          samples: rows.map(r => r.id),
+          note: 'Unauthorized negative stock under per_product policy',
+        };
+      }
       const rows = db
         .prepare(
           `
@@ -275,7 +334,13 @@ module.exports = {
       `
         )
         .all();
-      return { count: rows.length, samples: rows.map(r => r.id) };
+      return {
+        count: rows.length,
+        samples: rows.map(r => r.id),
+        ...(negativeStockMode !== 'off'
+          ? { note: `Optional negative stock policy enabled (${negativeStockMode})` }
+          : {}),
+      };
     });
 
     addCheck('open_shift_stale', 'Stale open shifts', 'warning', () => {
@@ -653,7 +718,9 @@ module.exports = {
           .get();
         const stockRow = db
           .prepare(
-            `SELECT COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, 0)) AS INTEGER)), 0) as stockValueCents
+            `SELECT
+               COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, 0)) AS INTEGER)), 0) as stockValueCents,
+               COALESCE(SUM(CAST(ROUND(ABS(MIN(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0))) * COALESCE(buyPriceCents, 0)) AS INTEGER)), 0) as openNegativeStockValueCents
              FROM products
              WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
                AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
@@ -661,10 +728,20 @@ module.exports = {
           .get();
         const glCents = glRow?.glCents || 0;
         const stockValueCents = stockRow?.stockValueCents || 0;
+        const openNegativeStockValueCents = stockRow?.openNegativeStockValueCents || 0;
         const diffCents = glCents - stockValueCents;
+        const adjustedDiffCents = glCents - (stockValueCents - openNegativeStockValueCents);
         return {
-          count: Math.abs(diffCents) > 100 ? 1 : 0,
-          samples: [{ glCents, stockValueCents, diffCents }],
+          count: Math.abs(adjustedDiffCents) > 100 ? 1 : 0,
+          samples: [
+            {
+              glCents,
+              stockValueCents,
+              diffCents,
+              openNegativeStockValueCents,
+              adjustedDiffCents,
+            },
+          ],
         };
       }
     );

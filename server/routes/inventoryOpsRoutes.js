@@ -344,7 +344,9 @@ router.post(
         const newShop = hasDeltaMode ? oldShop + dShopInput : absShopInput;
         const newWarehouse = hasDeltaMode ? oldWarehouse + dWarehouseInput : absWarehouseInput;
 
-        if (newShop < 0 || newWarehouse < 0) {
+        const shopInvalid = newShop < 0 && (!hasDeltaMode || dShopInput < 0);
+        const warehouseInvalid = newWarehouse < 0 && (!hasDeltaMode || dWarehouseInput < 0);
+        if (shopInvalid || warehouseInvalid) {
           const err = new Error('shopStock and warehouseStock must be non-negative numbers');
           err.statusCode = 400;
           throw err;
