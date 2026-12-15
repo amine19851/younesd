@@ -5,6 +5,7 @@ const { requireRole } = require('../middleware/auth');
 const { revokeUserSessions } = require('../services/session.service');
 const { validateNewPin } = require('../services/pinPolicy');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
 
 const router = express.Router();
 
@@ -301,6 +302,23 @@ router.put('/users/:id', async (req, res) => {
           },
           req.ip
         );
+
+        // P1-5: role and status changes are permission events — sealed in the
+        // same transaction, so a failed ledger write rejects the change too.
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'USER_UPDATED',
+          entityType: 'user',
+          entityId: id,
+          ip: req.ip,
+          details: {
+            roleBefore: user.role_name,
+            roleAfter: role || user.role_name,
+            statusAfter: status || (normalizedNextActive === 1 ? 'active' : 'inactive'),
+            resetPassword: !!new_password,
+            resetPin: !!new_pin,
+          },
+        });
       })();
     }
 
@@ -366,6 +384,16 @@ router.delete('/users/:id', (req, res) => {
           { username: user.username },
           req.ip
         );
+
+        // P1-5: deleting an account is a permission event — sealed atomically.
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(actorId ?? 'system'),
+          action: 'USER_DELETED',
+          entityType: 'user',
+          entityId: id,
+          ip: req.ip,
+          details: { username: user.username, role: user.role_name },
+        });
       })();
     } catch (fkErr) {
       if (

@@ -116,4 +116,18 @@ function verifyChain(db) {
   return { ok: true, checked, firstBrokenId: null };
 }
 
-module.exports = { appendAudit, verifyChain, computeHash, stablePayload };
+/**
+ * Adapter for the app's existing logAudit(...) call shape:
+ * actor is a username string, entity is a type, details is a free object.
+ * The actor label lives in the hashed payload, so the row stays self-contained.
+ */
+function appendFromActor(db, { actor, action, entityType, entityId, details, ip }) {
+  return appendAudit(db, {
+    action,
+    entity: entityType,
+    entityId,
+    payload: { actor: actor || 'system', ip: ip || null, ...(details || {}) },
+  });
+}
+
+module.exports = { appendAudit, appendFromActor, verifyChain, computeHash, stablePayload };
