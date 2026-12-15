@@ -127,7 +127,7 @@ function getQuickCashReturnedTodayCents(dbInstance, verifiedActorId, dayBounds) 
       continue;
     }
     const meta = safeJsonParse(row.metadata, {});
-    if ((meta.refundMethod || 'cash') !== 'cash') continue;
+    if (meta.refundMethod !== 'cash') continue;
     totalCents = addCents(
       totalCents,
       Math.max(0, readMoneyCents(row, 'amountCents', 'amount') || 0)
@@ -434,6 +434,7 @@ function validateLinkedReturnPaidAndCredit({
             paidAmountCents: origProdPaidCents,
             requestedRefundCents: reqProdCents,
             remainingRefundableCents: remainingProdPaidCents,
+            suggestedRefundCents: Math.floor(remainingProdPaidCents / 100) * 100,
           }
         );
       }
@@ -450,6 +451,7 @@ function validateLinkedReturnPaidAndCredit({
           paidAmountCents: origPaidTotalCents,
           requestedRefundCents: requestedTotalCents,
           remainingRefundableCents: effectiveInvoicePaidCap,
+          suggestedRefundCents: Math.floor(effectiveInvoicePaidCap / 100) * 100,
         }
       );
     }
@@ -2381,30 +2383,21 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               (requestedRefundType === 'cash' || requestedRefundType === 'bank') &&
               refundAmountCents > paidValidation.effectiveInvoicePaidCap
             ) {
-              const clampedWholeCents =
+              // No silent clamping: a cash/bank refund above the actually-paid amount is rejected as a whole.
+              const suggestedRefundCents =
                 Math.floor(paidValidation.effectiveInvoicePaidCap / 100) * 100;
-              if (clampedWholeCents <= 0) {
-                throw new AppError(
-                  'لا يمكن رد مبلغ نقدي أو بنكي يتجاوز إجمالي المبلغ المدفوع في الفاتورة الأصلية',
-                  409,
-                  'REFUND_EXCEEDS_PAID',
-                  undefined,
-                  {
-                    paidAmountCents: linkedOrigPaidTotalCents,
-                    requestedRefundCents: refundAmountCents,
-                    remainingRefundableCents: paidValidation.effectiveInvoicePaidCap,
-                  }
-                );
-              }
-              refundAmountCents = clampedWholeCents;
-              allocatedRefunds = allocateWholeDinarLineTotals(discountedTotals, refundAmountCents);
-              taxAmountCents = finalizeOrderTaxCents({
-                realCart: parsedLines.map(l => ({ taxRatePct: l.taxRatePct })),
-                discountedLineTotalsCents: allocatedRefunds,
-                settledTotalCents: refundAmountCents,
-                exclusiveAddedTaxCents: exclusiveTaxResult.addedTaxCents,
-                policy: taxPolicy,
-              });
+              throw new AppError(
+                'المبلغ المطلوب يتجاوز ما دُفع فعلاً على هذه الفاتورة الأصلية',
+                409,
+                'REFUND_EXCEEDS_PAID',
+                undefined,
+                {
+                  paidAmountCents: linkedOrigPaidTotalCents,
+                  requestedRefundCents: refundAmountCents,
+                  remainingRefundableCents: paidValidation.effectiveInvoicePaidCap,
+                  suggestedRefundCents,
+                }
+              );
             }
           }
 
