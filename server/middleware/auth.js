@@ -22,7 +22,8 @@ const PUBLIC_PATHS = [
   '/auth/login-owner',
   '/auth/owner',
   '/auth/recovery/recover',
-  '/auth/users',
+  // P1-1: only the minimal login-directory endpoint stays public.
+  '/auth/users/for-login',
   '/auth/logout',
   '/health',
   '/heartbeat',

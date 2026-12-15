@@ -10,9 +10,21 @@ const {
 
 const authRouter = Router();
 const { requirePermission } = require('../middleware/requirePermission');
+const { requireAuth } = require('../middleware/auth');
+const { publicUsersThrottle } = require('../middleware/publicUsersThrottle');
 
-authRouter.get('/api/auth/users', (req, res) => {
+// P1-1: the full user directory is no longer public. It requires a session and
+// the same permission that already governs employee management.
+authRouter.get('/api/auth/users', requireAuth, (req, res) => {
   const users = db.prepare('SELECT id, full_name FROM users WHERE is_active = 1').all();
+  res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
+});
+
+// P1-1: minimal public directory that the PIN login screen needs to render the
+// picker. Strict per-IP throttle, never cached, only id + display name.
+authRouter.get('/api/auth/users/for-login', publicUsersThrottle, (req, res) => {
+  const users = db.prepare('SELECT id, full_name FROM users WHERE is_active = 1').all();
+  res.setHeader('Cache-Control', 'no-store');
   res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
 });
 

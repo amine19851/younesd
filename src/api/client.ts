@@ -835,7 +835,7 @@ export const SupplierInvoicesAPI = {
 
 export const AuthAPI = {
   getUsers: () =>
-    apiFetch<Array<{ id: number; fullName: string }>>('/api/auth/users', {
+    apiFetch<Array<{ id: number; fullName: string }>>('/api/auth/users/for-login', {
       retries: 0,
       skipAuthLogout: true,
     }),

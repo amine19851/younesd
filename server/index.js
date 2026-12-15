@@ -53,9 +53,14 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'"],
         scriptSrc: ["'self'"],
         fontSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'self'"],
+        formAction: ["'self'"],
+        upgradeInsecureRequests: null,
       },
     },
-    crossOriginResourcePolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-site' },
   })
 );
 
@@ -95,6 +100,8 @@ app.use('/uploads', (req, res, next) => {
     return res.status(403).json({ error: 'forbidden: unsupported upload asset type' });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  // P1-3: never let a browser treat an uploaded file as a document.
+  res.setHeader('Content-Disposition', `inline; filename="${path.basename(reqPath)}"`);
   next();
 });
 app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny', index: false }));
