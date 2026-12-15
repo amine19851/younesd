@@ -224,4 +224,116 @@ function runMigrations(db, opts = {}) {
   };
 }
 
-module.exports = { runMigrations, createPreMigrationSnapshot, prunePreMigrationSnapshots };
+function parseCliArgs(argv) {
+  const parsed = {
+    dbPath: null,
+    dbDir: null,
+    migrationsDir: null,
+    json: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--json') {
+      parsed.json = true;
+    } else if (arg === '--db' && argv[i + 1]) {
+      parsed.dbPath = argv[++i];
+    } else if (arg.startsWith('--db=')) {
+      parsed.dbPath = arg.slice('--db='.length);
+    } else if (arg === '--dir' && argv[i + 1]) {
+      parsed.dbDir = argv[++i];
+    } else if (arg.startsWith('--dir=')) {
+      parsed.dbDir = arg.slice('--dir='.length);
+    } else if (arg === '--migrations-dir' && argv[i + 1]) {
+      parsed.migrationsDir = argv[++i];
+    } else if (arg.startsWith('--migrations-dir=')) {
+      parsed.migrationsDir = arg.slice('--migrations-dir='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      parsed.help = true;
+    } else {
+      throw new Error(`Unknown CLI argument: ${arg}`);
+    }
+  }
+  return parsed;
+}
+
+function runCli(argv = process.argv.slice(2)) {
+  const args = parseCliArgs(argv);
+  if (args.help) {
+    console.log(
+      'Usage: node server/migrate.js [--db <file>] [--dir <dir>] [--migrations-dir <dir>] [--json]'
+    );
+    return { help: true };
+  }
+
+  if (process.env.TURSO_DATABASE_URL || process.env.TURSO_AUTH_TOKEN) {
+    throw new Error(
+      '[migrate] TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are set, but better-sqlite3 is a local-file driver. Refusing to run.'
+    );
+  }
+
+  const targetDbPath = args.dbPath
+    ? path.resolve(args.dbPath)
+    : path.join(
+        path.resolve(args.dbDir || process.env.DATABASE_DIR || __dirname),
+        'database.sqlite'
+      );
+  fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+
+  const Database = require('better-sqlite3');
+  const db = new Database(targetDbPath);
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = FULL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+
+    const migrationOpts = args.migrationsDir
+      ? { migrationsDir: path.resolve(args.migrationsDir) }
+      : {};
+    const result = runMigrations(db, migrationOpts);
+
+    const integrityRes = db.pragma('integrity_check', { simple: true });
+    const integrity = integrityRes?.integrity_check ?? integrityRes;
+    if (integrity !== 'ok') {
+      throw new Error(`[migrate] integrity_check FAILED: ${integrity}`);
+    }
+
+    const versionRes = db.pragma('user_version', { simple: true });
+    const userVersion = versionRes?.user_version ?? versionRes;
+    const totalRow = db.prepare('SELECT COUNT(*) AS c FROM _migrations').get();
+    const totalApplied = totalRow?.c ?? 0;
+
+    const summary = {
+      dbPath: targetDbPath,
+      appliedCount: result.appliedCount,
+      totalApplied,
+      userVersion,
+      preMigrationBackupPath: result.preMigrationBackupPath,
+    };
+
+    if (args.json) {
+      console.log(JSON.stringify(summary));
+    } else {
+      const backupSuffix = summary.preMigrationBackupPath
+        ? ` backup=${summary.preMigrationBackupPath}`
+        : '';
+      console.log(
+        `[migrate] OK db=${summary.dbPath} applied=${summary.appliedCount} total=${summary.totalApplied} user_version=${summary.userVersion}${backupSuffix}`
+      );
+    }
+    return summary;
+  } finally {
+    db.close();
+  }
+}
+
+module.exports = { runMigrations, createPreMigrationSnapshot, prunePreMigrationSnapshots, runCli };
+
+if (require.main === module) {
+  try {
+    runCli();
+  } catch (err) {
+    console.error(`[migrate] FAILED: ${err && err.message ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
