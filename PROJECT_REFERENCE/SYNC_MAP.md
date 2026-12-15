@@ -63,10 +63,14 @@
 
 - **الملفات المرجعية:** `server/routes/mobileSyncRoutes.js`, `mobile/src/services/syncService.ts`, `mobile/src/store/catalogStore.ts`
 - **المسارات والتدفق:**
-  - `POST /api/mobile/register` (`admin`): يولد توكن جهاز يخزن مجزّأً بـ `SHA-256` في `mobile_devices.auth_token_hash` ويُتحقق منه عبر `crypto.timingSafeEqual`.
-  - `POST /api/mobile/push` و`/api/mobile/sync/push`: يستقبل دفعات جرد من الهاتف بحد أقصى `MAX_PUSH_EVENTS_PER_BATCH = 500` لكل طلب، ويطبقها داخل معاملة في `sync_events` ويصدر إشعار `mobile_counts_updated`.
-  - `GET /api/mobile/pull`: سحب تفاضلي للكتالوج بالأسعار الصحيحة (`sellPriceCents`, `wholesalePriceCents`) ومعاملات `(since, last_id, limit)`؛ يحتفظ `catalogStore.ts` بمؤشر الخادم (`syncCursorSince` بصيغة `YYYY-MM-DD HH:mm:ss`) للتحديثات السريعة مع زر مزامنة كاملة (`fullSync: true`).
+  - `POST /api/mobile/register` (`admin`): يولد توكن جهاز يخزن مجزّأً بـ `SHA-256` في `mobile_devices.auth_token_hash` ويُتحقق منه عبر `crypto.timingSafeEqual` مع تسجيل في `audit_logs`.
+  - `GET /api/mobile/verify`: تحقق حقيقي من صلاحية الجهاز والتوكن (`x-device-id` + `x-device-token`/`Bearer`).
+  - `GET /api/mobile/config`: يعيد إعدادات الميزان والعملة (`scaleWeightPrefixes`, `scalePricePrefixes`, `scaleValidateChecksum`, `priceDivisor`, `wholeDinarsOnly`) للهاتف.
+  - `GET /api/mobile/devices` (`admin, manager`) و`PATCH /api/mobile/devices/:deviceId` (`admin`) و`DELETE /api/mobile/devices/:deviceId` (`admin`): استعراض الأجهزة المقترنة وحظرها أو إلغاء صلاحيتها مع تسجيل في `audit_logs`.
+  - `POST /api/mobile/push` و`/api/mobile/sync/push`: يستقبل دفعات جرد من الهاتف بحد أقصى `MAX_PUSH_EVENTS_PER_BATCH = 500` لكل طلب مع تحقق مخطط صارم (`validatePushEvent`)، ويطبقها داخل معاملة في `sync_events` ويصدر إشعار `mobile_counts_updated`.
+  - `GET /api/mobile/pull`: سحب تفاضلي للكتالوج بالأسعار الصحيحة (`sellPriceCents`, `wholesalePriceCents`) ومعاملات `(since, last_id, limit)`؛ يحتفظ `catalogStore.ts` بمؤشر الخادم (`syncCursorSince` بصيغة `YYYY-MM-DD HH:mm:ss`) ويتقدم أيضاً إلى `serverTime` عند الحذف فقط مع زر مزامنة كاملة (`fullSync: true`).
   - `POST /api/mobile/live-scan`: تمرير قراءة الباركود الفورية إلى الحدث `phone_scan_barcode`.
+  - `POST /api/phone/ocr` (حد `20mb`): تحليل فاتورة المورد وحفظها دائماً في `pending_ocr_drafts` قبل بث `phone_scan_ocr_invoice`، مع `GET /api/phone/ocr-drafts` و`POST /api/phone/ocr-drafts/:id/status` لمنع ضياع الفاتورة عند إغلاق تبويب المشتريات.
   - `POST /api/mobile/counts/bulk-approve` و`POST /api/mobile/counts/:id/approve`: يخضعان معاً لحارس تاريخ الإقفال `lockDateGuard` وفحص تضارب الحركات اللاحقة (`STALE_MOBILE_COUNT`) مع تحديث `shopStock`، `inventory_adjustments`، و`stock_ledger` و`ledger` ذرياً.
   - `POST /api/mobile/counts/:id/reject`: رفض العدّ دون أثر مخزني أو دفتري.
 

@@ -15,7 +15,13 @@ import {
   QrCode,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { MobileAPI, getApiBase, apiFetch, type PendingMobileCount } from '../../../api/client';
+import {
+  MobileAPI,
+  getApiBase,
+  apiFetch,
+  type MobileDevice,
+  type PendingMobileCount,
+} from '../../../api/client';
 
 function isStaleMobileCountError(err: unknown): err is { message?: string } {
   if (!err || typeof err !== 'object') return false;
@@ -29,7 +35,7 @@ import type { Product } from '../../../shared/types';
 import { openPurchaseInvoiceForNegativeStock } from '../utils/negativeStockPurchaseDraft';
 
 function computeProductStatus(totalStock: number, minStock?: number): string {
-  const threshold = minStock != null ? minStock : 5;
+  const threshold = minStock != null && minStock > 0 ? minStock : 10;
   return totalStock <= 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
 }
 
@@ -47,6 +53,38 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     token: string;
     serverUrl: string;
   } | null>(null);
+  const [devices, setDevices] = useState<MobileDevice[]>([]);
+  const [lanWarning, setLanWarning] = useState<string | null>(null);
+
+  const fetchDevices = useCallback(async () => {
+    if (typeof MobileAPI.getDevices !== 'function') return;
+    try {
+      const res = await MobileAPI.getDevices();
+      if (res?.success && Array.isArray(res.devices)) {
+        setDevices(res.devices);
+      }
+    } catch {
+      // non-fatal if role or mock omits devices list
+    }
+  }, []);
+
+  const checkNetworkStatus = useCallback(async () => {
+    if (typeof apiFetch !== 'function') return;
+    try {
+      const netRes = await apiFetch<{ ip?: string; boundHost?: string; allowLan?: boolean }>(
+        '/api/system/network'
+      );
+      if (netRes?.boundHost === '127.0.0.1') {
+        setLanWarning(
+          'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) من الإعدادات ← الأجهزة.'
+        );
+      } else {
+        setLanWarning(null);
+      }
+    } catch {
+      // ignore if network check unavailable in test
+    }
+  }, []);
 
   const fetchPendingCounts = useCallback(async () => {
     try {
@@ -89,6 +127,44 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof MobileAPI.getDevices === 'function') {
+      void MobileAPI.getDevices()
+        .then(res => {
+          if (active && res?.success && Array.isArray(res.devices)) {
+            setDevices(res.devices);
+          }
+        })
+        .catch(() => {});
+    }
+    if (typeof apiFetch === 'function') {
+      void apiFetch<{ ip?: string; boundHost?: string; allowLan?: boolean }>('/api/system/network')
+        .then(netRes => {
+          if (!active) return;
+          if (netRes?.boundHost === '127.0.0.1') {
+            setLanWarning(
+              'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) من الإعدادات ← الأجهزة.'
+            );
+          } else {
+            setLanWarning(null);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleCountsUpdated = () => {
+      void fetchPendingCounts();
+    };
+    window.addEventListener('mobile-counts-updated', handleCountsUpdated);
+    return () => window.removeEventListener('mobile-counts-updated', handleCountsUpdated);
+  }, [fetchPendingCounts]);
 
   const applyApprovedProduct = async (count: PendingMobileCount, res: { product?: Product }) => {
     setCounts(prev => prev.filter(c => c.id !== count.id));
@@ -304,11 +380,49 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           serverUrl: resolvedUrl,
         });
         notify.success(`تم تسجيل الجهاز "${name}" وتوليد رمز المصادقة بنجاح`);
+        void fetchDevices();
+        void checkNetworkStatus();
       }
     } catch (err) {
       notifyError(err, 'تعذر تسجيل الجهاز المحمول');
     } finally {
       setIsRegisteringDevice(false);
+    }
+  };
+
+  const handleToggleDevice = async (device: MobileDevice) => {
+    if (typeof MobileAPI.updateDevice !== 'function') return;
+    try {
+      const res = await MobileAPI.updateDevice(device.device_id, {
+        is_active: !device.is_active,
+      });
+      if (res?.success) {
+        notify.success(
+          res.device.is_active
+            ? `تم إعادة تفعيل الجهاز "${device.device_name}"`
+            : `تم حظر الجهاز "${device.device_name}" مؤقتاً`
+        );
+        void fetchDevices();
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر تحديث حالة الجهاز');
+    }
+  };
+
+  const handleRevokeDevice = async (device: MobileDevice) => {
+    if (typeof MobileAPI.revokeDevice !== 'function') return;
+    const confirmed = await notify.confirm(
+      `هل أنت متأكد من إلغاء صلاحية الجهاز "${device.device_name}" (${device.device_id})؟ سيتوقف الهاتف فوراً عن المزامنة حتى إعادة ربطه.`
+    );
+    if (!confirmed) return;
+    try {
+      const res = await MobileAPI.revokeDevice(device.device_id);
+      if (res?.success) {
+        notify.success(`تم إلغاء صلاحية الجهاز "${device.device_name}"`);
+        void fetchDevices();
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر إلغاء صلاحية الجهاز');
     }
   };
 
@@ -397,6 +511,11 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
       {showPairingPanel && (
         <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-indigo-200 dark:border-indigo-900/50 shadow-sm space-y-4">
+          {lanWarning && (
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs font-bold text-amber-900 dark:text-amber-200">
+              {lanWarning}
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-black text-slate-800 dark:text-slate-100">
@@ -515,6 +634,60 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     <Copy className="w-3.5 h-3.5" />
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {devices.length > 0 && (
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <h4 className="text-xs font-black text-slate-700 dark:text-slate-300">
+                الأجهزة المقترنة ({devices.length})
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {devices.map(dev => (
+                  <div
+                    key={dev.device_id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {dev.device_name}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate"
+                        dir="ltr"
+                      >
+                        {dev.device_id}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {dev.is_active ? '🟢 نشط' : '🔴 محظور'}
+                        {dev.last_sync_at
+                          ? ` • آخر مزامنة: ${new Date(dev.last_sync_at * 1000).toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' })}`
+                          : ' • لم يزامن بعد'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleDevice(dev)}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
+                          dev.is_active
+                            ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        {dev.is_active ? 'حظر' : 'تفعيل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeDevice(dev)}
+                        className="px-2.5 py-1 rounded-lg font-bold bg-rose-100 hover:bg-rose-200 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 transition-colors"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

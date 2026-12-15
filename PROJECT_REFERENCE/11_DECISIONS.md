@@ -1288,3 +1288,26 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Fixes an immediate production checkout bug (`Stale Cache Bypass` + float epsilon) and settings coercion defect without altering negative-stock rejection behavior (`allowNegativeStock` remains `false`).
 - Guarantees financial ledger, COGS, FEFO batch counts, and offline sync integrity remain sound before optional overselling becomes toggleable in Wave `N2`/`N3`.
+
+---
+
+## ADR-MOBILE-M0-01 — Integrated Mobile App Roadmap (M0–M4), Standard Android Phones, and GitHub Actions APK Builds
+
+- **Date:** `2026-12-15`
+- **Status:** `Accepted (Owner approved mobile_app_audit_and_master_plan.md)`
+- **Extends:** `ADR-MOBILE-BUILD-01`
+- **Scope:** `mobile/`, `server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql`, `server/services/mobileDeviceService.js`, `server/routes/mobileSyncRoutes.js`, `server/routes/phoneRoutes.js`, `server/index.js`, `server/middleware/auth.js`, `src/components/Layout.tsx`, `src/modules/Inventory/components/MobileAuditReview.tsx`, `src/modules/Purchases/Suppliers/PurchaseOrdersTab.tsx`, `.github/workflows/mobile-build.yml`, `.github/workflows/ci.yml`.
+
+### Decision
+
+1. **APK Build Strategy:** Use **GitHub Actions (`.github/workflows/mobile-build.yml`)** running `expo prebuild --platform android` and Gradle (`assembleRelease`) to produce downloadable `YounesPOS.apk` artifacts without requiring paid EAS builds or local Android Studio installs.
+2. **Target Hardware:** Prioritize **standard Android smartphones (built-in camera)** across Waves M0–M4 (flash torch, haptics, image compression, gallery picker, Arabic RTL). Bluetooth HID / PDA laser scanners and Bluetooth thermal printers remain deferred until requested.
+3. **Execution Order:** `M0` (critical fixes, Android 9+ cleartext LAN via `expo-build-properties`, AsyncStorage `2.2.0` alignment, persistent OCR drafts + `ghost_items`, device management/revocation, real `/api/mobile/verify`, race-free count sync, camera lifecycle & RTL fixes, APK CI workflow) -> `M1` (`expo-sqlite` + User PIN/JWT + audit sessions) -> `M2` (Warehouse, PO receiving, FEFO radar) -> `M3` (Mobile POS & Queue Buster) -> `M4` (Owner command center & remote lock/AI).
+4. **Approved M0 Mobile Dependencies (`bundledNativeModules.json` SDK 57 aligned):**
+   - `@react-native-async-storage/async-storage@2.2.0` (downgrade from incompatible `3.1.1`)
+   - `expo-build-properties` (native `android.usesCleartextTraffic: true`)
+   - `expo-image-manipulator` (client-side OCR invoice compression before upload)
+   - `expo-image-picker` (gallery invoice selection)
+   - `expo-haptics` (tactile scan feedback)
+   - Local config plugin `mobile/plugins/withAndroidHardening.js` (`android:allowBackup="false"`, `android:supportsRtl="true"`).
+5. **Migration Numbering:** Use `0054_mobile_ocr_drafts_and_ghost_items.sql` (following `0050`–`0053` merged via `#399` and `#396`).

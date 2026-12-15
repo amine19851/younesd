@@ -19,6 +19,10 @@ export interface MobilePalette {
   emeraldSoftText: string;
   amberSoftBg: string;
   amberSoftText: string;
+  danger: string;
+  dangerSoftBg: string;
+  dangerSoftBorder: string;
+  dangerSoftText: string;
 }
 
 export function getMobilePalette(scheme?: 'light' | 'dark' | 'unspecified' | null): MobilePalette {
@@ -45,6 +49,10 @@ export function getMobilePalette(scheme?: 'light' | 'dark' | 'unspecified' | nul
       emeraldSoftText: '#6ee7b7',
       amberSoftBg: 'rgba(245, 158, 11, 0.18)',
       amberSoftText: '#fcd34d',
+      danger: '#ef4444',
+      dangerSoftBg: 'rgba(239, 68, 68, 0.18)',
+      dangerSoftBorder: 'rgba(239, 68, 68, 0.4)',
+      dangerSoftText: '#fca5a5',
     };
   }
   return {
@@ -68,5 +76,9 @@ export function getMobilePalette(scheme?: 'light' | 'dark' | 'unspecified' | nul
     emeraldSoftText: '#065f46',
     amberSoftBg: '#fef3c7',
     amberSoftText: '#b45309',
+    danger: '#dc2626',
+    dangerSoftBg: '#fef2f2',
+    dangerSoftBorder: '#fecaca',
+    dangerSoftText: '#991b1b',
   };
 }

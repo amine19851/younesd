@@ -1,49 +1,65 @@
-import { NativeTabs } from 'expo-router/unstable-native-tabs';
-import { useColorScheme } from 'react-native';
+import React from 'react';
+import { Tabs } from 'expo-router';
+import { Text, useColorScheme } from 'react-native';
 
-import { Colors } from '@/constants/theme';
+import { getMobilePalette } from '@/constants/theme';
+
+function TabGlyph({ symbol, focused }: { symbol: string; focused: boolean }) {
+  return <Text style={{ fontSize: focused ? 20 : 18, opacity: focused ? 1 : 0.65 }}>{symbol}</Text>;
+}
 
 export default function AppTabs() {
   const scheme = useColorScheme();
-  const colors = Colors[scheme === 'unspecified' ? 'light' : scheme];
+  const palette = getMobilePalette(scheme);
 
   return (
-    <NativeTabs
-      backgroundColor={colors.background}
-      indicatorColor={colors.backgroundElement}
-      labelStyle={{ selected: { color: colors.text } }}
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: palette.primary,
+        tabBarInactiveTintColor: palette.textMuted,
+        tabBarStyle: {
+          backgroundColor: palette.surface,
+          borderTopColor: palette.border,
+          borderTopWidth: 1,
+          height: 62,
+          paddingBottom: 6,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: '700',
+        },
+      }}
     >
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>الرئيسية</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/home.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="review">
-        <NativeTabs.Trigger.Label>المراجعة</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/explore.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="ocr">
-        <NativeTabs.Trigger.Label>فاتورة OCR</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/explore.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Label>الإعدادات</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/explore.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-    </NativeTabs>
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'الماسح',
+          tabBarIcon: ({ focused }) => <TabGlyph symbol="📷" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="review"
+        options={{
+          title: 'المراجعة',
+          tabBarIcon: ({ focused }) => <TabGlyph symbol="📋" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="ocr"
+        options={{
+          title: 'الفواتير',
+          tabBarIcon: ({ focused }) => <TabGlyph symbol="🧾" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          title: 'الإعدادات',
+          tabBarIcon: ({ focused }) => <TabGlyph symbol="⚙️" focused={focused} />,
+        }}
+      />
+    </Tabs>
   );
 }

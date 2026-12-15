@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { getMobileAppUrl } from '../config/mobileUrl';
-import { getApiBase, apiFetch } from '../api/client';
+import { MobileAPI, getApiBase, apiFetch } from '../api/client';
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard,
@@ -93,11 +93,35 @@ export default function Layout({
   const [showQRModal, setShowQRModal] = useState(false);
   const [lanIp, setLanIp] = useState<string | null>(null);
   const [lanPort, setLanPort] = useState<number | undefined>(undefined);
+  const [lanBoundHost, setLanBoundHost] = useState<string | null>(null);
+  const [pendingOcrCount, setPendingOcrCount] = useState(0);
+
+  useEffect(() => {
+    const canSeeOcr = currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager';
+    if (!canSeeOcr) return;
+    let isMounted = true;
+    const refreshOcrCount = () => {
+      MobileAPI.getPendingOcrDrafts('pending')
+        .then(res => {
+          if (isMounted && res?.success && Array.isArray(res.drafts)) {
+            setPendingOcrCount(res.drafts.length);
+          }
+        })
+        .catch(() => {});
+    };
+    refreshOcrCount();
+    const handleOcrEvent = () => refreshOcrCount();
+    window.addEventListener('phone_scan_ocr_invoice', handleOcrEvent);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('phone_scan_ocr_invoice', handleOcrEvent);
+    };
+  }, [currentUser?.role?.name]);
 
   useEffect(() => {
     if (!showQRModal) return;
     let isMounted = true;
-    apiFetch<{ ip: string; port?: number }>('/api/system/network')
+    apiFetch<{ ip: string; port?: number; boundHost?: string }>('/api/system/network')
       .then(res => {
         if (!isMounted) return;
         if (res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
@@ -106,6 +130,9 @@ export default function Layout({
         if (typeof res?.port === 'number' && res.port > 0) {
           setLanPort(res.port);
         }
+        if (typeof res?.boundHost === 'string') {
+          setLanBoundHost(res.boundHost);
+        }
       })
       .catch(() => {});
     return () => {
@@ -113,8 +140,12 @@ export default function Layout({
     };
   }, [showQRModal]);
 
-  const resolvedMobileAppUrl = lanIp ? getMobileAppUrl(lanIp, lanPort) : mobileAppUrl;
   const resolvedApiBase = lanIp ? `http://${lanIp}:${lanPort || 3000}` : getApiBase();
+  const apkDownloadUrl = `${resolvedApiBase.replace(/\/+$/, '')}/download-app`;
+  const isLanDisabled = lanBoundHost === '127.0.0.1';
+  // kept for compatibility if env explicitly overrides mobile app URL
+  const _envMobileUrl = lanIp ? getMobileAppUrl(lanIp, lanPort) : mobileAppUrl;
+  void _envMobileUrl;
 
   const products = useStore(state => state.products);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -157,8 +188,21 @@ export default function Layout({
         createdAt: bootIso,
       });
     }
+    if (pendingOcrCount > 0) {
+      list.push({
+        id: 'notif-mobile-ocr',
+        severity: 'warning',
+        category: 'mobile_ocr',
+        title: 'فواتير OCR من الهاتف',
+        message: `توجد ${pendingOcrCount} فاتورة مورد ممسوحة بالهاتف بانتظار المراجعة والاعتماد.`,
+        meta: { count: pendingOcrCount },
+        status: 'open',
+        dedupKey: 'mobile-ocr-pending',
+        createdAt: bootIso,
+      });
+    }
     return list;
-  }, [unsentCount, lowStockCount, bootIso]);
+  }, [unsentCount, lowStockCount, pendingOcrCount, bootIso]);
 
   const totalNotifications = notifications.length;
 
@@ -338,6 +382,7 @@ export default function Layout({
                       ) : (
                         notifications.map(notif => {
                           const isSync = notif.category === 'sync';
+                          const isMobileOcr = notif.category === 'mobile_ocr';
                           const count = Number(notif.meta?.count ?? 0);
                           return (
                             <div
@@ -345,6 +390,17 @@ export default function Layout({
                               onClick={() => {
                                 if (isSync) {
                                   setShowOutboxModal(true);
+                                } else if (isMobileOcr) {
+                                  try {
+                                    window.sessionStorage.setItem(
+                                      'superpos:pending-suppliers-tab',
+                                      'purchaseOrders'
+                                    );
+                                  } catch {
+                                    // ignore
+                                  }
+                                  setActiveTab('suppliers');
+                                  window.dispatchEvent(new CustomEvent('open-supplier-po-tab'));
                                 } else {
                                   setActiveTab('inventory');
                                 }
@@ -353,14 +409,18 @@ export default function Layout({
                               className={
                                 isSync
                                   ? 'p-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 border border-amber-200/70 dark:border-amber-800/60 rounded-xl cursor-pointer transition-all'
-                                  : 'p-3 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100/80 dark:hover:bg-rose-900/50 border border-rose-200/70 dark:border-rose-800/60 rounded-xl cursor-pointer transition-all'
+                                  : isMobileOcr
+                                    ? 'p-3 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 border border-indigo-200/70 dark:border-indigo-800/60 rounded-xl cursor-pointer transition-all'
+                                    : 'p-3 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100/80 dark:hover:bg-rose-900/50 border border-rose-200/70 dark:border-rose-800/60 rounded-xl cursor-pointer transition-all'
                               }
                             >
                               <div
                                 className={`flex items-center justify-between font-bold text-xs mb-1 ${
                                   isSync
                                     ? 'text-amber-900 dark:text-amber-200'
-                                    : 'text-rose-900 dark:text-rose-200'
+                                    : isMobileOcr
+                                      ? 'text-indigo-900 dark:text-indigo-200'
+                                      : 'text-rose-900 dark:text-rose-200'
                                 }`}
                               >
                                 <span>{notif.title}</span>
@@ -369,7 +429,9 @@ export default function Layout({
                                     className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
                                       isSync
                                         ? 'bg-amber-200 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200'
-                                        : 'bg-rose-200 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200'
+                                        : isMobileOcr
+                                          ? 'bg-indigo-200 dark:bg-indigo-900/70 text-indigo-800 dark:text-indigo-200'
+                                          : 'bg-rose-200 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200'
                                     }`}
                                   >
                                     {count}
@@ -380,7 +442,9 @@ export default function Layout({
                                 className={`text-[11px] leading-relaxed ${
                                   isSync
                                     ? 'text-amber-700 dark:text-amber-300'
-                                    : 'text-rose-700 dark:text-rose-300'
+                                    : isMobileOcr
+                                      ? 'text-indigo-700 dark:text-indigo-300'
+                                      : 'text-rose-700 dark:text-rose-300'
                                 }`}
                               >
                                 {notif.message}
@@ -476,22 +540,37 @@ export default function Layout({
               </div>
 
               <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2 text-center">
-                بوابة الهاتف
+                بوابة تطبيق الهاتف (YounesPOS Mobile)
               </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-6 text-center font-semibold leading-relaxed">
-                امسح الكود باستخدام كاميرا هاتفك للدخول المباشر إلى التطبيق.
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-4 text-center font-semibold leading-relaxed">
+                للاقتران الآمن بالهاتف واستخراج رمز المصادقة (Token)، افتح شاشة «مراجعة جرد الهاتف».
+                الرمز أدناه يوجّه لرابط تحميل حزمة الأندرويد (APK) عند توفرها على الخادم.
               </p>
 
+              {isLanDisabled && (
+                <div className="mb-4 w-full p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs font-bold text-amber-900 dark:text-amber-200 text-center space-y-2">
+                  <p>
+                    الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). فعّل الشبكة المحلية (LAN)
+                    أولاً ليتمكن الهاتف من الاتصال عبر Wi-Fi.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQRModal(false);
+                      setActiveTab('settings');
+                    }}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold transition-colors"
+                  >
+                    فتح الإعدادات
+                  </button>
+                </div>
+              )}
+
               <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-sm">
-                <QRCodeSVG
-                  value={resolvedMobileAppUrl}
-                  size={200}
-                  level="H"
-                  includeMargin={false}
-                />
+                <QRCodeSVG value={apkDownloadUrl} size={180} level="H" includeMargin={false} />
               </div>
 
-              <div className="mt-4 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-center space-y-1">
+              <div className="mt-4 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-center space-y-1.5">
                 <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                   رابط خادم الـ API للربط المباشر:
                 </p>
@@ -501,9 +580,25 @@ export default function Layout({
                 >
                   {resolvedApiBase}
                 </p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                  لاستخراج رمز المصادقة (Token): المخزون ← مراجعة جرد الهاتف ← ربط جهاز
-                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(
+                        'superpos:pending-inventory-tab',
+                        'mobile_audit'
+                      );
+                    } catch {
+                      // ignore
+                    }
+                    setShowQRModal(false);
+                    setActiveTab('inventory');
+                    window.dispatchEvent(new CustomEvent('open-mobile-audit-tab'));
+                  }}
+                  className="mt-2 w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
+                >
+                  فتح إدارة الأجهزة ورمز الاقتران (QR)
+                </button>
               </div>
             </motion.div>
           </motion.div>

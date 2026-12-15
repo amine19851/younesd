@@ -1,34 +1,32 @@
-# Frontend Mobile Reference
+<div dir="rtl">
 
-## Overview
+# مرجع تطبيق الهاتف (`mobile/`) — YounesPOS Mobile
 
-The Mobile application (`D:\SUPERPOS-MOBILE`) acts as a companion device to the main POS server. It uses Capacitor to compile the React web app into a native Android APK.
+تم استبدال معمارية Capacitor القديمة الموثقة تاريخياً باعتماد **Expo React Native (`mobile/`)** رسمياً وفق `ADR-MOBILE-BUILD-01` و`ADR-MOBILE-M0-01`.
 
-## Key Technologies
+## التقنيات الأساسية (Expo SDK 57)
 
-- **UI Framework:** React 19, TailwindCSS v4
-- **Native Wrapper:** Capacitor v8.4.1
-- **Barcode Scanning:** `@capacitor-mlkit/barcode-scanning` (High-performance native camera integration)
-- **State Management:** Zustand
-- **Storage:** Dexie.js
+- **إطار العمل:** Expo SDK `57.0.x`، React Native `0.86.3`، React `19.2.3`، Expo Router، TypeScript.
+- **العتاد المستهدف (M0–M4):** هواتف Android العادية (الكاميرا المدمجة + كشاف الفلاش + الاهتزاز `expo-haptics`).
+- **التصوير وضغط الفواتير:** `expo-camera` (`recordAudioAndroid: false`)، `expo-image-manipulator`، `expo-image-picker`.
+- **تخزين المصادقة:** `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`).
+- **الشبكة المحلية (LAN HTTP):** `expo-build-properties` (`android.usesCleartextTraffic: true`) + إضافة `mobile/plugins/withAndroidHardening.js` (`allowBackup=false`, `supportsRtl=true`) + إعداد `NSAllowsLocalNetworking` لـ iOS.
+- **إدارة الحالة والمخزون المحلي:** Zustand + `@react-native-async-storage/async-storage@2.2.0` (في الموجة M0، وترحيل الكتالوج إلى `expo-sqlite` مجدول في الموجة M1).
 
-## Architecture & Security
+## الشاشات الحالية (`mobile/src/app/`)
 
-- **Lock Screen Mechanism:** The app implements a strict security policy for local network devices. When the app goes to the background (`visibilitychange` event), the `useLock` store triggers, enforcing a PIN LockScreen (`src/screens/LockScreen.tsx`) before the app can be used again.
-- **Auth Flow:** Uses `useAuth` to store JWT tokens securely.
+- `index.tsx`: الماسح الموحد (وضع الجرد المستمر + وضع الكاشير المباشر Live + كشاف الفلاش + اهتزاز + إدخال يدوي عشري وحرفي).
+- `review.tsx`: مراجعة قراءات الجرد، الفلاتر، التعديل المباشر للكمية، تأكيد الحذف، وسحب الكتالوج التفاضلي/الكامل.
+- `ocr.tsx`: تصوير فواتير الموردين (أو اختيار من المعرض/نص) مع ضغط محلي قبل الإرسال إلى `/api/phone/ocr` وحفظ دائم في جدول `pending_ocr_drafts`.
+- `settings.tsx`: الاقتران عبر QR أو الإدخال اليدوي، التحقق المصادَق عبر `/api/mobile/verify`، وسحب إعدادات الميزان والعملة عبر `/api/mobile/config`.
 
-## Screens (`src/screens/`)
+## بناء ملف APK للأندرويد
 
-- **`Login`**: Standard username/password login connecting to the backend.
-- **`Home`**: Dashboard with quick actions.
-- **`Inventory`**: The primary screen utilizing ML Kit. Allows scanning a barcode natively to pull product info, count stock physically, and send an adjustment request.
-- **`Reports`**: Mobile-optimized views of daily sales and low stock.
-- **`Settings`**: Configure Server IP Address, setup PIN, and sync data.
+- يتم البناء عبر **GitHub Actions** في `.github/workflows/mobile-build.yml` (`expo prebuild --platform android` + Gradle `assembleRelease`) لإنتاج `YounesPOS.apk` بدون الحاجة لتثبيت Android Studio محلياً.
+- بوابة `ci.yml` تشغّل `typecheck:mobile`، `test:mobile`، `expo export --platform android`، وتدقيق التبعيات.
 
-## Barcode Integration
+## خارطة الطريق (`ADR-MOBILE-M0-01`)
 
-Instead of relying on web-based WebRTC scanners (which are slow), the app uses native ML Kit bindings. This provides near-instant decoding even in low-light conditions, critical for warehouse stock counting.
+`M0` (الإسعاف الحرج وأول APK) ← `M1` (`expo-sqlite` + دخول الموظفين PIN/JWT + جلسات الجرد) ← `M2` (المستودع والاستلام ورادار FEFO) ← `M3` (الكاشير المتنقل وفك الازدحام) ← `M4` (مركز قيادة المالك والقفل عن بُعد والذكاء الاصطناعي).
 
-## Current State / Gap Analysis
-
-_Note: Currently, the Mobile app is structurally setup (packages, routing, lock screen) but the actual screen logic (Inventory/Reports) is mostly a placeholder waiting to be fully implemented._
+</div>

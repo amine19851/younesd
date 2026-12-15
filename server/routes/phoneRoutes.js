@@ -1,5 +1,4 @@
 const express = require('express');
-const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 
@@ -9,6 +8,13 @@ const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 const { sendInternalError } = require('../utils/sendInternalError');
+const {
+  resolveDeviceFromRequest,
+  touchDeviceLastSync,
+  savePendingOcrDraft,
+  listPendingOcrDrafts,
+  updatePendingOcrDraftStatus,
+} = require('../services/mobileDeviceService');
 
 let _io = null;
 const setIo = instance => {
@@ -72,22 +78,7 @@ function verifyMobileOcrDevice(req) {
   const deviceId = String(req.headers['x-device-id'] || '').trim();
   const rawToken = String(req.headers['x-device-token'] || '').trim();
   if (!deviceId || !rawToken) return { ok: false, status: 401, error: 'Login token required' };
-
-  const device = db
-    .prepare('SELECT device_id, is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
-    .get(deviceId);
-  if (!device || device.is_active === 0 || !device.auth_token_hash) {
-    return { ok: false, status: 403, error: 'Device is not registered or is blocked' };
-  }
-
-  const hash = crypto.createHash('sha256').update(rawToken).digest('hex');
-  const hashBuf = Buffer.from(hash);
-  const storedBuf = Buffer.from(String(device.auth_token_hash));
-  if (hashBuf.length !== storedBuf.length || !crypto.timingSafeEqual(hashBuf, storedBuf)) {
-    return { ok: false, status: 401, error: 'Invalid or missing device credentials' };
-  }
-
-  return { ok: true, device };
+  return resolveDeviceFromRequest(db, req, deviceId);
 }
 
 function requirePhoneOcrAuth(req, res, next) {
@@ -99,6 +90,7 @@ function requirePhoneOcrAuth(req, res, next) {
     return res.status(auth.status).json({ success: false, error: auth.error });
   }
   req.mobileDevice = auth.device;
+  touchDeviceLastSync(db, auth.device.device_id);
   return next();
 }
 
@@ -134,7 +126,11 @@ router.post('/phone/ocr', requirePhoneOcrAuth, async (req, res) => {
           signal: controller.signal,
         });
     if (!enrichedDraft?.success) {
-      return res.json({ success: false, items: enrichedDraft });
+      return res.status(422).json({
+        success: false,
+        error: enrichedDraft?.error || 'تعذر تحليل الفاتورة عبر OCR',
+        items: enrichedDraft,
+      });
     }
 
     const payload = {
@@ -144,8 +140,15 @@ router.post('/phone/ocr', requirePhoneOcrAuth, async (req, res) => {
       usedModel: enrichedDraft.usedModel,
     };
 
-    io.emit('phone_scan_ocr_invoice', payload);
-    res.json({ success: true, items: payload });
+    const draftId = savePendingOcrDraft(db, {
+      deviceId: req.mobileDevice?.device_id || req.headers['x-device-id'] || null,
+      userId: req.user?.id ?? req.user?.uid ?? null,
+      payload,
+    });
+    const emitPayload = draftId ? { ...payload, draftId } : payload;
+
+    io.emit('phone_scan_ocr_invoice', emitPayload);
+    res.json({ success: true, draftId, items: emitPayload });
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (error.status && error.status < 500) {
@@ -276,6 +279,31 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     return sendInternalError(res, error, 'Analytics Error', { includeSuccessFalse: true });
   } finally {
     res.off('close', abortIfClosed);
+  }
+});
+
+router.get('/phone/ocr-drafts', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const status = typeof req.query?.status === 'string' ? req.query.status : 'pending';
+    const drafts = listPendingOcrDrafts(db, status);
+    return res.json({ success: true, drafts });
+  } catch (err) {
+    return sendInternalError(res, err, 'GET /phone/ocr-drafts', { includeSuccessFalse: true });
+  }
+});
+
+router.post('/phone/ocr-drafts/:id/status', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const status = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
+    const result = updatePendingOcrDraftStatus(db, req.params.id, status);
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, id: result.id, status: result.status });
+  } catch (err) {
+    return sendInternalError(res, err, 'POST /phone/ocr-drafts/:id/status', {
+      includeSuccessFalse: true,
+    });
   }
 });
 

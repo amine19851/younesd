@@ -7,34 +7,52 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  Modal,
+  TextInput,
+  I18nManager,
+  KeyboardAvoidingView,
+  Platform,
   useColorScheme,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { getMobilePalette } from '@/constants/theme';
-import { useInventoryStore } from '../store/inventoryStore';
+import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems } from '../services/syncService';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { formatDzdCents, parseManualQuantity } from '../utils/money';
+
+const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
 
 export default function ReviewScreen() {
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
-  const { scannedItems, clearSyncedItems, updateQuantity, removeItem } =
+  const { scannedItems, clearSyncedItems, updateQuantity, setQuantityExact, removeItem } =
     useInventoryStore();
-  const { isConfigured, serverUrl, apiToken, deviceId } = useSettingsStore();
+  const { isConfigured, serverUrl, apiToken, deviceId, scaleConfig } = useSettingsStore();
   const {
     findProduct,
     pullCatalog,
     isLoading: isCatalogLoading,
     syncCursorSince,
+    lastUpdated,
     productsByBarcode,
   } = useCatalogStore();
-  const hasCachedCatalog =
-    Boolean(syncCursorSince) && Object.keys(productsByBarcode).length > 0;
+
+  const indexedKeysCount = Object.keys(productsByBarcode).length;
+  const hasCachedCatalog = Boolean(syncCursorSince) && indexedKeysCount > 0;
+  const uniqueProductsCount = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of Object.values(productsByBarcode)) {
+      if (p?.id !== undefined) ids.add(String(p.id));
+    }
+    return ids.size;
+  }, [productsByBarcode]);
 
   const [isPushing, setIsPushing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'all' | 'unsynced' | 'synced'>('all');
+  const [editingItem, setEditingItem] = useState<ScannedItem | null>(null);
+  const [editingQtyText, setEditingQtyText] = useState('');
 
   const unsyncedItems = scannedItems.filter(i => !i.isSynced);
   const syncedItems = scannedItems.filter(i => i.isSynced);
@@ -51,6 +69,7 @@ export default function ReviewScreen() {
       Alert.alert('تنبيه', 'يرجى إعداد الخادم والمصادقة في شاشة الإعدادات أولاً.');
       return;
     }
+    if (isPushing) return;
     setIsPushing(true);
     const res = await pushUnsyncedItems();
     setIsPushing(false);
@@ -91,29 +110,65 @@ export default function ReviewScreen() {
     }
   };
 
-  const renderItem = ({ item }: { item: (typeof scannedItems)[0] }) => {
+  const confirmDelete = (item: ScannedItem) => {
+    Alert.alert('تأكيد الحذف', `هل تريد حذف قراءة الباركود (${item.barcode})؟`, [
+      { text: 'إلغاء', style: 'cancel' },
+      { text: 'حذف', style: 'destructive', onPress: () => removeItem(item.id) },
+    ]);
+  };
+
+  const handleDecrement = (item: ScannedItem) => {
+    const step = Number.isInteger(item.quantity) ? 1 : 0.1;
+    const next = Number((item.quantity - step).toFixed(3));
+    if (next <= 0) {
+      confirmDelete(item);
+      return;
+    }
+    updateQuantity(item.id, next);
+  };
+
+  const openEditModal = (item: ScannedItem) => {
+    setEditingItem(item);
+    setEditingQtyText(String(item.quantity));
+  };
+
+  const submitEditQty = () => {
+    if (!editingItem) return;
+    const parsed = parseManualQuantity(editingQtyText, editingItem.quantity);
+    if (parsed === null) {
+      Alert.alert('كمية غير صالحة', 'يرجى إدخال رقم صحيح أو عشري موجب (مثل 0 أو 2.5).');
+      return;
+    }
+    setQuantityExact(editingItem.id, parsed);
+    setEditingItem(null);
+  };
+
+  const currency = scaleConfig?.currency || 'DZD';
+
+  const renderItem = ({ item }: { item: ScannedItem }) => {
     const catalogItem = findProduct(item.barcode);
     const prodName = catalogItem?.name || 'صنف غير مدرج بالكتالوج';
-    const priceText = catalogItem?.sellPriceCents
-      ? `${(catalogItem.sellPriceCents / 100).toFixed(2)} د.ج`
-      : null;
+    const priceText =
+      catalogItem?.sellPriceCents !== undefined && Number.isFinite(catalogItem.sellPriceCents)
+        ? formatDzdCents(catalogItem.sellPriceCents, currency)
+        : null;
 
     return (
       <View
         style={[
           styles.itemRow,
-          { backgroundColor: palette.surface, borderColor: palette.border },
+          { backgroundColor: palette.surface, borderColor: palette.border, flexDirection: RTL_ROW },
         ]}
       >
         <View style={styles.itemDetails}>
           <Text style={[styles.itemName, { color: palette.text }]} numberOfLines={1}>
             {prodName}
           </Text>
-          <View style={styles.metaRow}>
+          <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
             <Text style={[styles.barcodeText, { color: palette.textMuted }]}>{item.barcode}</Text>
-            {priceText && (
+            {priceText ? (
               <Text style={[styles.priceText, { color: palette.emerald }]}>{priceText}</Text>
-            )}
+            ) : null}
             <Text
               style={[
                 styles.itemStatus,
@@ -127,7 +182,6 @@ export default function ReviewScreen() {
           </View>
         </View>
 
-        {/* Quantity Controls & Delete */}
         <View style={styles.controlsRow}>
           <TouchableOpacity
             style={[
@@ -138,17 +192,19 @@ export default function ReviewScreen() {
           >
             <Text style={[styles.qtyBtnText, { color: palette.text }]}>+</Text>
           </TouchableOpacity>
-          <Text style={[styles.qtyValue, { color: palette.text }]}>{item.quantity}</Text>
+          <TouchableOpacity onPress={() => openEditModal(item)} style={styles.qtyValueBtn}>
+            <Text style={[styles.qtyValue, { color: palette.primary }]}>{item.quantity}</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={[
               styles.qtyBtn,
               { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
             ]}
-            onPress={() => updateQuantity(item.id, item.quantity - 1)}
+            onPress={() => handleDecrement(item)}
           >
             <Text style={[styles.qtyBtnText, { color: palette.text }]}>-</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteBtn} onPress={() => removeItem(item.id)}>
+          <TouchableOpacity style={styles.deleteBtn} onPress={() => confirmDelete(item)}>
             <Text style={styles.deleteBtnText}>🗑️</Text>
           </TouchableOpacity>
         </View>
@@ -156,14 +212,20 @@ export default function ReviewScreen() {
     );
   };
 
-  return (
-    <ThemedView style={[styles.container, { backgroundColor: palette.bg }]}>
-      <ThemedText type="title" style={[styles.title, { color: palette.text }]}>
-        مراجعة قراءات الجرد
-      </ThemedText>
+  const formattedLastUpdate = lastUpdated
+    ? new Date(lastUpdated).toLocaleTimeString('ar-DZ', { hour: '2-digit', minute: '2-digit' })
+    : null;
 
-      {/* Top Action Bar */}
-      <View style={styles.topBar}>
+  return (
+    <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
+      <Text style={[styles.title, { color: palette.text }]}>مراجعة قراءات الجرد</Text>
+
+      <Text style={[styles.catalogMeta, { color: palette.textMuted }]}>
+        الكتالوج المحلي: {uniqueProductsCount} صنف
+        {formattedLastUpdate ? ` • آخر تحديث: ${formattedLastUpdate}` : ''}
+      </Text>
+
+      <View style={[styles.topBar, { flexDirection: RTL_ROW }]}>
         <TouchableOpacity
           style={[
             styles.pullBtn,
@@ -172,7 +234,7 @@ export default function ReviewScreen() {
               borderColor: palette.primarySoftBorder,
             },
           ]}
-          onPress={() => handlePullCatalog(false)}
+          onPress={() => void handlePullCatalog(false)}
           disabled={isCatalogLoading}
         >
           {isCatalogLoading ? (
@@ -193,7 +255,7 @@ export default function ReviewScreen() {
                 borderColor: palette.border,
               },
             ]}
-            onPress={() => handlePullCatalog(true)}
+            onPress={() => void handlePullCatalog(true)}
             disabled={isCatalogLoading}
           >
             <Text style={[styles.fullSyncBtnText, { color: palette.textSecondary }]}>
@@ -203,68 +265,37 @@ export default function ReviewScreen() {
         )}
       </View>
 
-      {/* Stats and Filter Tabs */}
-      <View style={[styles.stats, { backgroundColor: palette.surfaceMuted }]}>
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            activeFilter === 'all' && [
-              styles.filterTabActive,
-              { backgroundColor: palette.surface },
-            ],
-          ]}
-          onPress={() => setActiveFilter('all')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              { color: palette.textMuted },
-              activeFilter === 'all' && [styles.filterTextActive, { color: palette.text }],
-            ]}
-          >
-            الكل ({scannedItems.length})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            activeFilter === 'unsynced' && [
-              styles.filterTabActive,
-              { backgroundColor: palette.surface },
-            ],
-          ]}
-          onPress={() => setActiveFilter('unsynced')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              { color: palette.textMuted },
-              activeFilter === 'unsynced' && [styles.filterTextActive, { color: palette.text }],
-            ]}
-          >
-            معلق ({unsyncedItems.length})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            activeFilter === 'synced' && [
-              styles.filterTabActive,
-              { backgroundColor: palette.surface },
-            ],
-          ]}
-          onPress={() => setActiveFilter('synced')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              { color: palette.textMuted },
-              activeFilter === 'synced' && [styles.filterTextActive, { color: palette.text }],
-            ]}
-          >
-            متزامن ({syncedItems.length})
-          </Text>
-        </TouchableOpacity>
+      <View style={[styles.stats, { backgroundColor: palette.surfaceMuted, flexDirection: RTL_ROW }]}>
+        {(['all', 'unsynced', 'synced'] as const).map(filter => {
+          const count =
+            filter === 'all'
+              ? scannedItems.length
+              : filter === 'unsynced'
+                ? unsyncedItems.length
+                : syncedItems.length;
+          const label = filter === 'all' ? 'الكل' : filter === 'unsynced' ? 'معلق' : 'متزامن';
+          const isActive = activeFilter === filter;
+          return (
+            <TouchableOpacity
+              key={filter}
+              style={[
+                styles.filterTab,
+                isActive && [styles.filterTabActive, { backgroundColor: palette.surface }],
+              ]}
+              onPress={() => setActiveFilter(filter)}
+            >
+              <Text
+                style={[
+                  styles.filterText,
+                  { color: palette.textMuted },
+                  isActive && [styles.filterTextActive, { color: palette.text }],
+                ]}
+              >
+                {label} ({count})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <FlatList
@@ -278,15 +309,14 @@ export default function ReviewScreen() {
         }
       />
 
-      {/* Bottom Actions */}
-      <View style={styles.actions}>
+      <View style={[styles.actions, { flexDirection: RTL_ROW }]}>
         <TouchableOpacity
           style={[
             styles.button,
             styles.syncBtn,
             (isPushing || unsyncedItems.length === 0) && styles.btnDisabled,
           ]}
-          onPress={handleSync}
+          onPress={() => void handleSync()}
           disabled={isPushing || unsyncedItems.length === 0}
         >
           <Text style={styles.buttonText}>
@@ -297,30 +327,83 @@ export default function ReviewScreen() {
         {syncedItems.length > 0 && (
           <TouchableOpacity
             style={[styles.button, styles.clearBtn]}
-            onPress={clearSyncedItems}
+            onPress={() =>
+              Alert.alert('مسح المتزامنة', 'هل تريد إزالة القراءات المتزامنة من قائمة الهاتف؟', [
+                { text: 'إلغاء', style: 'cancel' },
+                { text: 'مسح', onPress: clearSyncedItems },
+              ])
+            }
           >
             <Text style={styles.buttonText}>مسح المتزامنة</Text>
           </TouchableOpacity>
         )}
       </View>
-    </ThemedView>
+
+      <Modal
+        visible={Boolean(editingItem)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditingItem(null)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
+          <View style={[styles.modalContent, { backgroundColor: palette.surface }]}>
+            <Text style={[styles.modalTitle, { color: palette.text }]}>
+              تعديل الكمية ({editingItem?.barcode})
+            </Text>
+            <TextInput
+              value={editingQtyText}
+              onChangeText={setEditingQtyText}
+              keyboardType="decimal-pad"
+              autoFocus
+              style={[
+                styles.modalInput,
+                {
+                  borderColor: palette.inputBorder,
+                  backgroundColor: palette.inputBg,
+                  color: palette.text,
+                },
+              ]}
+            />
+            <View style={[styles.modalActions, { flexDirection: RTL_ROW }]}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.syncBtn]}
+                onPress={submitEditQty}
+              >
+                <Text style={styles.buttonText}>حفظ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: palette.surfaceMuted }]}
+                onPress={() => setEditingItem(null)}
+              >
+                <Text style={[styles.buttonText, { color: palette.textSecondary }]}>إلغاء</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    padding: 16,
-    backgroundColor: '#f8fafc',
-  },
+  container: { flex: 1, paddingHorizontal: 16, paddingBottom: 12 },
   title: {
     textAlign: 'center',
-    marginBottom: 12,
-    fontSize: 20,
+    marginTop: 8,
+    marginBottom: 2,
+    fontSize: 19,
+    lineHeight: 28,
     fontWeight: 'bold',
   },
+  catalogMeta: {
+    textAlign: 'center',
+    fontSize: 11,
+    marginBottom: 10,
+  },
   topBar: {
-    flexDirection: 'row-reverse',
     flexWrap: 'wrap',
     justifyContent: 'center',
     gap: 8,
@@ -328,95 +411,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pullBtn: {
-    backgroundColor: '#eef2ff',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: 12,
   },
-  pullBtnText: {
-    color: '#4338ca',
-    fontWeight: '700',
-    fontSize: 13,
-  },
+  pullBtnText: { fontWeight: '700', fontSize: 13 },
   fullSyncBtn: {
-    backgroundColor: '#f1f5f9',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
   },
-  fullSyncBtnText: {
-    color: '#334155',
-    fontWeight: '600',
-    fontSize: 12,
-  },
-  stats: {
-    flexDirection: 'row-reverse',
-    backgroundColor: '#e2e8f0',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 12,
-  },
-  filterTab: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-    borderRadius: 9,
-  },
-  filterTabActive: {
-    backgroundColor: '#fff',
-    elevation: 1,
-  },
-  filterText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  filterTextActive: {
-    color: '#0f172a',
-    fontWeight: 'bold',
-  },
+  fullSyncBtnText: { fontWeight: '600', fontSize: 12 },
+  stats: { borderRadius: 12, padding: 4, marginBottom: 12 },
+  filterTab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 9 },
+  filterTabActive: { elevation: 1 },
+  filterText: { fontSize: 12, fontWeight: '600' },
+  filterTextActive: { fontWeight: 'bold' },
   itemRow: {
-    flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 12,
     marginBottom: 8,
-    backgroundColor: '#fff',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
-  itemDetails: {
-    flex: 1,
-    alignItems: 'flex-end',
-    marginLeft: 10,
-  },
-  itemName: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#1e293b',
-    textAlign: 'right',
-  },
-  metaRow: {
-    flexDirection: 'row-reverse',
-    gap: 8,
-    marginTop: 4,
-    alignItems: 'center',
-  },
-  barcodeText: {
-    fontSize: 11,
-    fontFamily: 'monospace',
-    color: '#64748b',
-  },
-  priceText: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: '#059669',
-  },
+  itemDetails: { flex: 1, alignItems: 'flex-end', marginHorizontal: 8 },
+  itemName: { fontSize: 14, fontWeight: 'bold', textAlign: 'right' },
+  metaRow: { gap: 8, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' },
+  barcodeText: { fontSize: 11, fontFamily: 'monospace' },
+  priceText: { fontSize: 11, fontWeight: 'bold' },
   itemStatus: {
     fontSize: 10,
     fontWeight: 'bold',
@@ -424,80 +449,48 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 4,
   },
-  synced: {
-    backgroundColor: '#dcfce7',
-    color: '#15803d',
-  },
-  pending: {
-    backgroundColor: '#fef3c7',
-    color: '#b45309',
-  },
-  controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   qtyBtn: {
-    width: 38,
-    height: 38,
-    backgroundColor: '#f1f5f9',
+    width: 36,
+    height: 36,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qtyBtnText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#334155',
-  },
-  qtyValue: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    minWidth: 28,
-    textAlign: 'center',
-    color: '#0f172a',
-  },
-  deleteBtn: {
-    width: 38,
-    height: 38,
+  qtyBtnText: { fontSize: 18, fontWeight: 'bold' },
+  qtyValueBtn: {
+    minWidth: 34,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 2,
+    borderRadius: 6,
   },
-  deleteBtnText: {
-    fontSize: 15,
-  },
-  empty: {
-    textAlign: 'center',
-    marginTop: 40,
-    fontSize: 14,
-    color: '#94a3b8',
-  },
-  actions: {
-    flexDirection: 'row-reverse',
-    gap: 10,
-    paddingTop: 12,
-  },
-  button: {
+  qtyValue: { fontSize: 15, fontWeight: 'bold', textAlign: 'center' },
+  deleteBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  deleteBtnText: { fontSize: 15 },
+  empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
+  actions: { gap: 10, paddingTop: 10 },
+  button: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
+  syncBtn: { backgroundColor: '#4f46e5' },
+  clearBtn: { backgroundColor: '#64748b' },
+  btnDisabled: { opacity: 0.5 },
+  buttonText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
+  modalBackdrop: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: 20,
   },
-  syncBtn: {
-    backgroundColor: '#4f46e5',
+  modalContent: { borderRadius: 16, padding: 20, gap: 12 },
+  modalTitle: { fontSize: 15, fontWeight: 'bold', textAlign: 'center' },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    fontSize: 16,
+    textAlign: 'center',
   },
-  clearBtn: {
-    backgroundColor: '#64748b',
-  },
-  btnDisabled: {
-    opacity: 0.5,
-  },
-  buttonText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+  modalActions: { gap: 10 },
+  modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });

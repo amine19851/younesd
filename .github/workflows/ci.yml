@@ -202,3 +202,9 @@ jobs:
         run: npm run typecheck:mobile
       - name: Run mobile unit tests
         run: npm run test:mobile
+      - name: Audit mobile dependencies (high+)
+        working-directory: mobile
+        run: npm audit --audit-level=high
+      - name: Verify Android Metro bundle export
+        working-directory: mobile
+        run: npx expo export --platform android --output-dir /tmp/younespos-mobile-export

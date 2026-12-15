@@ -1,46 +1,69 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   TextInput,
   View,
-  Button,
   Text,
   TouchableOpacity,
   Modal,
   Alert,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  I18nManager,
+  ActivityIndicator,
   useColorScheme,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
 import { getMobilePalette } from '@/constants/theme';
 import { useSettingsStore } from '../store/settingsStore';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { fetchWithTimeout } from '../utils/fetchWithTimeout';
-import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
+import { pullMobileConfig, verifyDeviceConnection } from '../services/syncService';
+
+const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
+
+function isPrivateLanOrHttps(rawUrl: string): boolean {
+  const lower = rawUrl.trim().toLowerCase();
+  if (lower.startsWith('https://')) return true;
+  if (!lower.startsWith('http://')) return false;
+  return /^http:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|127\.0\.0\.1|localhost|[\w-]+\.local)(:\d+)?(\/|$)/i.test(
+    lower
+  );
+}
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
-  const { serverUrl, apiToken, deviceId, setSettings, clearSettings } = useSettingsStore();
+  const { serverUrl, apiToken, deviceId, securePersistWarning, setSettings, clearSettings } =
+    useSettingsStore();
+
   const [draftUrl, setUrl] = useState<string | null>(null);
   const [draftToken, setToken] = useState<string | null>(null);
   const [draftDevId, setDevId] = useState<string | null>(null);
   const url = draftUrl ?? serverUrl ?? '';
   const token = draftToken ?? apiToken ?? '';
   const devId = draftDevId ?? deviceId ?? 'device-expo-mobile';
-  const [status, setStatus] = useState<string | null>(null);
+
+  const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
+  const [isTesting, setIsTesting] = useState(false);
 
   // QR Pairing Scanner Modal
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const qrLockRef = useRef(false);
 
   const handleSave = (customSettings?: {
     serverUrl?: string;
     apiToken?: string;
     deviceId?: string;
   }) => {
-    const finalUrl = (customSettings?.serverUrl ?? url).replace(/\/+$/, '');
-    const finalToken = customSettings?.apiToken ?? token;
-    const finalDevId = customSettings?.deviceId ?? devId;
+    const finalUrl = (customSettings?.serverUrl ?? url).trim().replace(/\/+$/, '');
+    const finalToken = (customSettings?.apiToken ?? token).trim();
+    const finalDevId = (customSettings?.deviceId ?? devId).trim() || 'device-expo-mobile';
+
+    if (finalUrl && !/^https?:\/\/.+/i.test(finalUrl)) {
+      Alert.alert('رابط غير صالح', 'يجب أن يبدأ رابط الخادم بـ http:// أو https://');
+      return false;
+    }
 
     setSettings({
       serverUrl: finalUrl,
@@ -50,7 +73,16 @@ export default function SettingsScreen() {
     setUrl(null);
     setToken(null);
     setDevId(null);
-    setStatus('✅ تم حفظ الإعدادات بنجاح');
+
+    if (finalUrl && !isPrivateLanOrHttps(finalUrl)) {
+      setStatus({
+        text: '⚠️ تم الحفظ، لكن الرابط يستخدم HTTP خارج الشبكة المحلية؛ يفضّل HTTPS لحماية البيانات.',
+        isError: false,
+      });
+    } else {
+      setStatus({ text: '✅ تم حفظ الإعدادات بنجاح', isError: false });
+    }
+    return true;
   };
 
   const handleClear = () => {
@@ -58,61 +90,59 @@ export default function SettingsScreen() {
     setUrl(null);
     setToken(null);
     setDevId(null);
-    setStatus('تم مسح الإعدادات');
+    setStatus({ text: 'تم مسح الإعدادات', isError: false });
   };
 
-  const testConnection = async (overrideUrl?: string, overrideToken?: string) => {
-    try {
-      const targetUrl = (overrideUrl || url).trim().replace(/\/+$/, '');
-      const targetToken = (overrideToken || token).trim();
+  const testConnection = async (overrides?: {
+    serverUrl?: string;
+    apiToken?: string;
+    deviceId?: string;
+  }) => {
+    const targetUrl = (overrides?.serverUrl ?? url).trim().replace(/\/+$/, '');
+    const targetToken = (overrides?.apiToken ?? token).trim();
+    const targetDevId = (overrides?.deviceId ?? devId).trim() || 'device-expo-mobile';
 
-      if (!targetUrl) {
-        setStatus('يرجى إدخال رابط الخادم أولاً');
-        return;
-      }
-      const targetDevId = (devId || deviceId || '').trim();
-      setStatus('جاري فحص الاتصال...');
-      const res = await fetchWithTimeout(
-        targetUrl + '/api/mobile/health',
-        {
-          headers: targetToken
-            ? buildMobileAuthHeaders({
-                apiToken: targetToken,
-                deviceId: targetDevId,
-                includeContentType: false,
-              })
-            : undefined,
-        },
-        8_000
-      );
-      if (res.ok) {
-        setStatus('✅ نجاح: الاتصال بالخادم سليم ومصادق');
-      } else {
-        setStatus(`❌ فشل: الخادم رد بالرمز (${res.status})`);
-      }
-    } catch (err) {
-      const reason =
-        err instanceof Error && err.message.includes('Timeout') ? ' (انتهت المهلة)' : '';
-      setStatus(`❌ خطأ: تعذر الوصول إلى الخادم عبر الشبكة${reason}`);
+    setIsTesting(true);
+    setStatus({ text: 'جاري التحقق من الاتصال والمصادقة...', isError: false });
+    const res = await verifyDeviceConnection({
+      serverUrl: targetUrl,
+      apiToken: targetToken,
+      deviceId: targetDevId,
+    });
+    setIsTesting(false);
+    setStatus({ text: res.message, isError: !res.ok });
+    if (res.ok) {
+      void pullMobileConfig({
+        serverUrl: targetUrl,
+        apiToken: targetToken,
+        deviceId: targetDevId,
+      });
     }
+    return res;
   };
 
   const openQrScanner = async () => {
-    const { status: perm } = await Camera.requestCameraPermissionsAsync();
-    if (perm !== 'granted') {
-      Alert.alert('تنبيه', 'إذن استخدام الكاميرا مطلوب لمسح رمز الربط.');
-      return;
+    try {
+      const { status: perm } = await Camera.requestCameraPermissionsAsync();
+      if (perm !== 'granted') {
+        Alert.alert('تنبيه', 'إذن استخدام الكاميرا مطلوب لمسح رمز الربط.');
+        return;
+      }
+      qrLockRef.current = false;
+      setIsQrScannerOpen(true);
+    } catch {
+      Alert.alert('خطأ', 'تعذر تشغيل الكاميرا.');
     }
-    setIsQrScannerOpen(true);
   };
 
   const handleQrScanned = async ({ data }: { data: string }) => {
+    if (qrLockRef.current) return;
+    qrLockRef.current = true;
     setIsQrScannerOpen(false);
     const raw = (data || '').trim();
     if (!raw) return;
 
     try {
-      // 1. Check if payload is JSON pairing credentials
       if (raw.startsWith('{') && raw.endsWith('}')) {
         const parsed = JSON.parse(raw) as {
           serverUrl?: string;
@@ -124,128 +154,206 @@ export default function SettingsScreen() {
         };
 
         const resolvedUrl = (parsed.serverUrl || parsed.url || '').trim().replace(/\/+$/, '');
-        const resolvedDevId = (parsed.deviceId || parsed.device_id || devId || 'device-expo-mobile').trim();
+        const resolvedDevId = (parsed.deviceId || parsed.device_id || '').trim();
         const resolvedToken = (parsed.token || parsed.apiToken || '').trim();
 
-        if (resolvedUrl) setUrl(resolvedUrl);
-        if (resolvedDevId) setDevId(resolvedDevId);
-        if (resolvedToken) setToken(resolvedToken);
+        if (!resolvedUrl || !resolvedToken || !resolvedDevId) {
+          Alert.alert(
+            'رمز غير مكتمل',
+            'رمز QR لا يحتوي على بيانات الاقتران الكاملة (الرابط والمعرف والرمز). استخدم الرمز من شاشة «مراجعة جرد الهاتف».'
+          );
+          return;
+        }
 
-        handleSave({
+        const saved = handleSave({
           serverUrl: resolvedUrl,
           deviceId: resolvedDevId,
           apiToken: resolvedToken,
         });
+        if (!saved) return;
 
-        await testConnection(resolvedUrl, resolvedToken);
-        Alert.alert('تم الاقتران', 'تم مسح وحفظ بيانات الربط بنجاح.');
+        const verifyRes = await testConnection({
+          serverUrl: resolvedUrl,
+          deviceId: resolvedDevId,
+          apiToken: resolvedToken,
+        });
+        if (verifyRes.ok) {
+          Alert.alert('تم الاقتران بنجاح', verifyRes.message);
+        } else {
+          Alert.alert('فشل التحقق بعد المسح', verifyRes.message);
+        }
         return;
       }
 
-      // 2. Fallback: raw URL
       if (raw.startsWith('http://') || raw.startsWith('https://')) {
         const cleaned = raw.replace(/\/+$/, '');
-        setUrl(cleaned);
         handleSave({ serverUrl: cleaned });
-        await testConnection(cleaned);
-        Alert.alert('تم مسح الرابط', `تم تحديث رابط الخادم إلى:\n${cleaned}`);
+        Alert.alert(
+          'تم تحديث الرابط فقط',
+          `تم تعيين رابط الخادم إلى:\n${cleaned}\n\nيرجى إدخال معرف الجهاز ورمز المصادقة أو مسح رمز الاقتران من شاشة المخزون.`
+        );
         return;
       }
 
-      Alert.alert('تنبيه', `محتوى الرمز الممسوح:\n${raw}`);
+      Alert.alert('رمز غير معروف', `محتوى الرمز الممسوح:\n${raw}`);
     } catch {
       Alert.alert('خطأ', 'تعذر قراءة محتوى رمز الاستجابة السريعة (QR).');
     }
   };
 
   return (
-    <ThemedView style={[styles.container, { backgroundColor: palette.bg }]}>
-      <ThemedText type="title" style={[styles.title, { color: palette.text }]}>
-        إعدادات الربط بالخادم
-      </ThemedText>
-
-      {/* Quick QR Scan Action */}
-      <TouchableOpacity style={styles.qrScanBtn} onPress={openQrScanner}>
-        <Text style={styles.qrScanBtnText}>📷 مسح رمز الاقتران السريع (QR Code)</Text>
-      </TouchableOpacity>
-
-      <View
-        style={[
-          styles.form,
-          {
-            backgroundColor: palette.surface,
-            borderColor: palette.border,
-          },
-        ]}
+    <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.flexOne}
       >
-        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
-          رابط الخادم (Server URL):
-        </ThemedText>
-        <TextInput
-          style={[
-            styles.input,
-            {
-              borderColor: palette.inputBorder,
-              backgroundColor: palette.inputBg,
-              color: palette.text,
-            },
-          ]}
-          value={url}
-          onChangeText={setUrl}
-          placeholder="http://192.168.1.X:3000"
-          placeholderTextColor="#94a3b8"
-          autoCapitalize="none"
-          keyboardType="url"
-        />
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          <Text style={[styles.title, { color: palette.text }]}>إعدادات الربط بالخادم</Text>
 
-        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
-          معرف الجهاز (Device ID):
-        </ThemedText>
-        <TextInput
-          style={[
-            styles.input,
-            {
-              borderColor: palette.inputBorder,
-              backgroundColor: palette.inputBg,
-              color: palette.text,
-            },
-          ]}
-          value={devId}
-          onChangeText={setDevId}
-          placeholder="device-expo-mobile"
-          placeholderTextColor="#94a3b8"
-          autoCapitalize="none"
-        />
+          {securePersistWarning && (
+            <View
+              style={[
+                styles.warningBox,
+                { backgroundColor: palette.amberSoftBg, borderColor: palette.border },
+              ]}
+            >
+              <Text style={[styles.warningText, { color: palette.amberSoftText }]}>
+                {securePersistWarning}
+              </Text>
+            </View>
+          )}
 
-        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
-          رمز المصادقة (API Token):
-        </ThemedText>
-        <TextInput
-          style={[
-            styles.input,
-            {
-              borderColor: palette.inputBorder,
-              backgroundColor: palette.inputBg,
-              color: palette.text,
-            },
-          ]}
-          value={token}
-          onChangeText={setToken}
-          placeholder="أدخل رمز المصادقة هنا"
-          placeholderTextColor="#94a3b8"
-          secureTextEntry
-        />
+          <TouchableOpacity
+            style={[styles.qrScanBtn, { backgroundColor: palette.primary }]}
+            onPress={() => void openQrScanner()}
+          >
+            <Text style={styles.qrScanBtnText}>📷 مسح رمز الاقتران السريع (QR)</Text>
+          </TouchableOpacity>
 
-        <View style={styles.buttons}>
-          <Button title="حفظ الإعدادات" onPress={() => handleSave()} />
-          <Button title="فحص الاتصال" onPress={() => testConnection()} color="#ff9500" />
-          <Button title="مسح" onPress={handleClear} color="red" />
-        </View>
+          <View
+            style={[
+              styles.form,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: palette.textSecondary }]}>رابط الخادم:</Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  borderColor: palette.inputBorder,
+                  backgroundColor: palette.inputBg,
+                  color: palette.text,
+                },
+              ]}
+              value={url}
+              onChangeText={setUrl}
+              placeholder="http://192.168.1.X:3000"
+              placeholderTextColor="#94a3b8"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
 
-        {status && <Text style={[styles.status, { color: palette.text }]}>{status}</Text>}
-      </View>
+            <Text style={[styles.label, { color: palette.textSecondary }]}>معرف الجهاز:</Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  borderColor: palette.inputBorder,
+                  backgroundColor: palette.inputBg,
+                  color: palette.text,
+                },
+              ]}
+              value={devId}
+              onChangeText={setDevId}
+              placeholder="device-expo-mobile"
+              placeholderTextColor="#94a3b8"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
 
-      {/* QR Scanner Camera Modal */}
+            <Text style={[styles.label, { color: palette.textSecondary }]}>رمز المصادقة:</Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  borderColor: palette.inputBorder,
+                  backgroundColor: palette.inputBg,
+                  color: palette.text,
+                },
+              ]}
+              value={token}
+              onChangeText={setToken}
+              placeholder="أدخل رمز المصادقة هنا"
+              placeholderTextColor="#94a3b8"
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+
+            <View style={[styles.buttons, { flexDirection: RTL_ROW }]}>
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: palette.primary }]}
+                onPress={() => handleSave()}
+              >
+                <Text style={styles.actionBtnText}>حفظ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={isTesting}
+                style={[styles.actionBtn, { backgroundColor: '#d97706' }]}
+                onPress={() => void testConnection()}
+              >
+                {isTesting ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.actionBtnText}>فحص</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: '#dc2626' }]}
+                onPress={() =>
+                  Alert.alert('مسح الإعدادات', 'هل تريد حذف رابط الخادم ورمز المصادقة من الهاتف؟', [
+                    { text: 'إلغاء', style: 'cancel' },
+                    { text: 'مسح', style: 'destructive', onPress: handleClear },
+                  ])
+                }
+              >
+                <Text style={styles.actionBtnText}>مسح</Text>
+              </TouchableOpacity>
+            </View>
+
+            {status && (
+              <View
+                style={[
+                  styles.statusBox,
+                  {
+                    backgroundColor: status.isError
+                      ? palette.dangerSoftBg
+                      : palette.emeraldSoftBg,
+                    borderColor: status.isError
+                      ? palette.dangerSoftBorder
+                      : palette.emeraldSoftBorder,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.status,
+                    { color: status.isError ? palette.dangerSoftText : palette.emeraldSoftText },
+                  ]}
+                >
+                  {status.text}
+                </Text>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
       <Modal
         visible={isQrScannerOpen}
         animationType="slide"
@@ -253,13 +361,14 @@ export default function SettingsScreen() {
       >
         <View style={styles.cameraModal}>
           <CameraView
+            facing="back"
             onBarcodeScanned={handleQrScanned}
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             style={StyleSheet.absoluteFill}
           />
           <View style={styles.cameraOverlay}>
             <Text style={styles.cameraHint}>
-              وجّه الكاميرا نحو رمز QR المعروض في شاشة الحاسوب
+              وجّه الكاميرا نحو رمز QR في شاشة «مراجعة جرد الهاتف» بالحاسوب
             </Text>
             <View style={styles.cameraReticle} />
             <TouchableOpacity
@@ -271,92 +380,89 @@ export default function SettingsScreen() {
           </View>
         </View>
       </Modal>
-    </ThemedView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+  container: { flex: 1 },
+  flexOne: { flex: 1 },
+  scrollContent: {
+    flexGrow: 1,
     padding: 20,
     justifyContent: 'center',
-    backgroundColor: '#fff',
   },
   title: {
     textAlign: 'center',
     marginBottom: 16,
     fontSize: 20,
+    lineHeight: 28,
     fontWeight: 'bold',
   },
+  warningBox: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  warningText: { fontSize: 12, fontWeight: '600', textAlign: 'center', lineHeight: 18 },
   qrScanBtn: {
-    backgroundColor: '#4f46e5',
-    paddingVertical: 12,
+    paddingVertical: 14,
     paddingHorizontal: 20,
     borderRadius: 14,
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 16,
     elevation: 2,
   },
-  qrScanBtnText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+  qrScanBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
   form: {
     gap: 8,
     padding: 16,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#fff',
   },
-  label: {
-    fontSize: 13,
-    fontWeight: 'bold',
-    color: '#334155',
-    textAlign: 'right',
-  },
+  label: { fontSize: 13, fontWeight: 'bold', textAlign: 'right' },
   input: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
     borderRadius: 10,
-    padding: 11,
+    padding: 12,
     fontSize: 14,
-    marginBottom: 8,
-    backgroundColor: '#f8fafc',
-    color: '#0f172a',
+    marginBottom: 6,
+    textAlign: 'left',
   },
-  buttons: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    gap: 8,
-  },
-  status: {
-    marginTop: 16,
-    textAlign: 'center',
-    fontWeight: 'bold',
-    fontSize: 14,
-    color: '#0f172a',
-  },
-  cameraModal: {
+  buttons: { marginTop: 10, gap: 8 },
+  actionBtn: {
     flex: 1,
-    backgroundColor: '#000',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  actionBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
+  statusBox: {
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  status: { textAlign: 'center', fontWeight: 'bold', fontSize: 13, lineHeight: 19 },
+  cameraModal: { flex: 1, backgroundColor: '#000' },
   cameraOverlay: {
     ...StyleSheet.absoluteFill,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 60,
+    paddingHorizontal: 20,
   },
   cameraHint: {
     color: '#fff',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: 'bold',
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(0,0,0,0.65)',
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: 20,
+    textAlign: 'center',
   },
   cameraReticle: {
     width: 220,
@@ -367,14 +473,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(79, 70, 229, 0.08)',
   },
   cameraCloseBtn: {
-    backgroundColor: 'rgba(255,255,255,0.9)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
     paddingVertical: 12,
     paddingHorizontal: 32,
     borderRadius: 24,
   },
-  cameraCloseText: {
-    color: '#0f172a',
-    fontWeight: 'bold',
-    fontSize: 15,
-  },
+  cameraCloseText: { color: '#0f172a', fontWeight: 'bold', fontSize: 15 },
 });

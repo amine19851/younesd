@@ -24,6 +24,7 @@ export interface MobileScaleOptions {
   weightPrefixes?: string[];
   pricePrefixes?: string[];
   validateChecksum?: boolean;
+  priceDivisor?: number;
 }
 
 export interface MobileResolvedBarcode {
@@ -67,11 +68,19 @@ export function resolveMobileScannedBarcode(
       ? direct.packTiers.find(t => t.barcode?.trim() === clean && Number(t.units) > 0)
       : undefined;
     if (packTier) {
+      const units = Math.round(Number(packTier.units));
+      const tierTotalCents =
+        Number.isFinite(Number(packTier.unitPriceCents)) && Number(packTier.unitPriceCents) > 0
+          ? Math.round(Number(packTier.unitPriceCents))
+          : Number.isFinite(Number(packTier.unitPrice)) && Number(packTier.unitPrice) > 0
+            ? Math.round(Number(packTier.unitPrice) * 100)
+            : undefined;
       return {
         product: direct,
-        qty: Math.round(Number(packTier.units)),
+        qty: units,
         isScale: false,
-        packLabel: packTier.label || `عبوة ×${Math.round(Number(packTier.units))}`,
+        packLabel: packTier.label || `عبوة ×${units}`,
+        ...(tierTotalCents !== undefined ? { totalPriceCents: tierTotalCents } : {}),
       };
     }
 
@@ -127,13 +136,18 @@ export function resolveMobileScannedBarcode(
   if (!matchedProd) return null;
 
   if (isPrice) {
+    const divisor =
+      Number.isFinite(Number(options?.priceDivisor)) && Number(options?.priceDivisor) > 0
+        ? Number(options?.priceDivisor)
+        : 1;
+    const totalDinars = numValue / divisor;
     const unitSell = (matchedProd.sellPriceCents || 0) / 100;
-    const qty = unitSell > 0 ? Number((numValue / unitSell).toFixed(3)) : 1;
+    const qty = unitSell > 0 ? Number((totalDinars / unitSell).toFixed(3)) : 1;
     return {
       product: matchedProd,
       qty: qty > 0 ? qty : 1,
       isScale: true,
-      totalPriceCents: numValue * 100,
+      totalPriceCents: Math.round(totalDinars * 100),
     };
   }
 
