@@ -151,10 +151,10 @@ app.use(express.json({ limit: '5mb' }));
 
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'Payload Too Large' });
+    return res.status(413).json({ error: 'Payload Too Large', code: 'PAYLOAD_TOO_LARGE' });
   }
   if (err && err.status === 400 && err.name === 'SyntaxError') {
-    return res.status(400).json({ error: 'Bad Request' });
+    return res.status(400).json({ error: 'Bad Request', code: 'INVALID_JSON' });
   }
   next(err);
 });
@@ -358,17 +358,52 @@ function sanitizeErrorPayload(body) {
   return sanitized;
 }
 
-// central error handler — logs sanitized payload, never crashes silently, returns clean 500
-app.use((err, req, res, _next) => {
+const AppError = require('./errors/AppError');
+
+// central error handler — surfaces AppError with stable status/code, logs sanitized unexpected errors
+function centralErrorHandler(err, req, res, _next) {
+  if (err instanceof AppError) {
+    if (!res.headersSent) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        code: err.code || 'APP_ERROR',
+        error: err.message,
+        ...(err.field ? { field: err.field } : {}),
+        ...(err.details && typeof err.details === 'object' ? err.details : {}),
+      });
+    }
+    return undefined;
+  }
   const safeBody = sanitizeErrorPayload(req.body);
   if (safeBody && Object.keys(safeBody).length > 0) {
     console.error('[UNHANDLED_PAYLOAD]', req.method, req.originalUrl, safeBody);
   }
   console.error('[UNHANDLED]', req.method, req.originalUrl, err?.message, err?.stack);
-  if (!res.headersSent) res.status(500).json({ error: 'Internal Server Error' });
-});
+  if (!res.headersSent) {
+    return res.status(500).json({ error: 'Internal Server Error', code: 'INTERNAL_SERVER_ERROR' });
+  }
+  return undefined;
+}
 
-process.on('uncaughtException', e => console.error('[uncaughtException]', e));
+app.use(centralErrorHandler);
+
+let activeShutdownHandler = null;
+let fatalExitTriggered = false;
+
+process.on('uncaughtException', e => {
+  console.error('[FATAL][uncaughtException]', e);
+  if (process.env.NODE_ENV === 'test' || process.env.VITEST || fatalExitTriggered) {
+    return;
+  }
+  fatalExitTriggered = true;
+  const hardExitTimer = setTimeout(() => process.exit(1), 5000);
+  if (typeof hardExitTimer.unref === 'function') hardExitTimer.unref();
+  if (typeof activeShutdownHandler === 'function') {
+    Promise.resolve(activeShutdownHandler('UNCAUGHT_EXCEPTION')).finally(() => process.exit(1));
+  } else {
+    process.exit(1);
+  }
+});
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 
 if (process.env.NODE_ENV !== 'test') {
@@ -447,6 +482,7 @@ if (process.env.NODE_ENV !== 'test') {
     exit: process.exit,
     offsiteTimeoutMs: 20000,
   });
+  activeShutdownHandler = shutdown;
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -461,4 +497,4 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-module.exports = { app, server, db };
+module.exports = { app, server, db, centralErrorHandler };
