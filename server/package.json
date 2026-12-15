@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "check": "node --check index.js && npm run test && (npm audit --audit-level=high || npm audit --offline)",
+    "check": "node --check index.js && npm run test && node scripts/audit-gate.js",
     "test": "vitest run"
   },
   "keywords": [],

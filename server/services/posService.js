@@ -15,6 +15,7 @@ const {
   validateFinancials,
 } = require('../routes/treasuryRoutes');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('./auditLog.service');
 const {
   emitDocumentsDelta,
   emitLedgerDelta,
@@ -1386,6 +1387,27 @@ function createSale(payload, ctx) {
           req?.ip || null
         );
       }
+
+      // P1-5: every completed sale, return or debt settlement is sealed inside
+      // this same transaction. A ledger write failure aborts the sale, so money
+      // can never move without a tamper-evident record of who moved it.
+      appendFromActor(db, {
+        actor: req?.user ? req.user.username || req.user.fullName : 'system',
+        action: isReturn ? 'SALE_RETURN' : isDebtSettlementDoc ? 'DEBT_SETTLEMENT' : 'SALE_CREATED',
+        entityType: 'document',
+        entityId: docId,
+        ip: req?.ip || null,
+        details: {
+          docType: resolvedDocType,
+          amount: effectiveTotal,
+          discount: fromCents(discountCents),
+          paymentMethod: paymentMethod || null,
+          hasCustomer: Boolean(customerId),
+          oversold: oversoldItems.length > 0,
+          idempotencyKey,
+          items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+        },
+      });
     })();
 
     const uniqueChangedProducts = Array.from(

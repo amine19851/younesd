@@ -1,8 +1,9 @@
 const crypto = require('crypto');
 const { fromCents, readMoneyCents } = require('../money');
 const { restoreBatchFEFO } = require('./fefoService');
-const { hasColumn } = require('./inventoryAdjustmentLedger');
+const { hasColumn, resolveExistingUserId } = require('./inventoryAdjustmentLedger');
 const { reverseLoyaltyOnCancel } = require('./loyaltyAndPromoService');
+const { assertDistinctApprover } = require('./approvalPolicy.service');
 const dbModule = require('../db');
 
 function safeJsonParse(value, fallback) {
@@ -78,6 +79,15 @@ function cancelSaleInvoice(
     err.code = 'INVOICE_ALREADY_CANCELLED';
     throw err;
   }
+
+  // P1-6: no self-approval on money reversals. The guard runs before the first write of
+  // the cancellation transaction, so a rejected actor leaves the invoice posted and no
+  // ledger, stock or sealed-ledger row behind. manager/admin are exempt by design.
+  const approval = assertDistinctApprover({
+    actor: reqUser,
+    creatorId: doc.cashier_user_id ?? safeJsonParse(doc.metadata, {})?.userId ?? null,
+    action: 'invoice cancellation',
+  });
 
   // R1: Cancelable only if type='sale', status 'posted' and details.cart has >=1 line; otherwise 400 INVOICE_NOT_CANCELABLE
   const details =
@@ -366,11 +376,18 @@ function cancelSaleInvoice(
     reversal: reversalSummary,
   };
 
+  // P1-6: the approver id is stored only when that user really exists. Test-mode
+  // fallback identities (and any deleted user) must not break the reversal write;
+  // the sealed audit event still carries the raw ids.
+  const approverUserId = resolveExistingUserId(db, approval.approverId);
+
   db.prepare(
     `
     INSERT INTO invoice_cancellations
-      (id, invoiceId, idempotencyKey, reason, cancelledBy, cancelledAt, previousStatus, metadata)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (id, invoiceId, idempotencyKey, reason, cancelledBy, cancelledAt, previousStatus, metadata
+        ${hasColumn(db, 'invoice_cancellations', 'approver_id') ? ', approver_id' : ''})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?
+        ${hasColumn(db, 'invoice_cancellations', 'approver_id') ? ', ?' : ''})
   `
   ).run(
     cancellationId,
@@ -380,7 +397,8 @@ function cancelSaleInvoice(
     actor,
     cancellationTime,
     doc.status || null,
-    JSON.stringify(cancelMetadata)
+    JSON.stringify(cancelMetadata),
+    ...(hasColumn(db, 'invoice_cancellations', 'approver_id') ? [approverUserId] : [])
   );
 
   db.prepare(
@@ -391,9 +409,17 @@ function cancelSaleInvoice(
         cancelledBy = ?,
         cancelReason = ?,
         cancelIdempotencyKey = ?
+        ${hasColumn(db, 'documents', 'approver_id') ? ', approver_id = ?' : ''}
     WHERE id = ?
   `
-  ).run(cancellationTime, actor, normalizedReason, normalizedKey, invoiceId);
+  ).run(
+    cancellationTime,
+    actor,
+    normalizedReason,
+    normalizedKey,
+    ...(hasColumn(db, 'documents', 'approver_id') ? [approverUserId] : []),
+    invoiceId
+  );
 
   const updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
   const cancellation = db
@@ -408,6 +434,10 @@ function cancelSaleInvoice(
     manualRefundRequired: reversalBankCents > 0,
     restockedProducts,
     customerUpdated,
+    // P1-6: who was allowed to reverse this money, for the sealed audit event.
+    approverId: approval.approverId,
+    reversalCreatorId: approval.creatorId,
+    approvalExempt: approval.exempt,
   };
 }
 

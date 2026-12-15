@@ -1296,7 +1296,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 - **Date:** `2026-12-15`
 - **Status:** `Accepted (Owner approved mobile_app_audit_and_master_plan.md)`
 - **Extends:** `ADR-MOBILE-BUILD-01`
-- **Scope:** `mobile/`, `server/migrations/0051_mobile_ocr_drafts_and_ghost_items.sql`, `server/services/mobileDeviceService.js`, `server/routes/mobileSyncRoutes.js`, `server/routes/phoneRoutes.js`, `server/index.js`, `server/middleware/auth.js`, `src/components/Layout.tsx`, `src/modules/Inventory/components/MobileAuditReview.tsx`, `src/modules/Purchases/Suppliers/PurchaseOrdersTab.tsx`, `.github/workflows/mobile-build.yml`, `.github/workflows/ci.yml`.
+- **Scope:** `mobile/`, `server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql`, `server/services/mobileDeviceService.js`, `server/routes/mobileSyncRoutes.js`, `server/routes/phoneRoutes.js`, `server/index.js`, `server/middleware/auth.js`, `src/components/Layout.tsx`, `src/modules/Inventory/components/MobileAuditReview.tsx`, `src/modules/Purchases/Suppliers/PurchaseOrdersTab.tsx`, `.github/workflows/mobile-build.yml`, `.github/workflows/ci.yml`.
 
 ### Decision
 
@@ -1310,4 +1310,4 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
    - `expo-image-picker` (gallery invoice selection)
    - `expo-haptics` (tactile scan feedback)
    - Local config plugin `mobile/plugins/withAndroidHardening.js` (`android:allowBackup="false"`, `android:supportsRtl="true"`).
-5. **Migration Numbering:** Use `0051_mobile_ocr_drafts_and_ghost_items.sql` to avoid colliding with `0050_` used in open PRs (`#396`, `#399`).
+5. **Migration Numbering:** Use `0054_mobile_ocr_drafts_and_ghost_items.sql` (following `0050`–`0053` merged via `#399` and `#396`).

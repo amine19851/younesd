@@ -1,4 +1,4 @@
--- Migration: 0051_mobile_ocr_drafts_and_ghost_items
+-- Migration: 0054_mobile_ocr_drafts_and_ghost_items
 -- Purpose: Persist mobile OCR invoice drafts so they are never lost when Purchases tab is closed,
 --          and create the missing ghost_items table referenced by /api/ghost-items.
 

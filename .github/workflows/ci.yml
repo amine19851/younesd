@@ -28,7 +28,7 @@ jobs:
       contents: read
       pull-requests: write
     env:
-      JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,6 +37,9 @@ jobs:
           cache: npm
       - run: node -v
       - run: npm ci
+      # MOBILE-INSTALL-POLICY-01: one install policy in every job — install scripts are disabled.
+      # The mobile tree is installed only to run `typecheck:mobile` / `test:mobile`; no postinstall
+      # script is required for that, and disabling them keeps CI hermetic and identical per job.
       - name: Install mobile dependencies (for test:mobile in gate)
         working-directory: mobile
         run: npm ci --ignore-scripts
@@ -149,8 +152,7 @@ jobs:
           set -o pipefail
           npm run check 2>&1 | tee ../server-check.log
         env:
-          JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
-
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
       - name: Post CI failure digest
         if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
@@ -191,9 +193,11 @@ jobs:
           cache: npm
       - name: Install root test runner dependencies
         run: npm ci --ignore-scripts
+      # MOBILE-INSTALL-POLICY-01: identical to the desktop job above — install scripts disabled.
+      # This job runs the same `typecheck:mobile` / `test:mobile` commands and needs no install scripts.
       - name: Install mobile dependencies
         working-directory: mobile
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: TypeScript typecheck (mobile/)
         run: npm run typecheck:mobile
       - name: Run mobile unit tests

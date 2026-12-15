@@ -6,6 +6,7 @@ const { hasPermission } = require('./auth.service');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
 const { hasTable } = require('./inventoryAdjustmentLedger');
 const { formatAlgiersStampFromDate } = require('../utils/time');
+const { appendFromActor } = require('./auditLog.service');
 
 class InvalidAmountError extends Error {
   constructor(field, message = `Invalid amount for ${field}`) {
@@ -55,7 +56,18 @@ function openShift(db, actor, openingFloatCents, opts = {}) {
   const repo = new ShiftsRepository(db);
   try {
     const shiftId = idGenerator();
-    repo.openShift(shiftId, actor.id, parsed.value, formatAlgiersStampFromDate(clock(), true));
+    // P1-5: the opening cash float is money in the drawer — the shift row and
+    // its sealed record are written in one transaction.
+    db.transaction(() => {
+      repo.openShift(shiftId, actor.id, parsed.value, formatAlgiersStampFromDate(clock(), true));
+      appendFromActor(db, {
+        actor: actor?.username || actor?.fullName || String(actor?.id ?? 'system'),
+        action: 'SHIFT_OPENED',
+        entityType: 'shift',
+        entityId: shiftId,
+        details: { openingFloat: parsed.value / 100, cashierId: actor?.id ?? null },
+      });
+    })();
     return { ok: true, shiftId };
   } catch (err) {
     if (err instanceof ShiftAlreadyOpenError) return { ok: false, code: 'SHIFT_ALREADY_OPEN' };
@@ -161,6 +173,21 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
         createdAt
       );
     }
+
+    // P1-5: cash in/out of the drawer is sealed with the event row itself.
+    appendFromActor(db, {
+      actor: actor?.username || actor?.fullName || String(actor?.id ?? 'system'),
+      action: 'SHIFT_CASH_EVENT',
+      entityType: 'shift',
+      entityId: shiftId,
+      details: {
+        type,
+        amount: parsed.value / 100,
+        reason: reason || null,
+        eventId,
+        documentRef: docRef,
+      },
+    });
   })();
 
   return { ok: true, eventId, documentRef: docRef };
@@ -335,6 +362,21 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
         closedAt
       );
     }
+
+    // P1-5: closing settles the drawer — sealed with the expected/actual cash
+    // and the difference, inside the same close transaction.
+    appendFromActor(db, {
+      actor: actor?.username || actor?.fullName || String(actor?.id ?? 'system'),
+      action: 'SHIFT_CLOSED',
+      entityType: 'shift',
+      entityId: shiftId,
+      details: {
+        expectedCash: expectedCashCents / 100,
+        actualCash: parsed.value / 100,
+        difference: differenceCents / 100,
+        cashierId: shift.cashier_user_id ?? null,
+      },
+    });
 
     return {
       ok: true,

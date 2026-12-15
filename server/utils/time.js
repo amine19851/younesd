@@ -60,8 +60,44 @@ function getNowAlgiersStamp(includeSeconds = false) {
   return formatAlgiersStampFromDate(new Date(), includeSeconds);
 }
 
+const algiersDateOnlyFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Algiers',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function formatAlgiersDateKey(dateObj = new Date()) {
+  const safeDate = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+  const parts = algiersDateOnlyFormatter.formatToParts(safeDate);
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function getAlgiersDayBounds(dateObj = new Date()) {
+  const safeDate = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+  const dayStr = formatAlgiersDateKey(safeDate);
+  const startUtcMs = Date.parse(`${dayStr}T00:00:00+01:00`);
+  const endUtcMs = startUtcMs + 24 * 60 * 60 * 1000;
+  const prevDayStr = formatAlgiersDateKey(new Date(startUtcMs - 12 * 60 * 60 * 1000));
+  const nextDayStr = formatAlgiersDateKey(new Date(endUtcMs + 12 * 60 * 60 * 1000));
+  return {
+    dayStr,
+    startStamp: `${dayStr}T00:00:00+01:00`,
+    endStamp: `${dayStr}T23:59:59+01:00`,
+    startUtcMs,
+    endUtcMs,
+    // Bounded index range wide enough for UTC ('Z') or '+01:00' timestamps around midnight
+    queryStartStamp: `${prevDayStr}T23:00:00+01:00`,
+    queryEndStamp: `${nextDayStr}T00:59:59+01:00`,
+  };
+}
+
 module.exports = {
   parseSaleTimestampUtc,
   formatAlgiersStampFromDate,
   getNowAlgiersStamp,
+  formatAlgiersDateKey,
+  getAlgiersDayBounds,
 };

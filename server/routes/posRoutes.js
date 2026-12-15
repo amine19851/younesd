@@ -9,6 +9,7 @@ const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
 const { cancelSaleInvoice } = require('../services/invoiceCancellationService');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
 const { fromCents, mulCents, readMoneyCents } = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { extractIdempotencyKey } = require('../idempotency');
@@ -234,6 +235,32 @@ router.post(
           reqUser: req.user,
           reqIp: req.ip,
         });
+
+        // P1-5: the sealed ledger shares the cancellation transaction. If the
+        // ledger write fails the cancellation rolls back — money never moves
+        // without a tamper-evident record of who moved it.
+        if (cancelResult && !cancelResult.duplicate) {
+          appendFromActor(db, {
+            actor: req.user?.username || 'unknown',
+            action: 'INVOICE_CANCEL',
+            entityType: 'document',
+            entityId: invoiceId,
+            ip: req.ip,
+            details: {
+              idempotencyKey: normalizedKey,
+              reason: normalizedReason,
+              cancellationId: cancelResult.cancellation?.id,
+              previousStatus: cancelResult.cancellation?.previousStatus,
+              reversal: cancelResult.reversal,
+              manualRefundRequired: cancelResult.manualRefundRequired,
+              // P1-6: a reversal is only valid with a distinct approver (or a
+              // privileged one) — seal both sides of that decision.
+              approverId: cancelResult.approverId ?? null,
+              creatorId: cancelResult.reversalCreatorId ?? null,
+              approverPrivileged: Boolean(cancelResult.approvalExempt),
+            },
+          });
+        }
       })();
 
       if (cancelResult.duplicate) {
