@@ -33,6 +33,7 @@ import type {
 } from '../../../data/procurementTypes';
 
 import { uuid } from '../../../lib/uuid';
+import { MobileAPI, type PendingOcrDraft } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { ProductsAPI, AppError } from '../../../api/client';
 import { logger } from '../../../shared/utils/logger';
@@ -71,19 +72,51 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isOcrModalOpen, setIsOcrModalOpen] = useState(false);
   const [phoneOcrDraft, setPhoneOcrDraft] = useState<ScanResponseData | null>(null);
+  const [activeOcrDraftId, setActiveOcrDraftId] = useState<number | null>(null);
+  const [pendingOcrDrafts, setPendingOcrDrafts] = useState<PendingOcrDraft[]>([]);
   const [selectedPoForDetail, setSelectedPoForDetail] = useState<PurchaseOrder | null>(null);
+
+  const refreshPendingOcrDrafts = React.useCallback(async () => {
+    if (typeof MobileAPI.getPendingOcrDrafts !== 'function') return;
+    try {
+      const res = await MobileAPI.getPendingOcrDrafts('pending');
+      if (res?.success && Array.isArray(res.drafts)) {
+        setPendingOcrDrafts(res.drafts);
+      }
+    } catch {
+      // non-fatal background fetch
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof MobileAPI.getPendingOcrDrafts !== 'function') return undefined;
+    void MobileAPI.getPendingOcrDrafts('pending')
+      .then(res => {
+        if (active && res?.success && Array.isArray(res.drafts)) {
+          setPendingOcrDrafts(res.drafts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handlePhoneOcrDraft = (event: Event) => {
-      const detail = (event as CustomEvent<ScanResponseData | undefined>).detail;
+      const detail = (event as CustomEvent<(ScanResponseData & { draftId?: number }) | undefined>)
+        .detail;
       if (detail && Array.isArray(detail.products)) {
         setPhoneOcrDraft(detail);
+        setActiveOcrDraftId(typeof detail.draftId === 'number' ? detail.draftId : null);
         setIsOcrModalOpen(true);
+        void refreshPendingOcrDrafts();
       }
     };
     window.addEventListener('phone_scan_ocr_invoice', handlePhoneOcrDraft);
     return () => window.removeEventListener('phone_scan_ocr_invoice', handlePhoneOcrDraft);
-  }, []);
+  }, [refreshPendingOcrDrafts]);
   const [newPoSupplier, setNewPoSupplier] = useState<string | number>(suppliers[0]?.id ?? '');
   const [newPoItems, setNewPoItems] = useState<NewPoItem[]>([]);
   const [newItemForm, setNewItemForm] = useState<NewItemForm>({
@@ -731,6 +764,47 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           </div>
         </div>
 
+        {pendingOcrDrafts.length > 0 && (
+          <div className="mx-4 mt-3 mb-1 p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-indigo-900 dark:text-indigo-200">
+              توجد {pendingOcrDrafts.length} مسودة فاتورة OCR مرسلة من الهاتف بانتظار المراجعة
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingOcrDrafts.slice(0, 3).map(d => (
+                <div key={d.id} className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (d.payload && Array.isArray(d.payload.products)) {
+                        setPhoneOcrDraft(d.payload as unknown as ScanResponseData);
+                        setActiveOcrDraftId(d.id);
+                        setIsOcrModalOpen(true);
+                      }
+                    }}
+                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold transition-colors"
+                  >
+                    فتح #{d.id} ({d.supplier_name || `${d.product_count} صنف`})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof MobileAPI.updateOcrDraftStatus === 'function') {
+                        void MobileAPI.updateOcrDraftStatus(d.id, 'dismissed').finally(() => {
+                          void refreshPendingOcrDrafts();
+                        });
+                      }
+                    }}
+                    title="تجاهل المسودة"
+                    className="px-2 py-1 bg-white dark:bg-slate-800 text-slate-500 hover:text-rose-600 border border-slate-200 dark:border-slate-700 rounded-lg font-bold"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
             <thead>
@@ -1069,11 +1143,20 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         onClose={() => {
           setIsOcrModalOpen(false);
           setPhoneOcrDraft(null);
+          setActiveOcrDraftId(null);
         }}
         suppliers={suppliers}
         products={products}
         initialPhoneDraft={phoneOcrDraft}
-        onDraftConsumed={() => setPhoneOcrDraft(null)}
+        onDraftConsumed={() => {
+          if (activeOcrDraftId && typeof MobileAPI.updateOcrDraftStatus === 'function') {
+            void MobileAPI.updateOcrDraftStatus(activeOcrDraftId, 'imported').finally(() => {
+              void refreshPendingOcrDrafts();
+            });
+          }
+          setPhoneOcrDraft(null);
+          setActiveOcrDraftId(null);
+        }}
         onOrderCreated={createdPo => {
           setSelectedPoForDetail(createdPo);
         }}

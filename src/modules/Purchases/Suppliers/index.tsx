@@ -74,6 +74,27 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       setView({ mode: 'list' });
     }
   }, [pendingPurchaseDraft]);
+
+  useEffect(() => {
+    const consumePendingPoTab = () => {
+      try {
+        if (window.sessionStorage.getItem('superpos:pending-suppliers-tab') === 'purchaseOrders') {
+          window.sessionStorage.removeItem('superpos:pending-suppliers-tab');
+          setTab('purchaseOrders');
+          setView({ mode: 'list' });
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+    consumePendingPoTab();
+    const handleOpenPo = () => {
+      setTab('purchaseOrders');
+      setView({ mode: 'list' });
+    };
+    window.addEventListener('open-supplier-po-tab', handleOpenPo);
+    return () => window.removeEventListener('open-supplier-po-tab', handleOpenPo);
+  }, []);
   const [search, setSearch] = useState('');
   const [kpiFilter, setKpiFilter] = useState<'all' | 'withDebt' | 'overdue'>('all');
 

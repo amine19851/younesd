@@ -2,16 +2,30 @@
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  saveSecureToken,
+  saveSecureTokenWithStatus,
   loadSecureToken,
   clearSecureToken,
 } from '../services/secureTokenStorage';
+
+export interface MobileScaleConfig {
+  weightPrefixes: string[];
+  pricePrefixes: string[];
+  validateChecksum: boolean;
+  priceDivisor: number;
+  storeName?: string;
+  currency?: string;
+  wholeDinarsOnly?: boolean;
+}
 
 interface SettingsState {
   serverUrl: string | null;
   apiToken: string | null;
   deviceId: string | null;
+  scaleConfig: MobileScaleConfig | null;
+  isHydrated: boolean;
+  securePersistWarning: string | null;
   setSettings: (settings: Partial<SettingsState>) => void;
+  setScaleConfig: (config: MobileScaleConfig | null) => void;
   clearSettings: () => void;
   hydrateSecureToken: () => Promise<string | null>;
   isConfigured: () => boolean;
@@ -48,7 +62,7 @@ async function migrateLegacyPlaintextToken(): Promise<LegacyMigrationResult> {
     const legacyRaw = parsed.state.apiToken;
     const legacyToken = typeof legacyRaw === 'string' && legacyRaw.trim() ? legacyRaw.trim() : null;
     if (legacyToken) {
-      await saveSecureToken(legacyToken);
+      await saveSecureTokenWithStatus(legacyToken);
     }
     delete parsed.state.apiToken;
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
@@ -64,17 +78,39 @@ export const useSettingsStore = create<SettingsState>()(
       serverUrl: null,
       apiToken: null,
       deviceId: null,
+      scaleConfig: null,
+      isHydrated: false,
+      securePersistWarning: null,
 
       setSettings: settings => {
         if ('apiToken' in settings) {
-          void saveSecureToken(settings.apiToken);
+          void saveSecureTokenWithStatus(settings.apiToken).then(res => {
+            if (!res.ok) {
+              set({
+                securePersistWarning:
+                  'تعذر حفظ رمز المصادقة بشكل دائم في المخزن الآمن للجهاز؛ قد تحتاج لإعادة الربط بعد إغلاق التطبيق.',
+              });
+            } else if (get().securePersistWarning) {
+              set({ securePersistWarning: null });
+            }
+          });
         }
         set(state => ({ ...state, ...settings }));
       },
 
+      setScaleConfig: config => {
+        set({ scaleConfig: config });
+      },
+
       clearSettings: () => {
         void clearSecureToken();
-        set({ serverUrl: null, apiToken: null, deviceId: null });
+        set({
+          serverUrl: null,
+          apiToken: null,
+          deviceId: null,
+          scaleConfig: null,
+          securePersistWarning: null,
+        });
       },
 
       hydrateSecureToken: async () => {
@@ -84,13 +120,11 @@ export const useSettingsStore = create<SettingsState>()(
         const existingToken = await loadSecureToken();
         const legacy = await migrateLegacyPlaintextToken();
         const finalToken = existingToken || legacy.token;
-        const patch: Partial<SettingsState> = {};
+        const patch: Partial<SettingsState> = { isHydrated: true };
         if (finalToken) patch.apiToken = finalToken;
         if (!get().serverUrl && legacy.serverUrl) patch.serverUrl = legacy.serverUrl;
         if (!get().deviceId && legacy.deviceId) patch.deviceId = legacy.deviceId;
-        if (Object.keys(patch).length > 0) {
-          set(patch);
-        }
+        set(patch);
         return finalToken;
       },
 
@@ -106,6 +140,7 @@ export const useSettingsStore = create<SettingsState>()(
       partialize: state => ({
         serverUrl: state.serverUrl,
         deviceId: state.deviceId,
+        scaleConfig: state.scaleConfig,
       }),
     }
   )

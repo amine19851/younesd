@@ -1,5 +1,5 @@
 import { useInventoryStore } from '../store/inventoryStore';
-import { useSettingsStore } from '../store/settingsStore';
+import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
 
@@ -18,81 +18,242 @@ export type PushSyncResult = {
 
 export type PhoneOcrResult = {
   ok: boolean;
+  draftId?: number;
   supplierName?: string;
   productCount?: number;
   message: string;
 };
 
+export type VerifyConnectionResult = {
+  ok: boolean;
+  verified: boolean;
+  status?: number;
+  deviceName?: string;
+  message: string;
+};
+
 export const MOBILE_PUSH_BATCH_SIZE = 500;
 
+let activePushPromise: Promise<PushSyncResult> | null = null;
+
 export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
-  const settings = useSettingsStore.getState();
-  const serverUrl = settings.serverUrl?.trim();
-  const apiToken = settings.apiToken?.trim();
-  if (!serverUrl || !apiToken) {
-    console.warn('Sync failed: Server URL or API Token is not configured.');
-    return {
-      ok: false,
-      syncedCount: 0,
-      error: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.',
-    };
+  if (activePushPromise) {
+    return activePushPromise;
   }
 
-  const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
-
-  const state = useInventoryStore.getState();
-  const unsyncedItems = state.scannedItems.filter(item => !item.isSynced);
-
-  if (unsyncedItems.length === 0) {
-    return { ok: true, syncedCount: 0 };
-  }
-
-  let totalSynced = 0;
-  try {
-    for (let offset = 0; offset < unsyncedItems.length; offset += MOBILE_PUSH_BATCH_SIZE) {
-      const batch = unsyncedItems.slice(offset, offset + MOBILE_PUSH_BATCH_SIZE);
-      const response = await fetchWithTimeout(API_URL, {
-        method: 'POST',
-        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
-        body: JSON.stringify({
-          device_id: settings.deviceId || 'device-expo-mobile',
-          events: batch.map(item => ({
-            event_id: item.id || `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-            entity_type: 'inventory_count',
-            entity_id: item.barcode,
-            action: 'INSERT',
-            payload: { counted: item.quantity },
-            created_at:
-              item.timestamp && Number.isFinite(Date.parse(item.timestamp))
-                ? Math.floor(Date.parse(item.timestamp) / 1000)
-                : Math.floor(Date.now() / 1000),
-          })),
-        }),
-      });
-
-      if (!response.ok) {
-        console.error('Sync failed with status:', response.status);
-        return {
-          ok: false,
-          syncedCount: totalSynced,
-          error: `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
-        };
-      }
-
-      const batchIds = batch.map(item => item.id);
-      state.markAsSynced(batchIds);
-      totalSynced += batchIds.length;
+  activePushPromise = (async (): Promise<PushSyncResult> => {
+    const settings = useSettingsStore.getState();
+    const serverUrl = settings.serverUrl?.trim();
+    const apiToken = settings.apiToken?.trim();
+    if (!serverUrl || !apiToken) {
+      console.warn('Sync failed: Server URL or API Token is not configured.');
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.',
+      };
     }
 
-    console.log('Synced successfully!');
-    return { ok: true, syncedCount: totalSynced };
-  } catch (error) {
-    console.error('Sync failed:', error);
+    const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
+    const initialSnapshot = useInventoryStore
+      .getState()
+      .scannedItems.filter(item => !item.isSynced)
+      .map(item => ({ ...item }));
+
+    if (initialSnapshot.length === 0) {
+      return { ok: true, syncedCount: 0 };
+    }
+
+    let totalSynced = 0;
+    try {
+      for (let offset = 0; offset < initialSnapshot.length; offset += MOBILE_PUSH_BATCH_SIZE) {
+        const batch = initialSnapshot.slice(offset, offset + MOBILE_PUSH_BATCH_SIZE);
+        const response = await fetchWithTimeout(API_URL, {
+          method: 'POST',
+          headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+          body: JSON.stringify({
+            device_id: settings.deviceId || 'device-expo-mobile',
+            events: batch.map(item => ({
+              event_id: item.id,
+              entity_type: 'inventory_count',
+              entity_id: item.barcode,
+              action: 'INSERT',
+              payload: { counted: item.quantity },
+              created_at:
+                item.timestamp && Number.isFinite(Date.parse(item.timestamp))
+                  ? Math.floor(Date.parse(item.timestamp) / 1000)
+                  : Math.floor(Date.now() / 1000),
+            })),
+          }),
+        });
+
+        if (!response.ok) {
+          console.error('Sync failed with status:', response.status);
+          return {
+            ok: false,
+            syncedCount: totalSynced,
+            error:
+              response.status === 401 || response.status === 403
+                ? `الجهاز غير مصرح له أو محظور (HTTP ${response.status})`
+                : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
+          };
+        }
+
+        useInventoryStore
+          .getState()
+          .markSnapshotSynced(batch.map(item => ({ id: item.id, quantity: item.quantity })));
+        totalSynced += batch.length;
+      }
+
+      console.log('Synced successfully!');
+      return { ok: true, syncedCount: totalSynced };
+    } catch (error) {
+      console.error('Sync failed:', error);
+      return {
+        ok: false,
+        syncedCount: totalSynced,
+        error: error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة',
+      };
+    }
+  })();
+
+  try {
+    return await activePushPromise;
+  } finally {
+    activePushPromise = null;
+  }
+};
+
+export const verifyDeviceConnection = async (params?: {
+  serverUrl?: string;
+  apiToken?: string;
+  deviceId?: string;
+}): Promise<VerifyConnectionResult> => {
+  const settings = useSettingsStore.getState();
+  const targetUrl = (params?.serverUrl ?? settings.serverUrl ?? '').trim().replace(/\/+$/, '');
+  const targetToken = (params?.apiToken ?? settings.apiToken ?? '').trim();
+  const targetDevId = (params?.deviceId ?? settings.deviceId ?? '').trim();
+
+  if (!targetUrl) {
+    return { ok: false, verified: false, message: 'يرجى إدخال رابط الخادم أولاً' };
+  }
+  if (!/^https?:\/\/.+/i.test(targetUrl)) {
     return {
       ok: false,
-      syncedCount: totalSynced,
-      error: error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة',
+      verified: false,
+      message: 'رابط الخادم يجب أن يبدأ بـ http:// أو https://',
     };
+  }
+  if (!targetToken || !targetDevId) {
+    return {
+      ok: false,
+      verified: false,
+      message: 'يرجى إدخال معرف الجهاز ورمز المصادقة (Token) لإتمام التحقق.',
+    };
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `${targetUrl}/api/mobile/verify`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken: targetToken,
+          deviceId: targetDevId,
+          includeContentType: false,
+        }),
+      },
+      8_000
+    );
+
+    const body = (await res.json().catch(() => null)) as {
+      verified?: boolean;
+      device?: { device_name?: string };
+      error?: string;
+    } | null;
+
+    if (res.ok && body?.verified === true) {
+      return {
+        ok: true,
+        verified: true,
+        status: res.status,
+        deviceName: body.device?.device_name,
+        message: body.device?.device_name
+          ? `✅ نجاح: الاتصال مصادق (${body.device.device_name})`
+          : '✅ نجاح: الاتصال بالخادم سليم ومصادق',
+      };
+    }
+
+    if (res.status === 401) {
+      return {
+        ok: false,
+        verified: false,
+        status: 401,
+        message: '❌ فشل المصادقة: رمز التوكن غير صحيح (401)',
+      };
+    }
+    if (res.status === 403) {
+      return {
+        ok: false,
+        verified: false,
+        status: 403,
+        message: '❌ هذا الجهاز غير مسجل أو محظور من الإدارة (403)',
+      };
+    }
+
+    return {
+      ok: false,
+      verified: false,
+      status: res.status,
+      message: `❌ فشل التحقق: الخادم رد بالرمز (${res.status})`,
+    };
+  } catch (err) {
+    const reason =
+      err instanceof Error && err.message.includes('Timeout') ? ' (انتهت مهلة الاتصال)' : '';
+    return {
+      ok: false,
+      verified: false,
+      message: `❌ خطأ: تعذر الوصول إلى الخادم عبر الشبكة${reason}`,
+    };
+  }
+};
+
+export const pullMobileConfig = async (params?: {
+  serverUrl?: string;
+  apiToken?: string;
+  deviceId?: string;
+}): Promise<MobileScaleConfig | null> => {
+  const settings = useSettingsStore.getState();
+  const targetUrl = (params?.serverUrl ?? settings.serverUrl ?? '').trim().replace(/\/+$/, '');
+  const targetToken = (params?.apiToken ?? settings.apiToken ?? '').trim();
+  const targetDevId = (params?.deviceId ?? settings.deviceId ?? '').trim();
+  if (!targetUrl || !targetToken || !targetDevId) return null;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${targetUrl}/api/mobile/config`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken: targetToken,
+          deviceId: targetDevId,
+          includeContentType: false,
+        }),
+      },
+      8_000
+    );
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      config?: MobileScaleConfig;
+    } | null;
+    if (data?.success && data.config) {
+      useSettingsStore.getState().setScaleConfig(data.config);
+      return data.config;
+    }
+    return null;
+  } catch {
+    return null;
   }
 };
 
@@ -204,12 +365,20 @@ export const sendPhoneOcrInvoice = async ({
 
     const data = (await response.json().catch(() => null)) as {
       success?: boolean;
+      draftId?: number;
       error?: string;
       items?: {
         meta?: { supplierName?: string };
         products?: unknown[];
       };
     } | null;
+
+    if (response.status === 413) {
+      return {
+        ok: false,
+        message: 'حجم صورة الفاتورة كبير جداً. يرجى إعادة التصوير بإضاءة واضحة.',
+      };
+    }
 
     if (!response.ok || !data?.success) {
       return {
@@ -220,11 +389,13 @@ export const sendPhoneOcrInvoice = async ({
 
     const supplierName = data.items?.meta?.supplierName || '';
     const productCount = Array.isArray(data.items?.products) ? data.items.products.length : 0;
+    const draftSuffix = data.draftId ? ` • محفوظة برقم #${data.draftId}` : '';
     return {
       ok: true,
+      draftId: data.draftId,
       supplierName,
       productCount,
-      message: `تم تحليل وإرسال الفاتورة للحاسوب (${productCount} صنف${supplierName ? ` — ${supplierName}` : ''})`,
+      message: `تم تحليل وحفظ الفاتورة للحاسوب (${productCount} صنف${supplierName ? ` — ${supplierName}` : ''})${draftSuffix}`,
     };
   } catch (err) {
     return {

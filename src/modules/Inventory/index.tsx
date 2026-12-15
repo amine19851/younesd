@@ -1,6 +1,6 @@
 import { logger } from '../../shared/utils/logger';
 import { formatDZD } from '../../shared/utils/format';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ProductsAPI } from '../../api/client';
 import { useStore } from '../../store/useStore';
 import { notify, notifyError } from '../../shared/notify';
@@ -37,6 +37,23 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   type TabId = 'list' | 'operations' | 'batches' | 'reports' | 'mobile_audit';
   const [activeTab, setActiveTab] = useState<TabId>('list');
+
+  useEffect(() => {
+    const consumePendingTab = () => {
+      try {
+        if (window.sessionStorage.getItem('superpos:pending-inventory-tab') === 'mobile_audit') {
+          window.sessionStorage.removeItem('superpos:pending-inventory-tab');
+          setActiveTab('mobile_audit');
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+    consumePendingTab();
+    const handleOpenMobileAudit = () => setActiveTab('mobile_audit');
+    window.addEventListener('open-mobile-audit-tab', handleOpenMobileAudit);
+    return () => window.removeEventListener('open-mobile-audit-tab', handleOpenMobileAudit);
+  }, []);
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'negative'>('all');
   const negativeStockCount =
     (stats as { negativeStockCount?: number } | undefined)?.negativeStockCount ?? 0;

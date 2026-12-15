@@ -745,6 +745,27 @@ export type PendingMobileCount = {
   created_at: number;
 };
 
+export type MobileDevice = {
+  device_id: string;
+  device_name: string;
+  is_active: boolean;
+  last_sync_at: number | null;
+  created_at: number | null;
+};
+
+export type PendingOcrDraft = {
+  id: number;
+  device_id: string | null;
+  device_name: string | null;
+  supplier_name: string;
+  used_model: string;
+  product_count: number;
+  status: 'pending' | 'imported' | 'dismissed';
+  created_at: number;
+  processed_at: number | null;
+  payload: Record<string, unknown> | null;
+};
+
 export const MobileAPI = {
   getPendingCounts: () =>
     apiFetch<{ success: boolean; counts: PendingMobileCount[] }>('/api/mobile/counts/pending'),
@@ -781,6 +802,34 @@ export const MobileAPI = {
       method: 'POST',
       body: JSON.stringify({ device_id, device_name }),
     }),
+  getDevices: () => apiFetch<{ success: boolean; devices: MobileDevice[] }>('/api/mobile/devices'),
+  updateDevice: (deviceId: string, patch: { device_name?: string; is_active?: boolean }) =>
+    apiFetch<{ success: boolean; device: MobileDevice }>(
+      `/api/mobile/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+  revokeDevice: (deviceId: string) =>
+    apiFetch<{ success: boolean; revoked: boolean; device_id: string }>(
+      `/api/mobile/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+  getPendingOcrDrafts: (status: 'pending' | 'imported' | 'dismissed' = 'pending') =>
+    apiFetch<{ success: boolean; drafts: PendingOcrDraft[] }>(
+      `/api/phone/ocr-drafts?status=${encodeURIComponent(status)}`
+    ),
+  updateOcrDraftStatus: (id: number, status: 'imported' | 'dismissed') =>
+    apiFetch<{ success: boolean; id: number; status: string }>(
+      `/api/phone/ocr-drafts/${id}/status`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      }
+    ),
 };
 
 export const PurchaseOrdersAPI = {

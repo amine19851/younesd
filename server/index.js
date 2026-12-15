@@ -137,7 +137,7 @@ const { attachSession } = require('./middleware/attachSession');
 app.use(attachSession);
 app.use('/api', authMiddleware);
 
-app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '20mb' }));
+app.use(['/api/ocr', '/api/phone/ocr', '/api/ai/generate'], express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 app.use((err, req, res, next) => {

@@ -11,6 +11,18 @@ const { reconcileBatchesAfterStockChange } = require('../services/costingService
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
 
+const {
+  verifyDeviceToken,
+  resolveDeviceFromRequest,
+  touchDeviceLastSync,
+  registerMobileDevice,
+  listMobileDevices,
+  updateMobileDevice,
+  revokeMobileDevice,
+  validatePushEvent,
+  getMobileClientConfig,
+} = require('../services/mobileDeviceService');
+
 const MAX_PUSH_EVENTS_PER_BATCH = 500;
 
 /**
@@ -21,54 +33,114 @@ router.get(['/health', '/sync/health'], (req, res) => {
   res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
 });
 
-function verifyDeviceToken(device, req) {
-  if (!device || !device.auth_token_hash) {
-    return false;
+router.get('/verify', (req, res) => {
+  try {
+    const auth = resolveDeviceFromRequest(db, req);
+    if (!auth.ok) {
+      return res.status(auth.status).json({
+        success: false,
+        verified: false,
+        code: auth.code,
+        error: auth.error,
+      });
+    }
+    touchDeviceLastSync(db, auth.device.device_id);
+    return res.json({
+      success: true,
+      verified: true,
+      device: auth.device,
+    });
+  } catch (error) {
+    return sendInternalError(res, error, 'GET /mobile/verify', { includeSuccessFalse: true });
   }
-  const crypto = require('crypto');
-  const rawToken =
-    req.headers['x-device-token'] ||
-    (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')
-      ? req.headers.authorization.slice(7)
-      : null) ||
-    req.body?.token;
+});
 
-  if (!rawToken) {
-    return false;
+router.get('/config', (req, res) => {
+  try {
+    const auth = resolveDeviceFromRequest(db, req);
+    if (!auth.ok && !req.user) {
+      return res.status(auth.status).json({
+        success: false,
+        code: auth.code,
+        error: auth.error,
+      });
+    }
+    if (req.user && !auth.ok) {
+      const roleName =
+        typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || '';
+      if (!['admin', 'manager', 'cashier'].includes(roleName)) {
+        return res.status(403).json({ success: false, error: 'Insufficient permission' });
+      }
+    }
+    return res.json({
+      success: true,
+      config: getMobileClientConfig(db),
+    });
+  } catch (error) {
+    return sendInternalError(res, error, 'GET /mobile/config', { includeSuccessFalse: true });
   }
-  const hash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
-  const hashBuf = Buffer.from(hash);
-  const storedBuf = Buffer.from(String(device.auth_token_hash));
-  if (hashBuf.length !== storedBuf.length) {
-    return false;
+});
+
+router.get('/devices', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const devices = listMobileDevices(db);
+    return res.json({ success: true, devices });
+  } catch (error) {
+    return sendInternalError(res, error, 'GET /mobile/devices', { includeSuccessFalse: true });
   }
-  return crypto.timingSafeEqual(hashBuf, storedBuf);
-}
+});
+
+router.patch('/devices/:deviceId', requireRole('admin'), (req, res) => {
+  try {
+    const result = updateMobileDevice(db, req.params.deviceId, req.body || {}, {
+      actor: req.user?.username || 'admin',
+      ipAddress: req.ip || null,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, device: result.device });
+  } catch (error) {
+    return sendInternalError(res, error, 'PATCH /mobile/devices/:deviceId', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
+router.delete('/devices/:deviceId', requireRole('admin'), (req, res) => {
+  try {
+    const result = revokeMobileDevice(db, req.params.deviceId, {
+      actor: req.user?.username || 'admin',
+      ipAddress: req.ip || null,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, revoked: true, device_id: result.device_id });
+  } catch (error) {
+    return sendInternalError(res, error, 'DELETE /mobile/devices/:deviceId', {
+      includeSuccessFalse: true,
+    });
+  }
+});
 
 router.post('/register', requireRole('admin'), (req, res) => {
   try {
-    const { device_id, device_name } = req.body;
-    if (!device_id || !device_name) {
-      return res.status(400).json({ error: 'device_id and device_name are required' });
+    const { device_id, device_name } = req.body || {};
+    const result = registerMobileDevice(db, {
+      deviceId: device_id,
+      deviceName: device_name,
+      actor: req.user?.username || 'admin',
+      ipAddress: req.ip || null,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
     }
-
-    const crypto = require('crypto');
-    const rawToken = crypto.randomBytes(24).toString('hex');
-    const authTokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-
-    const stmt = db.prepare(`
-      INSERT INTO mobile_devices (device_id, device_name, auth_token_hash, is_active, created_at)
-      VALUES (?, ?, ?, 1, ?)
-      ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, auth_token_hash = excluded.auth_token_hash, is_active = 1
-    `);
-
-    stmt.run(device_id, device_name, authTokenHash, Math.floor(Date.now() / 1000));
-
-    res.json({
+    return res.json({
       success: true,
       message: 'Device registered successfully',
-      device_id,
-      token: rawToken,
+      device_id: result.device_id,
+      token: result.token,
     });
   } catch (error) {
     sendInternalError(res, error, 'POST /mobile/register');
@@ -101,10 +173,16 @@ router.post(['/push', '/sync/push'], (req, res) => {
         maxBatchSize: MAX_PUSH_EVENTS_PER_BATCH,
       });
     }
-    if (events.some(ev => !ev || typeof ev !== 'object' || Array.isArray(ev))) {
-      return res
-        .status(400)
-        .json({ error: 'Invalid event entry in payload', code: 'INVALID_EVENT_PAYLOAD' });
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < events.length; i++) {
+      const check = validatePushEvent(events[i], nowSec);
+      if (!check.ok) {
+        return res.status(400).json({
+          error: check.error,
+          code: 'INVALID_EVENT_PAYLOAD',
+          index: i,
+        });
+      }
     }
 
     let insertedCount = 0;
@@ -181,7 +259,7 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
         p.shopStock as current_stock, c.counted_quantity${selectBaseline},
         c.status, c.created_at
       FROM pending_mobile_counts c
-      LEFT JOIN products p ON (p.barcode = c.barcode OR p.wholesaleBarcode = c.barcode)
+      LEFT JOIN products p ON (p.status IS NULL OR p.status != 'deleted') AND (p.barcode = c.barcode OR p.wholesaleBarcode = c.barcode)
       LEFT JOIN mobile_devices d ON d.device_id = c.device_id
       WHERE c.status = 'pending'
       ORDER BY c.created_at DESC
@@ -787,6 +865,7 @@ router.get('/pull', (req, res) => {
       }
       if (device) {
         verifiedDevice = true;
+        touchDeviceLastSync(db, device_id);
       }
     }
 

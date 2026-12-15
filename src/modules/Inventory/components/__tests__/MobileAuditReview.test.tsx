@@ -8,12 +8,16 @@ import { notify } from '../../../../shared/notify';
 
 vi.mock('../../../../api/client', () => ({
   getApiBase: () => 'http://localhost:3000',
+  apiFetch: vi.fn().mockResolvedValue({ ip: '192.168.1.50', boundHost: '0.0.0.0', allowLan: true }),
   MobileAPI: {
     getPendingCounts: vi.fn(),
     approveCount: vi.fn(),
     rejectCount: vi.fn(),
     bulkApproveCounts: vi.fn(),
     registerDevice: vi.fn(),
+    getDevices: vi.fn(),
+    updateDevice: vi.fn(),
+    revokeDevice: vi.fn(),
   },
 }));
 
@@ -315,6 +319,62 @@ describe('MobileAuditReview UI Component', () => {
         expect.stringContaining('رصيده الدفتري سالب (-3)')
       );
       expect(MobileAPI.approveCount).toHaveBeenCalledWith(201);
+    });
+  });
+
+  it('[M0] refreshes pending counts live on mobile-counts-updated and lists/blocks/revokes devices', async () => {
+    vi.mocked(MobileAPI.getDevices).mockResolvedValue({
+      success: true,
+      devices: [
+        {
+          device_id: 'phone-m0-1',
+          device_name: 'هاتف العامل 1',
+          is_active: true,
+          last_sync_at: 1700000500,
+          created_at: 1700000000,
+        },
+      ],
+    });
+    vi.mocked(MobileAPI.updateDevice).mockResolvedValue({
+      success: true,
+      device: {
+        device_id: 'phone-m0-1',
+        device_name: 'هاتف العامل 1',
+        is_active: false,
+        last_sync_at: 1700000500,
+        created_at: 1700000000,
+      },
+    });
+    vi.mocked(MobileAPI.revokeDevice).mockResolvedValue({
+      success: true,
+      revoked: true,
+      device_id: 'phone-m0-1',
+    });
+
+    render(<MobileAuditReview lang="ar" />);
+    await waitFor(() => {
+      expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+    });
+
+    const beforeCalls = vi.mocked(MobileAPI.getPendingCounts).mock.calls.length;
+    window.dispatchEvent(new CustomEvent('mobile-counts-updated'));
+    await waitFor(() => {
+      expect(vi.mocked(MobileAPI.getPendingCounts).mock.calls.length).toBeGreaterThan(beforeCalls);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /ربط جهاز جوال/i }));
+    await waitFor(() => {
+      expect(screen.getByText('هاتف العامل 1')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'حظر' }));
+    await waitFor(() => {
+      expect(MobileAPI.updateDevice).toHaveBeenCalledWith('phone-m0-1', { is_active: false });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+    await waitFor(() => {
+      expect(MobileAPI.revokeDevice).toHaveBeenCalledWith('phone-m0-1');
     });
   });
 });

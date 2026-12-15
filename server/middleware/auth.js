@@ -49,13 +49,26 @@ function normalizeRequestPath(reqPath) {
 
 function authMiddleware(req, res, next) {
   const normalizedPath = normalizeRequestPath(req.path);
+  const hasDeviceCredentials = Boolean(
+    req.headers['x-device-id'] &&
+    (req.headers['x-device-token'] ||
+      (typeof req.headers.authorization === 'string' &&
+        req.headers.authorization.startsWith('Bearer ')))
+  );
   const isMobileDevicePull =
     normalizedPath === '/mobile/pull' &&
     Boolean(req.query?.device_id || req.headers['x-device-id'] || req.headers['x-device-token']);
   const isMobileDevicePhoneOcr =
     normalizedPath === '/phone/ocr' &&
     Boolean(req.headers['x-device-id'] && req.headers['x-device-token']);
-  if (PUBLIC_PATH_SET.has(normalizedPath) || isMobileDevicePull || isMobileDevicePhoneOcr) {
+  const isMobileDeviceVerifyOrConfig =
+    (normalizedPath === '/mobile/verify' || normalizedPath === '/mobile/config') &&
+    hasDeviceCredentials;
+  if (
+    PUBLIC_PATH_SET.has(normalizedPath) ||
+    (!req.user?.mustChangeCredentials &&
+      (isMobileDevicePull || isMobileDevicePhoneOcr || isMobileDeviceVerifyOrConfig))
+  ) {
     return next();
   }
 

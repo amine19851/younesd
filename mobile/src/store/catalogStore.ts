@@ -445,7 +445,11 @@ export const useCatalogStore = create<CatalogState>()(
             }
           }
 
+          const onlyDeletionsReturned =
+            allProducts.length === 0 &&
+            (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0);
           const nextSyncCursorSince =
+            (onlyDeletionsReturned && latestServerTime ? latestServerTime : '') ||
             maxReturnedSince ||
             (isDelta ? existingCursorSince?.trim() || latestServerTime : latestServerTime) ||
             null;

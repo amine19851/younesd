@@ -30,6 +30,12 @@ async function isNativeSecureStoreReady(): Promise<boolean> {
   }
 }
 
+export interface SecureTokenSaveResult {
+  ok: boolean;
+  persisted: boolean;
+  error?: string;
+}
+
 const expoSecureStoreDriver: SecureStoreDriver = {
   getItemAsync: async key => {
     if (!(await isNativeSecureStoreReady())) return memoryToken;
@@ -45,12 +51,10 @@ const expoSecureStoreDriver: SecureStoreDriver = {
     }
   },
   setItemAsync: async (key, value) => {
-    if (!(await isNativeSecureStoreReady())) return;
-    try {
-      await SecureStore.setItemAsync(key, value, SECURE_STORE_OPTIONS);
-    } catch {
-      // keep memoryToken active without crashing caller
+    if (!(await isNativeSecureStoreReady())) {
+      throw new Error('SECURE_STORE_UNAVAILABLE');
     }
+    await SecureStore.setItemAsync(key, value, SECURE_STORE_OPTIONS);
   },
   deleteItemAsync: async key => {
     if (!(await isNativeSecureStoreReady())) return;
@@ -80,15 +84,30 @@ export function registerSecureStoreDriver(driver: SecureStoreDriver | null): voi
   customDriver = driver;
 }
 
-export async function saveSecureToken(token: string | null | undefined): Promise<void> {
+export async function saveSecureTokenWithStatus(
+  token: string | null | undefined
+): Promise<SecureTokenSaveResult> {
   const clean = typeof token === 'string' && token.trim() ? token.trim() : null;
   memoryToken = clean;
   const driver = resolveDriver();
-  if (clean) {
-    await driver.setItemAsync(SECURE_TOKEN_KEY, clean);
-  } else {
+  if (!clean) {
     await driver.deleteItemAsync(SECURE_TOKEN_KEY);
+    return { ok: true, persisted: true };
   }
+  try {
+    await driver.setItemAsync(SECURE_TOKEN_KEY, clean);
+    return { ok: true, persisted: true };
+  } catch (err) {
+    return {
+      ok: false,
+      persisted: false,
+      error: err instanceof Error ? err.message : 'SECURE_STORE_WRITE_FAILED',
+    };
+  }
+}
+
+export async function saveSecureToken(token: string | null | undefined): Promise<void> {
+  await saveSecureTokenWithStatus(token);
 }
 
 export async function loadSecureToken(): Promise<string | null> {

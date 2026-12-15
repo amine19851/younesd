@@ -2,32 +2,56 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
-  Button,
   StyleSheet,
   TouchableOpacity,
   TextInput,
   Modal,
   Alert,
+  ActivityIndicator,
+  I18nManager,
+  KeyboardAvoidingView,
+  Platform,
   useColorScheme,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { CameraView, Camera } from 'expo-camera';
+import * as Haptics from 'expo-haptics';
 import { getMobilePalette } from '@/constants/theme';
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
+import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+import { formatDzdCents, parseManualQuantity } from '../utils/money';
+
+const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
 
 export default function ScannerScreen() {
+  const [isFocused, setIsFocused] = useState(true);
+  useFocusEffect(
+    React.useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, [])
+  );
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
+
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanMode, setScanMode] = useState<'audit' | 'live'>('audit');
-  const [lastScanMessage, setLastScanMessage] = useState<string | null>(null);
+  const [torchEnabled, setTorchEnabled] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{
+    text: string;
+    tone: 'success' | 'error' | 'warning';
+  } | null>(null);
   const [lastScannedProduct, setLastScannedProduct] = useState<{
     name: string;
     barcode: string;
     price?: string;
   } | null>(null);
   const [isSendingLive, setIsSendingLive] = useState(false);
+  const [isPushing, setIsPushing] = useState(false);
 
   // Manual entry modal
   const [showManualModal, setShowManualModal] = useState(false);
@@ -41,24 +65,69 @@ export default function ScannerScreen() {
   const scannedItems = useInventoryStore(state => state.scannedItems);
   const addItem = useInventoryStore(state => state.addItem);
   const resolveScannedBarcode = useCatalogStore(state => state.resolveScannedBarcode);
+  const scaleConfig = useSettingsStore(state => state.scaleConfig);
 
-  useEffect(() => {
-    const getPermissions = async () => {
+  const requestCameraPermission = async () => {
+    try {
       const { status } = await Camera.requestCameraPermissionsAsync();
       setHasPermission(status === 'granted');
+    } catch {
+      setHasPermission(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    void Camera.requestCameraPermissionsAsync()
+      .then(({ status }) => {
+        if (active) setHasPermission(status === 'granted');
+      })
+      .catch(() => {
+        if (active) setHasPermission(false);
+      });
+    return () => {
+      active = false;
     };
-    void getPermissions();
   }, []);
+
+  const triggerHaptic = (kind: 'success' | 'error') => {
+    try {
+      void Haptics.notificationAsync(
+        kind === 'success'
+          ? Haptics.NotificationFeedbackType.Success
+          : Haptics.NotificationFeedbackType.Error
+      );
+    } catch {
+      // ignore when haptics unsupported
+    }
+  };
+
+  const resolveWithStoreScale = (barcode: string) =>
+    resolveScannedBarcode(
+      barcode,
+      scaleConfig
+        ? {
+            weightPrefixes: scaleConfig.weightPrefixes,
+            pricePrefixes: scaleConfig.pricePrefixes,
+            validateChecksum: scaleConfig.validateChecksum,
+            priceDivisor: scaleConfig.priceDivisor,
+          }
+        : undefined
+    );
 
   const processBarcode = async (data: string) => {
     const cleanBarcode = (data || '').trim();
     if (!cleanBarcode) return;
 
-    const resolved = resolveScannedBarcode(cleanBarcode);
+    const resolved = resolveWithStoreScale(cleanBarcode);
     const catalogProd = resolved?.product;
     const prodName = catalogProd?.name || 'صنف غير مسجل بالكتالوج';
     const priceCents = resolved?.totalPriceCents ?? catalogProd?.sellPriceCents;
-    const priceText = priceCents ? `${(priceCents / 100).toFixed(2)} د.ج` : undefined;
+    const currency = scaleConfig?.currency || 'DZD';
+    const priceText =
+      priceCents !== undefined && Number.isFinite(priceCents)
+        ? formatDzdCents(priceCents, currency)
+        : undefined;
 
     setLastScannedProduct({
       name: resolved?.packLabel ? `${prodName} (${resolved.packLabel})` : prodName,
@@ -70,22 +139,42 @@ export default function ScannerScreen() {
       setIsSendingLive(true);
       const res = await sendLiveBarcodeScan(cleanBarcode);
       setIsSendingLive(false);
-      setLastScanMessage(res.message);
+      if (res.productName) {
+        setLastScannedProduct(prev => ({
+          name: res.productName!,
+          barcode: cleanBarcode,
+          price: prev?.price,
+        }));
+      }
+      if (!res.ok) {
+        triggerHaptic('error');
+        setStatusBanner({ text: res.message, tone: 'error' });
+      } else if (res.found === false) {
+        triggerHaptic('error');
+        setStatusBanner({ text: res.message, tone: 'warning' });
+      } else {
+        triggerHaptic('success');
+        setStatusBanner({ text: res.message, tone: 'success' });
+      }
       return;
     }
 
     const addedQty = resolved?.qty && resolved.qty > 0 ? resolved.qty : 1;
-    // Audit mode: continuous registration without blocking dialogs
     addItem(catalogProd?.barcode || cleanBarcode, addedQty);
+    triggerHaptic('success');
     const qtyLabel = resolved?.isScale ? `${addedQty} كغ` : `+${addedQty}`;
-    setLastScanMessage(`✅ تم تسجيل الباركود: ${cleanBarcode} (${qtyLabel})`);
+    setStatusBanner({
+      text: `✅ تم تسجيل الباركود: ${cleanBarcode} (${qtyLabel})`,
+      tone: 'success',
+    });
   };
 
   const handleBarCodeScanned = async ({ data }: { type: string; data: string }) => {
+    if (scanPaused || isSendingLive || !isFocused) return;
     const now = Date.now();
     const cleanBarcode = (data || '').trim();
+    if (!cleanBarcode) return;
 
-    // Prevent re-triggering on identical barcode within 1200ms
     if (cleanBarcode === lastBarcodeRef.current && now - lastTimeRef.current < 1200) {
       return;
     }
@@ -98,24 +187,42 @@ export default function ScannerScreen() {
 
   const handleManualSubmit = async () => {
     const clean = manualBarcode.trim();
-    const qty = Math.max(1, parseInt(manualQty.trim() || '1', 10) || 1);
-    if (!clean) return;
+    if (!clean) {
+      Alert.alert('تنبيه', 'يرجى إدخال رقم الباركود أولاً.');
+      return;
+    }
 
     if (scanMode === 'live') {
       await processBarcode(clean);
     } else {
-      const resolved = resolveScannedBarcode(clean);
+      const parsedQty = parseManualQuantity(manualQty, 1);
+      if (parsedQty === null) {
+        Alert.alert('كمية غير صالحة', 'يرجى إدخال رقم صحيح أو عشري موجب (مثل 0 أو 1.250).');
+        return;
+      }
+      const resolved = resolveWithStoreScale(clean);
       const catalogProd = resolved?.product;
+      const isDefaultQty = manualQty.trim() === '' || manualQty.trim() === '1';
       const effectiveQty =
-        manualQty.trim() !== '1' || !resolved ? qty : resolved.qty > 0 ? resolved.qty : qty;
+        !isDefaultQty || !resolved ? parsedQty : resolved.qty > 0 ? resolved.qty : parsedQty;
       addItem(catalogProd?.barcode || clean, effectiveQty);
+      triggerHaptic('success');
+      const currency = scaleConfig?.currency || 'DZD';
+      const priceCents = resolved?.totalPriceCents ?? catalogProd?.sellPriceCents;
       setLastScannedProduct({
         name: resolved?.packLabel
           ? `${catalogProd?.name || clean} (${resolved.packLabel})`
           : catalogProd?.name || 'صنف غير مسجل بالكتالوج',
         barcode: clean,
+        price:
+          priceCents !== undefined && Number.isFinite(priceCents)
+            ? formatDzdCents(priceCents, currency)
+            : undefined,
       });
-      setLastScanMessage(`✅ تم إدخال ${clean} يدويًا (+${effectiveQty})`);
+      setStatusBanner({
+        text: `✅ تم إدخال ${clean} يدوياً (${effectiveQty})`,
+        tone: 'success',
+      });
     }
 
     setManualBarcode('');
@@ -123,35 +230,61 @@ export default function ScannerScreen() {
     setShowManualModal(false);
   };
 
-  if (hasPermission === null)
-    return (
-      <View style={[styles.container, { backgroundColor: palette.bg }]}>
-        <Text style={[styles.centerText, { color: palette.text }]}>
-          جاري طلب إذن استخدام الكاميرا...
-        </Text>
-      </View>
-    );
-  if (hasPermission === false)
-    return (
-      <View style={[styles.container, { backgroundColor: palette.bg }]}>
-        <Text style={[styles.centerText, { color: palette.text }]}>تعذر الوصول إلى الكاميرا</Text>
-      </View>
-    );
+  const handleSyncNow = async () => {
+    if (isPushing) return;
+    setIsPushing(true);
+    const res = await pushUnsyncedItems();
+    setIsPushing(false);
+    if (res.ok) {
+      Alert.alert(
+        'مزامنة الجرد',
+        res.syncedCount > 0
+          ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح.`
+          : 'جميع العناصر متزامنة بالفعل.'
+      );
+    } else {
+      Alert.alert('فشل المزامنة', res.error || 'تعذر الاتصال بالخادم.');
+    }
+  };
 
   const pendingCount = scannedItems.filter(i => !i.isSynced).length;
 
+  const bannerColors =
+    statusBanner?.tone === 'error'
+      ? {
+          bg: palette.dangerSoftBg,
+          border: palette.dangerSoftBorder,
+          text: palette.dangerSoftText,
+        }
+      : statusBanner?.tone === 'warning'
+        ? {
+            bg: palette.amberSoftBg,
+            border: palette.border,
+            text: palette.amberSoftText,
+          }
+        : {
+            bg: palette.emeraldSoftBg,
+            border: palette.emeraldSoftBorder,
+            text: palette.emeraldSoftText,
+          };
+
   return (
-    <View style={[styles.container, { backgroundColor: palette.bg }]}>
+    <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
       <Text style={[styles.header, { color: palette.text }]}>
-        {scanMode === 'live' ? 'ماسح الكاشير المباشر (Live)' : 'ماسح الجرد المستمر (Audit)'}
+        {scanMode === 'live' ? 'ماسح الكاشير المباشر' : 'ماسح الجرد المستمر'}
       </Text>
 
-      <View style={[styles.modeSwitchContainer, { backgroundColor: palette.surfaceMuted }]}>
+      <View
+        style={[
+          styles.modeSwitchContainer,
+          { backgroundColor: palette.surfaceMuted, flexDirection: RTL_ROW },
+        ]}
+      >
         <TouchableOpacity
           style={[styles.modeButton, scanMode === 'audit' && styles.modeButtonActive]}
           onPress={() => {
             setScanMode('audit');
-            setLastScanMessage(null);
+            setStatusBanner(null);
           }}
         >
           <Text
@@ -168,7 +301,7 @@ export default function ScannerScreen() {
           style={[styles.modeButton, scanMode === 'live' && styles.modeButtonActiveLive]}
           onPress={() => {
             setScanMode('live');
-            setLastScanMessage(null);
+            setStatusBanner(null);
           }}
         >
           <Text
@@ -178,12 +311,11 @@ export default function ScannerScreen() {
               scanMode === 'live' && styles.modeButtonTextActive,
             ]}
           >
-            كاشير فوري (Live)
+            كاشير فوري
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* Product HUD Info Banner */}
       {lastScannedProduct && (
         <View
           style={[
@@ -194,63 +326,118 @@ export default function ScannerScreen() {
           <Text style={[styles.hudTitle, { color: palette.text }]} numberOfLines={1}>
             {lastScannedProduct.name}
           </Text>
-          <View style={styles.hudDetailsRow}>
+          <View style={[styles.hudDetailsRow, { flexDirection: RTL_ROW }]}>
             <Text style={[styles.hudBarcode, { color: palette.textMuted }]}>
               {lastScannedProduct.barcode}
             </Text>
-            {lastScannedProduct.price && (
+            {lastScannedProduct.price ? (
               <Text style={[styles.hudPrice, { color: palette.emerald }]}>
                 {lastScannedProduct.price}
               </Text>
-            )}
+            ) : null}
           </View>
         </View>
       )}
 
-      {lastScanMessage && (
+      {statusBanner && (
         <View
           style={[
             styles.banner,
             {
-              backgroundColor: palette.emeraldSoftBg,
-              borderColor: palette.emeraldSoftBorder,
+              backgroundColor: bannerColors.bg,
+              borderColor: bannerColors.border,
             },
           ]}
         >
-          <Text style={[styles.bannerText, { color: palette.emeraldSoftText }]}>
-            {lastScanMessage}
+          <Text style={[styles.bannerText, { color: bannerColors.text }]}>
+            {statusBanner.text}
           </Text>
         </View>
       )}
 
       <View style={styles.cameraContainer}>
-        <CameraView
-          onBarcodeScanned={isSendingLive ? undefined : handleBarCodeScanned}
-          barcodeScannerSettings={{
-            barcodeTypes: [
-              'ean13',
-              'ean8',
-              'upc_a',
-              'upc_e',
-              'qr',
-              'code128',
-              'code39',
-              'itf14',
-            ],
-          }}
-          style={StyleSheet.absoluteFill}
-        />
+        {hasPermission === null ? (
+          <View style={styles.permissionBox}>
+            <ActivityIndicator size="large" color={palette.primary} />
+            <Text style={[styles.centerText, { color: palette.text }]}>
+              جاري طلب إذن استخدام الكاميرا...
+            </Text>
+          </View>
+        ) : hasPermission === false ? (
+          <View style={styles.permissionBox}>
+            <Text style={[styles.centerText, { color: palette.text }]}>
+              تعذر الوصول إلى الكاميرا. امنح الإذن أو استخدم الإدخال اليدوي أدناه.
+            </Text>
+            <TouchableOpacity
+              style={[styles.permBtn, { backgroundColor: palette.primary }]}
+              onPress={() => void requestCameraPermission()}
+            >
+              <Text style={styles.manualEntryText}>طلب إذن الكاميرا</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.manualEntryBtnStatic}
+              onPress={() => setShowManualModal(true)}
+            >
+              <Text style={styles.manualEntryText}>⌨️ إدخال باركود يدوي</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            {isFocused && (
+              <CameraView
+                facing="back"
+                enableTorch={torchEnabled}
+                onBarcodeScanned={
+                  scanPaused || isSendingLive ? undefined : handleBarCodeScanned
+                }
+                barcodeScannerSettings={{
+                  barcodeTypes: [
+                    'ean13',
+                    'ean8',
+                    'upc_a',
+                    'upc_e',
+                    'qr',
+                    'code128',
+                    'code39',
+                    'itf14',
+                  ],
+                }}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
 
-        {/* Viewfinder Reticle Overlay */}
-        <View style={styles.overlay}>
-          <View style={styles.reticle} />
-          <TouchableOpacity
-            style={styles.manualEntryBtn}
-            onPress={() => setShowManualModal(true)}
-          >
-            <Text style={styles.manualEntryText}>⌨️ إدخال باركود يدوي</Text>
-          </TouchableOpacity>
-        </View>
+            <View style={styles.overlay}>
+              <View style={[styles.topControls, { flexDirection: RTL_ROW }]}>
+                <TouchableOpacity
+                  style={[styles.chipBtn, torchEnabled && styles.chipBtnActive]}
+                  onPress={() => setTorchEnabled(prev => !prev)}
+                >
+                  <Text style={styles.chipText}>{torchEnabled ? '🔦 إيقاف الفلاش' : '🔦 الفلاش'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.chipBtn, scanPaused && styles.chipBtnWarning]}
+                  onPress={() => setScanPaused(prev => !prev)}
+                >
+                  <Text style={styles.chipText}>{scanPaused ? '▶️ استئناف المسح' : '⏸️ إيقاف مؤقت'}</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View
+                style={[
+                  styles.reticle,
+                  scanPaused && { borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.08)' },
+                ]}
+              />
+
+              <TouchableOpacity
+                style={styles.manualEntryBtn}
+                onPress={() => setShowManualModal(true)}
+              >
+                <Text style={styles.manualEntryText}>⌨️ إدخال باركود يدوي</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
       </View>
 
       {/* Manual Barcode Entry Modal */}
@@ -260,7 +447,10 @@ export default function ScannerScreen() {
         animationType="slide"
         onRequestClose={() => setShowManualModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <View style={[styles.modalContent, { backgroundColor: palette.surface }]}>
             <Text style={[styles.modalTitle, { color: palette.text }]}>إدخال الباركود يدوياً</Text>
             <TextInput
@@ -272,16 +462,20 @@ export default function ScannerScreen() {
                   color: palette.text,
                 },
               ]}
-              placeholder="اكتب الباركود هنا..."
+              placeholder="اكتب الباركود هنا (أرقام أو أحرف)..."
               placeholderTextColor="#94a3b8"
               value={manualBarcode}
               onChangeText={setManualBarcode}
-              keyboardType="number-pad"
+              keyboardType="default"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleManualSubmit()}
               autoFocus
             />
             {scanMode === 'audit' && (
-              <View style={styles.qtyRow}>
-                <Text style={[styles.qtyLabel, { color: palette.text }]}>الكمية:</Text>
+              <View style={[styles.qtyRow, { flexDirection: RTL_ROW }]}>
+                <Text style={[styles.qtyLabel, { color: palette.text }]}>الكمية / الوزن:</Text>
                 <TextInput
                   style={[
                     styles.modalInput,
@@ -294,14 +488,16 @@ export default function ScannerScreen() {
                   ]}
                   value={manualQty}
                   onChangeText={setManualQty}
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor="#94a3b8"
                 />
               </View>
             )}
-            <View style={styles.modalActions}>
+            <View style={[styles.modalActions, { flexDirection: RTL_ROW }]}>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalSubmitBtn]}
-                onPress={handleManualSubmit}
+                onPress={() => void handleManualSubmit()}
               >
                 <Text style={styles.modalBtnText}>إضافة</Text>
               </TouchableOpacity>
@@ -317,59 +513,72 @@ export default function ScannerScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      <View style={[styles.footer, { backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: palette.border }]}>
+      <View
+        style={[
+          styles.footer,
+          {
+            backgroundColor: palette.surface,
+            borderTopWidth: 1,
+            borderTopColor: palette.border,
+            flexDirection: RTL_ROW,
+          },
+        ]}
+      >
         {scanMode === 'audit' ? (
           <>
             <Text style={[styles.status, { color: palette.textSecondary }]}>
               بانتظار المزامنة: {pendingCount}
             </Text>
-            <Button
-              title={'مزامنة الآن'}
-              onPress={async () => {
-                const res = await pushUnsyncedItems();
-                if (res.ok) {
-                  Alert.alert(
-                    'مزامنة الجرد',
-                    res.syncedCount > 0
-                      ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح.`
-                      : 'جميع العناصر متزامنة بالفعل.'
-                  );
-                } else {
-                  Alert.alert('فشل المزامنة', res.error || 'تعذر الاتصال بالخادم.');
-                }
-              }}
-              disabled={pendingCount === 0}
-            />
+            <TouchableOpacity
+              style={[
+                styles.syncNowBtn,
+                { backgroundColor: palette.primary },
+                (pendingCount === 0 || isPushing) && styles.btnDisabled,
+              ]}
+              onPress={() => void handleSyncNow()}
+              disabled={pendingCount === 0 || isPushing}
+            >
+              {isPushing ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.syncNowText}>مزامنة الآن</Text>
+              )}
+            </TouchableOpacity>
           </>
         ) : (
           <Text style={[styles.status, { color: palette.textSecondary }]}>
-            الوضع الفوري: يرسل المسح مباشرةً لشاشة الحاسوب
+            الوضع الفوري: يرسل المسح مباشرةً لشاشة الكاشير
           </Text>
         )}
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  centerText: { textAlign: 'center', marginTop: 40, fontSize: 16 },
+  container: { flex: 1 },
+  permissionBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 14,
+  },
+  centerText: { textAlign: 'center', fontSize: 15, lineHeight: 22 },
+  permBtn: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 },
   header: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: 'bold',
     textAlign: 'center',
-    paddingTop: 20,
-    paddingBottom: 10,
-    color: '#0f172a',
+    paddingTop: 10,
+    paddingBottom: 8,
   },
   modeSwitchContainer: {
-    flexDirection: 'row-reverse',
     marginHorizontal: 16,
     marginBottom: 8,
-    backgroundColor: '#f1f5f9',
     borderRadius: 12,
     padding: 4,
     gap: 6,
@@ -382,41 +591,50 @@ const styles = StyleSheet.create({
   },
   modeButtonActive: { backgroundColor: '#4f46e5' },
   modeButtonActiveLive: { backgroundColor: '#059669' },
-  modeButtonText: { fontSize: 13, fontWeight: '600', color: '#475569' },
+  modeButtonText: { fontSize: 13, fontWeight: '700' },
   modeButtonTextActive: { color: '#fff' },
   hudCard: {
     marginHorizontal: 16,
     marginBottom: 6,
     padding: 12,
-    backgroundColor: '#f8fafc',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
-  hudTitle: { fontSize: 14, fontWeight: 'bold', color: '#1e293b', textAlign: 'right' },
+  hudTitle: { fontSize: 14, fontWeight: 'bold', textAlign: 'right' },
   hudDetailsRow: {
-    flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     marginTop: 4,
   },
-  hudBarcode: { fontSize: 12, fontFamily: 'monospace', color: '#64748b' },
-  hudPrice: { fontSize: 13, fontWeight: 'bold', color: '#059669' },
+  hudBarcode: { fontSize: 12, fontFamily: 'monospace' },
+  hudPrice: { fontSize: 13, fontWeight: 'bold' },
   banner: {
     marginHorizontal: 16,
     marginBottom: 6,
     padding: 8,
     borderRadius: 8,
-    backgroundColor: '#ecfdf5',
     borderWidth: 1,
-    borderColor: '#a7f3d0',
   },
-  bannerText: { fontSize: 12, color: '#065f46', textAlign: 'center', fontWeight: '600' },
+  bannerText: { fontSize: 12, textAlign: 'center', fontWeight: '600' },
   cameraContainer: { flex: 1, position: 'relative' },
   overlay: {
     ...StyleSheet.absoluteFill,
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingVertical: 20,
   },
+  topControls: {
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  chipBtn: {
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  chipBtnActive: { backgroundColor: '#d97706' },
+  chipBtnWarning: { backgroundColor: '#059669' },
+  chipText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   reticle: {
     width: 250,
     height: 160,
@@ -426,12 +644,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(79, 70, 229, 0.05)',
   },
   manualEntryBtn: {
-    position: 'absolute',
-    bottom: 24,
-    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
     paddingHorizontal: 20,
     paddingVertical: 11,
     borderRadius: 24,
+  },
+  manualEntryBtnStatic: {
+    backgroundColor: '#334155',
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 12,
   },
   manualEntryText: { color: '#fff', fontSize: 13, fontWeight: 'bold' },
   modalBackdrop: {
@@ -441,7 +663,6 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalContent: {
-    backgroundColor: '#fff',
     borderRadius: 16,
     padding: 20,
     elevation: 5,
@@ -449,7 +670,6 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 16, fontWeight: 'bold', marginBottom: 12, textAlign: 'center' },
   modalInput: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
     borderRadius: 10,
     padding: 12,
     fontSize: 15,
@@ -457,24 +677,32 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   qtyRow: {
-    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
     marginBottom: 12,
   },
   qtyLabel: { fontSize: 14, fontWeight: 'bold' },
-  qtyInput: { width: 88, marginBottom: 0 },
-  modalActions: { flexDirection: 'row-reverse', gap: 10, marginTop: 8 },
+  qtyInput: { width: 100, marginBottom: 0 },
+  modalActions: { gap: 10, marginTop: 8 },
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   modalSubmitBtn: { backgroundColor: '#4f46e5' },
-  modalCancelBtn: { backgroundColor: '#f1f5f9' },
+  modalCancelBtn: {},
   modalBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
   footer: {
-    padding: 16,
-    flexDirection: 'row-reverse',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  status: { fontSize: 14, color: '#334155', fontWeight: '600' },
+  status: { fontSize: 14, fontWeight: '600' },
+  syncNowBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    minWidth: 110,
+    alignItems: 'center',
+  },
+  syncNowText: { color: '#fff', fontSize: 13, fontWeight: 'bold' },
+  btnDisabled: { opacity: 0.45 },
 });
