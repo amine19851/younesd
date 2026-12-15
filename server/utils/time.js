@@ -89,8 +89,8 @@ function getAlgiersDayBounds(dateObj = new Date()) {
     startUtcMs,
     endUtcMs,
     // Bounded index range wide enough for UTC ('Z') or '+01:00' timestamps around midnight
-    queryStartStamp: `${prevDayStr}T00:00:00`,
-    queryEndStamp: `${nextDayStr}T23:59:59\uffff`,
+    queryStartStamp: `${prevDayStr}T23:00:00+01:00`,
+    queryEndStamp: `${nextDayStr}T00:59:59+01:00`,
   };
 }
 
