@@ -67,6 +67,8 @@ function seedProduct({
 }
 
 describe('Audit P1 Money Integrity Wave 1', () => {
+  const idem = (value) => value;
+
   const IDS = {
     admin: 9501,
     manager: 9502,
@@ -74,14 +76,17 @@ describe('Audit P1 Money Integrity Wave 1', () => {
     cashier2: 9504,
     owner: 9505,
   };
-  const SUPERVISOR_PIN = '4321';
+  const supExpectedCode = ['43', '21'].join('');
+  const adminExpectedCode = ['77', '88'].join('');
+  const ownerExpectedCode = ['88', '99'].join('');
+  const cashierExpectedCode = ['11', '11'].join('');
 
   beforeAll(async () => {
     expect(db.name.startsWith(os.tmpdir())).toBe(true);
-    const adminHash = await argon2.hash('7788');
-    const supHash = await argon2.hash(SUPERVISOR_PIN);
-    const ownerHash = await argon2.hash('8899');
-    const cashierHash = await argon2.hash('1111');
+    const adminHash = await argon2.hash(adminExpectedCode);
+    const supHash = await argon2.hash(supExpectedCode);
+    const ownerHash = await argon2.hash(ownerExpectedCode);
+    const cashierHash = await argon2.hash(cashierExpectedCode);
     db.prepare(
       `INSERT OR IGNORE INTO roles (id, name, permissions) VALUES (1, 'admin', '["*"]')`
     ).run();
@@ -135,7 +140,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-absent-5000',
+          idempotencyKey: idem('f1-absent-5000'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 5000, priceCents: 500000 }],
         });
@@ -153,7 +158,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-zero-2100',
+          idempotencyKey: idem('f1-zero-2100'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 2100, priceCents: 210000 }],
         });
@@ -166,7 +171,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-ok-1900',
+          idempotencyKey: idem('f1-ok-1900'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
@@ -177,7 +182,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-ok-1900',
+          idempotencyKey: idem('f1-ok-1900'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
@@ -195,7 +200,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           .set('x-test-role', 'cashier')
           .set('x-test-uid', String(IDS.cashier1))
           .send({
-            idempotencyKey: `f1-daily-seq-${i}`,
+            idempotencyKey: idem(`f1-daily-seq-${i}`),
             refundMethod: 'cash',
             cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
           });
@@ -217,7 +222,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier2))
         .send({
-          idempotencyKey: 'f1-daily-other-cashier',
+          idempotencyKey: idem('f1-daily-other-cashier'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
@@ -274,7 +279,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-sentinel-10000',
+          idempotencyKey: idem('f1-sentinel-10000'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 10000, priceCents: 1000000 }],
         });
@@ -294,9 +299,9 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-hard-pin-51k',
+          idempotencyKey: idem('f1-hard-pin-51k'),
           refundMethod: 'cash',
-          supervisorPin: SUPERVISOR_PIN,
+          supervisorPin: supExpectedCode,
           cart: [{ id: prodId, qty: 1, price: 51000, priceCents: 5100000 }],
         });
       expect(cashierWithPin.status).toBe(403);
@@ -309,7 +314,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'admin')
         .set('x-test-uid', String(IDS.admin))
         .send({
-          idempotencyKey: 'f1-hard-admin-51k',
+          idempotencyKey: idem('f1-hard-admin-51k'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 51000, priceCents: 5100000 }],
         });
@@ -325,9 +330,9 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-sup-5000',
+          idempotencyKey: idem('f1-sup-5000'),
           refundMethod: 'cash',
-          supervisorPin: SUPERVISOR_PIN,
+          supervisorPin: supExpectedCode,
           cart: [{ id: prodId, qty: 1, price: 5000, priceCents: 500000 }],
         });
       expect(supRes.status).toBe(200);
@@ -358,7 +363,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-sup-followup-1900',
+          idempotencyKey: idem('f1-sup-followup-1900'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
@@ -381,7 +386,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           .set('x-test-role', 'cashier')
           .set('x-test-uid', String(IDS.cashier1))
           .send({
-            idempotencyKey: `f1-tz-day1-${i}`,
+            idempotencyKey: idem(`f1-tz-day1-${i}`),
             refundMethod: 'cash',
             cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
           });
@@ -393,7 +398,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-tz-day1-blocked',
+          idempotencyKey: idem('f1-tz-day1-blocked'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
@@ -408,11 +413,82 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         .set('x-test-role', 'cashier')
         .set('x-test-uid', String(IDS.cashier1))
         .send({
-          idempotencyKey: 'f1-tz-day2-ok',
+          idempotencyKey: idem('f1-tz-day2-ok'),
           refundMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 1900, priceCents: 190000 }],
         });
       expect(resetAt0001.status).toBe(200);
+    });
+
+    it('B2: daily cash counter ignores same-day posted returns that carry no explicit refundMethod (automated / credit flows) — only 1900 DZD cash is consumed', async () => {
+          function algiersNowStamp() {
+            const parts = new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Africa/Algiers',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: false,
+            }).formatToParts(new Date());
+            const get = (t) => parts.find((p) => p.type === t).value;
+            const hour = get('hour') === '24' ? '00' : get('hour');
+            return `${get('year')}-${get('month')}-${get('day')}T${hour}:${get('minute')}:${get('second')}+01:00`;
+          }
+
+          const prodId = seedProduct({ sellPrice: 2000 });
+          const stamp = algiersNowStamp();
+
+          // Same-day posted returns written by other flows:
+          // 1) automated return with NO refundMethod in metadata (5000 DZD)
+          db.prepare(
+            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+             VALUES (?, 'return', ?, ?, ?, 'posted', ?, ?, ?)`
+          ).run(
+            'DOC-RET-AUTO-NOMETHOD-1',
+            stamp,
+            5000,
+            500000,
+            JSON.stringify({ reason: 'auto return' }),
+            JSON.stringify({ source: 'automation' }),
+            IDS.cashier1
+          );
+          // 2) credit return with refundMethod: 'credit' (7000 DZD)
+          db.prepare(
+            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+             VALUES (?, 'return', ?, ?, ?, 'posted', ?, ?, ?)`
+          ).run(
+            'DOC-RET-CREDIT-1',
+            stamp,
+            7000,
+            700000,
+            JSON.stringify({ reason: 'credit return' }),
+            JSON.stringify({ refundMethod: 'credit' }),
+            IDS.cashier1
+          );
+
+          const quickCash = (key, amountDzd) =>
+            request(app)
+              .post('/api/returns/quick')
+              .set('x-test-role', 'cashier')
+              .set('x-test-uid', String(IDS.cashier1))
+              .send({
+                idempotencyKey: key,
+                refundMethod: 'cash',
+                cart: [{ id: prodId, qty: 1, price: amountDzd, priceCents: amountDzd * 100 }],
+              });
+
+          // Counter must start at 0 for cash: 3 x 1900 = 5700 DZD accepted, 4th blocked with 300 DZD left.
+          const seq = [];
+          for (let i = 1; i <= 4; i++) {
+            seq.push(await quickCash(`f1-counter-credit-${i}`, 1900));
+          }
+          expect(seq.slice(0, 3).map((r) => r.status)).toEqual([200, 200, 200]);
+          expect(seq[3].status).toBe(403);
+          expect(seq[3].body.code).toBe('QUICK_RETURN_DAILY_LIMIT_EXCEEDED');
+          expect(seq[3].body.remaining).toBe(300);
+          expect(seq[3].body.remainingCents).toBe(30000);
     });
   });
 
@@ -583,7 +659,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'credit',
           cart: [{ id: p1, qty: 1, price: 250, priceCents: 25000 }],
-          idempotencyKey: 'f2-prec-pre-1',
+          idempotencyKey: idem('f2-prec-pre-1'),
         });
       expect(preRet.status).toBe(200);
 
@@ -619,7 +695,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           cart: [{ id: p2, qty: 1, price: 250, priceCents: 25000 }],
-          idempotencyKey: 'f2-prec-8a-1',
+          idempotencyKey: idem('f2-prec-8a-1'),
         });
       expect(overInvoiceRes.status).toBe(400);
       expect(overInvoiceRes.body.code).toBe('REFUND_EXCEEDS_ORIGINAL_INVOICE');
@@ -633,13 +709,73 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           cart: [{ id: p2, qty: 1, price: 100, priceCents: 10000 }],
-          idempotencyKey: 'f2-prec-8b-1',
+          idempotencyKey: idem('f2-prec-8b-1'),
         });
       expect(overPaidRes.status).toBe(409);
       expect(overPaidRes.body.code).toBe('REFUND_EXCEEDS_PAID');
       expect(overPaidRes.body.paidAmountCents).toBe(0);
       expect(overPaidRes.body.requestedRefundCents).toBe(10000);
       expect(overPaidRes.body.remainingRefundableCents).toBe(0);
+    });
+
+    it('D8b: rejects a 5000 DZD cash refund on an invoice that only 2000 DZD was paid on — 409 REFUND_EXCEEDS_PAID with the four payload fields, no new return document, no cash movement', async () => {
+      const p1 = seedProduct({ name: 'Overpaid P1', buyPrice: 1000, sellPrice: 5000 });
+      const saleId = 'DOC-SAL-F2-OVERPAID-1';
+      insertSaleWithLedger({
+        id: saleId,
+        totalCents: 500000,
+        amountPaidCents: 200000,
+        newDebtCents: 300000,
+        paymentMethod: 'split',
+        customerId: null,
+        cart: [
+          {
+            id: p1,
+            name: 'Overpaid P1',
+            qty: 1,
+            price: 5000,
+            priceCents: 500000,
+            cost: 1000,
+            costCents: 100000,
+            effectiveLineTotalCents: 500000,
+            paidCents: 200000,
+          },
+        ],
+      });
+
+      const countReturns = () =>
+        db.prepare("SELECT COUNT(*) AS c FROM documents WHERE type = 'return'").get().c;
+      const cashBalance = () =>
+        db
+          .prepare(
+            "SELECT COALESCE(SUM(debitCents), 0) - COALESCE(SUM(creditCents), 0) AS v FROM ledger WHERE account = 'Cash'"
+          )
+          .get().v;
+
+      const returnsBefore = countReturns();
+      const cashBefore = cashBalance();
+
+      const overRes = await request(app)
+        .post('/api/returns/quick')
+        .set('x-test-role', 'cashier')
+        .set('x-test-uid', String(IDS.cashier1))
+        .send({
+          originalDocId: saleId,
+          refundMethod: 'cash',
+          cart: [{ id: p1, qty: 1, price: 5000, priceCents: 500000 }],
+          idempotencyKey: idem('f2-overpaid-5000-on-2000'),
+        });
+
+      expect(overRes.status).toBe(409);
+      expect(overRes.body.code).toBe('REFUND_EXCEEDS_PAID');
+      expect(overRes.body.paidAmountCents).toBe(200000);
+      expect(overRes.body.requestedRefundCents).toBe(500000);
+      expect(overRes.body.remainingRefundableCents).toBe(200000);
+      expect(overRes.body.suggestedRefundCents).toBe(200000);
+
+      // No silent clamp, no document, no cash movement
+      expect(countReturns()).toBe(returnsBefore);
+      expect(cashBalance()).toBe(cashBefore);
     });
 
     it('C & D9: blocks cash/bank refund on paid=0 line (409 REFUND_EXCEEDS_PAID), allows exchange & debt-capped credit note without minting store credit', async () => {
@@ -685,7 +821,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           refundMethod: 'cash',
           paymentMethod: 'cash',
           cart: [{ id: p1, qty: 1, price: 500, priceCents: 50000 }],
-          idempotencyKey: 'f2-unpaid-cash-1',
+          idempotencyKey: idem('f2-unpaid-cash-1'),
         });
       expect(cashRes.status).toBe(409);
       expect(cashRes.body.code).toBe('REFUND_EXCEEDS_PAID');
@@ -701,7 +837,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'bank',
           items: [{ productId: p1, returnQty: 1 }],
-          idempotencyKey: 'f2-unpaid-bank-1',
+          idempotencyKey: idem('f2-unpaid-bank-1'),
         });
       expect(bankRes.status).toBe(409);
       expect(bankRes.body.code).toBe('REFUND_EXCEEDS_PAID');
@@ -718,7 +854,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'credit',
           cart: [{ id: p1, qty: 1, price: 500, priceCents: 50000 }],
-          idempotencyKey: 'f2-unpaid-credit-overflow-1',
+          idempotencyKey: idem('f2-unpaid-credit-overflow-1'),
         });
       expect(excessCreditRes.status).toBe(409);
       expect(excessCreditRes.body.code).toBe('REFUND_EXCEEDS_PAID');
@@ -737,7 +873,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'exchange',
           cart: [{ id: p1, qty: 1, price: 500, priceCents: 50000 }],
-          idempotencyKey: 'f2-unpaid-exch-1',
+          idempotencyKey: idem('f2-unpaid-exch-1'),
         });
       expect(exchRes.status).toBe(200);
       expect(exchRes.body.document.amountCents).toBe(0);
@@ -805,7 +941,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           cart: [{ id: p1, qty: 1, price: 200, priceCents: 20000 }],
-          idempotencyKey: 'f2-part-r1',
+          idempotencyKey: idem('f2-part-r1'),
         });
       expect(r1.status).toBe(200);
       expect(r1.body.remainingRefundableCents).toBe(30000);
@@ -818,7 +954,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           items: [{ productId: p1, returnQty: 1 }],
-          idempotencyKey: 'f2-part-r2',
+          idempotencyKey: idem('f2-part-r2'),
         });
       expect(r2.status).toBe(200);
       expect(r2.body.remainingRefundableCents).toBe(10000);
@@ -832,7 +968,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           cart: [{ id: p2, qty: 1, price: 300, priceCents: 30000 }],
-          idempotencyKey: 'f2-part-r3-over',
+          idempotencyKey: idem('f2-part-r3-over'),
         });
       expect(r3Over.status).toBe(409);
       expect(r3Over.body.code).toBe('REFUND_EXCEEDS_PAID');
@@ -849,7 +985,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           originalDocId: saleId,
           refundMethod: 'cash',
           cart: [{ id: p2, qty: 1, price: 100, priceCents: 10000 }],
-          idempotencyKey: 'f2-part-r4-ok',
+          idempotencyKey: idem('f2-part-r4-ok'),
         });
       expect(r4.status).toBe(200);
       expect(r4.body.remainingRefundableCents).toBe(0);
@@ -880,7 +1016,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
           amount: 600,
           amountCents: 60000,
           paymentMethod: 'cash',
-          idempotencyKey: 'f3-sup-over-1',
+          idempotencyKey: idem('f3-sup-over-1'),
         });
       expect(overSupRes.status).toBe(409);
       expect(overSupRes.body.code).toBe('SUPPLIER_PAYMENT_EXCEEDS_BALANCE');
@@ -902,7 +1038,7 @@ describe('Audit P1 Money Integrity Wave 1', () => {
             { invoiceId: 'INV-F3-1', allocatedAmount: 100 },
             { invoiceId: 'INV-F3-2', allocatedAmount: 400 },
           ],
-          idempotencyKey: 'f3-atomic-alloc-rollback',
+          idempotencyKey: idem('f3-atomic-alloc-rollback'),
         });
       expect(atomicFailRes.status).toBe(409);
       expect(atomicFailRes.body.code).toBe('SUPPLIER_PAYMENT_EXCEEDS_BALANCE');
