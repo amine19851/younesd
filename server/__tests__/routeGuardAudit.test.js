@@ -47,7 +47,7 @@ describe('Route Guard Audit', () => {
     const expectedPaths = [
       '/auth/login',
       '/auth/login-pin',
-      '/auth/users',
+      '/auth/users/for-login',
       '/auth/logout',
       '/health',
       '/heartbeat',
@@ -125,7 +125,9 @@ describe('Route Guard Audit', () => {
     expect(unguardedGet).not.toContain('GET /api/health');
     expect(unguardedGet).not.toContain('GET /api/shifts/current');
     expect(unguardedGet).not.toContain('GET /api/carts/suspended');
-    expect(PUBLIC_GET_ALLOWLIST).toContain('/api/auth/users');
+    expect(PUBLIC_GET_ALLOWLIST).not.toContain('/api/auth/users');
+    expect(PUBLIC_GET_ALLOWLIST).toContain('/api/auth/users/for-login');
+    expect(AUTHENTICATED_GET_ALLOWLIST).toContain('/api/auth/users');
     expect(AUTHENTICATED_GET_ALLOWLIST).toContain('/api/mobile/pull');
     expect(Array.isArray(PUBLIC_PATHS)).toBe(true);
   });

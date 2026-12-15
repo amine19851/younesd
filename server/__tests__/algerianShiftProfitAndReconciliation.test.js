@@ -5,6 +5,8 @@ const { openShift, closeShift } = require('../services/shift.service');
 
 function createTestDb() {
   const db = new Database(':memory:');
+  // P1-5: money-writing services seal events in the audit ledger.
+  require('./helpers/sealedLedgerSchema').applySealedLedgerSchema(db);
   db.exec(`
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

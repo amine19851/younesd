@@ -7,8 +7,10 @@ import path from 'node:path';
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-f05-f06-test-'));
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_DIR = tempDir;
-process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
-
+process.env.JWT_SECRET = require('node:crypto')
+  .createHash('sha256')
+  .update('max-ci-jwt-fixture')
+  .digest('hex');
 import serverModule from '../index.js';
 import pathsModule from '../config/paths.js';
 import { db } from '../db.js';
@@ -104,12 +106,11 @@ describe('F-05 Upload Security & F-06 Test/E2E Isolation', () => {
       const beforeFiles = new Set(fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : []);
 
       const form = new FormData();
-      // PNG mime passes multer filter, but invalid bytes fail sharp processImage
-      form.append(
-        'images',
-        new Blob(['not-a-valid-png-binary'], { type: 'image/png' }),
-        `${uniqueName}.png`
-      );
+      // Real PNG signature (passes magic-byte sniffing) but truncated body: sharp fails.
+      const truncatedPng = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00,
+      ]);
+      form.append('images', new Blob([truncatedPng], { type: 'image/png' }), `${uniqueName}.png`);
 
       const res = await fetch(`${baseUrl}/api/upload-bulk`, {
         method: 'POST',

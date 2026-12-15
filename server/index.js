@@ -20,6 +20,7 @@ const io = socketService.getScopedIo();
 
 const { runBackup, startBackupSchedule, stopBackupSchedule } = require('./services/backupService');
 let backupScheduleTimer = null;
+let auditChainWatch = null;
 
 function initAutoBackupSchedule() {
   if (isTestEnvironment()) return null;
@@ -53,9 +54,14 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'"],
         scriptSrc: ["'self'"],
         fontSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'self'"],
+        formAction: ["'self'"],
+        upgradeInsecureRequests: null,
       },
     },
-    crossOriginResourcePolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-site' },
   })
 );
 
@@ -95,6 +101,8 @@ app.use('/uploads', (req, res, next) => {
     return res.status(403).json({ error: 'forbidden: unsupported upload asset type' });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  // P1-3: never let a browser treat an uploaded file as a document.
+  res.setHeader('Content-Disposition', `inline; filename="${path.basename(reqPath)}"`);
   next();
 });
 app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny', index: false }));
@@ -118,10 +126,18 @@ app.get('/api/health', (req, res) => {
   } catch {
     serverTime = null;
   }
+  let ledger = 'unknown';
+  try {
+    // ok | missing | broken — state only, never hashes, row ids or contents.
+    ledger = require('./services/auditLog.service').ledgerHealth(db);
+  } catch {
+    ledger = 'unknown';
+  }
   res.json({
     status: 'ok',
     time: Date.now(),
     ...(serverTime ? { serverTime } : {}),
+    ledger,
     version: process.env.APP_VERSION || rootPkg.version || '1.1.0',
   });
 });
@@ -356,6 +372,15 @@ process.on('uncaughtException', e => console.error('[uncaughtException]', e));
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 
 if (process.env.NODE_ENV !== 'test') {
+  // P1-5: refuse to serve money endpoints on a database whose sealed ledger
+  // table is missing (production), warn everywhere else.
+  require('./services/auditLog.service').assertSealedLedgerReady(db);
+  // P1-5 hardening: verify the keyed hash chain at boot, then keep checking it
+  // while the process runs. A broken chain aborts a production boot; the
+  // periodic watch only alarms (it must never crash a live till).
+  require('./services/auditLog.service').assertChainIntact(db);
+  auditChainWatch = require('./services/auditLog.service').startChainIntegrityWatch(db);
+
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
     console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
@@ -388,6 +413,10 @@ if (process.env.NODE_ENV !== 'test') {
     if (backupScheduleTimer) {
       clearInterval(backupScheduleTimer);
       backupScheduleTimer = null;
+    }
+    if (auditChainWatch) {
+      clearInterval(auditChainWatch.timer);
+      auditChainWatch = null;
     }
     stopSyncProcessor();
     socketService.closeRealtime();
