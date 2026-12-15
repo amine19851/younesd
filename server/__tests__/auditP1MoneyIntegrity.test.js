@@ -778,6 +778,97 @@ describe('Audit P1 Money Integrity Wave 1', () => {
       expect(cashBalance()).toBe(cashBefore);
     });
 
+    it('D8c: a scale-line refund exceeding the remaining refundable by ≤500 cents is accepted (200) and discloses the rounding adjustment in the response, in the document metadata and in the recorded amount', async () => {
+      const pScale = seedProduct({
+        name: 'Scale Line D8c',
+        buyPrice: 100,
+        sellPrice: 1000,
+        shopStock: 100,
+      });
+      db.prepare("UPDATE products SET unitType = 'kg' WHERE id = ?").run(pScale);
+
+      const saleId = 'DOC-SAL-F2-SCALE-D8C-1';
+      insertSaleWithLedger({
+        id: saleId,
+        totalCents: 100000,
+        amountPaidCents: 100000,
+        newDebtCents: 0,
+        paymentMethod: 'cash',
+        cart: [
+          {
+            id: pScale,
+            name: 'Scale Line D8c',
+            qty: 1,
+            price: 1000,
+            priceCents: 100000,
+            cost: 100,
+            costCents: 10000,
+            effectiveLineTotalCents: 100000,
+            paidCents: 100000,
+          },
+        ],
+      });
+
+      // An earlier scale credit note leaves 1050 cents (10.50 DZD) refundable on the invoice,
+      // so the next whole-dinar scale refund can only land on 1000 cents.
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+         VALUES ('DOC-RET-F2-SCALE-PRE', 'return', ?, ?, ?, 'posted', ?, ?)`
+      ).run(
+        new Date().toISOString(),
+        989,
+        98950,
+        JSON.stringify({
+          originalDocId: saleId,
+          refundMethod: 'cash',
+          items: [
+            {
+              productId: String(pScale),
+              name: 'Scale Line D8c',
+              returnQty: 0,
+              refundPrice: 989.5,
+              lineRefund: 989.5,
+              lineRefundCents: 98950,
+            },
+          ],
+        }),
+        JSON.stringify({ originalDocId: saleId, refundMethod: 'cash' })
+      );
+
+      // Requested 1100 cents vs 1050 remaining: 50 cents over, inside the scale tolerance,
+      // so the refund is clamped down to the whole-dinar 1000 cents.
+      const res = await request(app)
+        .post('/api/returns/quick')
+        .set('x-test-role', 'cashier')
+        .set('x-test-uid', String(IDS.cashier1))
+        .send({
+          originalDocId: saleId,
+          refundMethod: 'cash',
+          cart: [{ id: pScale, qty: 1, price: 11, priceCents: 1100, isScale: true }],
+          idempotencyKey: idem('d8c-scale-rounding-1'),
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+
+      // Disclosed, not silent: the adjustment and the requested amount ride along
+      expect(res.body.roundingAdjustmentCents).toBe(100);
+      expect(res.body.roundingAdjustment).toBe(1);
+      expect(res.body.requestedRefundCents).toBe(1100);
+
+      // The recorded money is the clamped whole-dinar amount, not the requested one
+      expect(res.body.document.amountCents).toBe(1000);
+      const stored = db
+        .prepare('SELECT amountCents, metadata FROM documents WHERE id = ?')
+        .get(res.body.document.id);
+      expect(stored.amountCents).toBe(1000);
+      const storedMeta = JSON.parse(stored.metadata);
+      expect(storedMeta.roundingAdjustmentCents).toBe(100);
+      expect(storedMeta.roundingAdjustment).toBe(1);
+      expect(storedMeta.requestedRefundCents).toBe(1100);
+      expect(storedMeta.details).toBeUndefined();
+    });
+
     it('C & D9: blocks cash/bank refund on paid=0 line (409 REFUND_EXCEEDS_PAID), allows exchange & debt-capped credit note without minting store credit', async () => {
       const p1 = seedProduct({ name: 'Unpaid Item', buyPrice: 200, sellPrice: 500, shopStock: 10 });
       const custInfo = db

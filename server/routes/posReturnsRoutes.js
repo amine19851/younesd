@@ -1977,6 +1977,8 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         let resultDoc;
         let updatedProducts = [];
         let responseRemainingRefundableCents;
+        let roundingAdjustmentCents = 0;
+        let requestedRefundCentsBeforeAdjustment = 0;
 
         db.transaction(() => {
           const docId = 'DOC-RET-' + crypto.randomUUID();
@@ -2301,6 +2303,8 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                     'REFUND_EXCEEDS_ORIGINAL_INVOICE'
                   );
                 }
+                requestedRefundCentsBeforeAdjustment = refundAmountCents;
+                roundingAdjustmentCents = subCents(refundAmountCents, clampedWholeCents);
                 refundAmountCents = clampedWholeCents;
               } else {
                 throw new AppError(
@@ -2692,6 +2696,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           };
           const returnMetadata = {
             refundMethod,
+            ...(roundingAdjustmentCents > 0
+              ? {
+                  roundingAdjustmentCents,
+                  roundingAdjustment: fromCents(roundingAdjustmentCents),
+                  requestedRefundCents: requestedRefundCentsBeforeAdjustment,
+                }
+              : {}),
             ...(forcedCreditOverride ? { forcedCreditOverride: true } : {}),
             ...(effectiveCustomerId ? { customerId: Number(effectiveCustomerId) } : {}),
             ...(creditAccount === 'Cash' && shift ? { shiftId: shift.id } : {}),
@@ -2838,6 +2849,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           ...(idMap ? { idMap } : {}),
           ...(responseRemainingRefundableCents !== undefined
             ? { remainingRefundableCents: responseRemainingRefundableCents }
+            : {}),
+          ...(resultDoc?.metadata?.roundingAdjustmentCents > 0
+            ? {
+                roundingAdjustmentCents: resultDoc.metadata.roundingAdjustmentCents,
+                roundingAdjustment: resultDoc.metadata.roundingAdjustment,
+                requestedRefundCents: resultDoc.metadata.requestedRefundCents,
+              }
             : {}),
         });
       } catch (error) {
