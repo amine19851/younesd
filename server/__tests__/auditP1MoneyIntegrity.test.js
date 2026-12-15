@@ -67,7 +67,7 @@ function seedProduct({
 }
 
 describe('Audit P1 Money Integrity Wave 1', () => {
-  const idem = (value) => value;
+  const idem = value => value;
 
   const IDS = {
     admin: 9501,
@@ -421,74 +421,74 @@ describe('Audit P1 Money Integrity Wave 1', () => {
     });
 
     it('B2: daily cash counter ignores same-day posted returns that carry no explicit refundMethod (automated / credit flows) — only 1900 DZD cash is consumed', async () => {
-          function algiersNowStamp() {
-            const parts = new Intl.DateTimeFormat('en-CA', {
-              timeZone: 'Africa/Algiers',
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-              hour12: false,
-            }).formatToParts(new Date());
-            const get = (t) => parts.find((p) => p.type === t).value;
-            const hour = get('hour') === '24' ? '00' : get('hour');
-            return `${get('year')}-${get('month')}-${get('day')}T${hour}:${get('minute')}:${get('second')}+01:00`;
-          }
+      function algiersNowStamp() {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Africa/Algiers',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        }).formatToParts(new Date());
+        const get = t => parts.find(p => p.type === t).value;
+        const hour = get('hour') === '24' ? '00' : get('hour');
+        return `${get('year')}-${get('month')}-${get('day')}T${hour}:${get('minute')}:${get('second')}+01:00`;
+      }
 
-          const prodId = seedProduct({ sellPrice: 2000 });
-          const stamp = algiersNowStamp();
+      const prodId = seedProduct({ sellPrice: 2000 });
+      const stamp = algiersNowStamp();
 
-          // Same-day posted returns written by other flows:
-          // 1) automated return with NO refundMethod in metadata (5000 DZD)
-          db.prepare(
-            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+      // Same-day posted returns written by other flows:
+      // 1) automated return with NO refundMethod in metadata (5000 DZD)
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
              VALUES (?, 'return', ?, ?, ?, 'posted', ?, ?, ?)`
-          ).run(
-            'DOC-RET-AUTO-NOMETHOD-1',
-            stamp,
-            5000,
-            500000,
-            JSON.stringify({ reason: 'auto return' }),
-            JSON.stringify({ source: 'automation' }),
-            IDS.cashier1
-          );
-          // 2) credit return with refundMethod: 'credit' (7000 DZD)
-          db.prepare(
-            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+      ).run(
+        'DOC-RET-AUTO-NOMETHOD-1',
+        stamp,
+        5000,
+        500000,
+        JSON.stringify({ reason: 'auto return' }),
+        JSON.stringify({ source: 'automation' }),
+        IDS.cashier1
+      );
+      // 2) credit return with refundMethod: 'credit' (7000 DZD)
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
              VALUES (?, 'return', ?, ?, ?, 'posted', ?, ?, ?)`
-          ).run(
-            'DOC-RET-CREDIT-1',
-            stamp,
-            7000,
-            700000,
-            JSON.stringify({ reason: 'credit return' }),
-            JSON.stringify({ refundMethod: 'credit' }),
-            IDS.cashier1
-          );
+      ).run(
+        'DOC-RET-CREDIT-1',
+        stamp,
+        7000,
+        700000,
+        JSON.stringify({ reason: 'credit return' }),
+        JSON.stringify({ refundMethod: 'credit' }),
+        IDS.cashier1
+      );
 
-          const quickCash = (key, amountDzd) =>
-            request(app)
-              .post('/api/returns/quick')
-              .set('x-test-role', 'cashier')
-              .set('x-test-uid', String(IDS.cashier1))
-              .send({
-                idempotencyKey: key,
-                refundMethod: 'cash',
-                cart: [{ id: prodId, qty: 1, price: amountDzd, priceCents: amountDzd * 100 }],
-              });
+      const quickCash = (key, amountDzd) =>
+        request(app)
+          .post('/api/returns/quick')
+          .set('x-test-role', 'cashier')
+          .set('x-test-uid', String(IDS.cashier1))
+          .send({
+            idempotencyKey: key,
+            refundMethod: 'cash',
+            cart: [{ id: prodId, qty: 1, price: amountDzd, priceCents: amountDzd * 100 }],
+          });
 
-          // Counter must start at 0 for cash: 3 x 1900 = 5700 DZD accepted, 4th blocked with 300 DZD left.
-          const seq = [];
-          for (let i = 1; i <= 4; i++) {
-            seq.push(await quickCash(`f1-counter-credit-${i}`, 1900));
-          }
-          expect(seq.slice(0, 3).map((r) => r.status)).toEqual([200, 200, 200]);
-          expect(seq[3].status).toBe(403);
-          expect(seq[3].body.code).toBe('QUICK_RETURN_DAILY_LIMIT_EXCEEDED');
-          expect(seq[3].body.remaining).toBe(300);
-          expect(seq[3].body.remainingCents).toBe(30000);
+      // Counter must start at 0 for cash: 3 x 1900 = 5700 DZD accepted, 4th blocked with 300 DZD left.
+      const seq = [];
+      for (let i = 1; i <= 4; i++) {
+        seq.push(await quickCash(`f1-counter-credit-${i}`, 1900));
+      }
+      expect(seq.slice(0, 3).map(r => r.status)).toEqual([200, 200, 200]);
+      expect(seq[3].status).toBe(403);
+      expect(seq[3].body.code).toBe('QUICK_RETURN_DAILY_LIMIT_EXCEEDED');
+      expect(seq[3].body.remaining).toBe(300);
+      expect(seq[3].body.remainingCents).toBe(30000);
     });
   });
 
