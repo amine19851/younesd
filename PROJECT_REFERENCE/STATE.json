@@ -700,7 +700,8 @@
       "server/migrations/0047_import_batch_tracking.sql",
       "server/migrations/0048_scale_products_sync_indexes.sql",
       "server/migrations/0049_negative_stock_policy.sql",
-      "server/migrations/0050_audit_log.sql"
+      "server/migrations/0050_audit_log.sql",
+      "server/migrations/0051_approvals.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -715,8 +716,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0050_audit_log.sql",
-    "migratedSchemaFilesCount": 51,
+    "latestMigrationFile": "server/migrations/0051_approvals.sql",
+    "migratedSchemaFilesCount": 52,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },

@@ -253,6 +253,11 @@ router.post(
               previousStatus: cancelResult.cancellation?.previousStatus,
               reversal: cancelResult.reversal,
               manualRefundRequired: cancelResult.manualRefundRequired,
+              // P1-6: a reversal is only valid with a distinct approver (or a
+              // privileged one) — seal both sides of that decision.
+              approverId: cancelResult.approverId ?? null,
+              creatorId: cancelResult.reversalCreatorId ?? null,
+              approverPrivileged: Boolean(cancelResult.approvalExempt),
             },
           });
         }

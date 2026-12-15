@@ -24,6 +24,8 @@ const { sendInternalError } = require('../utils/sendInternalError');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { logAudit } = require('../services/auditService');
 const { appendFromActor } = require('../services/auditLog.service');
+const { assertDistinctApprover } = require('../services/approvalPolicy.service');
+const { hasColumn } = require('../services/inventoryAdjustmentLedger');
 const {
   toCents,
   fromCents,
@@ -127,6 +129,14 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             err.code = 'INVOICE_CANCELLED';
             throw err;
           }
+
+          // P1-6: whoever created the sale cannot approve its own refund. The guard
+          // runs before the first write, so a rejection leaves no partial row.
+          const approval = assertDistinctApprover({
+            actor: req.user,
+            creatorId: origDoc.cashier_user_id ?? null,
+            action: 'cash refund',
+          });
 
           const { returnWindowHours } = getReturnPolicySettings(db);
           const rawDate = origDoc.date || origDoc.createdAt;
@@ -1192,8 +1202,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             metadata: returnMetadata,
           };
 
+          // P1-6: the approver of this reversal is the acting user, and it is only
+          // recorded once the guard above has accepted the separation of duties.
+          const stampApproverId = hasColumn(db, 'documents', 'approver_id');
           db.prepare(
-            'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id${
+              stampApproverId ? ', approver_id' : ''
+            }) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${stampApproverId ? ', ?' : ''})`
           ).run(
             resultDoc.id,
             resultDoc.type,
@@ -1204,7 +1219,8 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             JSON.stringify(resultDoc.details),
             JSON.stringify(resultDoc.metadata),
             idempotencyKey,
-            verifiedActorId
+            verifiedActorId,
+            ...(stampApproverId ? [verifiedActorId] : [])
           );
 
           if (stockUpdates.length > 0) {
@@ -1310,6 +1326,10 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               refundAmount: fromCents(refundAmountCents),
               refundMethod: refundMethod || null,
               items: items.map(it => ({ id: it.productId ?? it.id, qty: it.returnQty ?? it.qty })),
+              // P1-6: approver vs creator of the reversed document.
+              approverId: approval.approverId ?? null,
+              creatorId: approval.creatorId ?? null,
+              approverPrivileged: Boolean(approval.exempt),
             },
           });
         })();
@@ -1338,6 +1358,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           forcedCreditOverride: Boolean(resultDoc.metadata?.forcedCreditOverride),
         });
       } catch (error) {
+        if (error && error.code === 'SELF_APPROVAL_FORBIDDEN') {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_APPROVAL_FORBIDDEN',
+            error: error.message,
+          });
+        }
         if (isStockLedgerError(error)) {
           return res.status(500).json({
             error: 'فشل تسجيل إرجاع المخزون في الدفتر؛ تم إلغاء عملية المرتجع.',
@@ -1460,6 +1487,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           let linkedPriorRefundedCents = 0;
           let linkedOrigTvaEnabled = false;
           let linkedOrigTvaMode = null;
+          let quickApproval = null;
           if (originalDocId) {
             const origDoc = db
               .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
@@ -1474,6 +1502,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             if (origDoc.status === 'cancelled') {
               throw new AppError('لا يمكن الإرجاع من فاتورة بيع ملغاة', 400, 'INVOICE_CANCELLED');
             }
+
+            // P1-6: a cashier may not refund a sale they created (manager/admin exempt).
+            quickApproval = assertDistinctApprover({
+              actor: req.user,
+              creatorId: origDoc.cashier_user_id ?? null,
+              action: 'cash refund',
+            });
             const rawDate = origDoc.date || origDoc.createdAt;
             const saleDate = parseSaleTimestampUtc(rawDate);
             const windowMs = returnWindowHours * 60 * 60 * 1000;
@@ -2053,8 +2088,11 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             ...(clientDocId && typeof clientDocId === 'string' ? { clientDocId } : {}),
           };
 
+          const stampApproverId = hasColumn(db, 'documents', 'approver_id');
           db.prepare(
-            'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id${
+              stampApproverId ? ', approver_id' : ''
+            }) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${stampApproverId ? ', ?' : ''})`
           ).run(
             docId,
             'return',
@@ -2065,7 +2103,8 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             JSON.stringify(docDetails),
             JSON.stringify(returnMetadata),
             idempotencyKey,
-            verifiedActorId
+            verifiedActorId,
+            ...(stampApproverId ? [verifiedActorId] : [])
           );
 
           const insertDocItem = db.prepare(
@@ -2129,6 +2168,10 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             {
               amount: refundAmount,
               items: returnDetails.map(i => ({ id: i.productId, qty: i.returnQty })),
+              // P1-6: who approved this reversal, and who created the sale it reverses.
+              approverId: quickApproval ? (quickApproval.approverId ?? null) : null,
+              creatorId: quickApproval ? (quickApproval.creatorId ?? null) : null,
+              approverPrivileged: Boolean(quickApproval && quickApproval.exempt),
             },
             req.ip
           );
@@ -2158,6 +2201,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           ...(idMap ? { idMap } : {}),
         });
       } catch (error) {
+        if (error && error.code === 'SELF_APPROVAL_FORBIDDEN') {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_APPROVAL_FORBIDDEN',
+            error: error.message,
+          });
+        }
         if (isStockLedgerError(error)) {
           return res.status(500).json({
             error: 'فشل تسجيل حركة المخزون للمرتجع السريع.',
