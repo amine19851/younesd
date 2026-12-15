@@ -3,6 +3,9 @@ const THROTTLE = {
   USER_BASE_LOCK_MS: 30000,
   USER_MAX_LOCK_MS: 900000,
   USER_IDLE_RESET_MS: 1800000, // 30 min
+  USER_GLOBAL_THRESHOLD: 10,
+  USER_GLOBAL_WINDOW_MS: 1800000, // 30 min
+  USER_GLOBAL_LOCK_MS: 900000, // 15 min
   IP_THRESHOLD: 20,
   IP_WINDOW_MS: 600000, // 10 min
   IP_LOCK_MS: 900000,
@@ -49,11 +52,12 @@ function checkLoginRateLimit(db, userId, ip, now = Date.now()) {
     const normIp = normalizeIp(ip);
     const normUser = normalizeUserKey(userId);
     const userKey = `u:${normUser}|${normIp}`;
+    const globalUserKey = `user:${normUser}`;
     const ipKey = `ip:${normIp}`;
 
     const rows = db
-      .prepare('SELECT locked_until_ms FROM login_attempts WHERE key IN (?, ?)')
-      .all(userKey, ipKey);
+      .prepare('SELECT locked_until_ms FROM login_attempts WHERE key IN (?, ?, ?)')
+      .all(userKey, globalUserKey, ipKey);
 
     let retryAfterMs = 0;
 
@@ -82,6 +86,7 @@ function recordFailedAttempt(db, userId, ip, now = Date.now()) {
     const normIp = normalizeIp(ip);
     const normUser = normalizeUserKey(userId);
     const userKey = `u:${normUser}|${normIp}`;
+    const globalUserKey = `user:${normUser}`;
     const ipKey = `ip:${normIp}`;
 
     const tx = db.transaction(() => {
@@ -127,7 +132,35 @@ function recordFailedAttempt(db, userId, ip, now = Date.now()) {
         insertOrUpdate.run(userKey, count, windowStart, lockedUntil, now);
       }
 
-      // 2) IP KEY
+      // 2) GLOBAL USER KEY (cross-IP brute-force protection)
+      let gRow = getRow.get(globalUserKey);
+      if (!gRow || gRow.locked_until_ms <= now) {
+        let count = 0;
+        let windowStart = now;
+
+        if (gRow) {
+          if (
+            now - gRow.window_start_ms > THROTTLE.USER_GLOBAL_WINDOW_MS ||
+            (gRow.locked_until_ms > 0 && gRow.locked_until_ms <= now)
+          ) {
+            count = 0;
+            windowStart = now;
+          } else {
+            count = gRow.fail_count;
+            windowStart = gRow.window_start_ms;
+          }
+        }
+
+        count += 1;
+        let lockedUntil = 0;
+        if (count >= THROTTLE.USER_GLOBAL_THRESHOLD) {
+          lockedUntil = now + THROTTLE.USER_GLOBAL_LOCK_MS;
+        }
+
+        insertOrUpdate.run(globalUserKey, count, windowStart, lockedUntil, now);
+      }
+
+      // 3) IP KEY
       let ipRow = getRow.get(ipKey);
       if (!ipRow || ipRow.locked_until_ms <= now) {
         let count = 0;
@@ -172,7 +205,8 @@ function clearAttempts(db, userId, ip) {
     const normIp = normalizeIp(ip);
     const normUser = normalizeUserKey(userId);
     const userKey = `u:${normUser}|${normIp}`;
-    db.prepare('DELETE FROM login_attempts WHERE key = ?').run(userKey);
+    const globalUserKey = `user:${normUser}`;
+    db.prepare('DELETE FROM login_attempts WHERE key IN (?, ?)').run(userKey, globalUserKey);
   } catch (err) {
     console.error('Login throttle clear failed:', err);
   }

@@ -155,15 +155,15 @@ describe('loginThrottle service', () => {
 
   test('cleanupOldAttempts removes rows older than 24h', () => {
     let now = 1000000;
-    recordFailedAttempt(db, 1, '10.0.0.6', now); // creates 2 rows
-    recordFailedAttempt(db, 2, '10.0.0.7', now + 86400000); // 2 more rows, 24h later
+    recordFailedAttempt(db, 1, '10.0.0.6', now); // creates 3 rows (u:, user:, ip:)
+    recordFailedAttempt(db, 2, '10.0.0.7', now + 86400000); // 3 more rows, 24h later
 
     // simulate now being 24h + 1ms after first
     const changes = cleanupOldAttempts(db, now + 86400001);
-    expect(changes).toBe(2); // should remove the 2 rows from the first attempt
+    expect(changes).toBe(3); // should remove the 3 rows from the first attempt
 
     const remaining = db.prepare('SELECT COUNT(*) as c FROM login_attempts').get();
-    expect(remaining.c).toBe(2);
+    expect(remaining.c).toBe(3);
   });
 
   test('fail-closed handles database errors', () => {
