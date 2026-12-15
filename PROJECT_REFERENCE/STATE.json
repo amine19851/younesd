@@ -386,7 +386,8 @@
       "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
       "server/migrations/0047_import_batch_tracking.sql",
       "server/migrations/0048_scale_products_sync_indexes.sql",
-      "server/migrations/0049_negative_stock_policy.sql"
+      "server/migrations/0049_negative_stock_policy.sql",
+      "server/migrations/0050_audit_log.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -404,8 +405,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0049_negative_stock_policy.sql",
-    "migratedSchemaFilesCount": 50
+    "latestMigrationFile": "server/migrations/0050_audit_log.sql",
+    "migratedSchemaFilesCount": 51
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -698,7 +699,8 @@
       "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
       "server/migrations/0047_import_batch_tracking.sql",
       "server/migrations/0048_scale_products_sync_indexes.sql",
-      "server/migrations/0049_negative_stock_policy.sql"
+      "server/migrations/0049_negative_stock_policy.sql",
+      "server/migrations/0050_audit_log.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -713,8 +715,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0049_negative_stock_policy.sql",
-    "migratedSchemaFilesCount": 50,
+    "latestMigrationFile": "server/migrations/0050_audit_log.sql",
+    "migratedSchemaFilesCount": 51,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },
