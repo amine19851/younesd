@@ -1,13 +1,32 @@
 const crypto = require('crypto');
 
 /**
- * Audit trail primitives (P1-5).
+ * Audit trail primitives (P1-5, hardened by the P1-5 follow-up).
  *
  * Rows live in `audit_log` (server/migrations/0050_audit_log.sql) and are made
  * immutable by SQLite triggers. Each row also carries a hash that chains to the
  * previous row, so removing a trigger by hand — or editing the .sqlite file —
  * still leaves a verifiable trace of what changed.
+ *
+ * The chain is versioned and keyed (HMAC-SHA256, scheme prefix `h1:`):
+ * - rows written from now on store `h1:<hex>`, computed with AUDIT_CHAIN_KEY,
+ *   a server secret that never enters the database and is never logged;
+ * - legacy rows (bare 64-char hex, written before the keying change) keep
+ *   verifying with the plain-sha256 path, so history is never rewritten;
+ * - the scheme is monotonic: once the chain reaches `h1:` there is no way back,
+ *   so an attacker without the key cannot demote keyed rows to legacy format.
+ *
+ * Without the key, recomputing the chain after an edit is impossible, which is
+ * exactly what verifyChain() checks at boot, on /api/health and periodically.
  */
+
+const { AUDIT_CHAIN_KEY } = require('../config/env');
+
+/** Scheme prefix stored on keyed rows, e.g. `h1:<64 hex>`. */
+const HASH_SCHEME = 'h1';
+const KEYED_PREFIX = HASH_SCHEME + ':';
+/** Prefixes reserved for future schemes (kept out of the legacy hex path). */
+const RESERVED_PREFIX_RE = /^h\d+:/;
 
 function stablePayload(payload) {
   if (payload === null || payload === undefined) return '';
@@ -18,8 +37,8 @@ function stablePayload(payload) {
   return JSON.stringify(normalised);
 }
 
-function computeHash({ prevHash, at, actorId, action, entity, entityId, payloadJson }) {
-  const material = [
+function chainMaterial({ prevHash, at, actorId, action, entity, entityId, payloadJson }) {
+  return [
     prevHash || '',
     at,
     actorId === null || actorId === undefined ? '' : String(actorId),
@@ -28,7 +47,20 @@ function computeHash({ prevHash, at, actorId, action, entity, entityId, payloadJ
     entityId === null || entityId === undefined ? '' : String(entityId),
     payloadJson || '',
   ].join('|');
-  return crypto.createHash('sha256').update(material).digest('hex');
+}
+
+/**
+ * Legacy scheme (plain sha256, no key, no prefix). Kept unchanged so rows
+ * written before the keyed scheme still verify. New rows must not use it.
+ */
+function computeHash(parts) {
+  return crypto.createHash('sha256').update(chainMaterial(parts)).digest('hex');
+}
+
+/** Current scheme: keyed HMAC-SHA256, stored as `h1:<hex>`. */
+function computeKeyedHash(parts, key = AUDIT_CHAIN_KEY) {
+  const hex = crypto.createHmac('sha256', key).update(chainMaterial(parts)).digest('hex');
+  return KEYED_PREFIX + hex;
 }
 
 function lastHash(db) {
@@ -37,7 +69,7 @@ function lastHash(db) {
 }
 
 /**
- * Append one entry. Returns the stored row (id + hash).
+ * Append one entry. Returns the stored row (id + hash + prevHash).
  * Throws when the table is missing or the insert is rejected.
  */
 function appendAudit(db, entry) {
@@ -50,7 +82,7 @@ function appendAudit(db, entry) {
 
   const payloadJson = stablePayload(entry.payload);
   const prevHash = lastHash(db);
-  const hash = computeHash({
+  const hash = computeKeyedHash({
     prevHash,
     at,
     actorId,
@@ -81,10 +113,18 @@ function appendAudit(db, entry) {
 }
 
 /**
- * Recompute the whole chain. Any edited, reordered or removed row makes
- * `ok` false and names the first broken id.
+ * Recompute the whole chain. Any edited, reordered, removed or downgraded row
+ * makes `ok` false and names the first broken id.
+ *
+ * Options:
+ * - chainKey: override the HMAC key (tests and offline verification only);
+ * - schemes:  true adds a `schemes: { legacy, h1 }` breakdown to the result.
+ *   The breakdown is only auto-added when the chain contains legacy rows: a
+ *   pure keyed chain keeps the exact historical result shape so existing
+ *   `toEqual` contracts stay valid.
  */
-function verifyChain(db) {
+function verifyChain(db, options = {}) {
+  const key = options.chainKey || AUDIT_CHAIN_KEY;
   const rows = db
     .prepare(
       `SELECT id, at, actor_id, action, entity, entity_id, payload_json, prev_hash, hash
@@ -94,10 +134,40 @@ function verifyChain(db) {
 
   let expectedPrev = null;
   let checked = 0;
+  let legacyRows = 0;
+  let keyedRows = 0;
+
+  const schemes = () => ({ legacy: legacyRows, h1: keyedRows });
+  const broken = rowId => {
+    const result = { ok: false, checked, firstBrokenId: rowId };
+    if (options.schemes) result.schemes = schemes();
+    return result;
+  };
 
   for (const row of rows) {
     checked += 1;
-    const expected = computeHash({
+    const stored = typeof row.hash === 'string' ? row.hash : '';
+    const isKeyed = stored.startsWith(KEYED_PREFIX);
+    const isLegacy = /^[0-9a-f]{64}$/.test(stored);
+
+    if (isKeyed) keyedRows += 1;
+    else if (isLegacy) legacyRows += 1;
+
+    // Scheme monotonicity: a legacy-format row AFTER a keyed row can only mean
+    // someone recomputed (and demoted) the chain without the HMAC key.
+    if (isLegacy && keyedRows > 0) {
+      return broken(row.id);
+    }
+    // Anything that is neither `h1:<hex>` nor a bare 64-char hex is invalid.
+    if (!isKeyed && !isLegacy) {
+      return broken(row.id);
+    }
+    // Reserved future prefixes (e.g. h2:) are not valid in a h1/legacy chain.
+    if (RESERVED_PREFIX_RE.test(stored) && !isKeyed) {
+      return broken(row.id);
+    }
+
+    const parts = {
       prevHash: expectedPrev,
       at: row.at,
       actorId: row.actor_id,
@@ -105,15 +175,19 @@ function verifyChain(db) {
       entity: row.entity,
       entityId: row.entity_id,
       payloadJson: row.payload_json || '',
-    });
+    };
+    const expected = isKeyed ? computeKeyedHash(parts, key) : computeHash(parts);
 
     if ((row.prev_hash || null) !== expectedPrev || row.hash !== expected) {
-      return { ok: false, checked, firstBrokenId: row.id };
+      return broken(row.id);
     }
     expectedPrev = row.hash;
   }
 
-  return { ok: true, checked, firstBrokenId: null };
+  const result = { ok: true, checked, firstBrokenId: null };
+  if (options.schemes) result.schemes = schemes();
+  else if (legacyRows > 0) result.schemes = schemes();
+  return result;
 }
 
 /**
@@ -206,13 +280,123 @@ function assertSealedLedgerReady(db, options = {}) {
   return { ready: false, ledgerTable: false, moneySchema: true, skipped: null };
 }
 
+/**
+ * Chain-integrity guard (P1-5 follow-up), runs right after
+ * assertSealedLedgerReady at boot:
+ * - production: throws an Error with code AUDIT_CHAIN_BROKEN when the keyed
+ *   chain does not verify, so a tampered file cannot keep serving;
+ * - development/test: logs one error through logger.error and continues.
+ * A missing ledger table is not a chain break here (the boot guard above owns
+ * that case), so a bare database verifies clean.
+ */
+function assertChainIntact(db, options = {}) {
+  const env = options.env || process.env.NODE_ENV || 'development';
+  const logger = options.logger || console;
+  const logError = message => {
+    if (typeof logger.error === 'function') logger.error('[audit] ' + message);
+    else console.error('[audit] ' + message);
+  };
+
+  if (!hasSealedLedger(db)) {
+    return { ok: true, checked: 0, firstBrokenId: null, skipped: 'no audit_log table' };
+  }
+
+  const result = verifyChain(db, options.chainKey ? { chainKey: options.chainKey } : {});
+  if (result.ok) return result;
+
+  const message =
+    `SEALED AUDIT LEDGER INTEGRITY ALARM: the audit_log hash chain is broken at row ` +
+    `${result.firstBrokenId} (${result.checked} rows checked). The database file may have been ` +
+    `tampered with; rows written with the keyed h1 scheme can only be recomputed with ` +
+    `AUDIT_CHAIN_KEY.`;
+
+  if (env === 'production') {
+    const error = new Error(message);
+    error.code = 'AUDIT_CHAIN_BROKEN';
+    error.firstBrokenId = result.firstBrokenId;
+    throw error;
+  }
+
+  logError(message);
+  return result;
+}
+
+const DEFAULT_CHAIN_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+
+/**
+ * Periodic chain re-check for a running server. Never throws and never kills
+ * the process: it logs one alarm per distinct break (deduped by the first
+ * broken row id, reset once the chain verifies again) and stays silent while
+ * healthy. Returns { timer, stop, checkOnce }.
+ */
+function startChainIntegrityWatch(db, options = {}) {
+  const env = options.env || process.env.NODE_ENV || 'development';
+  const logger = options.logger || console;
+  const intervalMs =
+    Number.isInteger(options.intervalMs) && options.intervalMs > 0
+      ? options.intervalMs
+      : DEFAULT_CHAIN_CHECK_INTERVAL_MS;
+
+  let lastAlarmId = null;
+
+  const checkOnce = () => {
+    try {
+      const result = verifyChain(db);
+      if (result.ok) {
+        lastAlarmId = null;
+        return result;
+      }
+      if (result.firstBrokenId !== lastAlarmId) {
+        lastAlarmId = result.firstBrokenId;
+        const message =
+          `SEALED AUDIT LEDGER INTEGRITY ALARM: the audit_log hash chain is broken at row ` +
+          `${result.firstBrokenId} (${result.checked} rows checked). The database file may have ` +
+          `been tampered with. Production boot would refuse to serve on such a chain.`;
+        if (typeof logger.error === 'function') logger.error('[audit] ' + message);
+        else console.error('[audit] ' + message);
+      }
+      return result;
+    } catch (error) {
+      if (typeof logger.error === 'function') {
+        logger.error('[audit] chain integrity check failed: ' + error.message);
+      }
+      return { ok: false, checked: 0, firstBrokenId: null, error: error.message };
+    }
+  };
+
+  const timer = setInterval(checkOnce, intervalMs);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  return { timer, stop: () => clearInterval(timer), checkOnce, env };
+}
+
+/**
+ * Health-probe summary for /api/health: 'ok', 'missing', 'broken' or
+ * 'unknown'. Exposes only the state word: never hashes, row ids or contents.
+ */
+function ledgerHealth(db) {
+  try {
+    if (!hasSealedLedger(db)) return 'missing';
+    return verifyChain(db).ok ? 'ok' : 'broken';
+  } catch {
+    return 'unknown';
+  }
+}
+
 module.exports = {
   appendAudit,
   appendFromActor,
   verifyChain,
   computeHash,
+  computeKeyedHash,
   stablePayload,
   hasSealedLedger,
   hasMoneySchema,
   assertSealedLedgerReady,
+  assertChainIntact,
+  startChainIntegrityWatch,
+  ledgerHealth,
+  HASH_SCHEME,
+  KEYED_PREFIX,
+  DEFAULT_CHAIN_CHECK_INTERVAL_MS,
 };

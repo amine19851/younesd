@@ -53,7 +53,9 @@ describe('P1-5 wiring: money and permission events reach the sealed ledger', () 
     expect(payload.amount).toBe(500);
     expect(stored.entity).toBe('document');
     expect(stored.entity_id).toBe('unit-1');
-    expect(stored.hash).toMatch(/^[a-f0-9]{64}$/);
+    // P1-5 hardening: new rows are keyed (h1:) rows; legacy rows stayed bare hex.
+    expect(stored.hash).toMatch(/^h1:[a-f0-9]{64}$/);
+    expect(stored.prev_hash === null || /^(h1:)?[a-f0-9]{64}$/.test(stored.prev_hash)).toBe(true);
   });
 
   test('PUT /users/:id role change is sealed atomically', async () => {
