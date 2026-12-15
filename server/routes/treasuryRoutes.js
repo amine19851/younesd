@@ -462,6 +462,22 @@ router.post(
           { reason: reason || '', writeOffAmount: writeOffVal, date: effectiveDate },
           req.ip
         );
+        // P1-5: writing off an asset moves money — sealed in the same transaction.
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || 'system',
+          action: 'ASSET_DISPOSED',
+          entityType: 'fixed_asset',
+          entityId: assetId,
+          ip: req.ip,
+          details: {
+            reason: reason || '',
+            writeOffAmount: writeOffVal,
+            date: effectiveDate,
+            documentId: newDoc?.id || null,
+            entryCount: Array.isArray(entries) ? entries.length : 0,
+          },
+        });
+
         idem.record(idempotencyKey, assetId);
       })();
     } catch (err) {
@@ -997,6 +1013,24 @@ router.post(
             { amount: numAmount, paymentSource: effectiveSource, paymentId: payment.id },
             req.ip
           );
+        }
+
+        // P1-5: only a payment that actually applied is sealed (a replayed
+        // idempotency key inserts nothing and must not create a ledger row).
+        if (paymentApplied) {
+          appendFromActor(db, {
+            actor: req.user?.username || req.user?.fullName || 'system',
+            action: 'LOAN_PAYMENT',
+            entityType: 'loan',
+            entityId: String(id),
+            ip: req.ip,
+            details: {
+              paymentId: payment.id,
+              amount: Number(payment.amount) || 0,
+              paymentSource: effectiveSource,
+              documentId: newDoc?.id || (payment?.id ? `DOC-LPAY-${payment.id}` : null),
+            },
+          });
         }
 
         idem.record(idempotencyKey, payment.id);

@@ -216,3 +216,77 @@ describe('P1-5 money paths: refunds and expenses are sealed', () => {
     expect(verifyChain(db).ok).toBe(true);
   });
 });
+
+describe('P1-5 money paths: loan payments and asset disposals are sealed', () => {
+  beforeAll(() => {
+    ensureCashier();
+    openShiftFor(CASHIER_ID);
+
+    db.prepare('DELETE FROM loan_payments WHERE loan_id = ?').run('loan-p15-01');
+    db.prepare('DELETE FROM loans WHERE id = ?').run('loan-p15-01');
+    db.prepare(
+      `INSERT INTO loans (id, employeeName, issueDate, totalAmount, totalAmountCents, paidAmount, paidAmountCents, status, notes)
+       VALUES ('loan-p15-01', 'P15 Employee', '2026-11-01', 10000, 1000000, 0, 0, 'active', '')`
+    ).run();
+
+    db.prepare('DELETE FROM fixed_assets WHERE id = ?').run('asset-p15-01');
+    db.prepare(
+      `INSERT INTO fixed_assets (id, name, category, purchaseDate, purchaseValue, purchaseValueCents,
+        salvageValue, salvageValueCents, usefulLifeMonths, accumulatedDepreciation,
+        accumulatedDepreciationCents, lastDepreciationDate, status)
+       VALUES ('asset-p15-01', 'P15 Asset', 'equipment', '2026-01-01', 1000, 100000, 0, 0, 12, 0, 0, '2026-01-01', 'active')`
+    ).run();
+  });
+
+  test('POST /api/loans/:id/payment seals exactly one LOAN_PAYMENT (replays seal nothing)', async () => {
+    const body = {
+      idempotencyKey: 'p15-loan-pay-1',
+      paymentSource: 'cash',
+      payment: { id: 'p15-payment-1', date: '2026-12-15', amount: 1000, notes: 'instalment' },
+    };
+
+    const first = await request(app)
+      .post('/api/loans/loan-p15-01/payment')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .send(body);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.applied).toBe(true);
+
+    const sealed = sealedRows('LOAN_PAYMENT').filter(r => r.entity_id === 'loan-p15-01');
+    expect(sealed).toHaveLength(1);
+    expect(JSON.parse(sealed[0].payload_json).amount).toBe(1000);
+
+    const replay = await request(app)
+      .post('/api/loans/loan-p15-01/payment')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .send(body);
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.duplicate).toBe(true);
+    expect(sealedRows('LOAN_PAYMENT').filter(r => r.entity_id === 'loan-p15-01')).toHaveLength(1);
+    expect(verifyChain(db).ok).toBe(true);
+  });
+
+  test('POST /api/assets/:id/dispose seals an ASSET_DISPOSED event', async () => {
+    const res = await request(app)
+      .post('/api/assets/asset-p15-01/dispose')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .send({
+        idempotencyKey: 'p15-asset-dispose-1',
+        date: '2026-12-15',
+        reason: 'damaged beyond repair',
+        writeOffAmount: 500,
+      });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const sealed = sealedRows('ASSET_DISPOSED').filter(r => r.entity_id === 'asset-p15-01');
+    expect(sealed).toHaveLength(1);
+    const payload = JSON.parse(sealed[0].payload_json);
+    expect(payload.reason).toBe('damaged beyond repair');
+    expect(payload.writeOffAmount).toBe(500);
+    expect(verifyChain(db).ok).toBe(true);
+  });
+});
