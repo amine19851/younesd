@@ -321,7 +321,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-14T02:22:16.109Z",
+    "measuredAt": "2026-12-15T06:29:53.652Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -387,7 +387,10 @@
       "server/migrations/0047_import_batch_tracking.sql",
       "server/migrations/0048_scale_products_sync_indexes.sql",
       "server/migrations/0049_negative_stock_policy.sql",
-      "server/migrations/0050_audit_log.sql"
+      "server/migrations/0050_audit_log.sql",
+      "server/migrations/0051_approvals.sql",
+      "server/migrations/0052_audit_chain_continuity.sql",
+      "server/migrations/0053_quick_return_ceiling_indexes.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -405,8 +408,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0050_audit_log.sql",
-    "migratedSchemaFilesCount": 51
+    "latestMigrationFile": "server/migrations/0053_quick_return_ceiling_indexes.sql",
+    "migratedSchemaFilesCount": 54
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -477,23 +480,23 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 0,
     "measuredTscErrors": 0,
-    "testFiles": 398,
-    "tests": 2558,
+    "testFiles": 407,
+    "tests": 2649,
     "testsSkipped": 0,
-    "coverageLines": 77.18,
-    "coverageStatements": 76.12,
-    "coverageFunctions": 71.28,
-    "coverageBranches": 65.75,
+    "coverageLines": 77.89,
+    "coverageStatements": 76.78,
+    "coverageFunctions": 71.96,
+    "coverageBranches": 66.72,
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-14T02:22:16.109Z",
+    "timestamp": "2026-12-15T06:29:53.652Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-14T02:22:16.109Z",
+    "lastMeasuredAt": "2026-12-15T06:29:53.652Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "e0b1d4b",
+    "lastMeasuredSha": "11d01bf",
     "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
@@ -702,7 +705,8 @@
       "server/migrations/0049_negative_stock_policy.sql",
       "server/migrations/0050_audit_log.sql",
       "server/migrations/0051_approvals.sql",
-      "server/migrations/0052_audit_chain_continuity.sql"
+      "server/migrations/0052_audit_chain_continuity.sql",
+      "server/migrations/0053_quick_return_ceiling_indexes.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -717,8 +721,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0052_audit_chain_continuity.sql",
-    "migratedSchemaFilesCount": 53,
+    "latestMigrationFile": "server/migrations/0053_quick_return_ceiling_indexes.sql",
+    "migratedSchemaFilesCount": 54,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },

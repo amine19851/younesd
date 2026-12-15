@@ -30,7 +30,40 @@ describe('Phase 3 Accounting, Returns TVA, Shifts, Suppliers & Mobile Sync Fixes
       expect(prodRes.status).toBe(200);
       const prodId = prodRes.body.product.id;
 
+      // Clean default policy so safe single cap (2000 DZD) applies
+      db.prepare("DELETE FROM settings WHERE key = 'quickReturnMaxCashDzd'").run();
+      const argon2 = require('argon2');
+      const supPinHash = await argon2.hash('7788');
+      const adminRoleRow = db.prepare("SELECT id FROM roles WHERE name = 'admin'").get();
+      db.prepare(
+        `INSERT OR REPLACE INTO users (id, username, full_name, role_id, pin_hash, is_active, token_version, created_at)
+         VALUES (9891, 'p3_sup', 'Phase3 Supervisor', ?, ?, 1, 1, '2026-01-01T00:00:00Z')`
+      ).run(adminRoleRow ? adminRoleRow.id : 1, supPinHash);
+
       // Return using packTier price (5400 HT) -> +19% exclusive TVA = 1026 -> 6426 -> 5 DA settlement = 6430
+      // Both directions (Decision Lock #7):
+      // 1) Cashier 6430 DZD WITHOUT supervisorPin -> 403 QUICK_RETURN_LIMIT_EXCEEDED
+      const blockedRetRes = await request(app)
+        .post('/api/returns/quick')
+        .set('x-test-role', 'cashier')
+        .send({
+          clientDocId: 'TMP-RET-CLIENT-BLOCKED',
+          idempotencyKey: 'idem-p3-qret-tva-nopin-1',
+          refundMethod: 'cash',
+          cart: [
+            {
+              id: prodId,
+              qty: 1,
+              packBarcode: '6138800001001-P6',
+              price: 5400,
+              priceCents: 540000,
+            },
+          ],
+        });
+      expect(blockedRetRes.status).toBe(403);
+      expect(blockedRetRes.body.code).toBe('QUICK_RETURN_LIMIT_EXCEEDED');
+
+      // 2) Same 6430 DZD WITH valid supervisorPin -> 200 success with override audit metadata
       const retRes = await request(app)
         .post('/api/returns/quick')
         .set('x-test-role', 'cashier')
@@ -38,6 +71,7 @@ describe('Phase 3 Accounting, Returns TVA, Shifts, Suppliers & Mobile Sync Fixes
           clientDocId: 'TMP-RET-CLIENT-1',
           idempotencyKey: 'idem-p3-qret-tva-1',
           refundMethod: 'cash',
+          supervisorPin: '7788',
           cart: [
             {
               id: prodId,
@@ -51,6 +85,9 @@ describe('Phase 3 Accounting, Returns TVA, Shifts, Suppliers & Mobile Sync Fixes
 
       expect(retRes.status).toBe(200);
       expect(retRes.body.success).toBe(true);
+      expect(retRes.body.document.metadata.approvedById).toBe(9891);
+      expect(retRes.body.document.metadata.approvedByName).toBe('Phase3 Supervisor');
+      expect(retRes.body.document.metadata.liftedCeilings).toEqual(['single', 'daily']);
       expect(retRes.body.idMap['TMP-RET-CLIENT-1']).toBe(retRes.body.document.id);
       expect(retRes.body.document.clientDocId).toBe('TMP-RET-CLIENT-1');
       expect(retRes.body.document.details.taxAmountCents).toBeGreaterThan(0);

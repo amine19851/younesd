@@ -4,8 +4,10 @@ const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { randomUUID: uuidv4 } = require('crypto');
 const { idem } = require('../services/idempotencyService');
-const { toCents, fromCents, addCents, mulCents } = require('../money');
+const { toCents, fromCents, addCents, subCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { settleSupplierInvoiceRowInTx } = require('../services/purchaseService');
+const AppError = require('../errors/AppError');
 const {
   assertValidQuantityValue,
   isFractionalUnitType,
@@ -354,34 +356,14 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       }
     }
 
-    const supplier = db
-      .prepare('SELECT id, name, balanceCents, isArchived, status FROM suppliers WHERE id = ?')
-      .get(id);
-    if (!supplier) {
-      return res.status(404).json({ success: false, error: 'Supplier not found' });
-    }
-    if (supplier.isArchived === 1 || supplier.status === 'archived') {
-      return res.status(400).json({
-        success: false,
-        code: 'SUPPLIER_ARCHIVED',
-        error: `المورد "${supplier.name}" مؤرشف ولا يمكن تسجيل مدفوعات له`,
-      });
-    }
-
-    const currentBalanceCents = supplier.balanceCents ?? 0;
     const allowAdvancePayment = Boolean(req.body.allowAdvancePayment || req.body.allowOverpayment);
-    if (paymentAmountCents > Math.max(0, currentBalanceCents) && !allowAdvancePayment) {
-      return res.status(400).json({
-        success: false,
-        code: 'PAYMENT_EXCEEDS_BALANCE',
-        error: `المبلغ المطلوب سداده (${fromCents(paymentAmountCents)} دج) يتجاوز رصيد المورد المستحق (${fromCents(currentBalanceCents)} دج)`,
-      });
-    }
+    const incomingAllocations = Array.isArray(req.body.allocatedInvoices)
+      ? req.body.allocatedInvoices
+      : [];
+    const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
+    const nowStr = getNowAlgiersStamp();
+    const totalAmount = fromCents(paymentAmountCents);
 
-    const paymentMetadata = {
-      supplierId: id,
-      ...(req.body.paymentMethod != null ? { paymentMethod: methodNorm } : {}),
-    };
     const candidateUserId = req.user?.id ?? req.user?.uid ?? null;
     const verifiedUserId =
       candidateUserId !== null &&
@@ -389,50 +371,188 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateUserId)
         ? candidateUserId
         : null;
-    if (creditAccount === 'Cash') {
-      const shiftLookupId = verifiedUserId ?? candidateUserId;
-      const shift = shiftLookupId
-        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-            db
-          ).findOpenShiftForCashier(shiftLookupId)
-        : undefined;
-      if (shift) paymentMetadata.shiftId = shift.id;
-    }
+    const actorName = req.user?.username || req.user?.fullName || 'system';
 
-    const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
-    const nowStr = getNowAlgiersStamp();
-    const totalAmount = fromCents(paymentAmountCents);
-
-    const details = {
-      source: 'Supplier Payment',
-      amountCents: paymentAmountCents,
-      amount: totalAmount,
-      paymentMethod: methodNorm,
-      creditAccount,
-      reference: reference || null,
-      supplierId: id,
-      supplierName: supplier.name,
-    };
-
-    const resultPayload = {
-      docId,
-      reference: reference || null,
-      supplierId: id,
-      amountCents: paymentAmountCents,
-      paymentMethod: methodNorm,
-    };
+    let replayPayload = null;
+    let finalResponsePayload = null;
+    let updatedSupplier = null;
+    let updatedInvoices = [];
 
     db.transaction(() => {
-      // 1. Update supplier balance (reduce debt)
-      db.prepare(
-        `
-        UPDATE suppliers 
-        SET balanceCents = balanceCents - ?, updated_at = datetime('now') 
-        WHERE id = ?
-      `
-      ).run(paymentAmountCents, id);
+      if (idempotencyKey) {
+        const innerSeen = idem.findOp(idempotencyKey);
+        if (innerSeen) {
+          replayPayload = JSON.parse(innerSeen.result_payload);
+          return;
+        }
+      }
 
-      // 2. Insert document
+      const supplier = db
+        .prepare('SELECT id, name, balanceCents, isArchived, status FROM suppliers WHERE id = ?')
+        .get(id);
+      if (!supplier) {
+        throw new AppError('Supplier not found', 404, 'SUPPLIER_NOT_FOUND');
+      }
+      if (supplier.isArchived === 1 || supplier.status === 'archived') {
+        throw new AppError(
+          `المورد "${supplier.name}" مؤرشف ولا يمكن تسجيل مدفوعات له`,
+          400,
+          'SUPPLIER_ARCHIVED'
+        );
+      }
+
+      // Apply any allocated invoice updates atomically inside this same transaction via conditional SQL
+      let totalInvoiceRoundingDeltaCents = 0;
+      let totalAllocatedCents = 0;
+      if (incomingAllocations.length > 0) {
+        for (const alloc of incomingAllocations) {
+          const invId = alloc?.invoiceId;
+          const allocCents =
+            alloc?.allocatedAmountCents !== undefined && alloc?.allocatedAmountCents !== null
+              ? Number(alloc.allocatedAmountCents)
+              : alloc?.allocatedAmount !== undefined && alloc?.allocatedAmount !== null
+                ? toCents(Number(alloc.allocatedAmount))
+                : alloc?.amount !== undefined && alloc?.amount !== null
+                  ? toCents(Number(alloc.amount))
+                  : NaN;
+          if (!invId || !Number.isInteger(allocCents) || allocCents <= 0) {
+            throw new AppError('بيانات تخصيص الفاتورة غير صالحة', 400, 'INVALID_ALLOCATION');
+          }
+          totalAllocatedCents = addCents(totalAllocatedCents, allocCents);
+          const settleRes = settleSupplierInvoiceRowInTx(db, {
+            invoiceId: invId,
+            supplierId: id,
+            allocatedAmountCents: allocCents,
+          });
+          totalInvoiceRoundingDeltaCents += settleRes.roundingDeltaCents;
+          updatedInvoices.push(settleRes.invoice);
+        }
+        if (totalAllocatedCents > paymentAmountCents) {
+          throw new AppError(
+            'مجموع المبالغ المخصصة للفواتير يتجاوز قيمة الدفعة المسجلة',
+            400,
+            'ALLOCATION_EXCEEDS_PAYMENT'
+          );
+        }
+      }
+
+      const currentBalanceCents = supplier.balanceCents ?? 0;
+      // When settling legacy fractional supplier balances (e.g., 10040 -> 10100 whole dinars), absorb rounding delta explicitly
+      const settleFractionalDeltaCents =
+        totalInvoiceRoundingDeltaCents > 0 &&
+        currentBalanceCents > 0 &&
+        currentBalanceCents % 100 !== 0
+          ? Math.min(totalInvoiceRoundingDeltaCents, paymentAmountCents)
+          : 0;
+      const effectiveOutstandingCents = Math.max(
+        0,
+        addCents(currentBalanceCents, settleFractionalDeltaCents)
+      );
+
+      if (paymentAmountCents > effectiveOutstandingCents && !allowAdvancePayment) {
+        throw new AppError(
+          `المبلغ المطلوب سداده (${fromCents(paymentAmountCents)} دج) يتجاوز رصيد المورد المستحق (${fromCents(effectiveOutstandingCents)} دج)`,
+          409,
+          'SUPPLIER_PAYMENT_EXCEEDS_BALANCE',
+          undefined,
+          {
+            outstandingCents: effectiveOutstandingCents,
+            requestedCents: paymentAmountCents,
+            outstanding: fromCents(effectiveOutstandingCents),
+            requested: fromCents(paymentAmountCents),
+          }
+        );
+      }
+
+      const apReductionCents = subCents(paymentAmountCents, settleFractionalDeltaCents);
+
+      if (allowAdvancePayment && paymentAmountCents > effectiveOutstandingCents) {
+        logAudit(
+          actorName,
+          'SUPPLIER_ADVANCE_PAYMENT_OVERRIDE',
+          'supplier',
+          id,
+          {
+            supplierId: id,
+            supplierName: supplier.name,
+            outstandingCents: effectiveOutstandingCents,
+            requestedCents: paymentAmountCents,
+            advanceCents: subCents(paymentAmountCents, effectiveOutstandingCents),
+            docId,
+            reference: reference || null,
+          },
+          req.ip
+        );
+      }
+
+      // Conditional supplier balance update (re-checks balance inside the SQL statement unless opt-in advance)
+      const supUpd = db
+        .prepare(
+          `UPDATE suppliers
+           SET balanceCents = balanceCents - ?, updated_at = datetime('now')
+           WHERE id = ?
+             AND (? = 1 OR balanceCents + ? >= ?)`
+        )
+        .run(
+          apReductionCents,
+          id,
+          allowAdvancePayment ? 1 : 0,
+          settleFractionalDeltaCents,
+          apReductionCents
+        );
+      if (supUpd.changes === 0) {
+        throw new AppError(
+          `المبلغ المطلوب سداده (${fromCents(paymentAmountCents)} دج) يتجاوز رصيد المورد المستحق (${fromCents(effectiveOutstandingCents)} دج)`,
+          409,
+          'SUPPLIER_PAYMENT_EXCEEDS_BALANCE',
+          undefined,
+          {
+            outstandingCents: effectiveOutstandingCents,
+            requestedCents: paymentAmountCents,
+          }
+        );
+      }
+
+      const paymentMetadata = {
+        supplierId: id,
+        ...(req.body.paymentMethod != null ? { paymentMethod: methodNorm } : {}),
+        ...(allowAdvancePayment ? { allowAdvancePayment: true } : {}),
+      };
+      if (creditAccount === 'Cash') {
+        const shiftLookupId = verifiedUserId ?? candidateUserId;
+        const shift = shiftLookupId
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(shiftLookupId)
+          : undefined;
+        if (shift) paymentMetadata.shiftId = shift.id;
+      }
+
+      const details = {
+        source: 'Supplier Payment',
+        amountCents: paymentAmountCents,
+        amount: totalAmount,
+        paymentMethod: methodNorm,
+        creditAccount,
+        reference: reference || null,
+        supplierId: id,
+        supplierName: supplier.name,
+        ...(updatedInvoices.length > 0
+          ? {
+              allocatedInvoices: incomingAllocations.map((a, idx) => ({
+                invoiceId: a.invoiceId,
+                allocatedAmountCents:
+                  a.allocatedAmountCents ?? toCents(Number(a.allocatedAmount ?? a.amount)),
+                newStatus: updatedInvoices[idx]?.status,
+              })),
+            }
+          : {}),
+        ...(settleFractionalDeltaCents !== 0
+          ? { roundingAdjustmentCents: settleFractionalDeltaCents }
+          : {}),
+      };
+
+      // 2. Insert payment document
       db.prepare(
         `
         INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
@@ -450,7 +570,7 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
         verifiedUserId
       );
 
-      // 3. Insert ledger entries (Debit AccountsPayable, Credit selected payment account)
+      // 3. Insert balanced ledger entries (Debit AccountsPayable [+ rounding_adjustment], Credit payment account)
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -462,44 +582,74 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
         `LED-${docId}-1`,
         nowStr,
         'AccountsPayable',
-        totalAmount,
+        Math.round(apReductionCents / 100),
         0,
-        paymentAmountCents,
+        apReductionCents,
         0,
         desc,
         docId
       );
+
+      if (settleFractionalDeltaCents !== 0) {
+        const rndDebitCents = settleFractionalDeltaCents > 0 ? settleFractionalDeltaCents : 0;
+        const rndCreditCents = settleFractionalDeltaCents < 0 ? -settleFractionalDeltaCents : 0;
+        insertLedger.run(
+          `LED-${docId}-RND`,
+          nowStr,
+          'rounding_adjustment',
+          Math.round(rndDebitCents / 100),
+          Math.round(rndCreditCents / 100),
+          rndDebitCents,
+          rndCreditCents,
+          `تسوية تدوير سداد مورد - ${docId}`,
+          docId
+        );
+      }
 
       insertLedger.run(
         `LED-${docId}-2`,
         nowStr,
         creditAccount,
         0,
-        totalAmount,
+        Math.round(paymentAmountCents / 100),
         0,
         paymentAmountCents,
         desc,
         docId
       );
 
+      updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+
+      finalResponsePayload = {
+        docId,
+        reference: reference || null,
+        supplierId: id,
+        amountCents: paymentAmountCents,
+        paymentMethod: methodNorm,
+        supplier: updatedSupplier,
+        ...(updatedInvoices.length > 0 ? { allocatedInvoices: updatedInvoices } : {}),
+      };
+
       if (idempotencyKey) {
         idem.record(idempotencyKey, docId);
-        idem.recordOp(idempotencyKey, JSON.stringify(resultPayload));
+        idem.recordOp(idempotencyKey, JSON.stringify(finalResponsePayload));
       }
     })();
 
-    const updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    if (replayPayload) {
+      return res.json({ success: true, duplicate: true, ...replayPayload });
+    }
 
     emitDocumentsDelta(io, db, [docId]);
     emitLedgerDelta(io, db, docId);
     if (updatedSupplier) emitSuppliersDelta(io, [updatedSupplier]);
+    for (const inv of updatedInvoices) {
+      io.emit('supplier_invoices_updated', { invoice: inv });
+    }
 
-    res.json({
+    return res.json({
       success: true,
-      docId,
-      reference,
-      paymentMethod: methodNorm,
-      supplier: updatedSupplier,
+      ...finalResponsePayload,
     });
   } catch (err) {
     const idemKey = extractIdempotencyKey(req);
@@ -508,6 +658,16 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       if (again) {
         return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
       }
+    }
+    if (err instanceof AppError || err.statusCode) {
+      return res.status(err.statusCode).json({
+        success: false,
+        code: err.code || 'VALIDATION_ERROR',
+        error: err.message,
+        ...(err.details && typeof err.details === 'object' ? err.details : {}),
+        ...(err.outstandingCents !== undefined ? { outstandingCents: err.outstandingCents } : {}),
+        ...(err.requestedCents !== undefined ? { requestedCents: err.requestedCents } : {}),
+      });
     }
     sendInternalError(res, err, 'POST /suppliers/:id/payment', { includeSuccessFalse: true });
   }

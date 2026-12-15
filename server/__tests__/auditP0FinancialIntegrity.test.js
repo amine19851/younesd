@@ -120,7 +120,7 @@ describe('Audit P0 Financial Integrity Regressions', () => {
       expect(res.body.document.amountCents).toBe(70000);
     });
 
-    it('forces refundMethod=credit and settles customer debt on POST /returns/quick when originalDocId was a credit sale (even without customerId in body)', async () => {
+    it('rejects cash refund on paid=0 credit sale (409 REFUND_EXCEEDS_PAID) while settling customer debt cleanly on credit refund (even without customerId in body)', async () => {
       const prodId = seedProduct({ name: 'Credit Shoe', buyPrice: 300, sellPrice: 500 });
       const custInfo = db
         .prepare(
@@ -157,8 +157,8 @@ describe('Audit P0 Financial Integrity Regressions', () => {
         JSON.stringify({ customerId, paymentMethod: 'credit' })
       );
 
-      // Caller intentionally omits customerId and requests cash refund
-      const res = await request(app)
+      // Caller intentionally omits customerId and requests cash refund -> 409 REFUND_EXCEEDS_PAID (Decision Lock #9)
+      const cashAttemptRes = await request(app)
         .post('/api/returns/quick')
         .set('x-test-role', 'admin')
         .send({
@@ -166,17 +166,34 @@ describe('Audit P0 Financial Integrity Regressions', () => {
           refundMethod: 'cash',
           paymentMethod: 'cash',
           cart: [{ id: prodId, qty: 1, price: 500, priceCents: 50000 }],
+          idempotencyKey: 'p0-qr-credit-force-cash-409',
+        });
+
+      expect(cashAttemptRes.status).toBe(409);
+      expect(cashAttemptRes.body.code).toBe('REFUND_EXCEEDS_PAID');
+      expect(cashAttemptRes.body.paidAmountCents).toBe(0);
+      expect(cashAttemptRes.body.remainingRefundableCents).toBe(0);
+
+      // Caller explicitly uses credit note (without passing customerId in body; linked from sale metadata) -> 200 & settles debt
+      const res = await request(app)
+        .post('/api/returns/quick')
+        .set('x-test-role', 'admin')
+        .send({
+          originalDocId: saleId,
+          refundMethod: 'credit',
+          paymentMethod: 'credit',
+          cart: [{ id: prodId, qty: 1, price: 500, priceCents: 50000 }],
           idempotencyKey: 'p0-qr-credit-force-1',
         });
 
       expect(res.status).toBe(200);
+      expect(res.body.remainingRefundableCents).toBe(0);
       const retDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(res.body.document.id);
       const retMeta = JSON.parse(retDoc.metadata);
       expect(retMeta.refundMethod).toBe('credit');
-      expect(retMeta.forcedCreditOverride).toBe(true);
       expect(retMeta.customerId).toBe(customerId);
 
-      // Must NOT credit Cash in ledger; must credit AccountsReceivable and reduce customer debt
+      // Must NOT credit Cash in ledger; must credit AccountsReceivable and reduce customer debt without minting store credit
       const ledgerRows = db
         .prepare(
           'SELECT account, creditCents FROM ledger WHERE documentRef = ? AND creditCents > 0'
@@ -187,9 +204,10 @@ describe('Audit P0 Financial Integrity Regressions', () => {
         ledgerRows.some(r => r.account === 'AccountsReceivable' && r.creditCents === 50000)
       ).toBe(true);
       const custAfter = db
-        .prepare('SELECT currentDebtCents FROM customers WHERE id = ?')
+        .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
         .get(customerId);
       expect(custAfter.currentDebtCents).toBe(0);
+      expect(custAfter.creditBalanceCents).toBe(0);
     });
 
     it('prevents cumulative 5-DZD rounding overpayment across repeated partial quick returns of weighted items', async () => {
@@ -496,6 +514,14 @@ describe('Audit P0 Financial Integrity Regressions', () => {
       expect(legacyPayRes.status).toBe(200);
       expect(legacyPayRes.body.invoice.status).toBe('مدفوعة');
       expect(legacyPayRes.body.invoice.dueAmountCents).toBe(0);
+      const legacyRowAfter = db
+        .prepare(
+          'SELECT totalAmountCents, paidAmountCents, dueAmountCents FROM supplier_invoices WHERE id = ?'
+        )
+        .get('INV-P0-LEGACY-FRAC');
+      expect(legacyRowAfter.paidAmountCents).toBeLessThanOrEqual(legacyRowAfter.totalAmountCents);
+      expect(legacyRowAfter.totalAmountCents).toBe(10100);
+      expect(legacyRowAfter.paidAmountCents).toBe(10100);
     });
   });
 

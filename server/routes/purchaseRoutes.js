@@ -222,6 +222,8 @@ router.post(
           code: err.code || 'VALIDATION_ERROR',
           error:
             err.message === 'SUPPLIER_INVOICE_NOT_FOUND' ? 'فاتورة المورد غير موجودة' : err.message,
+          ...(err.outstandingCents !== undefined ? { outstandingCents: err.outstandingCents } : {}),
+          ...(err.requestedCents !== undefined ? { requestedCents: err.requestedCents } : {}),
         });
       }
       return sendInternalError(res, err, 'POST /supplier-invoices/:id/payment', {

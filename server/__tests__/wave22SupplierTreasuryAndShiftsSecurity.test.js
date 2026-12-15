@@ -87,8 +87,10 @@ describe('Wave 22: Supplier, Treasury, Shifts and System Doctor Security Suite',
           amountCents: 50000,
         });
 
-      expect(res.status).toBe(400);
-      expect(res.body.code).toBe('PAYMENT_EXCEEDS_BALANCE');
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('SUPPLIER_PAYMENT_EXCEEDS_BALANCE');
+      expect(res.body.outstandingCents).toBe(20000);
+      expect(res.body.requestedCents).toBe(50000);
       expect(res.body.error).toContain('يتجاوز رصيد المورد المستحق');
     });
 
@@ -115,6 +117,12 @@ describe('Wave 22: Supplier, Treasury, Shifts and System Doctor Security Suite',
         .prepare('SELECT balanceCents FROM suppliers WHERE id = ?')
         .get('w22-supp-advance');
       expect(supplier.balanceCents).toBe(-30000); // 20,000 - 50,000
+      const advAudit = db
+        .prepare(
+          "SELECT * FROM audit_logs WHERE action = 'SUPPLIER_ADVANCE_PAYMENT_OVERRIDE' AND entity_id = 'w22-supp-advance'"
+        )
+        .get();
+      expect(advAudit).toBeTruthy();
     });
 
     it('rejects recording returns for archived suppliers with SUPPLIER_ARCHIVED', async () => {
