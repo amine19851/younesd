@@ -251,6 +251,17 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
     });
 
     it('returns 502 when connection is refused', async () => {
+      // Reserve an ephemeral port and close it immediately instead of hardcoding 59999,
+      // which falls in the Windows dynamic port range and can collide with parallel workers.
+      const closedPort = await new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.once('error', reject);
+        probe.listen(0, '127.0.0.1', () => {
+          const { port: assignedPort } = probe.address();
+          probe.close(err => (err ? reject(err) : resolve(assignedPort)));
+        });
+      });
+
       const res = await fetch(`${baseUrl}/api/hardware/test-connection`, {
         method: 'POST',
         headers: {
@@ -259,7 +270,7 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
         },
         body: JSON.stringify({
           ip: '127.0.0.1',
-          port: 59999,
+          port: closedPort,
         }),
       });
 
