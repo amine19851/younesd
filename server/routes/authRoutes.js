@@ -16,7 +16,7 @@ const fs = require('fs');
 
 const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
-const JWT_EXPIRES_IN = '30d';
+const JWT_EXPIRES_IN = '12h';
 
 async function verifyPasswordHash(password, storedHash) {
   if (!storedHash || typeof storedHash !== 'string') return false;

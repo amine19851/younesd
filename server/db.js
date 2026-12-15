@@ -117,8 +117,12 @@ function seedInitialAdmin() {
       if (existingAdmin.username && existingAdmin.password_hash) {
         return; // already seeded
       }
-      const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123';
-      const pwHash = hash(initialPw);
+      const explicitPw = process.env.ADMIN_INITIAL_PASSWORD;
+      const pwHash = explicitPw
+        ? hash(explicitPw)
+        : process.env.NODE_ENV === 'production'
+          ? null
+          : hash('admin123');
       const nextMustChange = isTestEnvironment() ? 0 : (existingAdmin.must_change_credentials ?? 1);
       db.prepare(
         `UPDATE users
@@ -128,12 +132,10 @@ function seedInitialAdmin() {
          WHERE id = ?`
       ).run(pwHash, nextMustChange, existingAdmin.id);
 
-      if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
-        console.log('\n===== INITIAL ADMIN (shown ONCE) =====');
-        console.log('  username: admin');
-        console.log('  password: ' + initialPw);
-        console.log('  You MUST change this on first login.');
-        console.log('======================================\n');
+      if (process.env.NODE_ENV !== 'test') {
+        console.log(
+          '[db] Initial admin account ensured (username: admin, must_change_credentials=1). Sign in with PIN to complete setup.'
+        );
       }
       return;
     }
@@ -141,8 +143,12 @@ function seedInitialAdmin() {
     const { c } = db.prepare(`SELECT COUNT(*) AS c FROM users`).get();
     if (c > 0) return;
 
-    const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123'; // ~12 chars, URL-safe
-    const pwHash = hash(initialPw);
+    const explicitPw = process.env.ADMIN_INITIAL_PASSWORD;
+    const pwHash = explicitPw
+      ? hash(explicitPw)
+      : process.env.NODE_ENV === 'production'
+        ? null
+        : hash('admin123');
     const mustChange = isTestEnvironment() ? 0 : 1;
     const defaultPinHash =
       '$argon2id$v=19$m=65536,p=4,t=3$VbmPrHyYA/Oih18P/G7uiA$Vn7Foqa5CbuTj0iaBzVjQuB1ea4HeALSUjGl1OjZFc8';
@@ -154,12 +160,10 @@ function seedInitialAdmin() {
       `
     ).run(defaultPinHash, pwHash, adminRoleId, mustChange);
 
-    if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
-      console.log('\n===== INITIAL ADMIN (shown ONCE) =====');
-      console.log('  username: admin');
-      console.log('  password: ' + initialPw);
-      console.log('  You MUST change this on first login.');
-      console.log('======================================\n');
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(
+        '[db] Initial admin account created (username: admin, must_change_credentials=1). Sign in with PIN to complete setup.'
+      );
     }
   } catch (e) {
     console.error('[db] seed admin failed:', e.message);
