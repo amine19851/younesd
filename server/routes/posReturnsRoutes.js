@@ -23,6 +23,7 @@ const { validateReturn, validateQuickReturn } = require('../middleware/validate'
 const { sendInternalError } = require('../utils/sendInternalError');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
 const {
   toCents,
   fromCents,
@@ -1295,6 +1296,22 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               });
             }
           }
+
+          // P1-5: a refund is a money movement — sealed inside the return
+          // transaction, so a failed ledger write cancels the whole return.
+          appendFromActor(db, {
+            actor: req.user?.username || req.user?.fullName || 'system',
+            action: 'RETURN_CREATED',
+            entityType: 'document',
+            entityId: docId,
+            ip: req.ip,
+            details: {
+              originalDocId,
+              refundAmount: fromCents(refundAmountCents),
+              refundMethod: refundMethod || null,
+              items: items.map(it => ({ id: it.productId ?? it.id, qty: it.returnQty ?? it.qty })),
+            },
+          });
         })();
 
         if (updatedProducts.length > 0) {

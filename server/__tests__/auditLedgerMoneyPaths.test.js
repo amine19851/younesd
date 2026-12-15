@@ -158,3 +158,61 @@ describe('P1-5 money paths: sale and cancellation are sealed atomically', () => 
     );
   });
 });
+
+describe('P1-5 money paths: refunds and expenses are sealed', () => {
+  beforeAll(() => {
+    ensureCashier();
+    openShiftFor(CASHIER_ID);
+  });
+
+  test('POST /api/returns seals a RETURN_CREATED event for the refund', async () => {
+    const productId = 9085;
+    ensureProduct(productId, 'P15 Returned Item', 'P15-RET-9085', 10);
+
+    const sale = await checkout(productId, 1);
+    expect(sale.status, JSON.stringify(sale.body)).toBe(200);
+    const saleId = sale.body.document.id;
+
+    const res = await request(app)
+      .post('/api/returns')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .send({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        idempotencyKey: `p15-return-${saleId}`,
+      });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const rows = sealedRows('RETURN_CREATED').filter(r => r.entity_id === res.body.document.id);
+    expect(rows).toHaveLength(1);
+    const payload = JSON.parse(rows[0].payload_json);
+    expect(payload.originalDocId).toBe(saleId);
+    expect(typeof payload.refundAmount).toBe('number');
+    expect(verifyChain(db).ok).toBe(true);
+  });
+
+  test('POST /api/expenses seals an EXPENSE_CREATED event inside the expense transaction', async () => {
+    const expenseId = `EXP-P15-${Date.now()}`;
+    const res = await request(app)
+      .post('/api/expenses')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .send({
+        id: expenseId,
+        amount: 250,
+        amountCents: 25000,
+        date: '2026-12-15',
+        category: 'supplies',
+        idempotencyKey: `p15-idem-${expenseId}`,
+      });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const rows = sealedRows('EXPENSE_CREATED').filter(r => r.entity_id === expenseId);
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].payload_json).amount).toBe(250);
+    expect(verifyChain(db).ok).toBe(true);
+  });
+});

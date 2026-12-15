@@ -13,6 +13,8 @@ const {
   validateAssetDispose,
 } = require('../middleware/validate');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
+const { fromCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { getNowAlgiersStamp } = require('../utils/time');
@@ -1134,6 +1136,21 @@ router.post(
         insertTreasuryLedgerEntries(entries);
 
         idem.record(idempotencyKey, expense.id);
+
+        // P1-5: expenses move cash — sealed inside the same transaction.
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || 'system',
+          action: 'EXPENSE_CREATED',
+          entityType: 'expense',
+          entityId: newDoc?.id || expense.id || null,
+          ip: req.ip,
+          details: {
+            amount: fromCents(amountCents),
+            category: expense.category || null,
+            entryCount: Array.isArray(entries) ? entries.length : 0,
+            idempotencyKey,
+          },
+        });
       })();
     } catch (err) {
       if (err?.status) {
