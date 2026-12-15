@@ -33,6 +33,12 @@ describe('ImportCenterSettings (AF-01)', () => {
     }
   });
 
+  // The page refreshes the local store right after a successful import
+  // (ProductsAPI.getAll / CustomersAPI.getAll), so a bare "fetch was called once"
+  // races with that second, legitimate request. Assert on the import call itself.
+  const importCalls = () =>
+    vi.mocked(global.fetch).mock.calls.filter(([url]) => String(url).includes('/api/import/'));
+
   const uploadSampleProductsCsv = async () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).toBeDefined();
@@ -67,10 +73,10 @@ describe('ImportCenterSettings (AF-01)', () => {
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(importCalls()).toHaveLength(1);
     });
 
-    const [calledUrl, calledInit] = vi.mocked(global.fetch).mock.calls[0]!;
+    const [calledUrl, calledInit] = importCalls()[0]!;
     expect(calledUrl).toContain('/api/import/products');
     expect(calledInit?.method).toBe('POST');
     expect(calledInit?.credentials).toBe('include');
@@ -101,10 +107,10 @@ describe('ImportCenterSettings (AF-01)', () => {
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(importCalls()).toHaveLength(1);
     });
 
-    const [, calledInit] = vi.mocked(global.fetch).mock.calls[0]!;
+    const [, calledInit] = importCalls()[0]!;
     const headers = calledInit?.headers as Record<string, string>;
     expect(headers['Authorization']).toBe('Bearer token-abc-123');
   });
@@ -179,9 +185,9 @@ describe('ImportCenterSettings (AF-01)', () => {
     fireEvent.click(screen.getByText('تأكيد الاستيراد'));
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(importCalls()).toHaveLength(1);
     });
-    const [calledUrl, calledInit] = vi.mocked(global.fetch).mock.calls[0]!;
+    const [calledUrl, calledInit] = importCalls()[0]!;
     expect(calledUrl).toContain('/api/import/customers');
     expect(JSON.parse(calledInit?.body as string)).toEqual({
       customers: [{ row: 2, name: 'أحمد علي', phone: '0555123456', address: 'الجزائر' }],
