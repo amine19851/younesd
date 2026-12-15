@@ -1,0 +1,160 @@
+const request = require('supertest');
+
+const { app, db } = require('../index');
+const { verifyChain } = require('../services/auditLog.service');
+const { ShiftsRepository } = require('../repositories/shifts.repository');
+
+const CASHIER_ID = 9961;
+
+function sealedRows(action) {
+  return db.prepare('SELECT * FROM audit_log WHERE action = ? ORDER BY id DESC').all(action);
+}
+
+async function withLedgerOffline(fn) {
+  db.exec('ALTER TABLE audit_log RENAME TO audit_log_offline_p8');
+  try {
+    return await fn();
+  } finally {
+    db.exec('ALTER TABLE audit_log_offline_p8 RENAME TO audit_log');
+  }
+}
+
+function ensureProduct(id, name, barcode, stock = 10) {
+  db.prepare('DELETE FROM stock_ledger WHERE product_id = ?').run(id);
+  db.prepare('DELETE FROM products WHERE id = ?').run(id);
+  db.prepare(
+    `INSERT INTO products (id, name, buyPrice, sellPrice, barcode, shopStock, warehouseStock)
+     VALUES (?, ?, 50, 100, ?, ?, 0)`
+  ).run(id, name, barcode, stock);
+}
+
+function ensureCashier() {
+  const roleRow = db.prepare("SELECT id FROM roles WHERE name = 'cashier'").get();
+  db.prepare(
+    `INSERT OR REPLACE INTO users (id, username, full_name, role_id, pin_hash, is_active, token_version, created_at)
+     VALUES (?, ?, ?, ?, '!bcrypt-only!', 1, 1, datetime('now'))`
+  ).run(CASHIER_ID, 'p15_cashier', 'p15_cashier', roleRow ? roleRow.id : 3);
+}
+
+function openShiftFor(userId) {
+  const repo = new ShiftsRepository(db);
+  const existing = repo.findOpenShiftForCashier(userId);
+  if (existing) return existing;
+  const sid = `SHIFT-P15-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  repo.openShift(sid, userId, 10000, new Date().toISOString());
+  return repo.findById(sid);
+}
+
+function checkout(productId, qty = 1) {
+  return request(app)
+    .post('/api/checkout')
+    .set('x-test-role', 'cashier')
+    .set('x-test-uid', String(CASHIER_ID))
+    .send({
+      cart: [{ id: productId, qty, price: 100 }],
+      paymentMethod: 'cash',
+      paid: qty * 100,
+      idempotencyKey: `p15-sale-${productId}-${Date.now()}`,
+    });
+}
+
+function cancel(invoiceId, reason = 'customer dispute') {
+  return request(app)
+    .post(`/api/invoices/${invoiceId}/cancel`)
+    .set('x-test-role', 'admin')
+    .set('x-test-uid', '1')
+    .send({ reason, idempotencyKey: `p15-cancel-${invoiceId}` });
+}
+
+describe('P1-5 money paths: sale and cancellation are sealed atomically', () => {
+  beforeAll(() => {
+    ensureCashier();
+    openShiftFor(CASHIER_ID);
+  });
+
+  test('POST /api/checkout seals a SALE_CREATED event for the created document', async () => {
+    ensureProduct(9081, 'Sealed Sale Prod', 'BAR-9081');
+
+    const res = await checkout(9081, 2);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.success).toBe(true);
+
+    const docId = res.body.document?.id;
+    expect(docId).toBeTruthy();
+
+    const rows = sealedRows('SALE_CREATED');
+    const row = rows.find(r => String(r.entity_id) === String(docId));
+    expect(row).toBeTruthy();
+    const payload = JSON.parse(row.payload_json);
+    expect(payload.docType).toBe('sale');
+    expect(payload.items).toEqual([{ id: 9081, qty: 2 }]);
+    expect(row.entity).toBe('document');
+    expect(verifyChain(db).ok).toBe(true);
+  });
+
+  test('a failed seal aborts the sale: no document and no stock movement', async () => {
+    ensureProduct(9082, 'Seal Failure Prod', 'BAR-9082');
+    const idempotencyKey = `p15-sale-fail-${Date.now()}`;
+
+    const res = await withLedgerOffline(() =>
+      request(app)
+        .post('/api/checkout')
+        .set('x-test-role', 'cashier')
+        .set('x-test-uid', String(CASHIER_ID))
+        .send({
+          cart: [{ id: 9082, qty: 1, price: 100 }],
+          paymentMethod: 'cash',
+          paid: 100,
+          idempotencyKey,
+        })
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+
+    const doc = db.prepare('SELECT id FROM documents WHERE idempotencyKey = ?').get(idempotencyKey);
+    expect(doc).toBeFalsy();
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = 9082').get().shopStock).toBe(10);
+    const stockRows = db
+      .prepare('SELECT COUNT(*) AS c FROM stock_ledger WHERE product_id = 9082')
+      .get();
+    expect(stockRows.c).toBe(0);
+  });
+
+  test('POST /api/invoices/:id/cancel seals an INVOICE_CANCEL event', async () => {
+    ensureProduct(9083, 'Sealed Cancel Prod', 'BAR-9083');
+    const sale = await checkout(9083, 1);
+    expect(sale.status, JSON.stringify(sale.body)).toBe(200);
+    const invId = sale.body.document.id;
+
+    const res = await cancel(invId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.success).toBe(true);
+
+    const rows = sealedRows('INVOICE_CANCEL');
+    const row = rows.find(r => String(r.entity_id) === String(invId));
+    expect(row).toBeTruthy();
+    expect(JSON.parse(row.payload_json).reason).toBe('customer dispute');
+    expect(verifyChain(db).ok).toBe(true);
+  });
+
+  test('a failed seal aborts the cancellation: the invoice stays posted', async () => {
+    ensureProduct(9084, 'Seal Cancel Failure Prod', 'BAR-9084');
+    const sale = await checkout(9084, 1);
+    expect(sale.status, JSON.stringify(sale.body)).toBe(200);
+    const invId = sale.body.document.id;
+    const stockBefore = db
+      .prepare('SELECT shopStock FROM products WHERE id = 9084')
+      .get().shopStock;
+
+    const res = await withLedgerOffline(() => cancel(invId, 'customer dispute'));
+
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+
+    expect(db.prepare('SELECT status FROM documents WHERE id = ?').get(invId).status).toBe(
+      'posted'
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = 9084').get().shopStock).toBe(
+      stockBefore
+    );
+  });
+});
