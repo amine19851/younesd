@@ -82,7 +82,7 @@
     "autoprefixer": "^10.5.0",
     "bcryptjs": "^3.0.3",
     "electron": "44.11.3",
-    "electron-builder": "26.15.3",
+    "electron-builder": "^26.18.0",
     "eslint": "9.39.4",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.2",
@@ -139,6 +139,10 @@
     "terser": "^5.51.4",
     "vite": "$vite",
     "source-map-js": "1.2.2",
-    "dompurify": "^3.4.18"
+    "dompurify": "^3.4.18",
+    "@electron/asar": "^4.3.4",
+    "temp": {
+      "rimraf": "^6.1.5"
+    }
   }
 }
