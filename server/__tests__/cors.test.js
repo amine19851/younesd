@@ -2,12 +2,16 @@ const request = require('supertest');
 const { app } = require('../index');
 const { isAllowedOrigin } = require('../config/cors');
 
-function checkOrigin(origin) {
+function checkOrigin(origin, options = {}) {
   return new Promise((resolve, reject) => {
-    isAllowedOrigin(origin, (err, allowed) => {
-      if (err) reject(err);
-      else resolve(allowed);
-    });
+    isAllowedOrigin(
+      origin,
+      (err, allowed) => {
+        if (err) reject(err);
+        else resolve(allowed);
+      },
+      options
+    );
   });
 }
 
@@ -18,10 +22,20 @@ describe('CORS Configuration & Regression Tests', () => {
       expect(allowed).toBe(true);
     });
 
-    it('accepts requests with no origin (e.g. mobile apps, same-origin scripts, curl)', async () => {
+    it('accepts requests with no origin from non-browser clients (no cross-origin signal)', async () => {
       expect(await checkOrigin(undefined)).toBe(true);
       expect(await checkOrigin(null)).toBe(true);
       expect(await checkOrigin('')).toBe(true);
+    });
+
+    // P1-2: a request announcing a cross-origin browser context must carry a
+    // known Origin header; a missing one is refused.
+    it('rejects a missing origin when the strict flag is set', async () => {
+      for (const origin of [undefined, null, '']) {
+        await expect(checkOrigin(origin, { allowNoOrigin: false })).rejects.toThrow(
+          'Not allowed by CORS'
+        );
+      }
     });
 
     it('preserves existing allowed static origins', async () => {
@@ -33,12 +47,19 @@ describe('CORS Configuration & Regression Tests', () => {
       expect(await checkOrigin('http://127.0.0.1:5173')).toBe(true);
     });
 
-    it('preserves private LAN origins across approved RFC1918 subnets', async () => {
-      expect(await checkOrigin('http://192.168.1.150:3000')).toBe(true);
-      expect(await checkOrigin('http://192.168.0.1')).toBe(true);
-      expect(await checkOrigin('http://10.0.0.5:8080')).toBe(true);
-      expect(await checkOrigin('http://172.16.0.1:3000')).toBe(true);
-      expect(await checkOrigin('http://172.31.255.254')).toBe(true);
+    // P1-2: RFC1918 / .local wildcards were removed - only explicit origins pass.
+    it('rejects private LAN (RFC1918) origins and .local mDNS hosts', async () => {
+      for (const origin of [
+        'http://192.168.1.150:3000',
+        'http://192.168.0.1',
+        'http://10.0.0.5:8080',
+        'http://172.16.0.1:3000',
+        'http://172.31.255.254',
+        'http://nas.local:3000',
+        'http://anything.local:5173',
+      ]) {
+        await expect(checkOrigin(origin)).rejects.toThrow(`Not allowed by CORS: ${origin}`);
+      }
     });
 
     it('rejects localhost:3000 (only exact 127.0.0.1:3000 is authorized for packaged loopback)', async () => {

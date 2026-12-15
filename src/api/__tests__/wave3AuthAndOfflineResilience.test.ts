@@ -61,7 +61,7 @@ describe('Wave 3: Centralized API client, auth mock resilience & sync rollback',
       const users = await AuthAPI.getUsers();
       expect(users).toEqual([{ id: 1, fullName: 'Admin' }]);
       expect(global.fetch).toHaveBeenCalledWith(
-        '/api/auth/users',
+        '/api/auth/users/for-login',
         expect.objectContaining({ method: 'GET' })
       );
 

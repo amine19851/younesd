@@ -49,7 +49,7 @@ describe('PinLogin Component (Q-75)', () => {
       'fetch',
       vi.fn().mockImplementation((input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input.toString();
-        if (url === '/api/auth/users') {
+        if (url === '/api/auth/users/for-login') {
           return Promise.resolve({
             ok: true,
             json: async () => mockUsers,
@@ -113,7 +113,7 @@ describe('PinLogin Component (Q-75)', () => {
     let failFirst = true;
     vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/auth/users') {
+      if (url === '/api/auth/users/for-login') {
         if (failFirst) {
           failFirst = false;
           return Promise.reject(new Error('Network error'));
@@ -264,7 +264,7 @@ describe('PinLogin Component (Q-75)', () => {
   it('i) resolves owner and shows "المالك (المدير)" badge, selects user and activates PIN pad', async () => {
     vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/auth/users') {
+      if (url === '/api/auth/users/for-login') {
         return Promise.resolve({
           ok: true,
           json: async () => [{ id: 1, fullName: 'Younes Owner' }],
@@ -332,7 +332,7 @@ describe('PinLogin Component (Q-75)', () => {
   it('k) shows owner-specific recovery help text and renders at least 6 dots (UX-01)', async () => {
     vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/auth/users') {
+      if (url === '/api/auth/users/for-login') {
         return Promise.resolve({
           ok: true,
           json: async () => [{ id: 1, fullName: 'Younes Owner' }],
@@ -386,7 +386,7 @@ describe('PinLogin Component (Q-75)', () => {
   it('n) users list fails but owner resolves -> owner is still listed and selectable', async () => {
     vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/auth/users') {
+      if (url === '/api/auth/users/for-login') {
         return Promise.resolve({ ok: false, json: async () => ({}) } as unknown as Response);
       }
       if (url === '/api/auth/owner') {

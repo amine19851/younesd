@@ -1,7 +1,7 @@
 const PUBLIC_PATHS = [
   '/auth/login',
   '/auth/login-pin',
-  '/auth/users',
+  '/auth/users/for-login',
   '/auth/logout',
   '/health',
   '/heartbeat',
@@ -11,7 +11,7 @@ const PUBLIC_GET_ALLOWLIST = [
   '/health',
   '/api/health',
   '/api/heartbeat',
-  '/api/auth/users',
+  '/api/auth/users/for-login',
   '/api/auth/owner',
   '/api/mobile/health',
   '/api/mobile/sync/health',
@@ -20,6 +20,8 @@ const PUBLIC_GET_ALLOWLIST = [
 
 const AUTHENTICATED_GET_ALLOWLIST = [
   '/api/auth/session',
+  // P1-1: full directory is now session-guarded (no explicit role guard needed)
+  '/api/auth/users',
   '/api/shifts/current',
   '/api/mobile/pull',
 ];

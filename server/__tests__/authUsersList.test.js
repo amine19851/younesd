@@ -3,7 +3,7 @@ import request from 'supertest';
 import { app } from '../index.js';
 import { db } from '../db.js';
 
-describe('GET /api/auth/users', () => {
+describe('GET /api/auth/users/for-login (public minimal directory)', () => {
   beforeAll(() => {
     // Insert a test user that is inactive
     db.prepare(
@@ -19,7 +19,7 @@ describe('GET /api/auth/users', () => {
   });
 
   it('returns exactly id and fullName, and does not include inactive users', async () => {
-    const res = await request(app).get('/api/auth/users').expect(200);
+    const res = await request(app).get('/api/auth/users/for-login').expect(200);
 
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThan(0);
