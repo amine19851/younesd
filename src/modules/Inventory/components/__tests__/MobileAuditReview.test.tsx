@@ -81,6 +81,10 @@ describe('MobileAuditReview UI Component', () => {
       success: true,
       counts: mockPendingCounts,
     });
+    vi.mocked(MobileAPI.getDevices).mockResolvedValue({
+      success: true,
+      devices: [],
+    });
   });
 
   it('renders pending mobile counts and summary cards correctly', async () => {
