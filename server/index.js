@@ -53,9 +53,14 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'"],
         scriptSrc: ["'self'"],
         fontSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'self'"],
+        formAction: ["'self'"],
+        upgradeInsecureRequests: null,
       },
     },
-    crossOriginResourcePolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-site' },
   })
 );
 
@@ -95,6 +100,8 @@ app.use('/uploads', (req, res, next) => {
     return res.status(403).json({ error: 'forbidden: unsupported upload asset type' });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  // P1-3: never let a browser treat an uploaded file as a document.
+  res.setHeader('Content-Disposition', `inline; filename="${path.basename(reqPath)}"`);
   next();
 });
 app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny', index: false }));
@@ -118,10 +125,17 @@ app.get('/api/health', (req, res) => {
   } catch {
     serverTime = null;
   }
+  let ledger = 'unknown';
+  try {
+    ledger = require('./services/auditLog.service').hasSealedLedger(db) ? 'ok' : 'missing';
+  } catch {
+    ledger = 'unknown';
+  }
   res.json({
     status: 'ok',
     time: Date.now(),
     ...(serverTime ? { serverTime } : {}),
+    ledger,
     version: process.env.APP_VERSION || rootPkg.version || '1.1.0',
   });
 });
@@ -356,6 +370,10 @@ process.on('uncaughtException', e => console.error('[uncaughtException]', e));
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 
 if (process.env.NODE_ENV !== 'test') {
+  // P1-5: refuse to serve money endpoints on a database whose sealed ledger
+  // table is missing (production), warn everywhere else.
+  require('./services/auditLog.service').assertSealedLedgerReady(db);
+
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
     console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);

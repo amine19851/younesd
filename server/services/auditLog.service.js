@@ -130,4 +130,89 @@ function appendFromActor(db, { actor, action, entityType, entityId, details, ip 
   });
 }
 
-module.exports = { appendAudit, appendFromActor, verifyChain, computeHash, stablePayload };
+/**
+ * Tables whose presence means "this database already holds money records".
+ * A bare schema (a unit-test fixture) has none of them, so the boot guard stays
+ * silent there instead of blocking every test that builds its own database.
+ */
+const MONEY_TABLES = [
+  'documents',
+  'new_documents',
+  'ledger',
+  'new_ledger',
+  'shifts',
+  'expenses',
+  'new_expenses',
+  'supplier_invoices',
+  'new_supplier_invoices',
+  'loan_payments',
+  'new_loan_payments',
+  'fixed_assets',
+  'new_fixed_assets',
+];
+
+function tableExists(db, name) {
+  try {
+    return Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** True when the sealed ledger table from migration 0050 exists. */
+function hasSealedLedger(db) {
+  return tableExists(db, 'audit_log');
+}
+
+/** True when the database already carries at least one money-bearing table. */
+function hasMoneySchema(db) {
+  return MONEY_TABLES.some(table => tableExists(db, table));
+}
+
+/**
+ * Boot guard (P1-5). Without the sealed ledger every money write fails closed,
+ * so a production server must refuse to start rather than accept a shift or a
+ * sale it cannot record. Outside production it only warns: developers and unit
+ * tests may run against a schema that predates migration 0050.
+ *
+ * Throws an Error with code SEALED_LEDGER_MISSING in production.
+ */
+function assertSealedLedgerReady(db, options = {}) {
+  const env = options.env || process.env.NODE_ENV || 'development';
+  const logger = options.logger || console;
+
+  if (hasSealedLedger(db)) {
+    return { ready: true, ledgerTable: true, moneySchema: hasMoneySchema(db), skipped: null };
+  }
+
+  const moneySchema = hasMoneySchema(db);
+  if (!moneySchema) {
+    return { ready: true, ledgerTable: false, moneySchema: false, skipped: 'no money tables' };
+  }
+
+  const message =
+    'Sealed audit ledger is missing (table audit_log). Run server/migrations/0050_audit_log.sql ' +
+    'before serving money endpoints; until then every money write fails closed.';
+
+  if (env === 'production') {
+    const error = new Error(message);
+    error.code = 'SEALED_LEDGER_MISSING';
+    throw error;
+  }
+
+  if (typeof logger.warn === 'function') logger.warn('[audit] ' + message);
+  return { ready: false, ledgerTable: false, moneySchema: true, skipped: null };
+}
+
+module.exports = {
+  appendAudit,
+  appendFromActor,
+  verifyChain,
+  computeHash,
+  stablePayload,
+  hasSealedLedger,
+  hasMoneySchema,
+  assertSealedLedgerReady,
+};
