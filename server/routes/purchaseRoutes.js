@@ -208,6 +208,7 @@ router.post(
         invoiceId: String(req.params.id),
         body: req.body,
         idempotencyKey,
+        actor: req.user,
       });
       if (result.duplicate) {
         return res.json({ success: true, duplicate: true, ...result.payload });

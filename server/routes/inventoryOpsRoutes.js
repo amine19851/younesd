@@ -6,6 +6,7 @@ const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
@@ -720,6 +721,23 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
         },
         req.ip
       );
+
+      appendFromActor(db, {
+        actor: req.user ? req.user.username : created_by,
+        action: 'STOCK_ADJUSTMENT',
+        entityType: 'product',
+        entityId: productId,
+        ip: req.ip,
+        details: {
+          oldShop,
+          newShop,
+          oldWarehouse,
+          newWarehouse,
+          valueDiffCents: wholeDinarValueDiffCents,
+          reason,
+          docRef,
+        },
+      });
 
       return { duplicate: false, adjId, docRef };
     });

@@ -10,6 +10,7 @@ const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService')
 const { reconcileBatchesAfterStockChange } = require('../services/costingService');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
+const { appendFromActor } = require('../services/auditLog.service');
 
 const {
   verifyDeviceToken,
@@ -523,6 +524,20 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
           }
         }
       }
+
+      if (approvedCountIds.length > 0) {
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || 'system',
+          action: 'MOBILE_COUNT_BULK_APPROVED',
+          entityType: 'mobile_count_batch',
+          entityId: approvedCountIds.join(','),
+          ip: req.ip,
+          details: {
+            approvedCount: approvedCountIds.length,
+            approvedCountIds,
+          },
+        });
+      }
     })();
 
     let updatedProducts = [];
@@ -783,6 +798,19 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
           }
         }
       }
+
+      appendFromActor(db, {
+        actor: req.user?.username || req.user?.fullName || 'system',
+        action: 'MOBILE_COUNT_APPROVED',
+        entityType: 'pending_mobile_count',
+        entityId: id,
+        ip: req.ip,
+        details: {
+          productId: approvedProductId,
+          countedQuantity,
+          forceApprove,
+        },
+      });
     })();
 
     const ioModule = require('./ioShim');

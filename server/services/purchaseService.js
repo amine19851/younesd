@@ -14,6 +14,7 @@ const {
 } = require('./costingService');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('./profitService');
+const { appendFromActor } = require('./auditLog.service');
 
 /**
  * Parses a purchase_orders DB row into the API/client response shape.
@@ -732,6 +733,19 @@ function recordPurchaseReceipt({ body, idempotencyKey, actor }) {
         );
       }
 
+      appendFromActor(db, {
+        actor: actor?.username || actor?.fullName || 'system',
+        action: 'PURCHASE_CREATED',
+        entityType: 'document',
+        entityId: docId,
+        details: {
+          supplierId: supplierId || null,
+          supplierName: supplierName || null,
+          totalCents: totals.roundedTotalCents,
+          itemCount: lineResult.processedItems?.length ?? 0,
+        },
+      });
+
       idem.record(idempotencyKey, docId);
       idem.recordOp(idempotencyKey, JSON.stringify({ document: resultDoc, idMap }));
     })();
@@ -1274,7 +1288,7 @@ function settleSupplierInvoiceRowInTx(
 /**
  * Records a payment or paid-amount override against a supplier invoice atomically.
  */
-function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey }) {
+function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }) {
   const seen = findIdempotentReplay(idempotencyKey);
   if (seen) {
     return { duplicate: true, payload: seen };
@@ -1297,6 +1311,19 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey }) {
         newPaidAmount,
       });
       updatedInvoice = res.invoice;
+
+      appendFromActor(db, {
+        actor: actor?.username || actor?.fullName || 'system',
+        action: 'SUPPLIER_INVOICE_PAYMENT',
+        entityType: 'supplier_invoice',
+        entityId: updatedInvoice?.id ?? invoiceId,
+        details: {
+          payDeltaCents: res.payDeltaCents,
+          roundingDeltaCents: res.roundingDeltaCents,
+          paidAmountCents: updatedInvoice?.paidAmountCents ?? null,
+          status: updatedInvoice?.status ?? null,
+        },
+      });
 
       if (idempotencyKey) {
         idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
