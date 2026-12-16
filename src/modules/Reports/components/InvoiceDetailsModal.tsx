@@ -60,12 +60,14 @@ export function InvoiceDetailsModal({
   const [copiedId, setCopiedId] = useState(false);
   const [showVoidPinPrompt, setShowVoidPinPrompt] = useState(false);
   const [voidPin, setVoidPin] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
   const [isRefunding, setIsRefunding] = useState(false);
   const isRefundingRef = useRef(false);
 
   const handleClose = () => {
     setShowVoidPinPrompt(false);
     setVoidPin('');
+    setVoidError(null);
     onClose();
   };
 
@@ -73,6 +75,7 @@ export function InvoiceDetailsModal({
     if (isRefundingRef.current || !onRefund || !document) return;
     isRefundingRef.current = true;
     setIsRefunding(true);
+    setVoidError(null);
     try {
       if (supervisorPin !== undefined) {
         await onRefund(document, supervisorPin);
@@ -81,6 +84,30 @@ export function InvoiceDetailsModal({
       }
       setShowVoidPinPrompt(false);
       setVoidPin('');
+      setVoidError(null);
+    } catch (err: unknown) {
+      const errObj = err as {
+        code?: string;
+        message?: string;
+        payload?: { code?: string; error?: string };
+      } | null;
+      const code = errObj?.payload?.code || errObj?.code;
+      if (code === 'SELF_APPROVAL_FORBIDDEN') {
+        setVoidError(
+          'لا يمكنك اعتماد إلغاء فاتورة أنشأتها بنفسك — يجب تسجيل الدخول بحساب مدير أو مستخدم آخر لإتمام الإلغاء.'
+        );
+      } else if (code === 'SUPERVISOR_PIN_REQUIRED' || code === 'INVALID_SUPERVISOR_PIN') {
+        setShowVoidPinPrompt(true);
+        setVoidError(
+          code === 'INVALID_SUPERVISOR_PIN'
+            ? 'رمز المشرف (PIN) غير صحيح — يرجى المحاولة مرة أخرى.'
+            : 'يلزم إدخال رمز المشرف (PIN) لإتمام إلغاء الفاتورة.'
+        );
+      } else if (errObj?.payload?.error || errObj?.message) {
+        setVoidError(String(errObj?.payload?.error || errObj?.message));
+      } else {
+        setVoidError('تعذر إلغاء الفاتورة. يرجى المحاولة مرة أخرى.');
+      }
     } finally {
       isRefundingRef.current = false;
       setIsRefunding(false);
@@ -241,6 +268,27 @@ export function InvoiceDetailsModal({
   }
   const totalProfit = fromCents(totalProfitCents);
 
+  const rawApproverId =
+    document.approver_id ??
+    document.approverId ??
+    (typeof metaRecord.approverId === 'number' || typeof metaRecord.approverId === 'string'
+      ? Number(metaRecord.approverId)
+      : null) ??
+    (typeof metaRecord.approvedById === 'number' || typeof metaRecord.approvedById === 'string'
+      ? Number(metaRecord.approvedById)
+      : null);
+  const approverId =
+    typeof rawApproverId === 'number' && Number.isInteger(rawApproverId) && rawApproverId > 0
+      ? rawApproverId
+      : null;
+  const approverNameCandidate =
+    document.approverName ||
+    (typeof metaRecord.approvedByName === 'string' ? metaRecord.approvedByName : '') ||
+    (typeof metaRecord.approverName === 'string' ? metaRecord.approverName : '') ||
+    (isCancelled && typeof document.cancelledBy === 'string' ? document.cancelledBy : '');
+  const approverLabel =
+    approverNameCandidate.trim() || (approverId !== null ? `#${approverId}` : '');
+
   const getPaymentBadge = () => {
     if (paymentMethod === 'split') {
       return {
@@ -338,6 +386,17 @@ export function InvoiceDetailsModal({
               >
                 {isCancelled ? 'ملغاة' : isReturn ? 'مرتجع' : 'مكتملة'}
               </span>
+              {(isCancelled || isReturn) && approverLabel && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>
+                    اعتُمدت بواسطة: {approverLabel}
+                    {approverId !== null && !approverLabel.includes(`#${approverId}`)
+                      ? ` (#${approverId})`
+                      : ''}
+                  </span>
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-slate-500 dark:text-slate-400 text-xs font-mono select-all">
@@ -679,12 +738,23 @@ export function InvoiceDetailsModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {voidError && (
+              <div
+                role="alert"
+                className="w-full mb-1 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold"
+              >
+                {voidError}
+              </div>
+            )}
             {!isReturn && !isCancelled && onRefund && showVoidPinPrompt && (
               <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-1.5">
                 <input
                   type="password"
                   value={voidPin}
-                  onChange={e => setVoidPin(e.target.value)}
+                  onChange={e => {
+                    setVoidPin(e.target.value);
+                    if (voidError) setVoidError(null);
+                  }}
                   placeholder="أدخل رمز المشرف (PIN)"
                   aria-label="رمز المشرف لإلغاء الفاتورة"
                   dir="ltr"

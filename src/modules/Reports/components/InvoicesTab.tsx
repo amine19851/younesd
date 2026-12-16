@@ -238,7 +238,26 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
       setShowDetailsModal(false);
       await fetchDocuments();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'فشل إلغاء الفاتورة');
+      const errObj = err as {
+        code?: string;
+        message?: string;
+        payload?: { code?: string; error?: string };
+      } | null;
+      const code = errObj?.payload?.code || errObj?.code;
+      if (code === 'SELF_APPROVAL_FORBIDDEN') {
+        toast.error(
+          'لا يمكن للمستخدم اعتماد إلغاء فاتورة أنشأها بنفسه — يلزم اعتماد مدير أو مستخدم آخر.'
+        );
+      } else if (code === 'SUPERVISOR_PIN_REQUIRED' || code === 'INVALID_SUPERVISOR_PIN') {
+        toast.error(
+          code === 'INVALID_SUPERVISOR_PIN'
+            ? 'رمز المشرف (PIN) غير صحيح'
+            : 'يلزم إدخال رمز المشرف (PIN) لإلغاء الفاتورة'
+        );
+      } else {
+        toast.error(err instanceof Error ? err.message : 'فشل إلغاء الفاتورة');
+      }
+      throw err;
     }
   };
 

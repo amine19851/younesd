@@ -171,6 +171,9 @@ export interface ErpDocument {
   cancelledBy?: string;
   cancelReason?: string;
   cancelIdempotencyKey?: string;
+  approver_id?: number | null;
+  approverId?: number | null;
+  approverName?: string | null;
   pendingSync?: boolean;
 }
 

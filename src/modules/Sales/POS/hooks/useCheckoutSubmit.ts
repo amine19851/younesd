@@ -615,6 +615,31 @@ export function useCheckoutSubmit({
           onSupervisorPinError?.(msg);
           notify.error(msg);
           setIsCheckoutOpen(true);
+        } else if (apiErr?.code === 'SELF_APPROVAL_FORBIDDEN') {
+          const msg =
+            'لا يمكن للكاشير اعتماد استرجاع لفاتورة أنشأها بنفسه — يلزم اعتماد مدير أو مستخدم آخر.';
+          notify.error(msg);
+          setIsCheckoutOpen(true);
+        } else if (
+          apiErr?.code === 'QUICK_RETURN_LIMIT_EXCEEDED' ||
+          apiErr?.code === 'QUICK_RETURN_DAILY_LIMIT_EXCEEDED'
+        ) {
+          const msg = String(
+            apiErr.error ||
+              (apiErr.code === 'QUICK_RETURN_DAILY_LIMIT_EXCEEDED'
+                ? 'تم تجاوز السقف اليومي للاسترجاع النقدي السريع — يلزم اعتماد المشرف (PIN).'
+                : 'تم تجاوز سقف العملية الواحدة للاسترجاع النقدي السريع — يلزم اعتماد المشرف (PIN).')
+          );
+          onSupervisorPinError?.(msg);
+          notify.error(msg);
+          setIsCheckoutOpen(true);
+        } else if (apiErr?.code === 'REFUND_EXCEEDS_PAID') {
+          notify.error(
+            String(
+              apiErr.error ||
+                'لا يمكن رد مبلغ نقدي يتجاوز المبلغ المدفوع فعلياً في الفاتورة الأصلية.'
+            )
+          );
         } else if (
           apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
           apiErr?.code === 'INVALID_SUPERVISOR_PIN'

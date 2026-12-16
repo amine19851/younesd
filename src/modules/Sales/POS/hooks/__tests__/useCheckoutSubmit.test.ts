@@ -642,4 +642,55 @@ describe('useCheckoutSubmit', () => {
       );
     }
   });
+
+  it('W2-B: يترجم SELF_APPROVAL_FORBIDDEN و QUICK_RETURN_LIMIT_EXCEEDED و REFUND_EXCEEDS_PAID برسائل عربية واضحة', async () => {
+    const makeReturnProps = (overrides: Partial<Parameters<typeof useCheckoutSubmit>[0]> = {}) => {
+      const cartItem = makeCartItem({ qty: -1, price: 200 });
+      const cartLogic = makeCartLogic({
+        cart: [cartItem],
+        total: -200,
+        cashReceived: 0,
+        isReturnMode: true,
+      });
+      return makeProps({
+        cartLogic,
+        selectedCustomer: makeCustomer(),
+        ...overrides,
+      });
+    };
+
+    // 1. SELF_APPROVAL_FORBIDDEN
+    const setIsCheckoutOpen = vi.fn();
+    (enqueue as Mock).mockRejectedValueOnce({
+      payload: { code: 'SELF_APPROVAL_FORBIDDEN', error: 'Self approval forbidden' },
+    });
+    await runCheckout(makeReturnProps({ setIsCheckoutOpen }));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('أنشأها بنفسه'));
+    expect(setIsCheckoutOpen).toHaveBeenCalledWith(true);
+
+    // 2. QUICK_RETURN_LIMIT_EXCEEDED
+    vi.clearAllMocks();
+    const onSupervisorPinError = vi.fn();
+    (enqueue as Mock).mockRejectedValueOnce({
+      payload: {
+        code: 'QUICK_RETURN_LIMIT_EXCEEDED',
+        error: 'تجاوز حد الاسترجاع النقدي السريع (2000 دج)',
+      },
+    });
+    await runCheckout(makeReturnProps({ setIsCheckoutOpen, onSupervisorPinError }));
+    expect(onSupervisorPinError).toHaveBeenCalledWith(expect.stringContaining('2000'));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('2000'));
+    expect(setIsCheckoutOpen).toHaveBeenCalledWith(true);
+
+    // 3. REFUND_EXCEEDS_PAID
+    vi.clearAllMocks();
+    (enqueue as Mock).mockRejectedValueOnce({
+      payload: {
+        code: 'REFUND_EXCEEDS_PAID',
+        error: 'لا يمكن رد نقد يتجاوز المدفوع فعلياً لهذا الصنف',
+      },
+    });
+    await runCheckout(makeReturnProps({ setIsCheckoutOpen }));
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('يتجاوز المدفوع'));
+  });
 });
