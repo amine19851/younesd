@@ -37,6 +37,7 @@ interface LegacyMigrationResult {
   token: string | null;
   serverUrl: string | null;
   deviceId: string | null;
+  migrationFailed?: boolean;
 }
 
 async function migrateLegacyPlaintextToken(): Promise<LegacyMigrationResult> {
@@ -62,11 +63,15 @@ async function migrateLegacyPlaintextToken(): Promise<LegacyMigrationResult> {
     const legacyRaw = parsed.state.apiToken;
     const legacyToken = typeof legacyRaw === 'string' && legacyRaw.trim() ? legacyRaw.trim() : null;
     if (legacyToken) {
-      await saveSecureTokenWithStatus(legacyToken);
+      const saveRes = await saveSecureTokenWithStatus(legacyToken);
+      if (!saveRes.ok) {
+        // Keep legacy token intact and surface a visible warning instead of silently deleting it.
+        return { token: legacyToken, serverUrl, deviceId, migrationFailed: true };
+      }
     }
     delete parsed.state.apiToken;
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
-    return { token: legacyToken, serverUrl, deviceId };
+    return { token: legacyToken, serverUrl, deviceId, migrationFailed: false };
   } catch {
     return { token: null, serverUrl: null, deviceId: null };
   }
@@ -122,6 +127,10 @@ export const useSettingsStore = create<SettingsState>()(
         const finalToken = existingToken || legacy.token;
         const patch: Partial<SettingsState> = { isHydrated: true };
         if (finalToken) patch.apiToken = finalToken;
+        if (legacy.migrationFailed) {
+          patch.securePersistWarning =
+            'تعذر نقل رمز المصادقة إلى المخزن الآمن للجهاز؛ يرجى إعادة التحقق من الربط.';
+        }
         if (!get().serverUrl && legacy.serverUrl) patch.serverUrl = legacy.serverUrl;
         if (!get().deviceId && legacy.deviceId) patch.deviceId = legacy.deviceId;
         set(patch);

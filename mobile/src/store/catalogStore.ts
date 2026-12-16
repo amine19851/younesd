@@ -9,6 +9,15 @@ import {
 } from '../utils/scaleBarcode';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
+import {
+  deleteCatalogProductsSqlite,
+  getCatalogStatsSqlite,
+  loadAllCatalogProductsSqlite,
+  migrateLegacyAsyncCatalogToSqlite,
+  searchCatalogProductsSqlite,
+  setCatalogMetaSqlite,
+  upsertCatalogProductsSqlite,
+} from '../db/catalogRepository';
 
 export type CatalogProduct = MobileCatalogProductLike;
 
@@ -29,6 +38,8 @@ export interface PullCatalogResult {
 
 interface CatalogState {
   productsByBarcode: Record<string, CatalogProduct>;
+  catalogProductCount: number;
+  catalogBarcodeCount: number;
   lastUpdated: string | null;
   syncCursorSince: string | null;
   lastSyncMode: 'delta' | 'full' | null;
@@ -39,6 +50,8 @@ interface CatalogState {
     barcode: string,
     options?: MobileScaleOptions
   ) => MobileResolvedBarcode | null;
+  searchProducts: (query: string, limit?: number) => Promise<CatalogProduct[]>;
+  hydrateFromSqlite: () => Promise<void>;
   pullCatalog: (
     serverUrl: string,
     apiToken: string,
@@ -284,19 +297,40 @@ function buildProductBarcodeMap(
   return map;
 }
 
+function computeCatalogCounts(productsByBarcode: Record<string, CatalogProduct>): {
+  catalogProductCount: number;
+  catalogBarcodeCount: number;
+} {
+  const uniqueIds = new Set<string>();
+  let barcodeCount = 0;
+  for (const prod of Object.values(productsByBarcode)) {
+    barcodeCount += 1;
+    if (prod && prod.id !== undefined) uniqueIds.add(String(prod.id));
+  }
+  return { catalogProductCount: uniqueIds.size, catalogBarcodeCount: barcodeCount };
+}
+
 export const useCatalogStore = create<CatalogState>()(
   persist(
     (set, get) => ({
       productsByBarcode: {},
+      catalogProductCount: 0,
+      catalogBarcodeCount: 0,
       lastUpdated: null,
       syncCursorSince: null,
       lastSyncMode: null,
       isLoading: false,
 
       setProducts: list => {
+        const nextMap = buildProductBarcodeMap(list, get().productsByBarcode);
+        const nowIso = new Date().toISOString();
+        const counts = computeCatalogCounts(nextMap);
+        void upsertCatalogProductsSqlite(list).catch(() => {});
+        void setCatalogMetaSqlite({ lastUpdated: nowIso }).catch(() => {});
         set({
-          productsByBarcode: buildProductBarcodeMap(list, get().productsByBarcode),
-          lastUpdated: new Date().toISOString(),
+          productsByBarcode: nextMap,
+          ...counts,
+          lastUpdated: nowIso,
         });
       },
 
@@ -307,6 +341,48 @@ export const useCatalogStore = create<CatalogState>()(
 
       resolveScannedBarcode: (barcode, options) => {
         return resolveMobileScannedBarcode(barcode, get().productsByBarcode, options);
+      },
+
+      searchProducts: async (query, limit = 30) => {
+        const sqliteRows = await searchCatalogProductsSqlite(query, limit).catch(() => null);
+        if (sqliteRows !== null) {
+          return sqliteRows;
+        }
+        const needle = (query || '').trim().toLowerCase();
+        const unique = extractUniqueProducts(get().productsByBarcode);
+        if (!needle) return unique.slice(0, limit);
+        const matches: CatalogProduct[] = [];
+        for (const prod of unique) {
+          const name = String(prod.name || '').toLowerCase();
+          const barcode = String(prod.barcode || '').toLowerCase();
+          const cat = String(prod.category || '').toLowerCase();
+          if (name.includes(needle) || barcode.includes(needle) || cat.includes(needle)) {
+            matches.push(prod);
+            if (matches.length >= limit) break;
+          }
+        }
+        return matches;
+      },
+
+      hydrateFromSqlite: async () => {
+        await migrateLegacyAsyncCatalogToSqlite({
+          legacyKey: LEGACY_CATALOG_STORAGE_KEY,
+          metaKey: CATALOG_META_STORAGE_KEY,
+          shardKeyPrefix: CATALOG_SHARD_KEY_PREFIX,
+        });
+        const stats = await getCatalogStatsSqlite();
+        if (!stats) return;
+        const loaded = await loadAllCatalogProductsSqlite();
+        if (!loaded) return;
+        const map = buildProductBarcodeMap(loaded, {});
+        set({
+          productsByBarcode: map,
+          catalogProductCount: stats.productCount,
+          catalogBarcodeCount: stats.barcodeCount,
+          syncCursorSince: stats.syncCursorSince ?? get().syncCursorSince,
+          lastUpdated: stats.lastUpdated ?? get().lastUpdated,
+          lastSyncMode: stats.lastSyncMode ?? get().lastSyncMode,
+        });
       },
 
       pullCatalog: async (serverUrl, apiToken, deviceId, options) => {
@@ -384,6 +460,10 @@ export const useCatalogStore = create<CatalogState>()(
                 ? body.products
                 : [];
             allProducts.push(...pageProducts);
+            // Stream each page directly into SQLite (replaceAll on first page of full sync)
+            await upsertCatalogProductsSqlite(pageProducts, {
+              replaceAll: !isDelta && page === 0,
+            }).catch(() => false);
 
             for (const p of pageProducts) {
               if (typeof p.updated_at === 'string' && p.updated_at.trim()) {
@@ -454,9 +534,22 @@ export const useCatalogStore = create<CatalogState>()(
             (isDelta ? existingCursorSince?.trim() || latestServerTime : latestServerTime) ||
             null;
 
+          if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+            await deleteCatalogProductsSqlite(allDeletedIds, allDeletedBarcodes).catch(() => false);
+          }
+
+          const nowIso = new Date().toISOString();
+          await setCatalogMetaSqlite({
+            syncCursorSince: nextSyncCursorSince,
+            lastUpdated: nowIso,
+            lastSyncMode: isDelta ? 'delta' : 'full',
+          }).catch(() => false);
+
+          const counts = computeCatalogCounts(nextMap);
           set({
             productsByBarcode: nextMap,
-            lastUpdated: new Date().toISOString(),
+            ...counts,
+            lastUpdated: nowIso,
             syncCursorSince: nextSyncCursorSince,
             lastSyncMode: isDelta ? 'delta' : 'full',
             isLoading: false,

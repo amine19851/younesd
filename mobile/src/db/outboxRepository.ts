@@ -1,0 +1,339 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ensureMobileDatabaseReady } from './migrations';
+
+export type OutboxEventStatus = 'pending' | 'synced' | 'dead_letter';
+
+export interface OutboxEventRecord {
+  event_id: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  payload_json: string;
+  created_at: number;
+  status: OutboxEventStatus;
+  retry_count: number;
+  next_retry_at: number;
+  last_error: string | null;
+  updated_at: number;
+}
+
+export interface OutboxEnqueueInput {
+  eventId: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  payload: Record<string, unknown>;
+  createdAtSec?: number;
+}
+
+export interface OutboxStats {
+  pending: number;
+  synced: number;
+  deadLetter: number;
+}
+
+export interface PersistedInventoryCountRow {
+  id: string;
+  session_id: string | null;
+  barcode: string;
+  quantity: number;
+  timestamp: string;
+  is_synced: number;
+  dead_letter_reason: string | null;
+  raw_barcode: string | null;
+  note: string | null;
+}
+
+const BACKOFF_STEPS_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
+const META_KEY_INVENTORY_MIGRATED = 'inventory_legacy_async_migrated_v1';
+
+export function computeOutboxBackoffMs(retryCount: number): number {
+  const idx = Math.max(0, Math.min(Math.floor(retryCount), BACKOFF_STEPS_MS.length - 1));
+  return BACKOFF_STEPS_MS[idx] ?? 300_000;
+}
+
+export async function enqueueOutboxEvent(input: OutboxEnqueueInput): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  const nowMs = Date.now();
+  const createdAt =
+    typeof input.createdAtSec === 'number' && Number.isFinite(input.createdAtSec)
+      ? Math.floor(input.createdAtSec)
+      : Math.floor(nowMs / 1000);
+
+  await driver.runAsync(
+    `INSERT INTO sync_outbox (
+       event_id, entity_type, entity_id, action, payload_json, created_at,
+       status, retry_count, next_retry_at, last_error, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, NULL, ?)
+     ON CONFLICT(event_id) DO UPDATE SET
+       entity_type = excluded.entity_type,
+       entity_id = excluded.entity_id,
+       action = excluded.action,
+       payload_json = excluded.payload_json,
+       status = 'pending',
+       next_retry_at = 0,
+       last_error = NULL,
+       updated_at = excluded.updated_at`,
+    [
+      input.eventId,
+      input.entityType,
+      input.entityId,
+      input.action,
+      JSON.stringify(input.payload),
+      createdAt,
+      nowMs,
+    ]
+  );
+  return true;
+}
+
+export async function listPendingOutboxBatch(
+  limit = 500,
+  nowMs = Date.now()
+): Promise<OutboxEventRecord[]> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return [];
+  const safeLimit = Math.max(1, Math.min(Math.floor(limit), 500));
+  return driver.getAllAsync<OutboxEventRecord>(
+    `SELECT * FROM sync_outbox
+      WHERE status = 'pending' AND next_retry_at <= ?
+      ORDER BY created_at ASC, event_id ASC
+      LIMIT ?`,
+    [nowMs, safeLimit]
+  );
+}
+
+export async function markOutboxEventsSynced(eventIds: string[]): Promise<boolean> {
+  if (eventIds.length === 0) return true;
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  const nowMs = Date.now();
+  await driver.withExclusiveTransactionAsync(async tx => {
+    for (const id of eventIds) {
+      await tx.runAsync(
+        `UPDATE sync_outbox
+            SET status = 'synced', last_error = NULL, next_retry_at = 0, updated_at = ?
+          WHERE event_id = ?`,
+        [nowMs, id]
+      );
+    }
+  });
+  return true;
+}
+
+export async function markOutboxEventsRetry(
+  eventIds: string[],
+  errorMessage: string,
+  nowMs = Date.now()
+): Promise<boolean> {
+  if (eventIds.length === 0) return true;
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+
+  await driver.withExclusiveTransactionAsync(async tx => {
+    for (const id of eventIds) {
+      const existing = await tx.getFirstAsync<{ retry_count: number }>(
+        'SELECT retry_count FROM sync_outbox WHERE event_id = ?',
+        [id]
+      );
+      const nextRetryCount = Number(existing?.retry_count ?? 0) + 1;
+      const delayMs = computeOutboxBackoffMs(nextRetryCount - 1);
+      await tx.runAsync(
+        `UPDATE sync_outbox
+            SET status = 'pending',
+                retry_count = ?,
+                next_retry_at = ?,
+                last_error = ?,
+                updated_at = ?
+          WHERE event_id = ?`,
+        [nextRetryCount, nowMs + delayMs, errorMessage, nowMs, id]
+      );
+    }
+  });
+  return true;
+}
+
+export async function markOutboxEventDeadLetter(
+  eventId: string,
+  errorMessage: string
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  const nowMs = Date.now();
+  await driver.runAsync(
+    `UPDATE sync_outbox
+        SET status = 'dead_letter', last_error = ?, updated_at = ?
+      WHERE event_id = ?`,
+    [errorMessage, nowMs, eventId]
+  );
+  return true;
+}
+
+export async function retryDeadLetterOutboxEvent(
+  oldEventId: string,
+  newEventId: string
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  const existing = await driver.getFirstAsync<OutboxEventRecord>(
+    'SELECT * FROM sync_outbox WHERE event_id = ?',
+    [oldEventId]
+  );
+  if (!existing) return false;
+  const nowMs = Date.now();
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync('DELETE FROM sync_outbox WHERE event_id = ?', [oldEventId]);
+    await tx.runAsync(
+      `INSERT INTO sync_outbox (
+         event_id, entity_type, entity_id, action, payload_json, created_at,
+         status, retry_count, next_retry_at, last_error, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, NULL, ?)`,
+      [
+        newEventId,
+        existing.entity_type,
+        existing.entity_id,
+        existing.action,
+        existing.payload_json,
+        Math.floor(nowMs / 1000),
+        nowMs,
+      ]
+    );
+  });
+  return true;
+}
+
+export async function listDeadLetterOutboxEvents(): Promise<OutboxEventRecord[]> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return [];
+  return driver.getAllAsync<OutboxEventRecord>(
+    "SELECT * FROM sync_outbox WHERE status = 'dead_letter' ORDER BY updated_at DESC"
+  );
+}
+
+export async function getOutboxStats(): Promise<OutboxStats | null> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  const rows = await driver.getAllAsync<{ status: OutboxEventStatus; cnt: number }>(
+    'SELECT status, COUNT(*) AS cnt FROM sync_outbox GROUP BY status'
+  );
+  const stats: OutboxStats = { pending: 0, synced: 0, deadLetter: 0 };
+  for (const row of rows) {
+    if (row.status === 'pending') stats.pending = Number(row.cnt ?? 0);
+    else if (row.status === 'synced') stats.synced = Number(row.cnt ?? 0);
+    else if (row.status === 'dead_letter') stats.deadLetter = Number(row.cnt ?? 0);
+  }
+  return stats;
+}
+
+export async function syncInventoryCountsToSqlite(
+  items: Array<{
+    id: string;
+    barcode: string;
+    quantity: number;
+    timestamp: string;
+    isSynced: boolean;
+    deadLetterReason?: string;
+  }>
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync('DELETE FROM inventory_counts');
+    for (const item of items) {
+      await tx.runAsync(
+        `INSERT INTO inventory_counts
+           (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, NULL)`,
+        [
+          item.id,
+          item.barcode,
+          item.quantity,
+          item.timestamp,
+          item.isSynced ? 1 : 0,
+          item.deadLetterReason ?? null,
+        ]
+      );
+    }
+  });
+  return true;
+}
+
+export async function loadInventoryCountsFromSqlite(): Promise<
+  PersistedInventoryCountRow[] | null
+> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  return driver.getAllAsync<PersistedInventoryCountRow>(
+    'SELECT * FROM inventory_counts ORDER BY timestamp ASC'
+  );
+}
+
+export async function migrateLegacyAsyncInventoryToSqlite(
+  storageKey = 'pos-inventory-storage'
+): Promise<{ migrated: boolean; count: number }> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return { migrated: false, count: 0 };
+
+  const already = await driver.getFirstAsync<{ value: string }>(
+    'SELECT value FROM sync_meta WHERE key = ?',
+    [META_KEY_INVENTORY_MIGRATED]
+  );
+  if (already?.value === '1') {
+    return { migrated: false, count: 0 };
+  }
+
+  let items: Array<{
+    id: string;
+    barcode: string;
+    quantity: number;
+    timestamp: string;
+    isSynced: boolean;
+  }> = [];
+
+  try {
+    const raw = await AsyncStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        state?: {
+          scannedItems?: Array<{
+            id: string;
+            barcode: string;
+            quantity: number;
+            timestamp: string;
+            isSynced: boolean;
+          }>;
+        };
+      };
+      if (Array.isArray(parsed?.state?.scannedItems)) {
+        items = parsed.state.scannedItems;
+      }
+    }
+  } catch {
+    return { migrated: false, count: 0 };
+  }
+
+  await driver.withExclusiveTransactionAsync(async tx => {
+    for (const item of items) {
+      if (!item?.id || !item?.barcode) continue;
+      await tx.runAsync(
+        `INSERT OR IGNORE INTO inventory_counts
+           (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note)
+         VALUES (?, NULL, ?, ?, ?, ?, NULL, NULL, NULL)`,
+        [
+          item.id,
+          item.barcode,
+          Number(item.quantity) || 0,
+          item.timestamp || new Date().toISOString(),
+          item.isSynced ? 1 : 0,
+        ]
+      );
+    }
+    await tx.runAsync(
+      'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [META_KEY_INVENTORY_MIGRATED, '1']
+    );
+  });
+
+  return { migrated: items.length > 0, count: items.length };
+}
