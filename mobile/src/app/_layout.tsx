@@ -8,7 +8,10 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { AppErrorBoundary } from '@/components/error-boundary';
 import { useSettingsStore } from '../store/settingsStore';
-import { pullMobileConfig } from '../services/syncService';
+import { useCatalogStore } from '../store/catalogStore';
+import { useInventoryStore } from '../store/inventoryStore';
+import { pullMobileConfig, pushUnsyncedItems } from '../services/syncService';
+import { startMobileNetworkMonitor } from '../services/networkMonitor';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -23,8 +26,26 @@ export default function TabLayout() {
   const colorScheme = useColorScheme();
   useEffect(() => {
     let active = true;
+    const stopNetworkMonitor = startMobileNetworkMonitor({
+      onReconnect: async () => {
+        if (!active) return;
+        const { serverUrl, apiToken } = useSettingsStore.getState();
+        if (!serverUrl || !apiToken) return;
+        const hasPending = useInventoryStore
+          .getState()
+          .scannedItems.some(i => !i.isSynced && !i.deadLetterReason);
+        if (hasPending) {
+          await pushUnsyncedItems();
+        }
+      },
+    });
+
     const boot = async () => {
       const token = await useSettingsStore.getState().hydrateSecureToken();
+      await Promise.all([
+        useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
+        useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
+      ]);
       if (active && token && useSettingsStore.getState().serverUrl) {
         void pullMobileConfig();
       }
@@ -32,6 +53,7 @@ export default function TabLayout() {
     void boot();
     return () => {
       active = false;
+      stopNetworkMonitor();
     };
   }, []);
 

@@ -1,7 +1,12 @@
-import { useInventoryStore } from '../store/inventoryStore';
+import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
 import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
+import {
+  markOutboxEventDeadLetter,
+  markOutboxEventsRetry,
+  markOutboxEventsSynced,
+} from '../db/outboxRepository';
 
 export type LiveScanResult = {
   ok: boolean;
@@ -13,6 +18,7 @@ export type LiveScanResult = {
 export type PushSyncResult = {
   ok: boolean;
   syncedCount: number;
+  deadLetterCount?: number;
   error?: string;
 };
 
@@ -57,62 +63,119 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
     const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
     const initialSnapshot = useInventoryStore
       .getState()
-      .scannedItems.filter(item => !item.isSynced)
+      .scannedItems.filter(item => !item.isSynced && !item.deadLetterReason)
       .map(item => ({ ...item }));
 
     if (initialSnapshot.length === 0) {
-      return { ok: true, syncedCount: 0 };
+      return { ok: true, syncedCount: 0, deadLetterCount: 0 };
     }
 
     let totalSynced = 0;
+    let totalDeadLettered = 0;
     try {
       for (let offset = 0; offset < initialSnapshot.length; offset += MOBILE_PUSH_BATCH_SIZE) {
-        const batch = initialSnapshot.slice(offset, offset + MOBILE_PUSH_BATCH_SIZE);
-        const response = await fetchWithTimeout(API_URL, {
-          method: 'POST',
-          headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
-          body: JSON.stringify({
-            device_id: settings.deviceId || 'device-expo-mobile',
-            events: batch.map(item => ({
-              event_id: item.id,
-              entity_type: 'inventory_count',
-              entity_id: item.barcode,
-              action: 'INSERT',
-              payload: { counted: item.quantity },
-              created_at:
-                item.timestamp && Number.isFinite(Date.parse(item.timestamp))
-                  ? Math.floor(Date.parse(item.timestamp) / 1000)
-                  : Math.floor(Date.now() / 1000),
-            })),
-          }),
-        });
+        let pendingBatch: ScannedItem[] = initialSnapshot.slice(
+          offset,
+          offset + MOBILE_PUSH_BATCH_SIZE
+        );
+        let maxIsolations = pendingBatch.length;
 
-        if (!response.ok) {
-          console.error('Sync failed with status:', response.status);
-          return {
-            ok: false,
-            syncedCount: totalSynced,
-            error:
+        while (pendingBatch.length > 0) {
+          const response = await fetchWithTimeout(API_URL, {
+            method: 'POST',
+            headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+            body: JSON.stringify({
+              device_id: settings.deviceId || 'device-expo-mobile',
+              events: pendingBatch.map(item => ({
+                event_id: item.id,
+                entity_type: 'inventory_count',
+                entity_id: item.barcode,
+                action: 'INSERT',
+                payload: { counted: item.quantity },
+                created_at:
+                  item.timestamp && Number.isFinite(Date.parse(item.timestamp))
+                    ? Math.floor(Date.parse(item.timestamp) / 1000)
+                    : Math.floor(Date.now() / 1000),
+              })),
+            }),
+          });
+
+          if (!response.ok) {
+            const errBody = (await response.json?.().catch(() => null)) as {
+              code?: string;
+              error?: string;
+              index?: number;
+            } | null;
+
+            // Isolate a single poison-pill event rejected with HTTP 400 INVALID_EVENT_PAYLOAD
+            // so the remaining healthy events in the batch still sync cleanly.
+            if (
+              response.status === 400 &&
+              errBody?.code === 'INVALID_EVENT_PAYLOAD' &&
+              typeof errBody.index === 'number' &&
+              Number.isInteger(errBody.index) &&
+              errBody.index >= 0 &&
+              errBody.index < pendingBatch.length &&
+              maxIsolations > 0
+            ) {
+              const badItem = pendingBatch[errBody.index];
+              const reason = errBody.error || 'بيانات الحدث غير صالحة (INVALID_EVENT_PAYLOAD)';
+              if (badItem) {
+                useInventoryStore.getState().markItemDeadLetter(badItem.id, reason);
+                await markOutboxEventDeadLetter(badItem.id, reason).catch(() => {});
+                totalDeadLettered += 1;
+              }
+              pendingBatch = pendingBatch.filter((_, idx) => idx !== errBody.index);
+              maxIsolations -= 1;
+              continue;
+            }
+
+            const errMsg =
               response.status === 401 || response.status === 403
                 ? `الجهاز غير مصرح له أو محظور (HTTP ${response.status})`
-                : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
-          };
-        }
+                : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`;
+            await markOutboxEventsRetry(
+              pendingBatch.map(i => i.id),
+              errMsg
+            ).catch(() => {});
+            console.error('Sync failed with status:', response.status);
+            return {
+              ok: false,
+              syncedCount: totalSynced,
+              ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
+              error: errMsg,
+            };
+          }
 
-        useInventoryStore
-          .getState()
-          .markSnapshotSynced(batch.map(item => ({ id: item.id, quantity: item.quantity })));
-        totalSynced += batch.length;
+          useInventoryStore
+            .getState()
+            .markSnapshotSynced(
+              pendingBatch.map(item => ({ id: item.id, quantity: item.quantity }))
+            );
+          await markOutboxEventsSynced(pendingBatch.map(item => item.id)).catch(() => {});
+          totalSynced += pendingBatch.length;
+          break;
+        }
       }
 
       console.log('Synced successfully!');
-      return { ok: true, syncedCount: totalSynced };
+      return {
+        ok: true,
+        syncedCount: totalSynced,
+        ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
+      };
     } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة';
+      await markOutboxEventsRetry(
+        initialSnapshot.map(i => i.id),
+        errMsg
+      ).catch(() => {});
       console.error('Sync failed:', error);
       return {
         ok: false,
         syncedCount: totalSynced,
-        error: error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة',
+        ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
+        error: errMsg,
       };
     }
   })();

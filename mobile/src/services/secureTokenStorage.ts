@@ -42,11 +42,7 @@ const expoSecureStoreDriver: SecureStoreDriver = {
     try {
       return await SecureStore.getItemAsync(key, SECURE_STORE_OPTIONS);
     } catch {
-      try {
-        await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTIONS);
-      } catch {
-        // ignore secondary keystore cleanup error
-      }
+      // Do NOT delete the Keystore entry on transient read failures (e.g. locked device / keystore busy).
       return memoryToken;
     }
   },

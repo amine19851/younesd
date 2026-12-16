@@ -22,6 +22,7 @@ import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+import { isEffectivelyOnline, useNetworkStatusStore } from '../services/networkMonitor';
 import { formatDzdCents, parseManualQuantity } from '../utils/money';
 
 const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
@@ -66,6 +67,8 @@ export default function ScannerScreen() {
   const addItem = useInventoryStore(state => state.addItem);
   const resolveScannedBarcode = useCatalogStore(state => state.resolveScannedBarcode);
   const scaleConfig = useSettingsStore(state => state.scaleConfig);
+  const networkStatus = useNetworkStatusStore();
+  const isOnline = isEffectivelyOnline(networkStatus);
 
   const requestCameraPermission = async () => {
     try {
@@ -270,9 +273,36 @@ export default function ScannerScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
-      <Text style={[styles.header, { color: palette.text }]}>
-        {scanMode === 'live' ? 'ماسح الكاشير المباشر' : 'ماسح الجرد المستمر'}
-      </Text>
+      <View
+        style={{
+          flexDirection: RTL_ROW,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: 8,
+        }}
+      >
+        <Text style={[styles.header, { color: palette.text, marginBottom: 0 }]}>
+          {scanMode === 'live' ? 'ماسح الكاشير المباشر' : 'ماسح الجرد المستمر'}
+        </Text>
+        <View
+          style={{
+            paddingHorizontal: 10,
+            paddingVertical: 4,
+            borderRadius: 999,
+            backgroundColor: isOnline ? palette.emeraldSoftBg : palette.amberSoftBg,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 11,
+              fontWeight: '700',
+              color: isOnline ? palette.emeraldSoftText : palette.amberSoftText,
+            }}
+          >
+            {isOnline ? '🟢 متصل' : '🟠 أوفلاين'}
+          </Text>
+        </View>
+      </View>
 
       <View
         style={[

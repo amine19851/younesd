@@ -1,0 +1,47 @@
+export {
+  registerMobileDatabaseDriver,
+  isMobileDatabaseDriverRegistered,
+  getMobileDatabaseDriver,
+  closeMobileDatabase,
+  type MobileDatabaseDriver,
+  type SqlBindValue,
+  type SqlRunResult,
+} from './sqliteDriver';
+export {
+  MOBILE_SQLITE_SCHEMA_VERSION,
+  runMobileSqliteMigrations,
+  ensureMobileDatabaseReady,
+  resetMobileDatabaseInitState,
+} from './migrations';
+export {
+  upsertCatalogProductsSqlite,
+  deleteCatalogProductsSqlite,
+  setCatalogMetaSqlite,
+  getCatalogStatsSqlite,
+  findProductByBarcodeSqlite,
+  findProductByPluSqlite,
+  searchCatalogProductsSqlite,
+  loadAllCatalogProductsSqlite,
+  migrateLegacyAsyncCatalogToSqlite,
+  type CatalogSqliteStats,
+  type CatalogMetaPatch,
+} from './catalogRepository';
+export {
+  computeOutboxBackoffMs,
+  enqueueOutboxEvent,
+  listPendingOutboxBatch,
+  markOutboxEventsSynced,
+  markOutboxEventsRetry,
+  markOutboxEventDeadLetter,
+  retryDeadLetterOutboxEvent,
+  listDeadLetterOutboxEvents,
+  getOutboxStats,
+  syncInventoryCountsToSqlite,
+  loadInventoryCountsFromSqlite,
+  migrateLegacyAsyncInventoryToSqlite,
+  type OutboxEventStatus,
+  type OutboxEventRecord,
+  type OutboxEnqueueInput,
+  type OutboxStats,
+  type PersistedInventoryCountRow,
+} from './outboxRepository';

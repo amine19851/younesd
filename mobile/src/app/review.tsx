@@ -20,6 +20,7 @@ import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems } from '../services/syncService';
+import { isEffectivelyOnline, useNetworkStatusStore } from '../services/networkMonitor';
 import { formatDzdCents, parseManualQuantity } from '../utils/money';
 
 const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
@@ -27,27 +28,27 @@ const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
 export default function ReviewScreen() {
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
-  const { scannedItems, clearSyncedItems, updateQuantity, setQuantityExact, removeItem } =
-    useInventoryStore();
-  const { isConfigured, serverUrl, apiToken, deviceId, scaleConfig } = useSettingsStore();
   const {
-    findProduct,
-    pullCatalog,
-    isLoading: isCatalogLoading,
-    syncCursorSince,
-    lastUpdated,
-    productsByBarcode,
-  } = useCatalogStore();
+    scannedItems,
+    clearSyncedItems,
+    updateQuantity,
+    setQuantityExact,
+    removeItem,
+    retryDeadLetterItem,
+  } = useInventoryStore();
+  const { isConfigured, serverUrl, apiToken, deviceId, scaleConfig } = useSettingsStore();
+  const networkStatus = useNetworkStatusStore();
+  const isOnline = isEffectivelyOnline(networkStatus);
+  const findProduct = useCatalogStore(state => state.findProduct);
+  const pullCatalog = useCatalogStore(state => state.pullCatalog);
+  const isCatalogLoading = useCatalogStore(state => state.isLoading);
+  const syncCursorSince = useCatalogStore(state => state.syncCursorSince);
+  const lastUpdated = useCatalogStore(state => state.lastUpdated);
+  const catalogProductCount = useCatalogStore(state => state.catalogProductCount);
+  const catalogBarcodeCount = useCatalogStore(state => state.catalogBarcodeCount);
 
-  const indexedKeysCount = Object.keys(productsByBarcode).length;
-  const hasCachedCatalog = Boolean(syncCursorSince) && indexedKeysCount > 0;
-  const uniqueProductsCount = React.useMemo(() => {
-    const ids = new Set<string>();
-    for (const p of Object.values(productsByBarcode)) {
-      if (p?.id !== undefined) ids.add(String(p.id));
-    }
-    return ids.size;
-  }, [productsByBarcode]);
+  const hasCachedCatalog = Boolean(syncCursorSince) && catalogBarcodeCount > 0;
+  const uniqueProductsCount = catalogProductCount;
 
   const [isPushing, setIsPushing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'all' | 'unsynced' | 'synced'>('all');
@@ -172,14 +173,36 @@ export default function ReviewScreen() {
             <Text
               style={[
                 styles.itemStatus,
-                item.isSynced
-                  ? { backgroundColor: palette.emeraldSoftBg, color: palette.emeraldSoftText }
-                  : { backgroundColor: palette.amberSoftBg, color: palette.amberSoftText },
+                item.deadLetterReason
+                  ? { backgroundColor: palette.dangerSoftBg, color: palette.dangerSoftText }
+                  : item.isSynced
+                    ? { backgroundColor: palette.emeraldSoftBg, color: palette.emeraldSoftText }
+                    : { backgroundColor: palette.amberSoftBg, color: palette.amberSoftText },
               ]}
             >
-              {item.isSynced ? 'متزامن' : 'معلق'}
+              {item.deadLetterReason ? 'مرفوض (عزل)' : item.isSynced ? 'متزامن' : 'معلق'}
             </Text>
           </View>
+          {item.deadLetterReason ? (
+            <View style={{ marginTop: 4, flexDirection: RTL_ROW, alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 11, color: palette.dangerSoftText, flex: 1 }}>
+                {item.deadLetterReason}
+              </Text>
+              <TouchableOpacity
+                onPress={() => retryDeadLetterItem(item.id)}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 6,
+                  backgroundColor: palette.primarySoftBg,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.primarySoftText }}>
+                  إعادة المحاولة
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.controlsRow}>
@@ -221,7 +244,8 @@ export default function ReviewScreen() {
       <Text style={[styles.title, { color: palette.text }]}>مراجعة قراءات الجرد</Text>
 
       <Text style={[styles.catalogMeta, { color: palette.textMuted }]}>
-        الكتالوج المحلي: {uniqueProductsCount} صنف
+        {isOnline ? '🟢 متصل بالشبكة' : '🟠 وضع أوفلاين'} • الكتالوج المحلي: {uniqueProductsCount}{' '}
+        صنف
         {formattedLastUpdate ? ` • آخر تحديث: ${formattedLastUpdate}` : ''}
       </Text>
 
