@@ -37,7 +37,7 @@ if "%SERVER_ALREADY_RUNNING%"=="0" start "SuperPOS Server" /min cmd /c "cd /d se
 if "%SERVER_ALREADY_RUNNING%"=="1" echo Server already running
 
 powershell -NoProfile -Command "for ($i = 0; $i -lt 40; $i++) { try { $r = Invoke-WebRequest -Uri 'http://localhost:%SUPERPOS_API_PORT%/api/health' -UseBasicParsing -TimeoutSec 5; if ($r.StatusCode -eq 200) { exit 0 } } catch {} Start-Sleep -Seconds 1 }; exit 1"
-if errorlevel 1 echo ERROR: server did not start. Check the SuperPOS Server window and that server\.env contains JWT_SECRET.
+if errorlevel 1 echo ERROR: server did not start. Check the SuperPOS Server window and that server\.env contains JWT_SECRET (and AUDIT_CHAIN_KEY >= 32 chars when NODE_ENV=production).
 if errorlevel 1 if not "%NOPAUSE%"=="1" pause
 if errorlevel 1 exit /b 5
 

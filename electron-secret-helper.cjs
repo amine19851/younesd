@@ -4,6 +4,17 @@ const crypto = require('crypto');
 
 const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
 
+function getNamedSecretPath(userDataDir, keyFileName) {
+  if (!userDataDir || typeof userDataDir !== 'string') {
+    throw new Error('userDataDir must be a non-empty string');
+  }
+  return path.join(userDataDir, 'secrets', keyFileName);
+}
+
+function getNamedEncryptedSecretPath(userDataDir, keyFileName) {
+  return `${getNamedSecretPath(userDataDir, keyFileName)}.enc`;
+}
+
 /**
  * Returns the path to the desktop JWT secret file.
  * Stored at <userData>/secrets/jwt.key
@@ -12,17 +23,26 @@ const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
  * @returns {string} Absolute path to jwt.key
  */
 function getSecretPath(userDataDir) {
-  if (!userDataDir || typeof userDataDir !== 'string') {
-    throw new Error('userDataDir must be a non-empty string');
-  }
-  return path.join(userDataDir, 'secrets', 'jwt.key');
+  return getNamedSecretPath(userDataDir, 'jwt.key');
 }
 
 function getEncryptedSecretPath(userDataDir) {
-  if (!userDataDir || typeof userDataDir !== 'string') {
-    throw new Error('userDataDir must be a non-empty string');
-  }
-  return path.join(userDataDir, 'secrets', 'jwt.key.enc');
+  return getNamedEncryptedSecretPath(userDataDir, 'jwt.key');
+}
+
+/**
+ * Returns the path to the desktop audit-chain HMAC key file.
+ * Stored at <userData>/secrets/audit_chain.key
+ *
+ * @param {string} userDataDir - Base Electron userData directory
+ * @returns {string} Absolute path to audit_chain.key
+ */
+function getAuditChainKeyPath(userDataDir) {
+  return getNamedSecretPath(userDataDir, 'audit_chain.key');
+}
+
+function getEncryptedAuditChainKeyPath(userDataDir) {
+  return getNamedEncryptedSecretPath(userDataDir, 'audit_chain.key');
 }
 
 /**
@@ -54,17 +74,13 @@ function ensureSecretsDir(secretsDir) {
 }
 
 /**
- * Obtains or creates a persistent JWT secret for packaged desktop execution.
- * Uses Electron safeStorage (DPAPI on Windows) when available, and keeps plain file
- * mode for headless Node/test verification scripts. Fails closed on errors.
- *
- * @param {string} userDataDir - Base Electron userData directory
- * @param {{ safeStorage?: { isEncryptionAvailable?: () => boolean, encryptString: (s: string) => Buffer, decryptString: (b: Buffer) => string } }} [options]
- * @returns {string} 64-character hex JWT secret
+ * Obtains or creates a persistent 64-hex secret under <userData>/secrets/.
+ * Uses Electron safeStorage (DPAPI on Windows) when available, migrating any
+ * legacy plaintext file cleanly and failing closed on I/O or decryption errors.
  */
-function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
-  const keyPath = getSecretPath(userDataDir);
-  const encPath = getEncryptedSecretPath(userDataDir);
+function getOrCreateNamedDesktopSecret(userDataDir, { keyFileName, label }, options = {}) {
+  const keyPath = getNamedSecretPath(userDataDir, keyFileName);
+  const encPath = getNamedEncryptedSecretPath(userDataDir, keyFileName);
   const secretsDir = path.dirname(keyPath);
   const safeStorage = options && options.safeStorage;
   const canEncrypt =
@@ -81,24 +97,20 @@ function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
       return validateSecret(safeStorage.decryptString(encBuf));
     } catch (encErr) {
       if (encErr.code !== 'ENOENT') {
-        throw new Error(
-          `Failed to read or decrypt desktop JWT secret at ${encPath}: ${encErr.message}`
-        );
+        throw new Error(`Failed to read or decrypt ${label} at ${encPath}: ${encErr.message}`);
       }
     }
 
     ensureSecretsDir(secretsDir);
 
-    // Migrate legacy plaintext jwt.key if present
+    // Migrate legacy plaintext key file if present
     let secretToStore = null;
     try {
       const legacyPlain = fs.readFileSync(keyPath, 'utf8');
       secretToStore = validateSecret(legacyPlain);
     } catch (legacyErr) {
       if (legacyErr.code !== 'ENOENT') {
-        throw new Error(
-          `Failed to read legacy desktop JWT secret at ${keyPath}: ${legacyErr.message}`
-        );
+        throw new Error(`Failed to read legacy ${label} at ${keyPath}: ${legacyErr.message}`);
       }
     }
 
@@ -122,23 +134,21 @@ function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
           return validateSecret(safeStorage.decryptString(encBuf));
         } catch (readErr) {
           throw new Error(
-            `Encrypted desktop JWT secret already existed but could not be read: ${readErr.message}`
+            `Encrypted ${label} already existed but could not be read: ${readErr.message}`
           );
         }
       }
-      throw new Error(
-        `Failed to persist encrypted desktop JWT secret to ${encPath}: ${writeErr.message}`
-      );
+      throw new Error(`Failed to persist encrypted ${label} to ${encPath}: ${writeErr.message}`);
     }
   }
 
-  // Fallback / headless Node file store (<userData>/secrets/jwt.key)
+  // Fallback / headless Node file store (<userData>/secrets/<keyFileName>)
   try {
     const existing = fs.readFileSync(keyPath, 'utf8');
     return validateSecret(existing);
   } catch (err) {
     if (err.code !== 'ENOENT') {
-      throw new Error(`Failed to read existing desktop JWT secret at ${keyPath}: ${err.message}`);
+      throw new Error(`Failed to read existing ${label} at ${keyPath}: ${err.message}`);
     }
   }
 
@@ -154,18 +164,50 @@ function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
         const existing = fs.readFileSync(keyPath, 'utf8');
         return validateSecret(existing);
       } catch (readErr) {
-        throw new Error(
-          `Desktop JWT secret already existed but could not be read: ${readErr.message}`
-        );
+        throw new Error(`Existing ${label} could not be read after EEXIST: ${readErr.message}`);
       }
     }
-    throw new Error(`Failed to persist desktop JWT secret to ${keyPath}: ${writeErr.message}`);
+    throw new Error(`Failed to persist ${label} to ${keyPath}: ${writeErr.message}`);
   }
+}
+
+/**
+ * Obtains or creates a persistent JWT secret for packaged desktop execution.
+ *
+ * @param {string} userDataDir - Base Electron userData directory
+ * @param {{ safeStorage?: { isEncryptionAvailable?: () => boolean, encryptString: (s: string) => Buffer, decryptString: (b: Buffer) => string } }} [options]
+ * @returns {string} 64-character hex JWT secret
+ */
+function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
+  return getOrCreateNamedDesktopSecret(
+    userDataDir,
+    { keyFileName: 'jwt.key', label: 'desktop JWT secret' },
+    options
+  );
+}
+
+/**
+ * Obtains or creates an independent persistent HMAC key (AUDIT_CHAIN_KEY) for
+ * the sealed audit ledger in packaged desktop execution.
+ *
+ * @param {string} userDataDir - Base Electron userData directory
+ * @param {{ safeStorage?: { isEncryptionAvailable?: () => boolean, encryptString: (s: string) => Buffer, decryptString: (b: Buffer) => string } }} [options]
+ * @returns {string} 64-character hex audit chain key
+ */
+function getOrCreateDesktopAuditChainKey(userDataDir, options = {}) {
+  return getOrCreateNamedDesktopSecret(
+    userDataDir,
+    { keyFileName: 'audit_chain.key', label: 'desktop audit chain key' },
+    options
+  );
 }
 
 module.exports = {
   getSecretPath,
   getEncryptedSecretPath,
+  getAuditChainKeyPath,
+  getEncryptedAuditChainKeyPath,
   validateSecret,
   getOrCreateDesktopJwtSecret,
+  getOrCreateDesktopAuditChainKey,
 };

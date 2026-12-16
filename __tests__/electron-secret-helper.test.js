@@ -7,8 +7,11 @@ import { Writable } from 'stream';
 import { execFileSync } from 'child_process';
 import {
   getSecretPath,
+  getAuditChainKeyPath,
+  getEncryptedAuditChainKeyPath,
   validateSecret,
   getOrCreateDesktopJwtSecret,
+  getOrCreateDesktopAuditChainKey,
 } from '../electron-secret-helper.cjs';
 
 describe('electron-secret-helper', () => {
@@ -251,15 +254,45 @@ describe('electron-secret-helper', () => {
     });
   });
 
+  describe('getOrCreateDesktopAuditChainKey persistence and isolation', () => {
+    it('creates an independent persistent 64-hex key at <userData>/secrets/audit_chain.key', () => {
+      const jwtPath = getSecretPath(tempBaseDir);
+      const auditPath = getAuditChainKeyPath(tempBaseDir);
+      const encAuditPath = getEncryptedAuditChainKeyPath(tempBaseDir);
+
+      expect(auditPath).toBe(path.join(tempBaseDir, 'secrets', 'audit_chain.key'));
+      expect(encAuditPath).toBe(path.join(tempBaseDir, 'secrets', 'audit_chain.key.enc'));
+      expect(fs.existsSync(jwtPath)).toBe(false);
+      expect(fs.existsSync(auditPath)).toBe(false);
+
+      const jwtSecret = getOrCreateDesktopJwtSecret(tempBaseDir);
+      const auditKey1 = getOrCreateDesktopAuditChainKey(tempBaseDir);
+      const auditKey2 = getOrCreateDesktopAuditChainKey(tempBaseDir);
+
+      expect(auditKey1).toMatch(/^[0-9a-fA-F]{64}$/);
+      expect(auditKey1).toBe(auditKey2);
+      expect(auditKey1).not.toBe(jwtSecret);
+      expect(fs.existsSync(auditPath)).toBe(true);
+    });
+  });
+
   describe('electron-main.cjs startup path integration (VM execution)', () => {
-    function executeElectronMain({ isPackaged, inheritedEnv = {}, mockHelperImpl = null }) {
+    function executeElectronMain({
+      isPackaged,
+      inheritedEnv = {},
+      mockHelperImpl = null,
+      mockAuditHelperImpl = null,
+    }) {
       return new Promise(resolve => {
         const electronMainPath = path.resolve(__dirname, '..', 'electron-main.cjs');
         const code = fs.readFileSync(electronMainPath, 'utf8');
 
         let secretHelperCallArg = null;
         let secretHelperCalled = false;
+        let auditHelperCallArg = null;
+        let auditHelperCalled = false;
         const defaultSecret = 'b'.repeat(64);
+        const defaultAuditChainKey = 'e'.repeat(64);
 
         const helperMock = {
           getOrCreateDesktopJwtSecret: vi.fn(arg => {
@@ -269,6 +302,14 @@ describe('electron-secret-helper', () => {
               return mockHelperImpl(arg);
             }
             return defaultSecret;
+          }),
+          getOrCreateDesktopAuditChainKey: vi.fn(arg => {
+            auditHelperCalled = true;
+            auditHelperCallArg = arg;
+            if (mockAuditHelperImpl) {
+              return mockAuditHelperImpl(arg);
+            }
+            return defaultAuditChainKey;
           }),
         };
 
@@ -386,46 +427,60 @@ describe('electron-secret-helper', () => {
           resolve({
             secretHelperCalled,
             secretHelperCallArg,
+            auditHelperCalled,
+            auditHelperCallArg,
             spawnCalls,
             capturedConsole,
             mockApp,
             defaultSecret,
+            defaultAuditChainKey,
             capturedLogOutput: capturedLogChunks.join(''),
           });
         });
       });
     }
 
-    it('1. Packaged startup calls secret helper with base userData and injects helper key into spawn', async () => {
+    it('1. Packaged startup calls both secret helpers with base userData and injects JWT_SECRET and AUDIT_CHAIN_KEY into spawn', async () => {
       const syntheticInheritedSecret = 'c'.repeat(64);
+      const syntheticInheritedAudit = 'a'.repeat(64);
       const result = await executeElectronMain({
         isPackaged: true,
-        inheritedEnv: { JWT_SECRET: syntheticInheritedSecret },
+        inheritedEnv: {
+          JWT_SECRET: syntheticInheritedSecret,
+          AUDIT_CHAIN_KEY: syntheticInheritedAudit,
+        },
       });
 
-      // Assert secret helper was called with base userData directory
+      // Assert both secret helpers were called with base userData directory
       expect(result.secretHelperCalled).toBe(true);
       expect(result.secretHelperCallArg === tempBaseDir).toBe(true);
+      expect(result.auditHelperCalled).toBe(true);
+      expect(result.auditHelperCallArg === tempBaseDir).toBe(true);
 
-      // Assert spawn was executed with the helper key, overriding the inherited secret
+      // Assert spawn was executed with both helper keys, overriding inherited secrets
       expect(result.spawnCalls.length === 1).toBe(true);
       const spawnedEnv = result.spawnCalls[0].opts.env;
       expect(typeof spawnedEnv.JWT_SECRET === 'string').toBe(true);
       expect(spawnedEnv.JWT_SECRET === result.defaultSecret).toBe(true);
       expect(spawnedEnv.JWT_SECRET !== syntheticInheritedSecret).toBe(true);
+      expect(typeof spawnedEnv.AUDIT_CHAIN_KEY === 'string').toBe(true);
+      expect(spawnedEnv.AUDIT_CHAIN_KEY === result.defaultAuditChainKey).toBe(true);
+      expect(spawnedEnv.AUDIT_CHAIN_KEY !== syntheticInheritedAudit).toBe(true);
       expect(spawnedEnv.NODE_ENV === 'production').toBe(true);
     });
 
-    it('2. Development startup does not call secret helper and preserves inherited environment behavior', async () => {
+    it('2. Development startup does not call secret helpers and preserves inherited environment behavior', async () => {
       const devSyntheticSecret = 'd'.repeat(64);
       const result = await executeElectronMain({
         isPackaged: false,
         inheritedEnv: { JWT_SECRET: devSyntheticSecret },
       });
 
-      // Assert secret helper was NEVER called in development mode
+      // Assert secret helpers were NEVER called in development mode
       expect(result.secretHelperCalled).toBe(false);
       expect(result.secretHelperCallArg === null).toBe(true);
+      expect(result.auditHelperCalled).toBe(false);
+      expect(result.auditHelperCallArg === null).toBe(true);
 
       // Assert spawn preserves inherited environment and NODE_ENV is development
       expect(result.spawnCalls.length === 1).toBe(true);
@@ -459,6 +514,25 @@ describe('electron-secret-helper', () => {
         result.capturedLogOutput.includes('Storage device write-protected or unreadable')
       ).toBe(true);
       expect(result.capturedLogOutput.includes(result.defaultSecret)).toBe(false);
+    });
+
+    it('4. Audit chain key helper failure in packaged mode prevents backend spawn and never discloses keys', async () => {
+      const result = await executeElectronMain({
+        isPackaged: true,
+        mockAuditHelperImpl: () => {
+          throw new Error('Audit key storage locked');
+        },
+      });
+
+      expect(result.secretHelperCalled).toBe(true);
+      expect(result.auditHelperCalled).toBe(true);
+      expect(result.spawnCalls.length).toBe(0);
+      expect(result.capturedConsole.error).toHaveBeenCalled();
+      const loggedErrorText = result.capturedConsole.error.mock.calls.flat().join(' ');
+      expect(loggedErrorText).toContain('Audit key storage locked');
+      expect(loggedErrorText).not.toContain(result.defaultSecret);
+      expect(loggedErrorText).not.toContain(result.defaultAuditChainKey);
+      expect(result.capturedLogOutput).toContain('Audit key storage locked');
     });
   });
 });

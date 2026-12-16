@@ -23,6 +23,14 @@ if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32) {
   env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
 }
 
+if (
+  env.NODE_ENV === 'production' &&
+  (!env.AUDIT_CHAIN_KEY || env.AUDIT_CHAIN_KEY.trim().length < 32)
+) {
+  console.log('[gate-env] AUDIT_CHAIN_KEY: injected for production gate (ephemeral, 64 hex chars)');
+  env.AUDIT_CHAIN_KEY = crypto.randomBytes(32).toString('hex');
+}
+
 const args = process.argv.slice(2);
 if (args.length === 0) {
   console.error('Error: no command provided');

@@ -445,6 +445,8 @@ asarUnpack:
       };
 
       const secretKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const auditChainKey = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+      let capturedSpawnEnv = null;
 
       const result = await runPackagedSmoke(fakeResources, {
         skipPlatformCheck: true,
@@ -462,14 +464,20 @@ asarUnpack:
         scanPollutionFn: () => [],
         loadSecretHelperFn: () => ({
           getOrCreateDesktopJwtSecret: () => secretKey,
+          getOrCreateDesktopAuditChainKey: () => auditChainKey,
         }),
         getFreePortFn: async () => testPort,
-        spawnFn: () => mockChild,
+        spawnFn: (_cmd, _args, opts) => {
+          capturedSpawnEnv = opts?.env || null;
+          return mockChild;
+        },
       });
 
       fakeServer.close();
 
       expect(result.success).toBe(true);
+      expect(capturedSpawnEnv?.JWT_SECRET).toBe(secretKey);
+      expect(capturedSpawnEnv?.AUDIT_CHAIN_KEY).toBe(auditChainKey);
       expect(result.nodeVersion).toBe('v24.16.0');
       expect(result.exitCode).toBe(0);
       expect(result.signal).toBe(null);
@@ -537,6 +545,7 @@ asarUnpack:
       };
 
       const secretKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const auditChainKey = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
 
       const capturedStagePaths = {
         validatePaths: null,
@@ -573,6 +582,7 @@ asarUnpack:
             capturedStagePaths.loadSecretHelper = resDir;
             return {
               getOrCreateDesktopJwtSecret: () => secretKey,
+              getOrCreateDesktopAuditChainKey: () => auditChainKey,
             };
           },
           getFreePortFn: async () => testPort,
@@ -648,6 +658,8 @@ asarUnpack:
           loadSecretHelperFn: () => ({
             getOrCreateDesktopJwtSecret: () =>
               '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            getOrCreateDesktopAuditChainKey: () =>
+              'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
           }),
           getFreePortFn: async () => 54321,
           spawnFn: () => mockChild,
@@ -758,6 +770,8 @@ asarUnpack:
           loadSecretHelperFn: () => ({
             getOrCreateDesktopJwtSecret: () =>
               '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            getOrCreateDesktopAuditChainKey: () =>
+              'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
           }),
           getFreePortFn: async () => port,
           spawnFn: () => mockChild,
@@ -811,6 +825,8 @@ asarUnpack:
             loadSecretHelperFn: () => ({
               getOrCreateDesktopJwtSecret: () =>
                 '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+              getOrCreateDesktopAuditChainKey: () =>
+                'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
             }),
             getFreePortFn: async () => port,
             spawnFn: () => mockChild,
@@ -905,6 +921,8 @@ asarUnpack:
             loadSecretHelperFn: () => ({
               getOrCreateDesktopJwtSecret: () =>
                 '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+              getOrCreateDesktopAuditChainKey: () =>
+                'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
             }),
             getFreePortFn: async () => 54321,
             spawnFn: () => mockChild,
@@ -1005,6 +1023,8 @@ asarUnpack:
             loadSecretHelperFn: () => ({
               getOrCreateDesktopJwtSecret: () =>
                 '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+              getOrCreateDesktopAuditChainKey: () =>
+                'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
             }),
             getFreePortFn: async () => testPort,
             spawnFn: () => mockChild,
@@ -1094,6 +1114,8 @@ asarUnpack:
             scanPollutionFn: () => [],
             loadSecretHelperFn: () => ({
               getOrCreateDesktopJwtSecret: () => secretKey,
+              getOrCreateDesktopAuditChainKey: () =>
+                'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
             }),
             getFreePortFn: async () => testPort,
             spawnFn: () => mockChild,
@@ -1145,6 +1167,20 @@ asarUnpack:
         { encoding: 'utf8' }
       );
       expect(resFail.status).toBe(1);
+    });
+
+    it('P0-2: server/.env.example and scripts/start-superpos.bat document AUDIT_CHAIN_KEY for production boot', () => {
+      const envExample = fs.readFileSync(path.resolve(__dirname, '../server/.env.example'), 'utf8');
+      expect(envExample).toMatch(/^JWT_SECRET=/m);
+      expect(envExample).toMatch(/^AUDIT_CHAIN_KEY=/m);
+      const match = envExample.match(/^AUDIT_CHAIN_KEY=["']?([^"'\r\n]+)["']?/m);
+      expect(match?.[1]?.trim().length ?? 0).toBeGreaterThanOrEqual(32);
+
+      const batScript = fs.readFileSync(
+        path.resolve(__dirname, '../scripts/start-superpos.bat'),
+        'utf8'
+      );
+      expect(batScript).toContain('AUDIT_CHAIN_KEY');
     });
   });
 });

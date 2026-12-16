@@ -8,8 +8,11 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const {
   getOrCreateDesktopJwtSecret,
+  getOrCreateDesktopAuditChainKey,
   getSecretPath,
   getEncryptedSecretPath,
+  getAuditChainKeyPath,
+  getEncryptedAuditChainKeyPath,
 } = require('../electron-secret-helper.cjs');
 
 describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () => {
@@ -58,6 +61,22 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
 
     expect(() => getOrCreateDesktopJwtSecret(tempDir, { safeStorage: mockSafeStorage })).toThrow(
       /Failed to read or decrypt desktop JWT secret/
+    );
+  });
+
+  it('stores and migrates desktop audit chain key via safeStorage independently from JWT secret', () => {
+    const legacyAudit = getOrCreateDesktopAuditChainKey(tempDir);
+    expect(fs.existsSync(getAuditChainKeyPath(tempDir))).toBe(true);
+    expect(fs.existsSync(getEncryptedAuditChainKeyPath(tempDir))).toBe(false);
+
+    const migratedAudit = getOrCreateDesktopAuditChainKey(tempDir, {
+      safeStorage: mockSafeStorage,
+    });
+    expect(migratedAudit).toBe(legacyAudit);
+    expect(fs.existsSync(getEncryptedAuditChainKeyPath(tempDir))).toBe(true);
+    expect(fs.existsSync(getAuditChainKeyPath(tempDir))).toBe(false);
+    expect(getOrCreateDesktopAuditChainKey(tempDir, { safeStorage: mockSafeStorage })).toBe(
+      legacyAudit
     );
   });
 
