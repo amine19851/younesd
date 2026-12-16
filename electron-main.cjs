@@ -619,6 +619,50 @@ if (ipcMain && typeof ipcMain.on === 'function') {
   });
 }
 
+const APPROVED_RESTORE_TTL_MS = 10 * 60 * 1000;
+const approvedRestorePaths = new Map();
+
+function pruneExpiredRestorePaths(now = Date.now()) {
+  for (const [resolvedPath, expiresAt] of approvedRestorePaths.entries()) {
+    if (expiresAt <= now) {
+      approvedRestorePaths.delete(resolvedPath);
+    }
+  }
+}
+
+function approveRestorePath(filePath, now = Date.now()) {
+  if (!filePath || typeof filePath !== 'string') return;
+  pruneExpiredRestorePaths(now);
+  approvedRestorePaths.set(path.resolve(filePath), now + APPROVED_RESTORE_TTL_MS);
+}
+
+function isApprovedRestorePath(filePath, now = Date.now()) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  pruneExpiredRestorePaths(now);
+  const expiresAt = approvedRestorePaths.get(path.resolve(filePath));
+  return typeof expiresAt === 'number' && expiresAt > now;
+}
+
+function consumeApprovedRestorePath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  approvedRestorePaths.delete(path.resolve(filePath));
+}
+
+function appendDesktopSecurityEvent(eventType, details = {}) {
+  try {
+    const logPath = path.join(app.getPath('userData'), 'security-events.log');
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    const entry = JSON.stringify({
+      ts: new Date().toISOString(),
+      event: eventType,
+      ...details,
+    });
+    fs.appendFileSync(logPath, `${entry}\n`, 'utf8');
+  } catch {
+    // Non-fatal: security event logging must never crash IPC handling
+  }
+}
+
 if (ipcMain && typeof ipcMain.handle === 'function') {
   ipcMain.handle('dialog:select-backup-file', async event => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
@@ -634,6 +678,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       properties: ['openFile'],
     });
     if (canceled || !filePaths || filePaths.length === 0) return null;
+    approveRestorePath(filePaths[0]);
     return filePaths[0];
   });
 
@@ -651,6 +696,12 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
     if (!backupFilePath || typeof backupFilePath !== 'string') {
       throw new Error('مسار ملف النسخة الاحتياطية غير صالح');
+    }
+    if (!isApprovedRestorePath(backupFilePath)) {
+      appendDesktopSecurityEvent('restore_rejected_unapproved_path', {});
+      throw new Error(
+        'RESTORE_PATH_NOT_APPROVED: يجب اختيار ملف النسخة الاحتياطية عبر نافذة اختيار الملف أولاً'
+      );
     }
     if (!fs.existsSync(backupFilePath)) {
       throw new Error('ملف النسخة الاحتياطية المحدد غير موجود');
@@ -749,6 +800,8 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
         mainWindow.reload();
       }
 
+      consumeApprovedRestorePath(backupFilePath);
+      appendDesktopSecurityEvent('database_restored', { encrypted: isEncrypted });
       return { success: true };
     } finally {
       if (decryptedTempPath && fs.existsSync(decryptedTempPath)) {
@@ -768,10 +821,54 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     const allowLan = Boolean(config && config.allowLan);
     const restartBackend = config?.restartBackend !== false;
     const cfgPath = path.join(app.getPath('userData'), 'network-config.json');
+
+    let previousAllowLan = false;
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const existingCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        previousAllowLan = Boolean(existingCfg && existingCfg.allowLan);
+      }
+    } catch {
+      previousAllowLan = false;
+    }
+
+    if (allowLan && !previousAllowLan && app.isPackaged && dialog && dialog.showMessageBox) {
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['إلغاء', 'تفعيل الشبكة المحلية'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'تحذير أمني — تعريض الخادم على الشبكة المحلية',
+        message: 'سيتم فتح الخادم المحلي (0.0.0.0) لتمكين اتصال الهواتف على شبكة Wi-Fi المحلية.',
+        detail: 'لا تفعّل هذا الخيار إلا على شبكة محل موثوقة ومحمية بكلمة مرور. هل تريد المتابعة؟',
+      });
+      if (response !== 1) {
+        appendDesktopSecurityEvent('network_config_cancelled', {
+          previousAllowLan,
+          requestedAllowLan: allowLan,
+        });
+        return {
+          success: false,
+          cancelled: true,
+          allowLan: previousAllowLan,
+          restarted: false,
+          ready: true,
+        };
+      }
+    }
+
     const tmpPath = `${cfgPath}.tmp`;
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(tmpPath, JSON.stringify({ allowLan }, null, 2), 'utf8');
     fs.renameSync(tmpPath, cfgPath);
+
+    if (allowLan !== previousAllowLan) {
+      appendDesktopSecurityEvent('network_config_changed', {
+        previousAllowLan,
+        allowLan,
+        restartBackend,
+      });
+    }
 
     let restarted = false;
     let ready = true;

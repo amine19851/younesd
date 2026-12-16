@@ -345,6 +345,7 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
       connected: false,
     }));
 
+    const showOpenDialogMock = vi.fn();
     const sandbox = {
       require: id => {
         if (id === 'electron') {
@@ -383,7 +384,7 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
                 ipcHandlers[ch] = fn;
               },
             },
-            dialog: { showOpenDialog: vi.fn() },
+            dialog: { showOpenDialog: showOpenDialogMock },
             safeStorage: mockSafeStorage,
             shell: { openExternal: vi.fn() },
             session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
@@ -442,12 +443,20 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
     liveDb.prepare('INSERT INTO items (label) VALUES (?)').run('wal-uncheckpointed-row');
     liveDb.close();
 
+    const selectBackupHandler = ipcHandlers['dialog:select-backup-file'];
+    const approveViaDialog = async filePath => {
+      showOpenDialogMock.mockResolvedValueOnce({ canceled: false, filePaths: [filePath] });
+      const chosen = await selectBackupHandler(trustedEvent);
+      expect(chosen).toBe(filePath);
+    };
+
     // 1. Reject backup newer than code migrations (user_version = 9999)
     const newerBackupPath = path.join(tempDir, 'newer.db');
     const newerDb = new Database(newerBackupPath);
     newerDb.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
     newerDb.pragma('user_version = 9999');
     newerDb.close();
+    await approveViaDialog(newerBackupPath);
     await expect(restoreHandler(trustedEvent, newerBackupPath)).rejects.toThrow(
       /BACKUP_NEWER_THAN_CODE/
     );
@@ -462,6 +471,7 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
       `${badManifestBackupPath}.manifest.json`,
       JSON.stringify({ sha256: '0'.repeat(64) })
     );
+    await approveViaDialog(badManifestBackupPath);
     await expect(restoreHandler(trustedEvent, badManifestBackupPath)).rejects.toThrow(
       /BACKUP_MANIFEST_MISMATCH/
     );
@@ -479,9 +489,14 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
       .digest('hex');
     fs.writeFileSync(`${goodBackupPath}.manifest.json`, JSON.stringify({ sha256: goodSha }));
 
+    await approveViaDialog(goodBackupPath);
     const restoreRes = await restoreHandler(trustedEvent, goodBackupPath);
     expect(restoreRes).toEqual({ success: true });
     expect(spawnSpy).toHaveBeenCalledTimes(1);
+    // Single-use approval consumed on successful restore
+    await expect(restoreHandler(trustedEvent, goodBackupPath)).rejects.toThrow(
+      /RESTORE_PATH_NOT_APPROVED/
+    );
 
     const safetyFile = fs
       .readdirSync(liveDataDir)

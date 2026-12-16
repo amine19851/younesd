@@ -125,10 +125,12 @@ export default function HardwareSettings() {
       const electronApi = (
         window as unknown as {
           electron?: {
-            setNetworkConfig?: (cfg: {
-              allowLan: boolean;
-              restartBackend?: boolean;
-            }) => Promise<{ success?: boolean; restarted?: boolean; ready?: boolean }>;
+            setNetworkConfig?: (cfg: { allowLan: boolean; restartBackend?: boolean }) => Promise<{
+              success?: boolean;
+              cancelled?: boolean;
+              restarted?: boolean;
+              ready?: boolean;
+            }>;
           };
         }
       ).electron;
@@ -138,7 +140,12 @@ export default function HardwareSettings() {
             allowLan: form.allowLan,
             restartBackend: true,
           });
-          if (netRes?.restarted) {
+          if (netRes?.cancelled) {
+            const revertedForm = { ...form, allowLan: prevAllowLan };
+            setForm(revertedForm);
+            await saveSettings(revertedForm);
+            toast('تم إلغاء تفعيل الاتصال الشبكي (LAN)');
+          } else if (netRes?.restarted) {
             if (netRes.ready === false) {
               toast.error(
                 'تم حفظ إعدادات الشبكة لكن الخادم المحلي تعثر في إعادة التشغيل؛ يرجى إعادة تشغيل التطبيق'
