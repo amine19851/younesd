@@ -188,4 +188,91 @@ describe('InvoiceDetailsModal Component', () => {
       resolveRefund();
     });
   });
+
+  it('displays approver badge ("اعتُمدت بواسطة") on cancelled and return documents', () => {
+    const cancelledWithApprover: ErpDocument = {
+      ...mockDoc,
+      status: 'cancelled',
+      cancelledBy: 'admin_omar',
+      approver_id: 7,
+      approverName: 'عمر المدير',
+    };
+
+    const { rerender } = render(
+      <InvoiceDetailsModal isOpen={true} onClose={vi.fn()} document={cancelledWithApprover} />
+    );
+
+    expect(screen.getByText(/اعتُمدت بواسطة/)).toBeDefined();
+    expect(screen.getByText(/عمر المدير/)).toBeDefined();
+
+    const returnWithMetaApprover: ErpDocument = {
+      ...mockDoc,
+      id: 'RET-TEST-002',
+      type: 'return',
+      approver_id: 9,
+      metadata: JSON.stringify({
+        paymentMethod: 'cash',
+        approvedByName: 'كريم المشرف',
+      }),
+    };
+
+    rerender(
+      <InvoiceDetailsModal isOpen={true} onClose={vi.fn()} document={returnWithMetaApprover} />
+    );
+
+    expect(screen.getByText(/اعتُمدت بواسطة/)).toBeDefined();
+    expect(screen.getByText(/كريم المشرف/)).toBeDefined();
+  });
+
+  it('shows inline Arabic alert when onRefund rejects with SELF_APPROVAL_FORBIDDEN', async () => {
+    const selfApprovalErr = Object.assign(new Error('Self approval forbidden'), {
+      status: 403,
+      payload: { code: 'SELF_APPROVAL_FORBIDDEN' },
+    });
+    const onRefundMock = vi.fn().mockRejectedValueOnce(selfApprovalErr);
+    const onCloseMock = vi.fn();
+    vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+
+    render(
+      <InvoiceDetailsModal
+        isOpen={true}
+        onClose={onCloseMock}
+        document={mockDoc}
+        onRefund={onRefundMock}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i }));
+    });
+
+    expect(onCloseMock).not.toHaveBeenCalled();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('أنشأتها بنفسك');
+  });
+
+  it('opens supervisor PIN prompt and shows alert when onRefund rejects with SUPERVISOR_PIN_REQUIRED', async () => {
+    const pinRequiredErr = Object.assign(new Error('PIN required'), {
+      status: 403,
+      payload: { code: 'SUPERVISOR_PIN_REQUIRED' },
+    });
+    const onRefundMock = vi.fn().mockRejectedValueOnce(pinRequiredErr);
+    vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+
+    render(
+      <InvoiceDetailsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        document={mockDoc}
+        onRefund={onRefundMock}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i }));
+    });
+
+    expect(screen.getByLabelText('رمز المشرف لإلغاء الفاتورة')).toBeDefined();
+    expect(screen.getByRole('alert').textContent).toContain('رمز المشرف');
+  });
 });

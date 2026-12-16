@@ -74,6 +74,7 @@ function filterRowsByAlgiersRange(rows, fromYmd, toYmd) {
 function resolveDocumentCashier(row) {
   if (!row || typeof row !== 'object') return row;
   let cashier = row.cashier_name || row.cashier || '';
+  let approverName = row.approver_name || row.approverName || '';
   if (!cashier && row.details) {
     try {
       const d = typeof row.details === 'string' ? JSON.parse(row.details) : row.details;
@@ -84,18 +85,23 @@ function resolveDocumentCashier(row) {
       /* ignore */
     }
   }
-  if (!cashier && row.metadata) {
+  if ((!cashier || !approverName) && row.metadata) {
     try {
       const m = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
       if (m && !Array.isArray(m)) {
-        cashier = m.cashier || m.cashierName || '';
+        if (!cashier) cashier = m.cashier || m.cashierName || '';
+        if (!approverName) approverName = m.approvedByName || m.approverName || '';
       }
     } catch {
       /* ignore */
     }
   }
-  const { cashier_name: _ignored, ...rest } = row;
-  return cashier ? { ...rest, cashier: String(cashier) } : rest;
+  const { cashier_name: _ignoredCashier, approver_name: _ignoredApprover, ...rest } = row;
+  return {
+    ...rest,
+    ...(cashier ? { cashier: String(cashier) } : {}),
+    ...(approverName ? { approverName: String(approverName) } : {}),
+  };
 }
 
 // ==========================================
@@ -175,9 +181,12 @@ router.get('/documents/:id', requireRole('admin', 'manager'), (req, res) => {
     try {
       doc = db
         .prepare(
-          `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+          `SELECT d.*,
+                  COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name,
+                  COALESCE(NULLIF(TRIM(au.full_name), ''), au.username) AS approver_name
            FROM documents d
            LEFT JOIN users u ON u.id = d.cashier_user_id
+           LEFT JOIN users au ON au.id = d.approver_id
            WHERE d.id = ?`
         )
         .get(String(req.params.id));
@@ -257,9 +266,12 @@ router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
     try {
       rawRows = db
         .prepare(
-          `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+          `SELECT d.*,
+                  COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name,
+                  COALESCE(NULLIF(TRIM(au.full_name), ''), au.username) AS approver_name
            FROM documents d
            LEFT JOIN users u ON u.id = d.cashier_user_id
+           LEFT JOIN users au ON au.id = d.approver_id
            ${whereSql}
            ORDER BY d.date DESC, d.id DESC
            LIMIT ?`
