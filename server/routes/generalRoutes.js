@@ -191,7 +191,18 @@ router.get('/documents/:id', requireRole('admin', 'manager'), (req, res) => {
         )
         .get(String(req.params.id));
     } catch {
-      doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(String(req.params.id));
+      try {
+        doc = db
+          .prepare(
+            `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+             FROM documents d
+             LEFT JOIN users u ON u.id = d.cashier_user_id
+             WHERE d.id = ?`
+          )
+          .get(String(req.params.id));
+      } catch {
+        doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(String(req.params.id));
+      }
     }
     if (!doc) return res.status(404).json({ success: false, error: 'المستند غير موجود' });
     return res.json(formatDocumentForSync(resolveDocumentCashier(doc)));
@@ -278,10 +289,23 @@ router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
         )
         .all(...params, fetchLimit);
     } catch {
-      const plainWhereSql = whereSql.replace(/\bd\./g, '');
-      rawRows = db
-        .prepare(`SELECT * FROM documents ${plainWhereSql} ORDER BY date DESC, id DESC LIMIT ?`)
-        .all(...params, fetchLimit);
+      try {
+        rawRows = db
+          .prepare(
+            `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+             FROM documents d
+             LEFT JOIN users u ON u.id = d.cashier_user_id
+             ${whereSql}
+             ORDER BY d.date DESC, d.id DESC
+             LIMIT ?`
+          )
+          .all(...params, fetchLimit);
+      } catch {
+        const plainWhereSql = whereSql.replace(/\bd\./g, '');
+        rawRows = db
+          .prepare(`SELECT * FROM documents ${plainWhereSql} ORDER BY date DESC, id DESC LIMIT ?`)
+          .all(...params, fetchLimit);
+      }
     }
 
     const rows = filterRowsByAlgiersRange(rawRows, fromYmd, toYmd).map(resolveDocumentCashier);
