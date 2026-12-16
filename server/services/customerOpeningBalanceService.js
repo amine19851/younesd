@@ -5,6 +5,7 @@ const { ceilToDinarCents } = require('../settlementRounding');
 const { postLedgerEntry } = require('./ledger.service');
 const { hasTable, hasColumn, resolveExistingUserId } = require('./inventoryAdjustmentLedger');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { appendFromActor } = require('./auditLog.service');
 
 /**
  * Records a formal opening-balance document and balanced GL entry (AccountsReceivable DR / OpeningBalanceEquity CR)
@@ -129,6 +130,19 @@ function recordCustomerOpeningBalance(
     ],
     nowStr
   );
+
+  appendFromActor(db, {
+    actor: resolvedActorId !== null ? String(resolvedActorId) : 'system',
+    action: 'OPENING_BALANCE_CREATED',
+    entityType: 'document',
+    entityId: docId,
+    details: {
+      customerId: Number(customerId),
+      amountCents: wholeDinarCents,
+      source,
+      ...(importBatchId ? { importBatchId } : {}),
+    },
+  });
 
   return { docId, amountCents: wholeDinarCents };
 }

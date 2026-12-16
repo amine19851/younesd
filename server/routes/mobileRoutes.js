@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { db } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const socketService = require('../services/socketService');
+const { appendFromActor } = require('../services/auditLog.service');
 
 const router = express.Router();
 
@@ -123,6 +124,20 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
           id
         );
       }
+
+      appendFromActor(db, {
+        actor: cashier,
+        action: 'MOBILE_ORDER_CREATED',
+        entityType: 'document',
+        entityId: id,
+        ip: req.ip,
+        details: {
+          orderType: orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
+          tableId: tableId || null,
+          totalCents,
+          itemCount: resolvedItems.length,
+        },
+      });
     });
 
     createOrder();

@@ -2883,6 +2883,23 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             },
             req.ip
           );
+
+          appendFromActor(db, {
+            actor: req.user?.username || req.user?.fullName || 'system',
+            action: 'RETURN_QUICK',
+            entityType: 'document',
+            entityId: docId,
+            ip: req.ip,
+            details: {
+              originalDocId: originalDocId || null,
+              refundAmount,
+              refundMethod: refundMethod || null,
+              items: returnDetails.map(i => ({ id: i.productId, qty: i.returnQty })),
+              approverId: quickApproval ? (quickApproval.approverId ?? null) : null,
+              creatorId: quickApproval ? (quickApproval.creatorId ?? null) : null,
+              approverPrivileged: Boolean(quickApproval && quickApproval.exempt),
+            },
+          });
         })();
 
         if (updatedProducts.length > 0) io.emit('products_delta', updatedProducts);

@@ -15,6 +15,7 @@ const {
 } = require('../checkoutGuards');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
+const { appendFromActor } = require('../services/auditLog.service');
 const { extractIdempotencyKey } = require('../idempotency');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
@@ -630,6 +631,21 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
         ...(updatedInvoices.length > 0 ? { allocatedInvoices: updatedInvoices } : {}),
       };
 
+      appendFromActor(db, {
+        actor: actorName,
+        action: 'SUPPLIER_PAYMENT',
+        entityType: 'document',
+        entityId: docId,
+        ip: req.ip,
+        details: {
+          supplierId: id,
+          amountCents: paymentAmountCents,
+          paymentMethod: methodNorm,
+          allowAdvancePayment: Boolean(allowAdvancePayment),
+          allocatedCount: updatedInvoices.length,
+        },
+      });
+
       if (idempotencyKey) {
         idem.record(idempotencyKey, docId);
         idem.recordOp(idempotencyKey, JSON.stringify(finalResponsePayload));
@@ -941,6 +957,19 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         desc,
         docId
       );
+
+      appendFromActor(db, {
+        actor: req.user?.username || req.user?.fullName || 'system',
+        action: 'SUPPLIER_RETURN',
+        entityType: 'document',
+        entityId: docId,
+        ip: req.ip,
+        details: {
+          supplierId: id,
+          amountCents: returnAmountCents,
+          reference: reference || null,
+        },
+      });
 
       if (idempotencyKey) {
         const resultPayload = {
