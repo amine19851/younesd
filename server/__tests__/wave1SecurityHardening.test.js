@@ -38,7 +38,6 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
   let port;
   let baseUrl;
   let adminToken;
-  let cashierToken;
 
   beforeAll(async () => {
     await new Promise(resolve => {
@@ -63,11 +62,6 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
 
     adminToken = jwt.sign(
       { id: 1, uid: 1, username: 'admin', role: 'admin', tokenVersion: 1 },
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' }
-    );
-    cashierToken = jwt.sign(
-      { id: 2, uid: 2, username: 'cashier_a', role: 'cashier', tokenVersion: 1 },
       process.env.JWT_SECRET,
       { expiresIn: '1h' }
     );
@@ -140,8 +134,18 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
     expect(httpCookie.secure).toBe(false);
 
     expect(isHttpsRequest({ secure: true, headers: {} })).toBe(true);
+    const spoofedHttpsCookie = getSessionCookieOptions(
+      { secure: false, headers: { 'x-forwarded-proto': 'https' }, app: { get: () => false } },
+      Date.now() + 60000
+    );
+    expect(spoofedHttpsCookie.secure).toBe(false);
+
     const httpsCookie = getSessionCookieOptions(
-      { secure: false, headers: { 'x-forwarded-proto': 'https' } },
+      {
+        secure: false,
+        headers: { 'x-forwarded-proto': 'https' },
+        app: { get: key => key === 'trust proxy' },
+      },
       Date.now() + 60000
     );
     expect(httpsCookie.secure).toBe(true);
@@ -292,11 +296,20 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
   });
 
   it('7. Socket.IO isolates customer_display & roles; WS /api/live-ticker blocks cashier with 403 in production', async () => {
+    const currentCashierVer =
+      db.prepare('SELECT token_version FROM users WHERE id = 2').get()?.token_version ?? 1;
+    const activeCashierToken = jwt.sign(
+      { id: 2, uid: 2, username: 'cashier_a', role: 'cashier', tokenVersion: currentCashierVer },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
     process.env.NODE_ENV = 'production';
     try {
       // /api/live-ticker denies cashier with 403
       await new Promise((resolve, reject) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/api/live-ticker?token=${cashierToken}`);
+        const ws = new WebSocket(
+          `ws://127.0.0.1:${port}/api/live-ticker?token=${activeCashierToken}`
+        );
         ws.on('unexpected-response', (_req, res) => {
           expect(res.statusCode).toBe(403);
           resolve();
@@ -318,7 +331,7 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
       });
       const cashierClient = Client(baseUrl, {
         reconnection: false,
-        auth: { token: cashierToken },
+        auth: { token: activeCashierToken },
       });
       const adminClient = Client(baseUrl, {
         reconnection: false,

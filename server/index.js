@@ -75,12 +75,14 @@ const globalLimiter = rateLimit({
   max: isTestEnvironment() ? 10000 : 1200,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false },
 });
 const aiLimiter = rateLimit({
   windowMs: 60000,
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false },
 });
 
 app.use('/api', globalLimiter);
@@ -119,12 +121,71 @@ const rootPkg = (() => {
   }
 })();
 
-app.get('/api/health', (req, res) => {
+function isLoopbackIp(ip) {
+  if (!ip) return false;
+  const clean = String(ip).split('%')[0].trim().toLowerCase();
+  return (
+    clean === '127.0.0.1' ||
+    clean === '::1' ||
+    clean === '::ffff:127.0.0.1' ||
+    clean === 'localhost'
+  );
+}
+
+function isAuthorizedHealthRequest(req) {
+  if (!req) return false;
+  if (req.user && req.user.isActive !== false) return true;
+  if (isTestEnvironment() && process.env.VITEST && req.headers?.['x-test-role']) return true;
+
+  const { extractSessionTokenFromCookie, validateSession } = require('./services/session.service');
+  const cookieToken = extractSessionTokenFromCookie(req.headers?.cookie);
+  if (cookieToken) {
+    const validation = validateSession(db, cookieToken);
+    if (validation.ok) {
+      const user = require('./services/auth.service').loadUserById(db, validation.userId);
+      if (user && user.isActive) return true;
+    }
+  }
+
+  const authHeader = String(req.headers?.authorization || '');
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearerToken) {
+    try {
+      const jwt = require('jsonwebtoken');
+      const { JWT_SECRET } = require('./config/env');
+      const decoded = jwt.verify(bearerToken, JWT_SECRET);
+      const userId = decoded?.id ?? decoded?.uid;
+      if (userId && decoded.tokenVersion !== undefined && decoded.tokenVersion !== null) {
+        const userRow = db
+          .prepare('SELECT is_active, token_version FROM users WHERE id = ?')
+          .get(userId);
+        if (userRow && userRow.is_active === 1 && userRow.token_version === decoded.tokenVersion) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+function buildHealthPayload(req) {
   let serverTime = null;
   try {
     serverTime = db.prepare("SELECT datetime('now') AS t").get()?.t || null;
   } catch {
     serverTime = null;
+  }
+  const clientIp = req?.ip || req?.socket?.remoteAddress || req?.connection?.remoteAddress;
+  const includeOperationalDetails = isLoopbackIp(clientIp) || isAuthorizedHealthRequest(req);
+  if (!includeOperationalDetails) {
+    return {
+      status: 'ok',
+      time: Date.now(),
+      ...(serverTime ? { serverTime } : {}),
+    };
   }
   let ledger = 'unknown';
   try {
@@ -133,13 +194,17 @@ app.get('/api/health', (req, res) => {
   } catch {
     ledger = 'unknown';
   }
-  res.json({
+  return {
     status: 'ok',
     time: Date.now(),
     ...(serverTime ? { serverTime } : {}),
     ledger,
     version: process.env.APP_VERSION || rootPkg.version || '1.1.0',
-  });
+  };
+}
+
+app.get('/api/health', (req, res) => {
+  res.json(buildHealthPayload(req));
 });
 
 const { attachSession } = require('./middleware/attachSession');
@@ -497,4 +562,4 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-module.exports = { app, server, db, centralErrorHandler };
+module.exports = { app, server, db, centralErrorHandler, buildHealthPayload };

@@ -4,7 +4,8 @@ const { ShiftsRepository, ShiftAlreadyOpenError } = require('../repositories/shi
 const { postLedgerEntry } = require('./ledger.service');
 const { hasPermission } = require('./auth.service');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
-const { hasTable } = require('./inventoryAdjustmentLedger');
+const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
+const { revokeUserSessions } = require('./session.service');
 const { formatAlgiersStampFromDate } = require('../utils/time');
 const { appendFromActor } = require('./auditLog.service');
 
@@ -361,6 +362,42 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
         ],
         closedAt
       );
+    }
+
+    // P1-1: revoking the cashier's sessions inside the close transaction ensures
+    // a closed shift terminates that cashier's active tokens without locking out
+    // managers or owners completing EOD work.
+    if (shift.cashier_user_id !== null && shift.cashier_user_id !== undefined) {
+      let shiftOwnerRole = null;
+      if (hasTable(db, 'roles')) {
+        const ownerRow = /** @type {{ role_name?: string } | undefined} */ (
+          db
+            .prepare(
+              `SELECT r.name AS role_name
+               FROM users u
+               JOIN roles r ON r.id = u.role_id
+               WHERE u.id = ?`
+            )
+            .get(shift.cashier_user_id)
+        );
+        shiftOwnerRole = ownerRow?.role_name || null;
+      } else if (hasColumn(db, 'users', 'role')) {
+        const ownerRow = /** @type {{ role?: string } | undefined} */ (
+          db.prepare('SELECT role FROM users WHERE id = ?').get(shift.cashier_user_id)
+        );
+        shiftOwnerRole = ownerRow?.role || null;
+      }
+
+      if (shiftOwnerRole === 'cashier') {
+        if (hasTable(db, 'sessions')) {
+          revokeUserSessions(db, shift.cashier_user_id);
+        }
+        if (hasColumn(db, 'users', 'token_version')) {
+          db.prepare(
+            'UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?'
+          ).run(shift.cashier_user_id);
+        }
+      }
     }
 
     // P1-5: closing settles the drawer — sealed with the expected/actual cash
