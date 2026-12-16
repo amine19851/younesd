@@ -322,6 +322,22 @@ router.post(
             req.ip
           );
 
+          appendFromActor(db, {
+            actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+            action: 'STOCK_PACK_UNPACK_CONVERT',
+            entityType: 'product',
+            entityId: String(srcProduct.id),
+            ip: req.ip,
+            details: {
+              targetProductId: dstProduct.id,
+              sourceQty: srcQtyNum,
+              targetQty: dstQtyNum,
+              sourceLocation: srcLoc,
+              targetLocation: dstLoc,
+              varianceDocId: varianceDocId || null,
+            },
+          });
+
           updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(srcProduct.id);
           updatedTargetProduct = db
             .prepare('SELECT * FROM products WHERE id = ?')
@@ -482,6 +498,23 @@ router.post(
           },
           req.ip
         );
+
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'STOCK_PACK_UNPACK',
+          entityType: 'product',
+          entityId: String(productId),
+          ip: req.ip,
+          details: {
+            oldShop: oldProduct.shopStock,
+            newShop,
+            oldWarehouse: oldProduct.warehouseStock,
+            newWarehouse,
+            shopDiff,
+            warehouseDiff,
+            varianceDocId: varianceDocId || null,
+          },
+        });
 
         updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
       })();
@@ -856,6 +889,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
     const updatedProducts = [];
     let isDuplicate = false;
     let resolvedSessionId = sessionId;
+    let adjustedCount = 0;
 
     db.transaction(() => {
       const recKey = idempotencyKey ? `REC:${idempotencyKey}` : null;
@@ -980,6 +1014,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
           });
 
           if (shopDiff !== 0 || warehouseDiff !== 0) {
+            adjustedCount += 1;
             const qtyDiff = shopDiff + warehouseDiff;
             const rawValueDiffCents = mulCents(unitCostCents, qtyDiff);
             const wholeDinarValueDiffCents =
@@ -1035,6 +1070,21 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
           recKey,
           sessionId
         );
+      }
+
+      if (adjustedCount > 0) {
+        appendFromActor(db, {
+          actor: createdBy,
+          action: 'STOCK_RECONCILIATION',
+          entityType: 'inventory_reconciliation',
+          entityId: sessionId,
+          ip: req.ip,
+          details: {
+            sessionId,
+            itemCount: updatedProducts.length,
+            adjustedCount,
+          },
+        });
       }
     })();
 

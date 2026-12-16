@@ -338,6 +338,20 @@ router.post(
           req.ip
         );
 
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'ASSET_CREATED',
+          entityType: 'fixed_asset',
+          entityId: asset.id,
+          ip: req.ip,
+          details: {
+            name: asset.name,
+            purchaseValue: asset.purchaseValue,
+            paymentSource: asset.paymentSource || 'cash',
+            documentId: newDoc?.id || null,
+          },
+        });
+
         idem.record(idempotencyKey, asset.id);
       })();
     } catch (err) {
@@ -650,6 +664,20 @@ router.post(
           req.ip
         );
 
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'ASSET_DEPRECIATION_BATCH',
+          entityType: 'fixed_asset',
+          entityId: newDoc?.id || `batch-${date}`,
+          ip: req.ip,
+          details: {
+            date,
+            totalDepreciationAmount,
+            count: items.length,
+            documentId: newDoc?.id || null,
+          },
+        });
+
         idem.record(idempotencyKey, `batch-${date}`);
       })();
     } catch (err) {
@@ -803,6 +831,20 @@ router.post(
           },
           req.ip
         );
+
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'LOAN_CREATED',
+          entityType: 'loan',
+          entityId: loan.id,
+          ip: req.ip,
+          details: {
+            employeeName: loan.employeeName,
+            totalAmount: loan.totalAmount,
+            paymentSource: effectiveSource,
+            documentId: newDoc?.id || null,
+          },
+        });
 
         idem.record(idempotencyKey, loan.id);
       })();

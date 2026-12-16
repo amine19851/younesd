@@ -5,7 +5,8 @@ const { db } = require('../db');
 const { io } = require('./ioShim');
 const { idem } = require('../services/idempotencyService');
 const { extractIdempotencyKey } = require('../idempotency');
-const { toCents, addCents } = require('../money');
+const { toCents, addCents, fromCents } = require('../money');
+const { appendFromActor } = require('../services/auditLog.service');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const {
@@ -369,6 +370,15 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
+const ALLOWED_DEPOSIT_ACCOUNTS = new Set([
+  'cash',
+  'safe',
+  'bank',
+  'capital',
+  'owner_equity',
+  'petty_cash',
+]);
+
 // ==========================================
 // POST /api/documents/deposit
 // ==========================================
@@ -414,6 +424,35 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
 
   if (totalDebitCents !== totalCreditCents) {
     return res.status(400).json({ error: 'Unbalanced ledger entries' });
+  }
+
+  if (totalDebitCents <= 0) {
+    return res.status(400).json({
+      error: 'قيمة الإيداع يجب أن تكون موجبة',
+      code: 'INVALID_DEPOSIT_AMOUNT',
+    });
+  }
+
+  for (const e of entries) {
+    const acctNorm = String(e?.account || '')
+      .trim()
+      .toLowerCase();
+    if (!acctNorm || !ALLOWED_DEPOSIT_ACCOUNTS.has(acctNorm)) {
+      return res.status(400).json({
+        error: 'حساب القيد غير مسموح به في عمليات الإيداع والتحويل المالي',
+        code: 'INVALID_DEPOSIT_ACCOUNT',
+        account: e?.account ?? null,
+      });
+    }
+    const dCents = typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+    const cCents =
+      typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+    if (dCents < 0 || cCents < 0 || (dCents === 0 && cCents === 0)) {
+      return res.status(400).json({
+        error: 'قيم القيود المحاسبية غير صالحة',
+        code: 'INVALID_DEPOSIT_AMOUNT',
+      });
+    }
   }
 
   try {
@@ -476,6 +515,19 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
           newDoc.id
         );
       }
+
+      appendFromActor(db, {
+        actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+        action: 'TREASURY_DEPOSIT',
+        entityType: 'document',
+        entityId: newDoc.id,
+        ip: req.ip,
+        details: {
+          type: newDoc.type || 'deposit',
+          amount: fromCents(docAmountCents),
+          accounts: entries.map(e => String(e.account)),
+        },
+      });
 
       idem.record(idempotencyKey, newDoc.id);
       idem.recordOp(idempotencyKey, JSON.stringify({ success: true, documentId: newDoc.id }));

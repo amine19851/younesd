@@ -18,6 +18,7 @@ const { executeProductsImport } = require('../services/importService');
 
 function createTestImportDb() {
   const db = new Database(':memory:');
+  require('./helpers/sealedLedgerSchema').applySealedLedgerSchema(db);
   db.exec(`
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

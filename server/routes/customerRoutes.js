@@ -12,6 +12,7 @@ const checkoutLogic = require('../checkoutLogic');
 const { requireCents, fromCents, toCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
+const { appendFromActor } = require('../services/auditLog.service');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { sendInternalError } = require('../utils/sendInternalError');
 const {
@@ -582,6 +583,20 @@ router.post(
             e.documentRef
           )
         );
+
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          action: 'CUSTOMER_PAYMENT',
+          entityType: 'document',
+          entityId: docId,
+          ip: req.ip,
+          details: {
+            customerId: Number(id),
+            amount: fromCents(paymentAmountCents),
+            debitAccount,
+            paymentMethod: methodNorm,
+          },
+        });
 
         idem.record(idempotencyKey, docId);
       })();

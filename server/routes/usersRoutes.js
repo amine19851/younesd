@@ -112,26 +112,45 @@ router.post('/users', async (req, res) => {
         ? await argon2.hash(String(pin))
         : '!bcrypt-only!';
     const mustChange = force_password_change === false ? 0 : 1;
+    const actorName = req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system');
 
-    const result = db
-      .prepare(
-        `
-      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
-      VALUES (?, ?, ?, ?, ?, 1, datetime('now'), ?, 1)
-    `
-      )
-      .run(resolvedFullName, cleanUsername, pinHash, pwHash, roleRow.id, mustChange);
+    let newUserId;
+    db.transaction(() => {
+      const result = db
+        .prepare(
+          `
+        INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+        VALUES (?, ?, ?, ?, ?, 1, datetime('now'), ?, 1)
+      `
+        )
+        .run(resolvedFullName, cleanUsername, pinHash, pwHash, roleRow.id, mustChange);
+      newUserId = result.lastInsertRowid;
 
-    logAudit(
-      req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
-      'USER_CREATED',
-      'user',
-      result.lastInsertRowid,
-      { username: cleanUsername, fullName: resolvedFullName, role: targetRole },
-      req.ip
-    );
+      logAudit(
+        actorName,
+        'USER_CREATED',
+        'user',
+        newUserId,
+        { username: cleanUsername, fullName: resolvedFullName, role: targetRole },
+        req.ip
+      );
 
-    res.json({ success: true, id: result.lastInsertRowid });
+      appendFromActor(db, {
+        actor: actorName,
+        action: 'USER_CREATED',
+        entityType: 'user',
+        entityId: newUserId,
+        ip: req.ip,
+        details: {
+          username: cleanUsername,
+          fullName: resolvedFullName,
+          role: targetRole,
+          mustChangeCredentials: mustChange === 1,
+        },
+      });
+    })();
+
+    res.json({ success: true, id: newUserId });
   } catch (e) {
     console.error('[users] POST error:', e);
     res.status(500).json({ error: 'Failed to create user' });
