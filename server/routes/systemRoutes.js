@@ -13,6 +13,7 @@ const {
 const { reconcileBatchesAfterStockChange } = require('../services/costingService');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
+const { appendFromActor } = require('../services/auditLog.service');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { getNowAlgiersStamp } = require('../utils/time');
 
@@ -445,6 +446,19 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
             },
             req.ip
           );
+
+          appendFromActor(db, {
+            actor,
+            action: AUDITED_SETTING_ACTIONS[key],
+            entityType: 'setting',
+            entityId: key,
+            ip: req.ip,
+            details: {
+              field: key,
+              oldValue: oldVal,
+              newValue: loggedNewVal,
+            },
+          });
         }
 
         let storedValue;
@@ -661,10 +675,26 @@ router.post('/settings/:domain', requireRole('admin'), (req, res) => {
       data: req.body?.data,
       updatedAt: new Date().toISOString(),
     });
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-      req.params.domain,
-      valueToStore
-    );
+    const actor =
+      req.user?.username ||
+      req.user?.fullName ||
+      (typeof req.user?.id === 'string' || typeof req.user?.id === 'number'
+        ? `user_${req.user.id}`
+        : 'admin');
+    db.transaction(() => {
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+        req.params.domain,
+        valueToStore
+      );
+      appendFromActor(db, {
+        actor,
+        action: 'SETTING_DOMAIN_UPDATED',
+        entityType: 'setting',
+        entityId: req.params.domain,
+        ip: req.ip,
+        details: { domain: req.params.domain },
+      });
+    })();
     res.json({ success: true });
   } catch (error) {
     sendInternalError(res, error, 'POST /settings/:domain', { includeSuccessFalse: true });

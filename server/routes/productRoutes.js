@@ -982,6 +982,7 @@ router.get(
 router.post(
   '/products/:id/batches',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { batchNo, expiryDate, qty, cost, location } = req.body;
@@ -1003,6 +1004,7 @@ router.post(
       location,
       actor: req.user?.username || 'system',
       actorId: req.user?.id ?? null,
+      ip: req.ip,
     });
 
     if (notFound) {
@@ -1024,6 +1026,7 @@ router.post(
 router.delete(
   '/products/:id/batches/:batchNo',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   asyncHandler(async (req, res) => {
     const { id, batchNo } = req.params;
     const targetLocation = req.query?.location;
@@ -1034,6 +1037,7 @@ router.delete(
       targetLocation,
       actor: req.user?.username || 'system',
       actorId: req.user?.id ?? null,
+      ip: req.ip,
     });
 
     if (notFound) {

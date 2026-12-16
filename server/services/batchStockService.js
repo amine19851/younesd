@@ -3,6 +3,7 @@ const dbModule = require('../db');
 const { toCents } = require('../money');
 const { syncProductExpiryBatchesMirror } = require('./fefoService');
 const { recordInventoryVarianceDocAndLedger, hasTable } = require('./inventoryAdjustmentLedger');
+const { appendFromActor } = require('./auditLog.service');
 
 /**
  * Rebuilds products.expiryBatches JSON mirror payload directly from active product_batches rows.
@@ -104,6 +105,7 @@ function upsertDirectProductBatch(
     location = 'shop',
     actor = 'system',
     actorId = null,
+    ip = null,
   }
 ) {
   const loc = location === 'warehouse' ? 'warehouse' : 'shop';
@@ -181,6 +183,22 @@ function upsertDirectProductBatch(
       actorId,
     });
 
+    appendFromActor(dbInstance, {
+      actor,
+      action: 'BATCH_UPSERTED',
+      entityType: 'product',
+      entityId: String(productId),
+      ip,
+      details: {
+        batchNo,
+        location: loc,
+        qty: qtyVal,
+        deltaShop,
+        deltaWarehouse,
+        varianceDocId: varianceDoc?.docId || null,
+      },
+    });
+
     batches = formatProductBatchesMirror(dbInstance, productId);
     syncProductExpiryBatchesMirror(dbInstance, productId);
     updatedProduct = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(productId);
@@ -194,7 +212,7 @@ function upsertDirectProductBatch(
  */
 function deleteDirectProductBatch(
   dbInstance,
-  { productId, batchNo, targetLocation = null, actor = 'system', actorId = null }
+  { productId, batchNo, targetLocation = null, actor = 'system', actorId = null, ip = null }
 ) {
   let batches = [];
   let updatedProduct = null;
@@ -263,6 +281,21 @@ function deleteDirectProductBatch(
       batchRef: batchNo,
       actor,
       actorId,
+    });
+
+    appendFromActor(dbInstance, {
+      actor,
+      action: 'BATCH_DELETED',
+      entityType: 'product',
+      entityId: String(productId),
+      ip,
+      details: {
+        batchNo,
+        location: scopedLoc || 'all',
+        deltaShop: clampedShopDelta,
+        deltaWarehouse: clampedWhDelta,
+        varianceDocId: varianceDoc?.docId || null,
+      },
     });
 
     batches = formatProductBatchesMirror(dbInstance, productId);

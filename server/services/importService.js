@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const dbModule = require('../db');
 const { logAudit } = require('./auditService');
+const { appendFromActor } = require('./auditLog.service');
 const {
   normalizeSalePriceDinars,
   validatePricing,
@@ -628,6 +629,22 @@ function executeProductsImport(
         ip
       );
 
+      appendFromActor(db, {
+        actor,
+        action: 'IMPORT_PRODUCTS',
+        entityType: 'import_batch',
+        entityId: batchId,
+        ip,
+        details: {
+          imported,
+          skipped,
+          zeroCostCount,
+          adjustmentDocId,
+          ...(additionalBarcodeCount > 0 ? { additionalBarcodeCount } : {}),
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
+      });
+
       const responseBody = {
         success: true,
         importBatchId: batchId,
@@ -928,6 +945,19 @@ function executeCustomersImport(
         },
         ip
       );
+
+      appendFromActor(db, {
+        actor,
+        action: 'IMPORT_CUSTOMERS',
+        entityType: 'import_batch',
+        entityId: batchId,
+        ip,
+        details: {
+          imported,
+          skipped,
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
+      });
 
       const responseBody = {
         success: true,
