@@ -75,6 +75,9 @@ function extractSessionTokenFromCookie(cookieHeader) {
 function isHttpsRequest(req) {
   if (!req) return false;
   if (req.secure === true) return true;
+  const trustProxy =
+    typeof req.app?.get === 'function' ? Boolean(req.app.get('trust proxy')) : false;
+  if (!trustProxy) return false;
   const forwardedProto = req.headers?.['x-forwarded-proto'];
   if (!forwardedProto) return false;
   const firstProto = String(forwardedProto).split(',')[0].trim().toLowerCase();

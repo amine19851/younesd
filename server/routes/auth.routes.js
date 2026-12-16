@@ -28,9 +28,10 @@ authRouter.get('/api/auth/users/for-login', publicUsersThrottle, (req, res) => {
   res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
 });
 
-authRouter.get('/api/auth/owner', (req, res) => {
+authRouter.get('/api/auth/owner', publicUsersThrottle, (req, res) => {
   const { getActiveOwner } = require('../services/auth.service');
   const result = getActiveOwner(db);
+  res.setHeader('Cache-Control', 'no-store');
   res.json(result);
 });
 

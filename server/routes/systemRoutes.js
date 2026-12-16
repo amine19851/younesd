@@ -335,6 +335,28 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
           });
         }
       }
+      if (key === 'allowLan') {
+        const enablingLan = value === true || value === 'true' || value === 1 || value === '1';
+        if (enablingLan) {
+          const pendingSetup = db
+            .prepare(
+              `SELECT 1 FROM users u
+               JOIN roles r ON r.id = u.role_id
+               WHERE u.is_active = 1
+                 AND u.must_change_credentials = 1
+                 AND r.name IN ('admin', 'owner')
+               LIMIT 1`
+            )
+            .get();
+          if (pendingSetup) {
+            return res.status(403).json({
+              success: false,
+              code: 'INITIAL_CREDENTIALS_MUST_BE_CHANGED',
+              error: 'يجب تغيير الرمز السري المبدئي للحساب الإداري قبل تفعيل الشبكة المحلية (LAN)',
+            });
+          }
+        }
+      }
       if (key === 'lockDate') {
         const str = value === null || value === undefined ? '' : String(value).trim();
         if (str !== '') {
