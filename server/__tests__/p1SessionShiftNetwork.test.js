@@ -294,7 +294,16 @@ describe('P1-A: Shift session revocation, X-Forwarded hardening, owner throttle 
       expect(setCookies).not.toMatch(/;\s*Secure\b/i);
     });
 
-    it('throttles GET /api/auth/owner per IP and sets Cache-Control: no-store', async () => {
+    it('throttles GET /api/auth/owner independently from /for-login per IP and sets Cache-Control: no-store', async () => {
+      // Exhaust /for-login first; /owner MUST still keep its own independent quota
+      for (let i = 0; i < 3; i += 1) {
+        await withoutTestSession(() => request(app).get('/api/auth/users/for-login'));
+      }
+      const forLoginBlocked = await withoutTestSession(() =>
+        request(app).get('/api/auth/users/for-login')
+      );
+      expect(forLoginBlocked.status).toBe(429);
+
       for (let i = 0; i < 3; i += 1) {
         const res = await withoutTestSession(() => request(app).get('/api/auth/owner'));
         expect(res.status).toBe(200);
