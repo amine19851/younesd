@@ -425,9 +425,10 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
       ).run(sessionToken, owner.id, nowIso, expiresAt, nowIso);
       newSession = { token: sessionToken, expiresAt };
 
-      // 7. Clear login throttle for the owner
-      db.prepare(`DELETE FROM login_attempts WHERE key LIKE ? OR key LIKE ?`).run(
+      // 7. Clear login throttle for the owner (per-IP, global user key, and IP buckets)
+      db.prepare(`DELETE FROM login_attempts WHERE key LIKE ? OR key = ? OR key LIKE ?`).run(
         `u:${owner.id}|%`,
+        `user:${owner.id}`,
         `ip:%`
       );
 
