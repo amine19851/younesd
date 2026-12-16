@@ -122,24 +122,55 @@ function appendAudit(db, entry) {
  *   The breakdown is only auto-added when the chain contains legacy rows: a
  *   pure keyed chain keeps the exact historical result shape so existing
  *   `toEqual` contracts stay valid.
+ * - windowSize: positive integer checks only the most recent `windowSize` rows
+ *   anchored against the immediately preceding row's hash and scheme. When the
+ *   table has more rows than `windowSize`, `windowed: true` is added.
  */
 function verifyChain(db, options = {}) {
   const key = options.chainKey || AUDIT_CHAIN_KEY;
-  const rows = db
-    .prepare(
-      `SELECT id, at, actor_id, action, entity, entity_id, payload_json, prev_hash, hash
-       FROM audit_log ORDER BY id ASC`
-    )
-    .all();
+  const windowSize =
+    Number.isInteger(options.windowSize) && options.windowSize > 0 ? options.windowSize : null;
 
+  let rows;
   let expectedPrev = null;
+  let keyedRows = 0;
+  let isWindowed = false;
+
+  if (windowSize !== null) {
+    const recentDesc = db
+      .prepare(
+        `SELECT id, at, actor_id, action, entity, entity_id, payload_json, prev_hash, hash
+         FROM audit_log ORDER BY id DESC LIMIT ?`
+      )
+      .all(windowSize + 1);
+    const ordered = recentDesc.reverse();
+    if (ordered.length > windowSize) {
+      const anchor = ordered[0];
+      expectedPrev = anchor.hash;
+      if (typeof anchor.hash === 'string' && anchor.hash.startsWith(KEYED_PREFIX)) {
+        keyedRows = 1;
+      }
+      rows = ordered.slice(1);
+      isWindowed = true;
+    } else {
+      rows = ordered;
+    }
+  } else {
+    rows = db
+      .prepare(
+        `SELECT id, at, actor_id, action, entity, entity_id, payload_json, prev_hash, hash
+         FROM audit_log ORDER BY id ASC`
+      )
+      .all();
+  }
+
   let checked = 0;
   let legacyRows = 0;
-  let keyedRows = 0;
 
   const schemes = () => ({ legacy: legacyRows, h1: keyedRows });
   const broken = rowId => {
     const result = { ok: false, checked, firstBrokenId: rowId };
+    if (isWindowed) result.windowed = true;
     if (options.schemes) result.schemes = schemes();
     return result;
   };
@@ -185,6 +216,7 @@ function verifyChain(db, options = {}) {
   }
 
   const result = { ok: true, checked, firstBrokenId: null };
+  if (isWindowed) result.windowed = true;
   if (options.schemes) result.schemes = schemes();
   else if (legacyRows > 0) result.schemes = schemes();
   return result;
@@ -322,12 +354,15 @@ function assertChainIntact(db, options = {}) {
 }
 
 const DEFAULT_CHAIN_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const DEFAULT_CHAIN_WATCH_WINDOW_SIZE = 500;
 
 /**
  * Periodic chain re-check for a running server. Never throws and never kills
  * the process: it logs one alarm per distinct break (deduped by the first
  * broken row id, reset once the chain verifies again) and stays silent while
- * healthy. Returns { timer, stop, checkOnce }.
+ * healthy. Checks the most recent `windowSize` rows (default 500) to avoid
+ * full-table rescans on growing histories; boot verification remains full-table.
+ * Returns { timer, stop, checkOnce }.
  */
 function startChainIntegrityWatch(db, options = {}) {
   const env = options.env || process.env.NODE_ENV || 'development';
@@ -336,12 +371,16 @@ function startChainIntegrityWatch(db, options = {}) {
     Number.isInteger(options.intervalMs) && options.intervalMs > 0
       ? options.intervalMs
       : DEFAULT_CHAIN_CHECK_INTERVAL_MS;
+  const windowSize =
+    Number.isInteger(options.windowSize) && options.windowSize > 0
+      ? options.windowSize
+      : DEFAULT_CHAIN_WATCH_WINDOW_SIZE;
 
   let lastAlarmId = null;
 
   const checkOnce = () => {
     try {
-      const result = verifyChain(db);
+      const result = verifyChain(db, { windowSize });
       if (result.ok) {
         lastAlarmId = null;
         return result;
@@ -399,4 +438,5 @@ module.exports = {
   HASH_SCHEME,
   KEYED_PREFIX,
   DEFAULT_CHAIN_CHECK_INTERVAL_MS,
+  DEFAULT_CHAIN_WATCH_WINDOW_SIZE,
 };
