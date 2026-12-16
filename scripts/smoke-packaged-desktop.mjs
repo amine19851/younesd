@@ -700,6 +700,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
 
   let managedChild = null;
   let secretKey = '';
+  let auditChainKey = '';
   let runSuccess = false;
   let smokeResult = null;
   let mainError = null;
@@ -709,10 +710,18 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     const helper = loadSecretHelperFn(resolvedResourcesDir, tempRunDir);
     secretKey = helper.getOrCreateDesktopJwtSecret(tempUserData);
     const isHex64 = typeof secretKey === 'string' && /^[0-9a-fA-F]{64}$/.test(secretKey);
+    if (typeof helper.getOrCreateDesktopAuditChainKey !== 'function') {
+      throw new Error('Helper is missing getOrCreateDesktopAuditChainKey.');
+    }
+    auditChainKey = helper.getOrCreateDesktopAuditChainKey(tempUserData);
+    const isAuditHex64 =
+      typeof auditChainKey === 'string' && /^[0-9a-fA-F]{64}$/.test(auditChainKey);
     console.log(
-      `[smoke-desktop] 5. Packaged Q-88 secret helper: initialized (valid 64-hex key: ${isHex64}).`
+      `[smoke-desktop] 5. Packaged Q-88 secret helper: initialized (JWT 64-hex: ${isHex64}, AuditChain 64-hex: ${isAuditHex64}).`
     );
-    if (!isHex64) throw new Error('Helper generated an invalid secret key format.');
+    if (!isHex64 || !isAuditHex64) {
+      throw new Error('Helper generated an invalid secret key format.');
+    }
 
     const testPort = await getFreePortFn();
     console.log(`[smoke-desktop]    Assigned test port: ${testPort}`);
@@ -725,6 +734,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       TMP: process.env.TMP || '',
       NODE_ENV: 'production',
       JWT_SECRET: secretKey,
+      AUDIT_CHAIN_KEY: auditChainKey,
       DATABASE_DIR: tempDbDir,
       PORT: String(testPort),
       HOST: '127.0.0.1',
@@ -849,17 +859,21 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     );
 
     // 9. Key disclosure scan (only performed after streams are drained and closed)
-    const keyDisclosed = managedChild.allLogs.includes(secretKey);
+    const jwtDisclosed = managedChild.allLogs.includes(secretKey);
+    const auditDisclosed = Boolean(auditChainKey) && managedChild.allLogs.includes(auditChainKey);
+    const keyDisclosed = jwtDisclosed || auditDisclosed;
     console.log(
       `[smoke-desktop] 9. Secret key memory disclosure scan: ${keyDisclosed ? 'FAIL (LEAK DETECTED)' : 'PASS (CLEAN)'}`
     );
     console.log(
-      '   (Note: This check verifies that the generated 64-hex key was not written to stdout/stderr; it is not a comprehensive security audit).'
+      '   (Note: This check verifies that the generated 64-hex keys were not written to stdout/stderr; it is not a comprehensive security audit).'
     );
 
     if (keyDisclosed) {
       throw new Error(
-        'Security failure: generated JWT secret was disclosed in captured backend logs.'
+        jwtDisclosed
+          ? 'Security failure: generated JWT secret was disclosed in captured backend logs.'
+          : 'Security failure: generated AUDIT_CHAIN_KEY was disclosed in captured backend logs.'
       );
     }
 

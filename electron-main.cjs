@@ -6,7 +6,10 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
-const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
+const {
+  getOrCreateDesktopJwtSecret,
+  getOrCreateDesktopAuditChainKey,
+} = require('./electron-secret-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
@@ -935,16 +938,26 @@ function startBackend() {
   }
 
   let desktopJwtSecret;
+  let desktopAuditChainKey;
   if (app.isPackaged) {
+    const secretOpts =
+      safeStorage && typeof safeStorage.isEncryptionAvailable === 'function'
+        ? { safeStorage }
+        : undefined;
     try {
-      desktopJwtSecret =
-        safeStorage && typeof safeStorage.isEncryptionAvailable === 'function'
-          ? getOrCreateDesktopJwtSecret(app.getPath('userData'), { safeStorage })
-          : getOrCreateDesktopJwtSecret(app.getPath('userData'));
+      desktopJwtSecret = getOrCreateDesktopJwtSecret(app.getPath('userData'), secretOpts);
     } catch (secretErr) {
       logStream.write(`[error] Failed to prepare desktop JWT secret: ${secretErr.message}\n`);
       if (typeof logStream.end === 'function') logStream.end();
       console.error('Failed to prepare desktop JWT secret:', secretErr.message);
+      return false;
+    }
+    try {
+      desktopAuditChainKey = getOrCreateDesktopAuditChainKey(app.getPath('userData'), secretOpts);
+    } catch (auditErr) {
+      logStream.write(`[error] Failed to prepare desktop audit chain key: ${auditErr.message}\n`);
+      if (typeof logStream.end === 'function') logStream.end();
+      console.error('Failed to prepare desktop audit chain key:', auditErr.message);
       return false;
     }
   }
@@ -966,6 +979,9 @@ function startBackend() {
 
   if (app.isPackaged && desktopJwtSecret) {
     childEnv.JWT_SECRET = desktopJwtSecret;
+  }
+  if (app.isPackaged && desktopAuditChainKey) {
+    childEnv.AUDIT_CHAIN_KEY = desktopAuditChainKey;
   }
 
   backendExitInfo = null;
