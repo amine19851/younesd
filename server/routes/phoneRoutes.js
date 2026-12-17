@@ -326,7 +326,10 @@ router.post('/phone/ocr-drafts/:id/status', requireRole('admin', 'manager'), (re
 });
 
 function requireGhostItemPostAuth(req, res, next) {
-  if (req.headers?.['x-device-id'] && req.headers?.['x-device-token']) {
+  const hasBearer =
+    typeof req.headers?.authorization === 'string' &&
+    req.headers.authorization.startsWith('Bearer ');
+  if (req.headers?.['x-device-id'] && (req.headers?.['x-device-token'] || hasBearer)) {
     const auth = resolveDeviceFromRequest(db, req);
     if (!auth.ok) {
       return res

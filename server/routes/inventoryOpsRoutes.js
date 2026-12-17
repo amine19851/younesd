@@ -5,6 +5,11 @@ const router = express.Router();
 const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
+const AppError = require('../errors/AppError');
+const {
+  isCompositeProductRow,
+  isProductDeletedOrArchived,
+} = require('../services/barcodeUniquenessService');
 const { logAudit } = require('../services/auditService');
 const { appendFromActor } = require('../services/auditLog.service');
 const { io } = require('./ioShim');
@@ -221,8 +226,32 @@ router.post(
             err.statusCode = 404;
             throw err;
           }
-          const srcQtyNum = Number(sourceQty);
-          const dstQtyNum = Number(targetQty);
+          if (isProductDeletedOrArchived(srcProduct) || isProductDeletedOrArchived(dstProduct)) {
+            throw new AppError(
+              'لا يمكن تحويل مخزون منتج محذوف أو مؤرشف',
+              400,
+              'PRODUCT_NOT_ACTIVE'
+            );
+          }
+          if (isCompositeProductRow(srcProduct) || isCompositeProductRow(dstProduct)) {
+            throw new AppError(
+              'لا يمكن تحويل مخزون منتج مركب في هذا المسار',
+              400,
+              'COMPOSITE_PRODUCT_NOT_ALLOWED'
+            );
+          }
+          const srcQtyNum = assertValidQuantityValue(sourceQty, {
+            productId: srcProduct.id,
+            isScale: isFractionalUnitType(srcProduct.unitType) || srcProduct.isScale === 1,
+            unitType: srcProduct.unitType,
+            barcode: srcProduct.barcode,
+          });
+          const dstQtyNum = assertValidQuantityValue(targetQty, {
+            productId: dstProduct.id,
+            isScale: isFractionalUnitType(dstProduct.unitType) || dstProduct.isScale === 1,
+            unitType: dstProduct.unitType,
+            barcode: dstProduct.barcode,
+          });
           const oldSrcShop = srcProduct.shopStock || 0;
           const oldSrcWh = srcProduct.warehouseStock || 0;
           const newSrcShop = srcLoc === 'shop' ? oldSrcShop - srcQtyNum : oldSrcShop;
@@ -347,13 +376,27 @@ router.post(
 
         const oldProduct = db
           .prepare(
-            'SELECT id, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE id = ?'
+            'SELECT id, name, barcode, unitType, status, metadata, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE id = ?'
           )
           .get(productId);
         if (!oldProduct) {
           const err = new Error(`Product ${productId} not found`);
           err.statusCode = 404;
           throw err;
+        }
+        if (isProductDeletedOrArchived(oldProduct)) {
+          throw new AppError(
+            'لا يمكن تعديل أو تحويل مخزون منتج محذوف أو مؤرشف',
+            400,
+            'PRODUCT_NOT_ACTIVE'
+          );
+        }
+        if (isCompositeProductRow(oldProduct)) {
+          throw new AppError(
+            'لا يمكن إجراء تفكيك/تحويل على منتج مركب',
+            400,
+            'COMPOSITE_PRODUCT_NOT_ALLOWED'
+          );
         }
 
         const oldShop = oldProduct.shopStock || 0;
@@ -371,6 +414,22 @@ router.post(
 
         const shopDiff = newShop - oldShop;
         const warehouseDiff = newWarehouse - oldWarehouse;
+        if (Math.abs(shopDiff) > 1e-6) {
+          assertValidQuantityValue(Math.abs(shopDiff), {
+            productId: oldProduct.id,
+            isScale: isFractionalUnitType(oldProduct.unitType),
+            unitType: oldProduct.unitType,
+            barcode: oldProduct.barcode,
+          });
+        }
+        if (Math.abs(warehouseDiff) > 1e-6) {
+          assertValidQuantityValue(Math.abs(warehouseDiff), {
+            productId: oldProduct.id,
+            isScale: isFractionalUnitType(oldProduct.unitType),
+            unitType: oldProduct.unitType,
+            barcode: oldProduct.barcode,
+          });
+        }
 
         if (hasDeltaMode) {
           db.prepare(
@@ -540,6 +599,13 @@ router.post(
         ...(updatedTargetProduct ? { targetProduct: updatedTargetProduct } : {}),
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        });
+      }
       if (error.statusCode === 400) {
         return res.status(400).json({ success: false, error: error.message });
       }

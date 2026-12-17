@@ -15,6 +15,53 @@ const {
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('./profitService');
 const { appendFromActor } = require('./auditLog.service');
+const { isCompositeProductRow, isProductDeletedOrArchived } = require('./barcodeUniquenessService');
+
+/**
+ * Normalizes PO items stored in purchase_orders.notes JSON across legacy desktop and server callers.
+ */
+function normalizePurchaseOrderItems(rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems
+    .filter(item => item && typeof item === 'object')
+    .map(item => {
+      const productId = item.productId ?? item.id ?? null;
+      const productName = String(item.productName ?? item.name ?? '').trim();
+      const qty = Number(item.qty ?? item.quantity ?? 0) || 0;
+      const receivedQty = Math.max(0, Number(item.receivedQty ?? item.received_qty ?? 0) || 0);
+      const unitCostCents =
+        typeof item.unitCostCents === 'number' && Number.isFinite(item.unitCostCents)
+          ? Math.round(item.unitCostCents)
+          : typeof item.unitPriceCents === 'number' && Number.isFinite(item.unitPriceCents)
+            ? Math.round(item.unitPriceCents)
+            : toCents(Number(item.unitPrice ?? item.unitCost ?? item.buyPrice ?? 0) || 0);
+      const batchNo =
+        item.batchNo !== undefined && item.batchNo !== null && String(item.batchNo).trim()
+          ? String(item.batchNo).trim()
+          : item.batchNumber !== undefined &&
+              item.batchNumber !== null &&
+              String(item.batchNumber).trim()
+            ? String(item.batchNumber).trim()
+            : null;
+      const expiryDate =
+        item.expiryDate !== undefined && item.expiryDate !== null && String(item.expiryDate).trim()
+          ? String(item.expiryDate).trim()
+          : null;
+      return {
+        ...item,
+        productId,
+        id: item.id ?? productId,
+        productName,
+        qty,
+        receivedQty,
+        remainingQty: Math.max(0, Number((qty - receivedQty).toFixed(4))),
+        unitCostCents,
+        unitPrice: fromCents(unitCostCents),
+        ...(batchNo ? { batchNo } : {}),
+        ...(expiryDate ? { expiryDate } : {}),
+      };
+    });
+}
 
 /**
  * Parses a purchase_orders DB row into the API/client response shape.
@@ -34,7 +81,7 @@ function parsePoRow(row) {
   return {
     ...row,
     totalAmount: typeof row.totalAmountCents === 'number' ? fromCents(row.totalAmountCents) : 0,
-    items: Array.isArray(parsedNotes.items) ? parsedNotes.items : [],
+    items: normalizePurchaseOrderItems(parsedNotes.items),
     orderNumber: parsedNotes.orderNumber || row.id,
     supplierName: parsedNotes.supplierName || '',
     notesText: parsedNotes.notes ?? (typeof row.notes === 'string' ? row.notes : ''),
@@ -104,10 +151,10 @@ function resolveActiveSupplier(supplierId) {
 function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdBy }) {
   const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
   const updateShopProductStmt = db.prepare(
-    'UPDATE products SET buyPrice=?, buyPriceCents=?, shopStock=?, expiryBatches=? WHERE id=?'
+    'UPDATE products SET buyPrice=?, buyPriceCents=?, shopStock=?, expiryBatches=?, status=? WHERE id=?'
   );
   const updateWarehouseProductStmt = db.prepare(
-    'UPDATE products SET buyPrice=?, buyPriceCents=?, warehouseStock=?, expiryBatches=? WHERE id=?'
+    'UPDATE products SET buyPrice=?, buyPriceCents=?, warehouseStock=?, expiryBatches=?, status=? WHERE id=?'
   );
 
   let totalAmountCents = 0;
@@ -118,11 +165,27 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
 
   productsList.forEach(p => {
     if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
-      throw new Error('buyPrice cannot be negative');
+      throw new AppError('buyPrice cannot be negative', 400, 'INVALID_COST');
     }
 
     const existing = getProductStmt.get(p.productId || p.id);
-    if (!existing) throw new Error(`Product ${p.productId || p.id} not found`);
+    if (!existing) {
+      throw new AppError(`Product ${p.productId || p.id} not found`, 404, 'PRODUCT_NOT_FOUND');
+    }
+    if (isProductDeletedOrArchived(existing)) {
+      throw new AppError(
+        `المنتج "${existing.name}" محذوف أو مؤرشف ولا يمكن استلامه`,
+        400,
+        'PRODUCT_NOT_ACTIVE'
+      );
+    }
+    if (isCompositeProductRow(existing)) {
+      throw new AppError(
+        `المنتج "${existing.name}" مركب ولا يمكن شراؤه كمخزون مباشر`,
+        400,
+        'COMPOSITE_PRODUCT_NOT_RECEIVABLE'
+      );
+    }
 
     const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
       productId: p.productId || p.id,
@@ -139,7 +202,11 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
       p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice));
     const unitBuyCents = hasExplicitBuyPrice ? toCents(Number(p.buyPrice)) : existingBuyCents;
     const targetLoc =
-      p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+      p.location === 'shop' || p.location === 'warehouse'
+        ? p.location
+        : defaultLocation === 'warehouse'
+          ? 'warehouse'
+          : 'shop';
     const oldShop = Number(existing.shopStock) || 0;
     const oldWarehouse = Number(existing.warehouseStock) || 0;
     const costing =
@@ -176,34 +243,43 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
       });
     }
 
-    const mergedBatches = mergeExpiryBatchesWithLocation(
-      existing.expiryBatches,
-      [
-        ...(Array.isArray(p.expiryBatches)
-          ? p.expiryBatches
-          : typeof p.expiryBatches === 'string' && p.expiryBatches.trim()
-            ? JSON.parse(p.expiryBatches)
-            : []),
-        ...(p.batchNumber && p.expiryDate
-          ? [
-              {
-                batchNo: p.batchNumber,
-                qty: qtyAdded,
-                expiryDate: p.expiryDate,
-                location: targetLoc,
-              },
-            ]
-          : []),
-      ],
-      targetLoc
-    );
     const incomingBatches =
       typeof p.expiryBatches === 'string'
         ? JSON.parse(p.expiryBatches || '[]')
-        : p.expiryBatches || [];
+        : Array.isArray(p.expiryBatches)
+          ? p.expiryBatches
+          : [];
+    const directBatchNo =
+      (p.batchNumber ?? p.batchNo ?? '').toString().trim() ||
+      (p.expiryDate && qtyAdded > 0
+        ? `LOT-${String(p.expiryDate).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
+        : '');
+
+    const directBatchList =
+      directBatchNo && p.expiryDate
+        ? [
+            {
+              batchNo: directBatchNo,
+              qty: qtyAdded,
+              expiryDate: p.expiryDate,
+              location: targetLoc,
+            },
+          ]
+        : [];
+
+    const mergedBatches = mergeExpiryBatchesWithLocation(
+      existing.expiryBatches,
+      [...incomingBatches, ...directBatchList],
+      targetLoc
+    );
 
     const newShopStock = targetLoc === 'shop' ? oldShop + qtyAdded : oldShop;
     const newWarehouseStock = targetLoc === 'warehouse' ? oldWarehouse + qtyAdded : oldWarehouse;
+    const nextTotalStock = newShopStock + newWarehouseStock;
+    const minThreshold =
+      existing.minStock != null && existing.minStock > 0 ? existing.minStock : 10;
+    const nextStatus =
+      nextTotalStock <= 0 ? 'out' : nextTotalStock <= minThreshold ? 'low' : 'good';
 
     if (targetLoc === 'warehouse') {
       updateWarehouseProductStmt.run(
@@ -211,6 +287,7 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
         wacBuyCents,
         newWarehouseStock,
         JSON.stringify(mergedBatches),
+        nextStatus,
         existing.id
       );
     } else {
@@ -219,6 +296,7 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
         wacBuyCents,
         newShopStock,
         JSON.stringify(mergedBatches),
+        nextStatus,
         existing.id
       );
     }
@@ -237,21 +315,25 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
     }
 
     const batchesToUpsert = [];
-    if (p.batchNumber && p.expiryDate) {
+    if (directBatchNo && p.expiryDate && qtyAdded > 0) {
       batchesToUpsert.push({
-        batchNumber: p.batchNumber,
-        expiryDate: p.expiryDate,
+        batchNumber: directBatchNo,
+        expiryDate: String(p.expiryDate).trim(),
         qty: qtyAdded,
         location: targetLoc,
       });
-    } else if (Array.isArray(incomingBatches) && incomingBatches.length > 0) {
+    }
+    if (Array.isArray(incomingBatches) && incomingBatches.length > 0) {
       for (const b of incomingBatches) {
-        if (b && b.batchNo && b.expiryDate && Number(b.qty) > 0) {
+        if (b && b.expiryDate && Number(b.qty) > 0) {
+          const bNo =
+            (b.batchNo ?? b.batchNumber ?? '').toString().trim() ||
+            `LOT-${String(b.expiryDate).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
           const bLoc =
             b.location === 'warehouse' ? 'warehouse' : b.location === 'shop' ? 'shop' : targetLoc;
           batchesToUpsert.push({
-            batchNumber: b.batchNo,
-            expiryDate: b.expiryDate,
+            batchNumber: bNo,
+            expiryDate: String(b.expiryDate).trim(),
             qty: Number(b.qty),
             location: bLoc,
           });
@@ -260,17 +342,41 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
     }
 
     if (batchesToUpsert.length > 0) {
+      const checkExistingBatchStmt = db.prepare(
+        "SELECT id, expiryDate FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+      );
       const upsertBatchStmt = db.prepare(
         `
         INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(productId, batchNumber, location) DO UPDATE SET
           quantityCents = quantityCents + excluded.quantityCents,
-          costCents = excluded.costCents,
-          expiryDate = excluded.expiryDate
+          costCents = excluded.costCents
       `
       );
       for (const bItem of batchesToUpsert) {
+        if (Math.abs(Math.round(bItem.qty * 100) / 100 - bItem.qty) > 1e-6) {
+          throw new AppError(
+            `كمية الدفعة "${bItem.batchNumber}" يجب ألا تتجاوز منزلتين عشريتين`,
+            400,
+            'BATCH_PRECISION_EXCEEDED'
+          );
+        }
+        const bLoc = bItem.location || targetLoc;
+        const existingBatch = checkExistingBatchStmt.get(existing.id, bItem.batchNumber, bLoc);
+        if (existingBatch && String(existingBatch.expiryDate || '') !== String(bItem.expiryDate)) {
+          throw new AppError(
+            `الدفعة "${bItem.batchNumber}" مسجلة مسبقاً بتاريخ صلاحية مختلف (${existingBatch.expiryDate}) عن (${bItem.expiryDate})`,
+            409,
+            'BATCH_EXPIRY_CONFLICT',
+            'expiryDate',
+            {
+              batchNumber: bItem.batchNumber,
+              existingExpiryDate: existingBatch.expiryDate,
+              requestedExpiryDate: bItem.expiryDate,
+            }
+          );
+        }
         const batchId = 'BATCH-' + crypto.randomUUID();
         const qtyStored = Math.round(bItem.qty * 100);
         upsertBatchStmt.run(
@@ -281,7 +387,7 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
           qtyStored,
           unitBuyCents,
           new Date().toISOString(),
-          bItem.location || targetLoc
+          bLoc
         );
       }
 
@@ -583,7 +689,7 @@ function postCogsVarianceLedgerEntries(insertLedger, { docId, nowStr, totalCogsV
  * Records a purchase receipt atomically: updates product stock & WAC, stock_ledger,
  * FEFO batches, accounting ledger entries, supplier balance, and idempotency log.
  */
-function recordPurchaseReceipt({ body, idempotencyKey, actor }) {
+function recordPurchaseReceipt({ body, idempotencyKey, actor, ip = null }) {
   const safeBody = body || {};
   const { products, items, supplierId, location: defaultLocation } = safeBody;
   const productsList = products || items;
@@ -738,11 +844,12 @@ function recordPurchaseReceipt({ body, idempotencyKey, actor }) {
         action: 'PURCHASE_CREATED',
         entityType: 'document',
         entityId: docId,
+        ip: ip || null,
         details: {
           supplierId: supplierId || null,
           supplierName: supplierName || null,
           totalCents: totals.roundedTotalCents,
-          itemCount: lineResult.processedItems?.length ?? 0,
+          itemCount: lineResult.purchaseLineItems.length,
         },
       });
 
@@ -802,7 +909,7 @@ function listPurchaseOrders({ limit, status, supplierId } = {}) {
 /**
  * Creates or updates a purchase order atomically with offline temp ID normalization.
  */
-function upsertPurchaseOrder({ body, idempotencyKey }) {
+function upsertPurchaseOrder({ body, idempotencyKey, actor = null, ip = null }) {
   const seen = findIdempotentReplay(idempotencyKey);
   if (seen) {
     return { duplicate: true, payload: seen };
@@ -826,10 +933,11 @@ function upsertPurchaseOrder({ body, idempotencyKey }) {
       : toCents(Number(safeBody.totalAmount) || 0);
   const date = String(safeBody.date || getTodayAlgiers());
   const status = String(safeBody.status || 'pending');
+  const normalizedItems = normalizePurchaseOrderItems(safeBody.items);
   const metaNotes = JSON.stringify({
     orderNumber: safeBody.orderNumber || finalId,
     supplierName: safeBody.supplierName || '',
-    items: Array.isArray(safeBody.items) ? safeBody.items : [],
+    items: normalizedItems,
     notes: typeof safeBody.notes === 'string' ? safeBody.notes : '',
   });
 
@@ -876,6 +984,19 @@ function upsertPurchaseOrder({ body, idempotencyKey }) {
       );
     }
     savedPo = parsePoRow(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(finalId));
+    appendFromActor(db, {
+      actor: actor?.username || actor?.fullName || 'system',
+      action: existing ? 'PURCHASE_ORDER_UPDATED' : 'PURCHASE_ORDER_CREATED',
+      entityType: 'purchase_order',
+      entityId: finalId,
+      ip: ip || null,
+      details: {
+        supplierId,
+        status,
+        totalAmountCents,
+        itemCount: normalizedItems.length,
+      },
+    });
     if (idempotencyKey) {
       idem.recordOp(idempotencyKey, JSON.stringify({ purchaseOrder: savedPo, idMap }));
     }
@@ -887,7 +1008,7 @@ function upsertPurchaseOrder({ body, idempotencyKey }) {
 /**
  * Updates an existing purchase order by ID, returning null if not found.
  */
-function updatePurchaseOrder({ id, body }) {
+function updatePurchaseOrder({ id, body, actor = null, ip = null }) {
   const poId = String(id);
   const existing = db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(poId);
   if (!existing) {
@@ -904,20 +1025,41 @@ function updatePurchaseOrder({ id, body }) {
         : existing.totalAmountCents;
   const expectedDelivery =
     safeBody.expectedDelivery !== undefined ? safeBody.expectedDelivery : existing.expectedDelivery;
+  const normalizedItems = Array.isArray(safeBody.items)
+    ? normalizePurchaseOrderItems(safeBody.items)
+    : prevParsed.items;
   const metaNotes = JSON.stringify({
     orderNumber: safeBody.orderNumber ?? prevParsed.orderNumber,
     supplierName: safeBody.supplierName ?? prevParsed.supplierName,
-    items: Array.isArray(safeBody.items) ? safeBody.items : prevParsed.items,
+    items: normalizedItems,
     notes: typeof safeBody.notes === 'string' ? safeBody.notes : prevParsed.notesText || '',
   });
 
-  db.prepare(
-    `UPDATE purchase_orders
-     SET status = ?, totalAmountCents = ?, expectedDelivery = ?, notes = ?, updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(status, totalAmountCents, expectedDelivery, metaNotes, poId);
+  let updatedRow = null;
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE purchase_orders
+       SET status = ?, totalAmountCents = ?, expectedDelivery = ?, notes = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(status, totalAmountCents, expectedDelivery, metaNotes, poId);
+    appendFromActor(db, {
+      actor: actor?.username || actor?.fullName || 'system',
+      action: 'PURCHASE_ORDER_UPDATED',
+      entityType: 'purchase_order',
+      entityId: poId,
+      ip: ip || null,
+      details: {
+        supplierId: existing.supplierId,
+        previousStatus: existing.status,
+        status,
+        totalAmountCents,
+        itemCount: normalizedItems.length,
+      },
+    });
+    updatedRow = parsePoRow(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(poId));
+  })();
 
-  return parsePoRow(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(poId));
+  return updatedRow;
 }
 
 /**
@@ -1344,6 +1486,7 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
 
 module.exports = {
   parsePoRow,
+  normalizePurchaseOrderItems,
   formatSupplierInvoiceRow,
   findIdempotentReplay,
   recordPurchaseReceipt,

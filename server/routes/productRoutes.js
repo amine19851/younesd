@@ -36,6 +36,14 @@ const {
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { deleteEntityAttachments } = require('../services/ocrService');
 const { normalizeAllowNegativeStockFlag } = require('../services/negativeStockPolicyService');
+const { appendFromActor } = require('../services/auditLog.service');
+const AppError = require('../errors/AppError');
+const {
+  collectProductBarcodes,
+  mergeProductMetadata,
+  assertBarcodesUniqueAcrossProducts,
+} = require('../services/barcodeUniquenessService');
+const { formatAlgiersDateKey } = require('../utils/time');
 
 function syncProductBatches(
   dbInstance,
@@ -334,6 +342,15 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         if (exist) existingId = exist.id;
       }
 
+      assertBarcodesUniqueAcrossProducts(db, {
+        excludeProductId: existingId,
+        barcodes: collectProductBarcodes({
+          barcode: p.barcode,
+          wholesaleBarcode: p.wholesaleBarcode,
+          metadata: p.metadata,
+        }),
+      });
+
       let existingProd = null;
       if (existingId) {
         existingProd = db
@@ -572,8 +589,22 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
     }
     res.json({ success: true, product: newProduct, idMap });
   } catch (error) {
-    if (error && (error.statusCode === 404 || error.statusCode === 400)) {
-      return res.status(error.statusCode).json({ error: error.message });
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.field ? { field: error.field } : {}),
+        ...(error.details ? { details: error.details } : {}),
+      });
+    }
+    if (
+      error &&
+      (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409)
+    ) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
     }
     if (isStockLedgerError(error)) {
       return res.status(500).json({
@@ -587,6 +618,10 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         if (again)
           return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
       }
+      return res.status(409).json({
+        error: 'الباركود مسجل مسبقاً لصنف آخر',
+        code: 'BARCODE_CONFLICT',
+      });
     }
     sendInternalError(res, error, 'POST /products');
   }
@@ -612,27 +647,39 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
     if (p.semiWholesalePrice !== undefined)
       p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
 
-    let checkBuyPrice = p.buyPrice;
-    if (checkBuyPrice === undefined) {
-      const current = db.prepare('SELECT buyPrice FROM products WHERE id = ?').get(id);
-      if (current) checkBuyPrice = current.buyPrice;
-    }
+    const current = db.prepare('SELECT buyPrice, sellPrice FROM products WHERE id = ?').get(id);
+    const shouldCheckPricing =
+      p.buyPrice !== undefined ||
+      p.sellPrice !== undefined ||
+      p.creditPrice !== undefined ||
+      p.wholesalePrice !== undefined ||
+      p.semiWholesalePrice !== undefined;
 
-    const priceCheck = validatePricing(checkBuyPrice, {
-      sellPrice: p.sellPrice,
-      creditPrice: p.creditPrice,
-      wholesalePrice: p.wholesalePrice,
-      semiWholesalePrice: p.semiWholesalePrice,
-    });
+    if (shouldCheckPricing) {
+      const checkBuyPrice = p.buyPrice !== undefined ? p.buyPrice : current?.buyPrice;
+      const checkSellPrice =
+        p.sellPrice !== undefined
+          ? p.sellPrice
+          : p.buyPrice !== undefined
+            ? current?.sellPrice
+            : undefined;
 
-    if (!priceCheck.valid && !p.forcePrice) {
-      return res.status(400).json({
-        error: 'Sale price must be greater than purchase price',
-        field: priceCheck.field,
-        salePrice: priceCheck.salePrice,
-        buyPrice: priceCheck.buyPrice,
-        code: priceCheck.code,
+      const priceCheck = validatePricing(checkBuyPrice, {
+        sellPrice: checkSellPrice,
+        creditPrice: p.creditPrice,
+        wholesalePrice: p.wholesalePrice,
+        semiWholesalePrice: p.semiWholesalePrice,
       });
+
+      if (!priceCheck.valid && !p.forcePrice) {
+        return res.status(400).json({
+          error: 'Sale price must be greater than purchase price',
+          field: priceCheck.field,
+          salePrice: priceCheck.salePrice,
+          buyPrice: priceCheck.buyPrice,
+          code: priceCheck.code,
+        });
+      }
     }
     let updatedProduct;
     let adjDoc = null;
@@ -694,12 +741,24 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
             ? p.salesHistory
             : JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]);
 
+      const mergedMetaObj = mergeProductMetadata(oldProduct.metadata, p.metadata);
+      const nextBarcode = p.barcode !== undefined ? p.barcode : oldProduct.barcode;
+      const nextWholesaleBarcode =
+        p.wholesaleBarcode !== undefined
+          ? p.wholesaleBarcode
+          : (oldProduct.wholesaleBarcode ?? null);
+
+      assertBarcodesUniqueAcrossProducts(db, {
+        excludeProductId: oldProduct.id,
+        barcodes: collectProductBarcodes({
+          barcode: nextBarcode,
+          wholesaleBarcode: nextWholesaleBarcode,
+          metadata: mergedMetaObj,
+        }),
+      });
+
       const resolvedMetadata =
-        p.metadata === undefined
-          ? oldProduct.metadata || '{}'
-          : typeof p.metadata === 'string'
-            ? p.metadata
-            : JSON.stringify(p.metadata || {});
+        p.metadata === undefined ? oldProduct.metadata || '{}' : JSON.stringify(mergedMetaObj);
 
       const resolvedMinStock =
         Number.isFinite(effectiveMinStock) && effectiveMinStock >= 0 ? effectiveMinStock : 10;
@@ -879,6 +938,25 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
           },
           req.ip
         );
+
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || 'system',
+          action: 'PRODUCT_UPDATED',
+          entityType: 'product',
+          entityId: String(oldProduct.id),
+          ip: req.ip || null,
+          details: {
+            oldBuyPrice: oldProduct.buyPrice,
+            newBuyPrice: effectiveBuyPrice,
+            oldSellPrice: oldProduct.sellPrice,
+            newSellPrice: effectiveSellPrice,
+            oldShopStock,
+            newShopStock: effectiveShopStock,
+            oldWarehouseStock,
+            newWarehouseStock: effectiveWarehouseStock,
+            totalValueDeltaCents,
+          },
+        });
       }
 
       updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
@@ -894,8 +972,28 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
     }
     res.json({ success: true, product: updatedProduct });
   } catch (error) {
-    if (error && (error.statusCode === 404 || error.statusCode === 400)) {
-      return res.status(error.statusCode).json({ error: error.message });
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.field ? { field: error.field } : {}),
+        ...(error.details ? { details: error.details } : {}),
+      });
+    }
+    if (
+      error &&
+      (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409)
+    ) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
+    }
+    if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      return res.status(409).json({
+        error: 'الباركود مسجل مسبقاً لصنف آخر',
+        code: 'BARCODE_CONFLICT',
+      });
     }
     if (isStockLedgerError(error)) {
       return res.status(500).json({
@@ -1060,23 +1158,43 @@ router.get(
   '/batches/expiring',
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
-    const days = parseInt(req.query.days) || 30;
-    const cutoff = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const rawDays = req.query.days;
+    const parsedDays =
+      rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== ''
+        ? parseInt(String(rawDays), 10)
+        : 30;
+    const days = Number.isFinite(parsedDays) ? Math.max(0, Math.min(365, parsedDays)) : 30;
+    const rawLocation = String(req.query.location || 'all')
+      .trim()
+      .toLowerCase();
+    const locationFilter =
+      rawLocation === 'shop' || rawLocation === 'warehouse' ? rawLocation : 'all';
+
+    const todayAlgiers = formatAlgiersDateKey();
+    const cutoffDateObj = new Date(`${todayAlgiers}T12:00:00Z`);
+    cutoffDateObj.setUTCDate(cutoffDateObj.getUTCDate() + days);
+    const cutoff = cutoffDateObj.toISOString().slice(0, 10);
+
+    const locationClause = locationFilter === 'all' ? '' : "AND COALESCE(pb.location, 'shop') = ?";
+    const params = locationFilter === 'all' ? [cutoff] : [cutoff, locationFilter];
+
     const batches = db
       .prepare(
         `
-    SELECT pb.*, p.name as productName
+    SELECT pb.*, COALESCE(pb.location, 'shop') AS location,
+           p.name as productName, p.barcode, p.unitType, p.sellPriceCents
     FROM product_batches pb
     JOIN products p ON p.id = pb.productId
     WHERE pb.expiryDate <= ?
       AND pb.quantityCents > 0
+      ${locationClause}
       AND (p.status IS NULL OR (p.status != 'deleted' AND p.status != 'archived'))
       AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
     ORDER BY pb.expiryDate ASC
   `
       )
-      .all(cutoff);
-    res.json({ batches, cutoffDate: cutoff, daysAhead: days });
+      .all(...params);
+    res.json({ batches, cutoffDate: cutoff, daysAhead: days, location: locationFilter });
   })
 );
 

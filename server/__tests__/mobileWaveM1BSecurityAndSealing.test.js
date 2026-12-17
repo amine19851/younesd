@@ -507,7 +507,7 @@ describe('Mobile Wave M1-B: Server Security, Temporary Pairing, Live-Scan Redact
         events: [
           {
             event_id: 'ev-bad-entity',
-            entity_type: 'receiving',
+            entity_type: 'unsupported_entity_m1b',
             entity_id: '123',
             action: 'INSERT',
             payload: { counted: 1 },

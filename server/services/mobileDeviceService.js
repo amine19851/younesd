@@ -5,7 +5,14 @@ const { logAudit } = require('./auditService');
 const { appendFromActor } = require('./auditLog.service');
 
 const ALLOWED_DRAFT_STATUSES = new Set(['pending', 'imported', 'dismissed']);
-const ALLOWED_PUSH_ENTITY_TYPES = new Set(['inventory_count', 'audit_session', 'ghost_item']);
+const ALLOWED_PUSH_ENTITY_TYPES = new Set([
+  'inventory_count',
+  'audit_session',
+  'ghost_item',
+  'receiving',
+  'transfer',
+  'product_edit',
+]);
 const ALLOWED_PUSH_ACTIONS = new Set([
   'INSERT',
   'UPDATE',
@@ -633,6 +640,68 @@ function validatePushEvent(ev, nowSec = Math.floor(Date.now() / 1000)) {
     if (!Number.isFinite(counted) || counted < 0) {
       return { ok: false, error: 'inventory_count requires numeric payload.counted >= 0' };
     }
+  } else if (entityType === 'receiving') {
+    const items = ev.payload?.items;
+    if (!Array.isArray(items) || items.length === 0 || items.length > 200) {
+      return { ok: false, error: 'receiving requires non-empty payload.items array (1..200)' };
+    }
+    const topLoc = ev.payload?.location;
+    if (topLoc !== undefined && topLoc !== 'shop' && topLoc !== 'warehouse') {
+      return { ok: false, error: 'receiving payload.location must be shop or warehouse' };
+    }
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      if (!it || typeof it !== 'object') {
+        return { ok: false, error: `receiving item[${idx}] must be an object` };
+      }
+      if (!it.barcode && !it.rawBarcode && !it.productId && !it.id) {
+        return { ok: false, error: `receiving item[${idx}] requires barcode or productId` };
+      }
+      const qtyVal = Number(it.baseUnitsQty ?? it.qty ?? it.quantity);
+      if (!Number.isFinite(qtyVal) || qtyVal <= 0) {
+        return { ok: false, error: `receiving item[${idx}] requires positive baseUnitsQty` };
+      }
+    }
+  } else if (entityType === 'transfer') {
+    const fromLoc = ev.payload?.fromLocation;
+    const toLoc = ev.payload?.toLocation;
+    if (
+      (fromLoc !== 'shop' && fromLoc !== 'warehouse') ||
+      (toLoc !== 'shop' && toLoc !== 'warehouse')
+    ) {
+      return { ok: false, error: 'transfer requires valid fromLocation and toLocation' };
+    }
+    if (fromLoc === toLoc) {
+      return { ok: false, error: 'transfer requires different fromLocation and toLocation' };
+    }
+    const reqQty = Number(ev.payload?.requestedQty ?? ev.payload?.baseUnitsQty ?? ev.payload?.qty);
+    if (!Number.isFinite(reqQty) || reqQty <= 0) {
+      return { ok: false, error: 'transfer requires positive requestedQty' };
+    }
+  } else if (entityType === 'product_edit') {
+    const pSell = ev.payload?.proposedSellPrice;
+    const pWholesale = ev.payload?.proposedWholesalePrice;
+    const pBarcode =
+      typeof ev.payload?.proposedAdditionalBarcode === 'string'
+        ? ev.payload.proposedAdditionalBarcode.trim()
+        : '';
+    const hasValidSell =
+      pSell !== undefined && pSell !== null && Number.isFinite(Number(pSell)) && Number(pSell) > 0;
+    const hasValidWholesale =
+      pWholesale !== undefined &&
+      pWholesale !== null &&
+      Number.isFinite(Number(pWholesale)) &&
+      Number(pWholesale) > 0;
+    if (!hasValidSell && !hasValidWholesale && !pBarcode) {
+      return {
+        ok: false,
+        error:
+          'product_edit requires proposedSellPrice > 0, proposedWholesalePrice > 0, or proposedAdditionalBarcode',
+      };
+    }
+    if (pBarcode.length > 64) {
+      return { ok: false, error: 'proposedAdditionalBarcode exceeds 64 characters' };
+    }
   }
   if (ev.created_at !== undefined && ev.created_at !== null && ev.created_at !== '') {
     const parsedTs = Number(ev.created_at);
@@ -654,6 +723,8 @@ function getMobileClientConfig(db) {
     'scaleValidateChecksum',
     'scalePriceDivisor',
     'mobileAllowExpectedStock',
+    'mobileAllowStockLookup',
+    'enableWarehouse',
     'storeName',
     'currency',
   ];
@@ -698,6 +769,8 @@ function getMobileClientConfig(db) {
     priceDivisor: scalePriceDivisor,
     allowExpectedStock:
       map.mobileAllowExpectedStock === 'true' || map.mobileAllowExpectedStock === '1',
+    allowStockLookup: map.mobileAllowStockLookup === 'true' || map.mobileAllowStockLookup === '1',
+    enableWarehouse: map.enableWarehouse === 'true' || map.enableWarehouse === '1',
     storeName: typeof map.storeName === 'string' ? map.storeName.trim() : '',
     currency: typeof map.currency === 'string' && map.currency.trim() ? map.currency.trim() : 'DZD',
     wholeDinarsOnly: true,

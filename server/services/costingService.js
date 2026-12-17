@@ -1,3 +1,4 @@
+const AppError = require('../errors/AppError');
 const {
   syncProductExpiryBatchesMirror,
   deductBatchFEFO,
@@ -79,39 +80,114 @@ function mergeExpiryBatchesWithLocation(existingRaw, incomingRaw, defaultLoc = '
  * Transfers FEFO batch quantities between 'shop' and 'warehouse' without inventing batches
  * for products that do not track expiryBatches.
  */
-function transferBatchesBetweenLocations(dbInstance, { productId, fromLocation, toLocation, qty }) {
+function transferBatchesBetweenLocations(
+  dbInstance,
+  { productId, fromLocation, toLocation, qty, batchNumber = null, allowExpired = false }
+) {
   const transferQty = Number(qty) || 0;
   if (transferQty <= 0 || fromLocation === toLocation || !hasTable(dbInstance, 'product_batches')) {
-    return;
+    return { transferredQty: 0, allocations: [] };
   }
 
-  const row = dbInstance
+  const cleanBatch =
+    typeof batchNumber === 'string' && batchNumber.trim() ? batchNumber.trim() : null;
+  const reqCents = Math.round(transferQty * 100);
+
+  if (cleanBatch) {
+    const expiryClause = allowExpired ? '' : "AND expiryDate >= date('now', 'localtime')";
+    const batchRow = dbInstance
+      .prepare(
+        `SELECT COALESCE(SUM(quantityCents), 0) AS totalCents
+         FROM product_batches
+         WHERE productId = ? AND COALESCE(location, 'shop') = ? AND batchNumber = ? ${expiryClause} AND quantityCents > 0`
+      )
+      .get(productId, fromLocation, cleanBatch);
+    const batchAvailableCents = Number(batchRow?.totalCents || 0);
+    if (batchAvailableCents < reqCents) {
+      throw new AppError(
+        `الكمية المتاحة في الدفعة "${cleanBatch}" بالمصدر (${batchAvailableCents / 100}) غير كافية لتحويل ${transferQty}`,
+        409,
+        'INSUFFICIENT_BATCH_STOCK',
+        'batchNumber',
+        { batchNumber: cleanBatch, available: batchAvailableCents / 100, requested: transferQty }
+      );
+    }
+    const batchAllocs = deductBatchFEFO(dbInstance, productId, transferQty, {
+      allowExpired,
+      location: fromLocation,
+      batchNumber: cleanBatch,
+    });
+    if (Array.isArray(batchAllocs) && batchAllocs.length > 0) {
+      restoreBatchFEFO(
+        dbInstance,
+        productId,
+        transferQty,
+        batchAllocs.map(a => ({ ...a, batchId: null, location: toLocation })),
+        { location: toLocation }
+      );
+    }
+    syncProductExpiryBatchesMirror(dbInstance, productId);
+    return { transferredQty: transferQty, allocations: batchAllocs };
+  }
+
+  const validRow = dbInstance
     .prepare(
       `SELECT COALESCE(SUM(quantityCents), 0) as totalCents
        FROM product_batches
-       WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0`
+       WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0 AND expiryDate >= date('now', 'localtime')`
     )
     .get(productId, fromLocation);
+  const validAvailableCents = Number(validRow?.totalCents || 0);
 
-  const availableCents = Number(row?.totalCents || 0);
-  if (availableCents <= 0) return;
+  let remainingQty = transferQty;
+  const allAllocs = [];
 
-  const moveQty = Math.min(transferQty, availableCents / 100);
-  const allocs = deductBatchFEFO(dbInstance, productId, moveQty, {
-    allowExpired: true,
-    location: fromLocation,
-  });
+  if (validAvailableCents > 0) {
+    const takeValidQty = Math.min(remainingQty, validAvailableCents / 100);
+    const validAllocs = deductBatchFEFO(dbInstance, productId, takeValidQty, {
+      allowExpired: false,
+      location: fromLocation,
+    });
+    if (Array.isArray(validAllocs) && validAllocs.length > 0) {
+      const movedValidCents = validAllocs.reduce((sum, a) => sum + Number(a.qtyCents || 0), 0);
+      allAllocs.push(...validAllocs);
+      remainingQty = Math.max(0, Number((remainingQty - movedValidCents / 100).toFixed(4)));
+    }
+  }
 
-  if (Array.isArray(allocs) && allocs.length > 0) {
+  if (allowExpired && remainingQty > 1e-6) {
+    const expRow = dbInstance
+      .prepare(
+        `SELECT COALESCE(SUM(quantityCents), 0) as totalCents
+         FROM product_batches
+         WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0`
+      )
+      .get(productId, fromLocation);
+    const expAvailableCents = Number(expRow?.totalCents || 0);
+    if (expAvailableCents > 0) {
+      const takeExpQty = Math.min(remainingQty, expAvailableCents / 100);
+      const expAllocs = deductBatchFEFO(dbInstance, productId, takeExpQty, {
+        allowExpired: true,
+        location: fromLocation,
+      });
+      if (Array.isArray(expAllocs) && expAllocs.length > 0) {
+        allAllocs.push(...expAllocs);
+      }
+    }
+  }
+
+  const totalMovedQty = allAllocs.reduce((sum, a) => sum + Number(a.qtyCents || 0), 0) / 100;
+  if (allAllocs.length > 0 && totalMovedQty > 0) {
     restoreBatchFEFO(
       dbInstance,
       productId,
-      moveQty,
-      allocs.map(a => ({ ...a, batchId: null, location: toLocation })),
+      totalMovedQty,
+      allAllocs.map(a => ({ ...a, batchId: null, location: toLocation })),
       { location: toLocation }
     );
   }
   syncProductExpiryBatchesMirror(dbInstance, productId);
+  return { transferredQty: totalMovedQty, allocations: allAllocs };
 }
 
 /**

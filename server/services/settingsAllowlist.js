@@ -67,6 +67,8 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'allowLan',
   'importRoundTo5',
   'mobileAllowExpectedStock',
+  'enableWarehouse',
+  'mobileAllowStockLookup',
   'loyaltyEnabled',
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',

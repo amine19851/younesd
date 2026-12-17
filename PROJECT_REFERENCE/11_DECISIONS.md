@@ -691,9 +691,10 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 ## ADR-STOCK-LEDGER-01 — Atomic stock ledger entries, fail-closed error propagation, and strict validation (STOCK-LEDGER-1)
 
-**Date:** 2026-10-23
+**Date:** 2026-10-23 _(Amended 2026-12-17 via ADR-MOBILE-M2-01)_
 **Status:** Accepted
 **Accepted by:** Owner (written approval 2026-10-25)
+**Amendment Note (2026-12-17):** `VALID_VOUCHER_TYPES` in [server/db.js](file:///d:/SuperPOS_home/server/db.js) was intentionally extended with `'Stock Transfer'` (dual balanced `-qty`/`+qty` internal location transfers with zero financial GL mutation) and `'Damaged Stock'`, plus `'Purchase Return'` and `'Sales Return - Composite Component'`.
 **Decisions Confirmed by Owner (2026-10-25):**
 
 1. Fractional qty accepted (finite non-zero, 1e-6 invariant tolerance).
@@ -1311,3 +1312,26 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
    - `expo-haptics` (tactile scan feedback)
    - Local config plugin `mobile/plugins/withAndroidHardening.js` (`android:allowBackup="false"`, `android:supportsRtl="true"`).
 5. **Migration Numbering:** Use `0054_mobile_ocr_drafts_and_ghost_items.sql` (following `0050`–`0053` merged via `#399` and `#396`).
+
+---
+
+## ADR-MOBILE-M2-01 — Mobile Warehouse Operations, Offline PO Receiving, FEFO Batch Transfers & Maker-Checker Product Edits (Wave M2)
+
+- **Date:** `2026-12-17`
+- **Status:** `Accepted (Owner approved wave_m2_master_blueprint.md v2.0)`
+- **Amends:** `ADR-STOCK-LEDGER-01`, `ADR-MOBILE-M0-01`
+- **Scope:** `server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql`, `server/services/barcodeUniquenessService.js`, `server/services/mobileWarehouseApprovalService.js`, `server/services/costingService.js`, `server/services/purchaseService.js`, `server/services/mobileDeviceService.js`, `server/services/mobileSyncProcessorService.js`, `server/services/settingsAllowlist.js`, `server/routes/productRoutes.js`, `server/routes/purchaseRoutes.js`, `server/routes/inventoryOpsRoutes.js`, `server/routes/systemRoutes.js`, `server/routes/mobileSyncRoutes.js`, `server/routes/phoneRoutes.js`, `server/middleware/auth.js`.
+
+### Decision
+
+1. **Migration `0056` Staging Tables (Maker-Checker Offline Architecture):**
+   - Add `pending_mobile_receipts`, `pending_mobile_transfers`, and `pending_mobile_product_edits` in `0056_mobile_m2_warehouse_receiving_transfers.sql` (using integer cents `*_cents` for all money fields and guard-compliant `REAL` only for `requested_quantity` and `baseline_source_stock`).
+2. **Zero Double-Multiplication Unit Contract:**
+   - Mobile clients resolve wholesale cartons and weight barcodes to base units (`baseUnitsQty` + `unitResolved: true`) prior to pushing `'receiving'` and `'transfer'` events; `mobileSyncProcessorService.js` ingests `baseUnitsQty` verbatim without re-multiplying by `unitsPerPack` or scale weight.
+3. **FEFO Batch Transfer & Purchase Costing Integrity:**
+   - `transferBatchesBetweenLocations` in `costingService.js` transfers unexpired batches first (`allowExpired: false` by default), only touching expired batches if `allowExpired: true` is explicitly passed, and enforces explicit `batchNumber` stock with `409 INSUFFICIENT_BATCH_STOCK`.
+   - Internal mobile transfers record dual balanced `stock_ledger` rows (`voucherType: 'Stock Transfer'`) and emit ZERO financial `documents` or `ledger` rows; insufficient source stock is NEVER bypassed even with `force: true` (`409 INSUFFICIENT_SOURCE_STOCK`).
+   - PO receiving derives cost strictly via `(1) manager override -> (2) PO line cost -> (3) products.buyPriceCents -> 400 COST_REQUIRED unless allowZeroCost: true`, protects multi-batch expiry dates (`409 BATCH_EXPIRY_CONFLICT`), supports partial-to-full PO transitions (`'استلام جزئي'` -> `'مستلم'`), and blocks over-receipts unless overridden (`409 PO_OVER_RECEIPT`).
+4. **Operational Policies & Security:**
+   - Keep `warehouseEnabled` gated behind explicit setting `enableWarehouse` (default `false`) and stock lookup gated behind `mobileAllowStockLookup` (separate from blind-count `mobileAllowExpectedStock`).
+   - Enforce cross-product barcode uniqueness across `barcode`, `wholesaleBarcode`, `additionalBarcodes`, and `packTiers` (`409 BARCODE_CONFLICT`), omit `buyPrice`/`buyPriceCents` from `phone_scan_barcode` Socket.IO broadcasts while keeping `shopStock` & `sellPriceCents` for POS operation, and redact supplier cost fields on `GET /api/mobile/purchase-orders` for device-only auth.
