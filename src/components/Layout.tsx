@@ -95,26 +95,61 @@ export default function Layout({
   const [lanPort, setLanPort] = useState<number | undefined>(undefined);
   const [lanBoundHost, setLanBoundHost] = useState<string | null>(null);
   const [pendingOcrCount, setPendingOcrCount] = useState(0);
+  const [pendingMobileReceiptsCount, setPendingMobileReceiptsCount] = useState(0);
+  const [pendingMobileReviewCount, setPendingMobileReviewCount] = useState(0);
 
   useEffect(() => {
     const canSeeOcr = currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager';
     if (!canSeeOcr) return;
     let isMounted = true;
-    const refreshOcrCount = () => {
-      MobileAPI.getPendingOcrDrafts('pending')
-        .then(res => {
-          if (isMounted && res?.success && Array.isArray(res.drafts)) {
-            setPendingOcrCount(res.drafts.length);
-          }
-        })
-        .catch(() => {});
+    const isAdmin = currentUser?.role?.name === 'admin';
+    const refreshMobileBadges = () => {
+      if (typeof MobileAPI.getPendingOcrDrafts === 'function') {
+        MobileAPI.getPendingOcrDrafts('pending')
+          .then(res => {
+            if (isMounted && res?.success && Array.isArray(res.drafts)) {
+              setPendingOcrCount(res.drafts.length);
+            }
+          })
+          .catch(() => {});
+      }
+      if (typeof MobileAPI.getPendingReceipts === 'function') {
+        MobileAPI.getPendingReceipts()
+          .then(res => {
+            if (isMounted && res?.success && Array.isArray(res.receipts)) {
+              setPendingMobileReceiptsCount(res.receipts.length);
+            }
+          })
+          .catch(() => {});
+      }
+      const transfersPromise =
+        typeof MobileAPI.getPendingTransfers === 'function'
+          ? MobileAPI.getPendingTransfers().catch(() => null)
+          : Promise.resolve(null);
+      const editsPromise =
+        isAdmin && typeof MobileAPI.getPendingProductEdits === 'function'
+          ? MobileAPI.getPendingProductEdits().catch(() => null)
+          : Promise.resolve(null);
+      void Promise.all([transfersPromise, editsPromise]).then(([tRes, eRes]) => {
+        if (!isMounted) return;
+        const tCount = tRes?.success && Array.isArray(tRes.transfers) ? tRes.transfers.length : 0;
+        const eCount = eRes?.success && Array.isArray(eRes.edits) ? eRes.edits.length : 0;
+        setPendingMobileReviewCount(tCount + eCount);
+      });
     };
-    refreshOcrCount();
-    const handleOcrEvent = () => refreshOcrCount();
-    window.addEventListener('phone_scan_ocr_invoice', handleOcrEvent);
+    refreshMobileBadges();
+    window.addEventListener('phone_scan_ocr_invoice', refreshMobileBadges);
+    window.addEventListener('mobile-po-receipts-updated', refreshMobileBadges);
+    window.addEventListener('mobile-transfers-updated', refreshMobileBadges);
+    window.addEventListener('mobile-product-edits-updated', refreshMobileBadges);
+    window.addEventListener('mobile-counts-updated', refreshMobileBadges);
     return () => {
       isMounted = false;
-      window.removeEventListener('phone_scan_ocr_invoice', handleOcrEvent);
+      window.removeEventListener('phone_scan_ocr_invoice', refreshMobileBadges);
+      window.removeEventListener('mobile-po-receipts-updated', refreshMobileBadges);
+      window.removeEventListener('mobile-transfers-updated', refreshMobileBadges);
+      window.removeEventListener('mobile-product-edits-updated', refreshMobileBadges);
+      window.removeEventListener('mobile-counts-updated', refreshMobileBadges);
     };
   }, [currentUser?.role?.name]);
 
@@ -201,8 +236,41 @@ export default function Layout({
         createdAt: bootIso,
       });
     }
+    if (pendingMobileReceiptsCount > 0) {
+      list.push({
+        id: 'notif-mobile-receipts',
+        severity: 'warning',
+        category: 'mobile_receipts',
+        title: 'استلامات بضاعة من الهاتف',
+        message: `يوجد ${pendingMobileReceiptsCount} طلب استلام من الهاتف بانتظار الاعتماد في أوامر الشراء.`,
+        meta: { count: pendingMobileReceiptsCount },
+        status: 'open',
+        dedupKey: 'mobile-receipts-pending',
+        createdAt: bootIso,
+      });
+    }
+    if (pendingMobileReviewCount > 0) {
+      list.push({
+        id: 'notif-mobile-warehouse',
+        severity: 'info',
+        category: 'mobile_warehouse',
+        title: 'طلبات تحويل وتعديل من الهاتف',
+        message: `يوجد ${pendingMobileReviewCount} طلب تحويل أو تعديل سعر/باركود بانتظار المراجعة.`,
+        meta: { count: pendingMobileReviewCount },
+        status: 'open',
+        dedupKey: 'mobile-warehouse-pending',
+        createdAt: bootIso,
+      });
+    }
     return list;
-  }, [unsentCount, lowStockCount, pendingOcrCount, bootIso]);
+  }, [
+    unsentCount,
+    lowStockCount,
+    pendingOcrCount,
+    pendingMobileReceiptsCount,
+    pendingMobileReviewCount,
+    bootIso,
+  ]);
 
   const totalNotifications = notifications.length;
 
@@ -382,7 +450,9 @@ export default function Layout({
                       ) : (
                         notifications.map(notif => {
                           const isSync = notif.category === 'sync';
-                          const isMobileOcr = notif.category === 'mobile_ocr';
+                          const isMobileOcr =
+                            notif.category === 'mobile_ocr' || notif.category === 'mobile_receipts';
+                          const isMobileWarehouse = notif.category === 'mobile_warehouse';
                           const count = Number(notif.meta?.count ?? 0);
                           return (
                             <div
@@ -401,6 +471,17 @@ export default function Layout({
                                   }
                                   setActiveTab('suppliers');
                                   window.dispatchEvent(new CustomEvent('open-supplier-po-tab'));
+                                } else if (isMobileWarehouse) {
+                                  try {
+                                    window.sessionStorage.setItem(
+                                      'superpos:pending-inventory-tab',
+                                      'mobile_audit'
+                                    );
+                                  } catch {
+                                    // ignore
+                                  }
+                                  setActiveTab('inventory');
+                                  window.dispatchEvent(new CustomEvent('open-mobile-audit-tab'));
                                 } else {
                                   setActiveTab('inventory');
                                 }

@@ -629,6 +629,26 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       scheduleSyncTrigger();
     });
 
+    socket.on('mobile_po_receipts_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-po-receipts-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('mobile_transfers_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-transfers-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('mobile_product_edits_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-product-edits-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('batches_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('batches-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
     socket.on('stock_ledger_updated', (payload: unknown) => {
       window.dispatchEvent(new CustomEvent('stock-ledger-updated', { detail: payload }));
       scheduleSyncTrigger();

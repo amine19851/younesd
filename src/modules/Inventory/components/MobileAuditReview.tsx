@@ -28,6 +28,8 @@ import {
   type MobileFailedSyncEvent,
   type MobileGhostItem,
   type PendingMobileCount,
+  type PendingMobileTransfer,
+  type PendingMobileProductEdit,
 } from '../../../api/client';
 import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
@@ -73,7 +75,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [failedEvents, setFailedEvents] = useState<MobileFailedSyncEvent[]>([]);
   const [sessions, setSessions] = useState<MobileAuditSession[]>([]);
   const [ghostItems, setGhostItems] = useState<MobileGhostItem[]>([]);
-  const [activeTab, setActiveTab] = useState<'counts' | 'ghosts' | 'failed'>('counts');
+  const [pendingTransfers, setPendingTransfers] = useState<PendingMobileTransfer[]>([]);
+  const [pendingProductEdits, setPendingProductEdits] = useState<PendingMobileProductEdit[]>([]);
+  const [transferQtyInputs, setTransferQtyInputs] = useState<Record<number, string>>({});
+  const [transferBatchInputs, setTransferBatchInputs] = useState<Record<number, string>>({});
+  const [editSellInputs, setEditSellInputs] = useState<Record<number, string>>({});
+  const [editWholesaleInputs, setEditWholesaleInputs] = useState<Record<number, string>>({});
+  const [editBarcodeInputs, setEditBarcodeInputs] = useState<Record<number, string>>({});
+  const [activeTab, setActiveTab] = useState<
+    'counts' | 'transfers' | 'product_edits' | 'ghosts' | 'failed'
+  >('counts');
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<number | string | null>(null);
   const [search, setSearch] = useState('');
@@ -175,9 +186,38 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
   }, []);
 
+  const fetchPendingTransfers = useCallback(async () => {
+    if (typeof MobileAPI.getPendingTransfers !== 'function') return;
+    try {
+      const res = await MobileAPI.getPendingTransfers();
+      if (res?.success && Array.isArray(res.transfers)) {
+        setPendingTransfers(res.transfers);
+      }
+    } catch {
+      // non-fatal when mocked or restricted
+    }
+  }, []);
+
+  const fetchPendingProductEdits = useCallback(async () => {
+    if (typeof MobileAPI.getPendingProductEdits !== 'function') return;
+    try {
+      const res = await MobileAPI.getPendingProductEdits();
+      if (res?.success && Array.isArray(res.edits)) {
+        setPendingProductEdits(res.edits);
+      }
+    } catch {
+      // non-fatal when manager or mocked
+    }
+  }, []);
+
   const handleRefresh = async () => {
     setLoading(true);
-    await Promise.all([fetchPendingCounts(), fetchGhostItems()]);
+    await Promise.all([
+      fetchPendingCounts(),
+      fetchGhostItems(),
+      fetchPendingTransfers(),
+      fetchPendingProductEdits(),
+    ]);
   };
 
   useEffect(() => {
@@ -205,6 +245,26 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       void MobileAPI.getGhostItems('pending')
         .then(rows => {
           if (active && Array.isArray(rows)) setGhostItems(rows);
+        })
+        .catch(() => {});
+    }
+
+    if (typeof MobileAPI.getPendingTransfers === 'function') {
+      void MobileAPI.getPendingTransfers()
+        .then(res => {
+          if (active && res?.success && Array.isArray(res.transfers)) {
+            setPendingTransfers(res.transfers);
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (typeof MobileAPI.getPendingProductEdits === 'function') {
+      void MobileAPI.getPendingProductEdits()
+        .then(res => {
+          if (active && res?.success && Array.isArray(res.edits)) {
+            setPendingProductEdits(res.edits);
+          }
         })
         .catch(() => {});
     }
@@ -256,9 +316,21 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       void fetchPendingCounts();
       void fetchGhostItems();
     };
+    const handleTransfersUpdated = () => {
+      void fetchPendingTransfers();
+    };
+    const handleEditsUpdated = () => {
+      void fetchPendingProductEdits();
+    };
     window.addEventListener('mobile-counts-updated', handleCountsUpdated);
-    return () => window.removeEventListener('mobile-counts-updated', handleCountsUpdated);
-  }, [fetchPendingCounts, fetchGhostItems]);
+    window.addEventListener('mobile-transfers-updated', handleTransfersUpdated);
+    window.addEventListener('mobile-product-edits-updated', handleEditsUpdated);
+    return () => {
+      window.removeEventListener('mobile-counts-updated', handleCountsUpdated);
+      window.removeEventListener('mobile-transfers-updated', handleTransfersUpdated);
+      window.removeEventListener('mobile-product-edits-updated', handleEditsUpdated);
+    };
+  }, [fetchPendingCounts, fetchGhostItems, fetchPendingTransfers, fetchPendingProductEdits]);
 
   const applyApprovedProduct = async (
     count: PendingMobileCount,
@@ -506,21 +578,187 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   };
 
   const handleToggleExpectedStockSetting = async () => {
-    if (typeof apiFetch !== 'function') return;
     const nextVal = !allowExpectedStock;
     try {
-      await apiFetch('/api/settings', {
-        method: 'POST',
-        body: JSON.stringify({ mobileAllowExpectedStock: nextVal }),
-      });
-      setAllowExpectedStock(nextVal);
-      notify.success(
-        nextVal
-          ? 'تم تفعيل وضع الجرد المساعد (إظهار الرصيد المتوقع بالهاتف عند الطلب)'
-          : 'تم قفل الهاتف على وضع الجرد الأعمى الصارم'
-      );
+      let saved = false;
+      const storeSave = useStore.getState?.().saveSettings;
+      if (typeof storeSave === 'function') {
+        const res = await storeSave({ mobileAllowExpectedStock: nextVal });
+        if (res?.success) {
+          saved = true;
+        }
+      }
+      if (!saved && typeof apiFetch === 'function') {
+        await apiFetch('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({ mobileAllowExpectedStock: nextVal }),
+        });
+        useStore.getState?.().updateSettings?.({ mobileAllowExpectedStock: nextVal });
+        saved = true;
+      }
+      if (saved) {
+        setAllowExpectedStock(nextVal);
+        notify.success(
+          nextVal
+            ? 'تم تفعيل وضع الجرد المساعد (إظهار الرصيد المتوقع بالهاتف عند الطلب)'
+            : 'تم قفل الهاتف على وضع الجرد الأعمى الصارم'
+        );
+      }
     } catch (err) {
       notifyError(err, 'تعذر تحديث إعداد الجرد المتوقع');
+    }
+  };
+
+  const handleApproveTransfer = async (tr: PendingMobileTransfer) => {
+    if (typeof MobileAPI.approveTransfer !== 'function') return;
+    setProcessingId(`trf-${tr.id}`);
+    const qtyRaw = transferQtyInputs[tr.id];
+    const parsedQty =
+      qtyRaw !== undefined && qtyRaw.trim() !== '' ? Number(qtyRaw) : tr.requested_quantity;
+    const batchNumber = (transferBatchInputs[tr.id] ?? tr.batch_number ?? '').trim() || undefined;
+    try {
+      const res = await MobileAPI.approveTransfer(tr.id, {
+        quantity: parsedQty,
+        ...(batchNumber ? { batchNumber } : {}),
+      });
+      if (res?.success) {
+        setPendingTransfers(prev => prev.filter(x => x.id !== tr.id));
+        if (res.product) {
+          await useStore.getState?.().upsertProduct?.(res.product);
+        }
+        notify.success(`تم اعتماد التحويل #${tr.id} بنجاح`);
+      }
+    } catch (err) {
+      const apiErr = err as { status?: unknown; payload?: { code?: unknown } | null };
+      if (apiErr?.status === 409 && apiErr?.payload?.code === 'STALE_TRANSFER_STOCK') {
+        const confirmed = await notify.confirm(
+          'تغير رصيد المصدر منذ إرسال طلب التحويل من الهاتف. هل تريد فرض الاعتماد بالقيمة الحالية؟'
+        );
+        if (confirmed) {
+          try {
+            const forced = await MobileAPI.approveTransfer(tr.id, {
+              quantity: parsedQty,
+              ...(batchNumber ? { batchNumber } : {}),
+              force: true,
+            });
+            if (forced?.success) {
+              setPendingTransfers(prev => prev.filter(x => x.id !== tr.id));
+              if (forced.product) {
+                await useStore.getState?.().upsertProduct?.(forced.product);
+              }
+              notify.success(`تم فرض اعتماد التحويل #${tr.id} بنجاح`);
+            }
+          } catch (forceErr) {
+            notifyError(forceErr, 'تعذر اعتماد طلب التحويل');
+          }
+        }
+      } else {
+        notifyError(err, 'تعذر اعتماد طلب التحويل');
+      }
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleRejectTransfer = async (transferId: number) => {
+    if (typeof MobileAPI.rejectTransfer !== 'function') return;
+    setProcessingId(`trf-${transferId}`);
+    try {
+      const res = await MobileAPI.rejectTransfer(transferId, 'تم الرفض من المراجعة المكتبية');
+      if (res?.success) {
+        setPendingTransfers(prev => prev.filter(x => x.id !== transferId));
+        notify.info(`تم رفض طلب التحويل #${transferId}`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر رفض طلب التحويل');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleApproveProductEdit = async (ed: PendingMobileProductEdit) => {
+    if (typeof MobileAPI.approveProductEdit !== 'function') return;
+    setProcessingId(`edit-${ed.id}`);
+    const sellStr = editSellInputs[ed.id];
+    const wholesaleStr = editWholesaleInputs[ed.id];
+    const barcodeStr = editBarcodeInputs[ed.id];
+
+    const sellPrice =
+      sellStr !== undefined && sellStr.trim() !== ''
+        ? Number(sellStr)
+        : ed.proposed_sell_price_cents != null
+          ? ed.proposed_sell_price_cents / 100
+          : undefined;
+    const wholesalePrice =
+      wholesaleStr !== undefined && wholesaleStr.trim() !== ''
+        ? Number(wholesaleStr)
+        : ed.proposed_wholesale_price_cents != null
+          ? ed.proposed_wholesale_price_cents / 100
+          : undefined;
+    const additionalBarcode =
+      barcodeStr !== undefined ? barcodeStr.trim() || null : ed.proposed_additional_barcode;
+
+    const payload = {
+      ...(sellPrice !== undefined && Number.isFinite(sellPrice) ? { sellPrice } : {}),
+      ...(wholesalePrice !== undefined && Number.isFinite(wholesalePrice)
+        ? { wholesalePrice }
+        : {}),
+      ...(additionalBarcode ? { additionalBarcode } : {}),
+    };
+
+    try {
+      const res = await MobileAPI.approveProductEdit(ed.id, payload);
+      if (res?.success) {
+        setPendingProductEdits(prev => prev.filter(x => x.id !== ed.id));
+        if (res.product) {
+          await useStore.getState?.().upsertProduct?.(res.product);
+        }
+        notify.success(`تم اعتماد تعديل الصنف #${ed.id} بنجاح`);
+      }
+    } catch (err) {
+      const apiErr = err as { status?: unknown; payload?: { code?: unknown } | null };
+      if (apiErr?.payload?.code === 'PRICE_BELOW_COST') {
+        const confirmed = await notify.confirm(
+          'سعر البيع المقترح أقل من أو يساوي سعر الشراء. هل تريد اعتماده قسرياً؟'
+        );
+        if (confirmed) {
+          try {
+            const forced = await MobileAPI.approveProductEdit(ed.id, {
+              ...payload,
+              forcePrice: true,
+            });
+            if (forced?.success) {
+              setPendingProductEdits(prev => prev.filter(x => x.id !== ed.id));
+              if (forced.product) {
+                await useStore.getState?.().upsertProduct?.(forced.product);
+              }
+              notify.success(`تم اعتماد تعديل الصنف #${ed.id}`);
+            }
+          } catch (forceErr) {
+            notifyError(forceErr, 'تعذر اعتماد تعديل الصنف');
+          }
+        }
+      } else {
+        notifyError(err, 'تعذر اعتماد تعديل الصنف');
+      }
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleRejectProductEdit = async (editId: number) => {
+    if (typeof MobileAPI.rejectProductEdit !== 'function') return;
+    setProcessingId(`edit-${editId}`);
+    try {
+      const res = await MobileAPI.rejectProductEdit(editId, 'تم الرفض من المدير');
+      if (res?.success) {
+        setPendingProductEdits(prev => prev.filter(x => x.id !== editId));
+        notify.info(`تم رفض طلب التعديل #${editId}`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر رفض طلب التعديل');
+    } finally {
+      setProcessingId(null);
     }
   };
 
@@ -1239,6 +1477,28 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('transfers')}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition-colors ${
+            activeTab === 'transfers'
+              ? 'bg-sky-600 text-white shadow-sm'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+          }`}
+        >
+          التحويلات المعلقة ({pendingTransfers.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('product_edits')}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition-colors ${
+            activeTab === 'product_edits'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+          }`}
+        >
+          تعديلات السعر/الباركود ({pendingProductEdits.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('ghosts')}
           className={`px-4 py-2 rounded-xl text-xs font-black transition-colors ${
             activeTab === 'ghosts'
@@ -1731,6 +1991,190 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 </div>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'transfers' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
+          {pendingTransfers.length === 0 ? (
+            <p className="text-center text-slate-500 text-sm py-8">
+              لا توجد طلبات تحويل معلقة من الهاتف حالياً
+            </p>
+          ) : (
+            pendingTransfers.map(tr => {
+              const busy = processingId === `trf-${tr.id}`;
+              const fromLabel = tr.from_location === 'warehouse' ? 'المستودع' : 'المحل';
+              const toLabel = tr.to_location === 'warehouse' ? 'المستودع' : 'المحل';
+              return (
+                <div
+                  key={tr.id}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-100">
+                        {tr.product_name || tr.barcode || `#${tr.product_id ?? tr.id}`}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 text-xs font-bold">
+                        {fromLabel} ← {toLabel}
+                      </span>
+                      {tr.is_stale_hint && (
+                        <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-bold">
+                          تغير رصيد المصدر (عند المسح: {tr.baseline_source_stock ?? '-'} • الآن:{' '}
+                          {tr.current_source_stock ?? '-'})
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {tr.device_name || tr.device_id}
+                      {tr.barcode ? ` • [${tr.barcode}]` : ''}
+                      {tr.notes ? ` • ${tr.notes}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      value={transferQtyInputs[tr.id] ?? String(tr.requested_quantity)}
+                      onChange={e =>
+                        setTransferQtyInputs(prev => ({ ...prev, [tr.id]: e.target.value }))
+                      }
+                      className="w-24 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-bold bg-white dark:bg-slate-800"
+                    />
+                    {Array.isArray(tr.available_batches) && tr.available_batches.length > 0 && (
+                      <select
+                        value={transferBatchInputs[tr.id] ?? tr.batch_number ?? ''}
+                        onChange={e =>
+                          setTransferBatchInputs(prev => ({ ...prev, [tr.id]: e.target.value }))
+                        }
+                        className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs bg-white dark:bg-slate-800"
+                      >
+                        <option value="">FEFO تلقائي (الساري أولاً)</option>
+                        {tr.available_batches.map(b => (
+                          <option key={b.batchNumber} value={b.batchNumber}>
+                            {b.batchNumber} ({b.expiryDate})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleApproveTransfer(tr)}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                    >
+                      اعتماد التحويل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRejectTransfer(tr.id)}
+                      className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
+                    >
+                      رفض
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {activeTab === 'product_edits' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
+          {pendingProductEdits.length === 0 ? (
+            <p className="text-center text-slate-500 text-sm py-8">
+              لا توجد طلبات تعديل سعر أو باركود معلقة حالياً
+            </p>
+          ) : (
+            pendingProductEdits.map(ed => {
+              const busy = processingId === `edit-${ed.id}`;
+              const currentSell =
+                ed.current_sell_price_cents != null
+                  ? formatDzdFromCents(ed.current_sell_price_cents)
+                  : '-';
+              const proposedSellDefault =
+                ed.proposed_sell_price_cents != null
+                  ? String(ed.proposed_sell_price_cents / 100)
+                  : '';
+              const proposedWholesaleDefault =
+                ed.proposed_wholesale_price_cents != null
+                  ? String(ed.proposed_wholesale_price_cents / 100)
+                  : '';
+              return (
+                <div
+                  key={ed.id}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      {ed.product_name || ed.barcode || `#${ed.product_id ?? ed.id}`}
+                    </div>
+                    <div className="text-xs text-slate-500 flex flex-wrap gap-2">
+                      <span>البيع الحالي: {currentSell}</span>
+                      {ed.current_buy_price_cents != null && (
+                        <span>• الشراء: {formatDzdFromCents(ed.current_buy_price_cents)}</span>
+                      )}
+                      {ed.proposed_additional_barcode && (
+                        <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                          • باركود إضافي: {ed.proposed_additional_barcode}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="سعر البيع (دج)"
+                      value={editSellInputs[ed.id] ?? proposedSellDefault}
+                      onChange={e =>
+                        setEditSellInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
+                      }
+                      className="w-28 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="سعر الجملة (دج)"
+                      value={editWholesaleInputs[ed.id] ?? proposedWholesaleDefault}
+                      onChange={e =>
+                        setEditWholesaleInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
+                      }
+                      className="w-28 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
+                    />
+                    <input
+                      type="text"
+                      placeholder="باركود بديل"
+                      value={editBarcodeInputs[ed.id] ?? (ed.proposed_additional_barcode || '')}
+                      onChange={e =>
+                        setEditBarcodeInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
+                      }
+                      className="w-36 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleApproveProductEdit(ed)}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                    >
+                      اعتماد التعديل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRejectProductEdit(ed.id)}
+                      className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
+                    >
+                      رفض
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       )}

@@ -94,6 +94,7 @@ export interface PendingPurchaseDraftItem {
   productName: string;
   qty: number;
   unitPrice: number;
+  expiryDate?: string;
 }
 
 export interface PendingPurchaseDraft {

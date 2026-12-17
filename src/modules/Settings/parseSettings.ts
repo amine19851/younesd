@@ -66,6 +66,9 @@ export interface AppSettings {
   lockDate: string;
   returnWindowHours: number;
   quickReturnMaxCashDzd: number;
+  enableWarehouse: boolean;
+  mobileAllowExpectedStock: boolean;
+  mobileAllowStockLookup: boolean;
 
   // Pricing & Taxes
   taxPercent: number;
@@ -129,6 +132,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lockDate: '',
   returnWindowHours: 24,
   quickReturnMaxCashDzd: 0,
+  enableWarehouse: false,
+  mobileAllowExpectedStock: false,
+  mobileAllowStockLookup: false,
   taxPercent: 0,
   tvaEnabled: false,
   tvaMode: 'inclusive',
@@ -243,6 +249,9 @@ export const ALLOWLISTED_KEYS = new Set([
   'enforceOpenShift',
   'returnWindowHours',
   'quickReturnMaxCashDzd',
+  'enableWarehouse',
+  'mobileAllowExpectedStock',
+  'mobileAllowStockLookup',
   'geminiApiKey',
   'geminiModel',
   'geminiTemperature',
@@ -274,6 +283,9 @@ const BOOLEAN_KEYS = new Set([
   'barcodeSound',
   'loyaltyEnabled',
   'tvaEnabled',
+  'enableWarehouse',
+  'mobileAllowExpectedStock',
+  'mobileAllowStockLookup',
 ]);
 
 const NUMBER_KEYS = new Set([
@@ -287,6 +299,9 @@ const NUMBER_KEYS = new Set([
   'loyaltyMinRedeemPoints',
   'returnWindowHours',
   'quickReturnMaxCashDzd',
+  'enableWarehouse',
+  'mobileAllowExpectedStock',
+  'mobileAllowStockLookup',
   'negativeStockMaxCap',
 ]);
 

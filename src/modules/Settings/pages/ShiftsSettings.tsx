@@ -131,7 +131,13 @@ export default function ShiftsSettings() {
   };
 
   const handleTogglePolicy = async (
-    key: 'requirePinForVoid' | 'enforceShiftBalance' | 'enforceOpenShift',
+    key:
+      | 'requirePinForVoid'
+      | 'enforceShiftBalance'
+      | 'enforceOpenShift'
+      | 'enableWarehouse'
+      | 'mobileAllowStockLookup'
+      | 'mobileAllowExpectedStock',
     checked: boolean
   ) => {
     setSavingSettingKey(key);
@@ -585,6 +591,70 @@ export default function ShiftsSettings() {
             >
               حفظ سياسة المرتجعات
             </button>
+          </div>
+        </div>
+
+        {/* Warehouse & Mobile Inventory Controls (M2) */}
+        <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              المستودع وتطبيق الهاتف (M2)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              تفعيل تعدد المواقع (المحل / المستودع) وضوابط عرض المخزون على تطبيق الهاتف.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {[
+              {
+                key: 'enableWarehouse' as const,
+                title: 'تفعيل إدارة المستودع المنفصل (المحل ↔ المستودع)',
+                desc: 'يتيح الاستلام للمستودع والتحويل بين المستودع والمحل في الهاتف وسطح المكتب.',
+              },
+              {
+                key: 'mobileAllowStockLookup' as const,
+                title: 'عرض رصيد المحل والمستودع في شاشة فحص السعر بالهاتف',
+                desc: 'يعرض الكميات الدفترية عند فحص الصنف دون التأثير على سرية الجرد الأعمى.',
+              },
+              {
+                key: 'mobileAllowExpectedStock' as const,
+                title: 'السماح بالجرد المساعد بالهاتف (إظهار الرصيد المتوقع)',
+                desc: 'يظل الجرد أعمى افتراضياً ما لم يتم تفعيل هذا الخيار يدوياً من المدير.',
+              },
+            ].map(item => {
+              const isOn = Boolean(settings[item.key]);
+              return (
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-200/70 dark:border-slate-700/60 last:border-0"
+                >
+                  <div>
+                    <span className="block text-sm font-bold text-slate-800 dark:text-slate-100">
+                      {item.title}
+                    </span>
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">
+                      {item.desc}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isOn}
+                    aria-label={item.title}
+                    onClick={() => handleTogglePolicy(item.key, !isOn)}
+                    disabled={savingSettingKey === item.key || !canEdit}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 transition-colors disabled:opacity-50 ${
+                      isOn
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300'
+                    }`}
+                  >
+                    {isOn ? 'مفعل' : 'معطل'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
 

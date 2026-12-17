@@ -468,6 +468,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       expiryDate: string;
       daysLeft: number;
       status: 'expired' | 'critical' | 'warning' | 'safe';
+      location: 'shop' | 'warehouse';
+      unitType?: string;
     }> = [];
 
     const today = new Date();
@@ -505,6 +507,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
             expiryDate: b.expiryDate,
             daysLeft,
             status,
+            location: b.location === 'warehouse' ? 'warehouse' : 'shop',
+            unitType: p.unitType,
           });
         });
       }
