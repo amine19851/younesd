@@ -26,8 +26,11 @@ export default function AppTabs() {
           paddingBottom: 6,
           paddingTop: 6,
         },
+        tabBarItemStyle: {
+          paddingHorizontal: 2,
+        },
         tabBarLabelStyle: {
-          fontSize: 12,
+          fontSize: 10.5,
           fontWeight: '700',
         },
       }}
@@ -37,6 +40,13 @@ export default function AppTabs() {
         options={{
           title: 'الماسح',
           tabBarIcon: ({ focused }) => <TabGlyph symbol="📷" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="warehouse"
+        options={{
+          title: 'المستودع',
+          tabBarIcon: ({ focused }) => <TabGlyph symbol="📦" focused={focused} />,
         }}
       />
       <Tabs.Screen

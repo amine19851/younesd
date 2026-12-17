@@ -173,16 +173,30 @@ async function writeProductsInsideTx(
         : 0;
     const extra = product as MobileCatalogProductLike & {
       unitType?: string;
+      minStock?: number;
       shopStock?: number;
       warehouseStock?: number;
+      expirySummary?: { nearestExpiry?: string | null; activeBatchCount?: number };
     };
+    const minStock =
+      typeof extra.minStock === 'number' && Number.isFinite(extra.minStock) ? extra.minStock : null;
+    const nearestExpiry =
+      typeof extra.expirySummary?.nearestExpiry === 'string' && extra.expirySummary.nearestExpiry.trim()
+        ? extra.expirySummary.nearestExpiry.trim()
+        : null;
+    const activeBatchCount =
+      typeof extra.expirySummary?.activeBatchCount === 'number' &&
+      Number.isFinite(extra.expirySummary.activeBatchCount)
+        ? Math.max(0, Math.round(extra.expirySummary.activeBatchCount))
+        : 0;
 
     await tx.runAsync(
       `INSERT INTO catalog_products (
          id, barcode, wholesale_barcode, units_per_pack, name, category,
-         sell_price_cents, wholesale_price_cents, unit_type, shop_stock, warehouse_stock,
+         sell_price_cents, wholesale_price_cents, unit_type, min_stock,
+         shop_stock, warehouse_stock, nearest_expiry, active_batch_count,
          updated_at, raw_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          barcode = excluded.barcode,
          wholesale_barcode = excluded.wholesale_barcode,
@@ -192,8 +206,11 @@ async function writeProductsInsideTx(
          sell_price_cents = excluded.sell_price_cents,
          wholesale_price_cents = excluded.wholesale_price_cents,
          unit_type = excluded.unit_type,
+         min_stock = excluded.min_stock,
          shop_stock = excluded.shop_stock,
          warehouse_stock = excluded.warehouse_stock,
+         nearest_expiry = excluded.nearest_expiry,
+         active_batch_count = excluded.active_batch_count,
          updated_at = excluded.updated_at,
          raw_json = excluded.raw_json`,
       [
@@ -206,12 +223,15 @@ async function writeProductsInsideTx(
         sellPriceCents,
         wholesalePriceCents,
         typeof extra.unitType === 'string' ? extra.unitType : null,
+        minStock,
         typeof extra.shopStock === 'number' && Number.isFinite(extra.shopStock)
           ? extra.shopStock
           : null,
         typeof extra.warehouseStock === 'number' && Number.isFinite(extra.warehouseStock)
           ? extra.warehouseStock
           : null,
+        nearestExpiry,
+        activeBatchCount,
         typeof product.updated_at === 'string' ? product.updated_at : null,
         JSON.stringify(product),
       ]
@@ -228,6 +248,12 @@ async function writeProductsInsideTx(
       );
     }
 
+    const ftsBarcodes = barcodeRows
+      .filter(r => r.kind !== 'plu')
+      .map(r => r.barcode)
+      .join(' ')
+      .trim();
+
     await tx.runAsync('DELETE FROM catalog_products_fts WHERE product_id = ?', [productId]);
     await tx.runAsync(
       'INSERT INTO catalog_products_fts (product_id, name, category, barcode) VALUES (?, ?, ?, ?)',
@@ -235,7 +261,7 @@ async function writeProductsInsideTx(
         productId,
         String(product.name || ''),
         typeof product.category === 'string' ? product.category : '',
-        primaryBarcode,
+        ftsBarcodes || primaryBarcode,
       ]
     );
   }

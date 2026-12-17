@@ -8,37 +8,31 @@ import {
   ActivityIndicator,
   ScrollView,
   Image,
-  I18nManager,
   KeyboardAvoidingView,
   Platform,
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
 import { CameraView, Camera } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { getMobilePalette } from '@/constants/theme';
 import { sendPhoneOcrInvoice } from '../services/syncService';
-
-const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
+import { useActiveCamera } from '../hooks/useActiveCamera';
+import { RTL_ROW } from '../utils/rtl';
 
 export default function MobileOcrScreen() {
-  const [isFocused, setIsFocused] = useState(true);
-  useFocusEffect(
-    React.useCallback(() => {
-      setIsFocused(true);
-      return () => setIsFocused(false);
-    }, [])
-  );
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
-  const cameraRef = useRef<CameraView | null>(null);
-
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [mode, setMode] = useState<'camera' | 'text'>('camera');
   const [invoiceText, setInvoiceText] = useState('');
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const { cameraActive } = useActiveCamera({
+    enabled: mode === 'camera' && !previewUri,
+    keepAwakeTag: 'younespos-ocr-invoice',
+  });
+  const scheme = useColorScheme();
+  const palette = getMobilePalette(scheme);
+  const cameraRef = useRef<CameraView | null>(null);
   const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -310,7 +304,7 @@ export default function MobileOcrScreen() {
             </View>
           ) : (
             <>
-              {isFocused && (
+              {cameraActive && (
                 <CameraView ref={cameraRef} style={styles.camera} facing="back" />
               )}
               <View style={[styles.captureRow, { flexDirection: RTL_ROW }]}>

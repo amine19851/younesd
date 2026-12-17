@@ -11,6 +11,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useInventoryStore } from '../store/inventoryStore';
 import { pullMobileConfig, pushUnsyncedItems } from '../services/syncService';
+import { getOutboxStats } from '../db';
 import { startMobileNetworkMonitor } from '../services/networkMonitor';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -31,12 +32,15 @@ export default function TabLayout() {
         if (!active) return;
         const { serverUrl, apiToken } = useSettingsStore.getState();
         if (!serverUrl || !apiToken) return;
-        const hasPending = useInventoryStore
+        const hasPendingCounts = useInventoryStore
           .getState()
           .scannedItems.some(i => !i.isSynced && !i.deadLetterReason);
-        if (hasPending) {
-          await pushUnsyncedItems();
+        const outboxStats = await getOutboxStats().catch(() => null);
+        const hasPendingOutbox = (outboxStats?.pending ?? 0) > 0;
+        if (hasPendingCounts || hasPendingOutbox) {
+          await pushUnsyncedItems({ ignoreBackoff: true });
         }
+        void pullMobileConfig();
       },
     });
 

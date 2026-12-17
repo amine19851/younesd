@@ -17,12 +17,13 @@ import { useSettingsStore } from './settingsStore';
 import {
   deleteCatalogProductsSqlite,
   getCatalogStatsSqlite,
+  isMobileDatabaseDriverRegistered,
   loadAllCatalogProductsSqlite,
   migrateLegacyAsyncCatalogToSqlite,
   searchCatalogProductsSqlite,
   setCatalogMetaSqlite,
   upsertCatalogProductsSqlite,
-} from '../db/catalogRepository';
+} from '../db';
 
 export type CatalogProduct = MobileCatalogProductLike;
 
@@ -133,6 +134,9 @@ export function createShardedCatalogStorage(): StateStorage {
   return {
     getItem: async (_name: string): Promise<string | null> =>
       enqueue(async () => {
+        if (isMobileDatabaseDriverRegistered()) {
+          return null;
+        }
         const metaRaw = await AsyncStorage.getItem(CATALOG_META_STORAGE_KEY);
         if (metaRaw) {
           try {
@@ -170,6 +174,9 @@ export function createShardedCatalogStorage(): StateStorage {
 
     setItem: async (_name: string, value: string): Promise<void> =>
       enqueue(async () => {
+        if (isMobileDatabaseDriverRegistered()) {
+          return;
+        }
         let parsed: PersistedCatalogSnapshot;
         try {
           parsed = JSON.parse(value) as PersistedCatalogSnapshot;
@@ -424,8 +431,12 @@ export const useCatalogStore = create<CatalogState>()(
 
           for (let page = 0; page < MAX_PAGES; page++) {
             const params = new URLSearchParams({ limit: '2000' });
-            if (useSettingsStore.getState().scaleConfig?.allowExpectedStock) {
+            const scaleCfg = useSettingsStore.getState().scaleConfig;
+            if (scaleCfg?.allowExpectedStock) {
               params.set('include_stock', '1');
+            }
+            if (scaleCfg?.allowStockLookup) {
+              params.set('include_lookup_stock', '1');
             }
             if (page === 0) {
               if (isDelta && nextSince) {

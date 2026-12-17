@@ -91,7 +91,7 @@ export default function ReviewScreen() {
     }
     if (isPushing) return;
     setIsPushing(true);
-    const res = await pushUnsyncedItems();
+    const res = await pushUnsyncedItems({ ignoreBackoff: true });
     setIsPushing(false);
     if (res.ok) {
       Alert.alert(
@@ -122,7 +122,7 @@ export default function ReviewScreen() {
               return;
             }
             setIsPushing(true);
-            const res = await pushUnsyncedItems();
+            const res = await pushUnsyncedItems({ ignoreBackoff: true });
             setIsPushing(false);
             if (res.ok) {
               Alert.alert('تم إرسال الجلسة', `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب.`);

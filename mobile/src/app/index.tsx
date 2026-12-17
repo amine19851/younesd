@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,13 +10,11 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  I18nManager,
   KeyboardAvoidingView,
   Platform,
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
 import { CameraView, Camera } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { getMobilePalette } from '@/constants/theme';
@@ -26,9 +24,8 @@ import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
 import { isEffectivelyOnline, useNetworkStatusStore } from '../services/networkMonitor';
 import { formatDzdCents, parseManualQuantity } from '../utils/money';
-import { disableScannerKeepAwake, enableScannerKeepAwake } from '../utils/keepAwake';
-
-const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
+import { useActiveCamera } from '../hooks/useActiveCamera';
+import { RTL_ROW } from '../utils/rtl';
 
 const ZOOM_PRESETS: Array<{ label: string; value: number }> = [
   { label: '1x', value: 0 },
@@ -39,24 +36,18 @@ const ZOOM_PRESETS: Array<{ label: string; value: number }> = [
 type ReticleFlash = 'idle' | 'success' | 'ghost' | 'error';
 
 export default function ScannerScreen() {
-  const [isFocused, setIsFocused] = useState(true);
-  useFocusEffect(
-    React.useCallback(() => {
-      setIsFocused(true);
-      void enableScannerKeepAwake();
-      return () => {
-        setIsFocused(false);
-        void disableScannerKeepAwake();
-      };
-    }, [])
-  );
+  const [torchEnabled, setTorchEnabled] = useState(false);
+  const resetTorch = useCallback(() => setTorchEnabled(false), []);
+  const { cameraActive } = useActiveCamera({
+    keepAwakeTag: 'younespos-scanner-audit',
+    onDeactivate: resetTorch,
+  });
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
   const cameraRef = useRef<CameraView | null>(null);
 
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanMode, setScanMode] = useState<'audit' | 'live'>('audit');
-  const [torchEnabled, setTorchEnabled] = useState(false);
   const [scanPaused, setScanPaused] = useState(false);
   const [cameraZoom, setCameraZoom] = useState<number>(0);
   const [reticleFlash, setReticleFlash] = useState<ReticleFlash>('idle');
@@ -345,7 +336,7 @@ export default function ScannerScreen() {
   };
 
   const handleBarCodeScanned = async ({ data }: { type: string; data: string }) => {
-    if (scanPaused || isSendingLive || !isFocused || anyModalOpen) return;
+    if (scanPaused || isSendingLive || !cameraActive || anyModalOpen) return;
     const now = Date.now();
     const cleanBarcode = (data || '').trim();
     if (!cleanBarcode) return;
@@ -551,7 +542,7 @@ export default function ScannerScreen() {
   const handleSyncNow = async () => {
     if (isPushing) return;
     setIsPushing(true);
-    const res = await pushUnsyncedItems();
+    const res = await pushUnsyncedItems({ ignoreBackoff: true });
     setIsPushing(false);
     if (res.ok) {
       Alert.alert(
@@ -884,7 +875,7 @@ export default function ScannerScreen() {
           </View>
         ) : (
           <>
-            {isFocused && (
+            {cameraActive && (
               <CameraView
                 ref={cameraRef}
                 facing="back"
