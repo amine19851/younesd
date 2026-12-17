@@ -13,10 +13,15 @@ const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('../services/auditLog.service');
 
 const {
-  verifyDeviceToken,
+  mobileDeviceAuthLimiter,
+  mobilePairExchangeLimiter,
+} = require('../middleware/mobileDeviceThrottle');
+const {
   resolveDeviceFromRequest,
   touchDeviceLastSync,
   registerMobileDevice,
+  createPairingCode,
+  exchangePairingCode,
   listMobileDevices,
   updateMobileDevice,
   revokeMobileDevice,
@@ -26,6 +31,20 @@ const {
 
 const MAX_PUSH_EVENTS_PER_BATCH = 500;
 
+function requireMobileDeviceAuth(req, res, next) {
+  const auth = resolveDeviceFromRequest(db, req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      success: false,
+      code: auth.code,
+      error: auth.error,
+    });
+  }
+  req.mobileDevice = auth.device;
+  touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
+  return next();
+}
+
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
  */
@@ -34,7 +53,8 @@ router.get(['/health', '/sync/health'], (req, res) => {
   res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
 });
 
-router.get('/verify', (req, res) => {
+router.get('/verify', mobileDeviceAuthLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const auth = resolveDeviceFromRequest(db, req);
     if (!auth.ok) {
@@ -45,7 +65,7 @@ router.get('/verify', (req, res) => {
         error: auth.error,
       });
     }
-    touchDeviceLastSync(db, auth.device.device_id);
+    touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
     return res.json({
       success: true,
       verified: true,
@@ -56,7 +76,8 @@ router.get('/verify', (req, res) => {
   }
 });
 
-router.get('/config', (req, res) => {
+router.get('/config', mobileDeviceAuthLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const auth = resolveDeviceFromRequest(db, req);
     if (!auth.ok && !req.user) {
@@ -98,7 +119,11 @@ router.patch('/devices/:deviceId', requireRole('admin'), (req, res) => {
       ipAddress: req.ip || null,
     });
     if (!result.ok) {
-      return res.status(result.status).json({ success: false, error: result.error });
+      return res.status(result.status).json({
+        success: false,
+        ...(result.code ? { code: result.code } : {}),
+        error: result.error,
+      });
     }
     return res.json({ success: true, device: result.device });
   } catch (error) {
@@ -125,7 +150,57 @@ router.delete('/devices/:deviceId', requireRole('admin'), (req, res) => {
   }
 });
 
+router.post('/pair/code', requireRole('admin'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const { device_id, device_name, ttlSeconds } = req.body || {};
+    const result = createPairingCode(db, {
+      deviceId: device_id,
+      deviceName: device_name,
+      actor: req.user?.username || 'admin',
+      ipAddress: req.ip || null,
+      ttlSeconds,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({
+        success: false,
+        ...(result.code ? { code: result.code } : {}),
+        error: result.error,
+      });
+    }
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/pair/code', { includeSuccessFalse: true });
+  }
+});
+
+router.post('/pair/exchange', mobilePairExchangeLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const { code, device_id, deviceId, device_name, deviceName } = req.body || {};
+    const result = exchangePairingCode(db, {
+      code,
+      deviceId: device_id || deviceId,
+      deviceName: device_name || deviceName,
+      ipAddress: req.ip || null,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({
+        success: false,
+        ...(result.code ? { code: result.code } : {}),
+        error: result.error,
+      });
+    }
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/pair/exchange', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
 router.post('/register', requireRole('admin'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const { device_id, device_name } = req.body || {};
     const result = registerMobileDevice(db, {
@@ -148,90 +223,80 @@ router.post('/register', requireRole('admin'), (req, res) => {
   }
 });
 
-router.post(['/push', '/sync/push'], (req, res) => {
-  try {
-    const device_id = req.body.device_id || req.body.deviceId;
-    const events = req.body.events;
-    if (!device_id || !Array.isArray(events)) {
-      return res.status(400).json({ error: 'Invalid payload format' });
-    }
+router.post(
+  ['/push', '/sync/push'],
+  mobileDeviceAuthLimiter,
+  requireMobileDeviceAuth,
+  (req, res) => {
+    try {
+      const device_id = req.mobileDevice.device_id;
+      const events = req.body?.events;
+      if (!Array.isArray(events)) {
+        return res.status(400).json({ error: 'Invalid payload format' });
+      }
 
-    const device = db
-      .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
-      .get(device_id);
-    if (!device || device.is_active === 0) {
-      return res.status(403).json({ error: 'Device is not registered or is blocked' });
-    }
-
-    if (!verifyDeviceToken(device, req)) {
-      return res.status(401).json({ error: 'Invalid or missing device credentials' });
-    }
-
-    if (events.length > MAX_PUSH_EVENTS_PER_BATCH) {
-      return res.status(400).json({
-        error: `Batch size exceeds limit of ${MAX_PUSH_EVENTS_PER_BATCH} events`,
-        code: 'BATCH_LIMIT_EXCEEDED',
-        maxBatchSize: MAX_PUSH_EVENTS_PER_BATCH,
-      });
-    }
-    const nowSec = Math.floor(Date.now() / 1000);
-    for (let i = 0; i < events.length; i++) {
-      const check = validatePushEvent(events[i], nowSec);
-      if (!check.ok) {
+      if (events.length > MAX_PUSH_EVENTS_PER_BATCH) {
         return res.status(400).json({
-          error: check.error,
-          code: 'INVALID_EVENT_PAYLOAD',
-          index: i,
+          error: `Batch size exceeds limit of ${MAX_PUSH_EVENTS_PER_BATCH} events`,
+          code: 'BATCH_LIMIT_EXCEEDED',
+          maxBatchSize: MAX_PUSH_EVENTS_PER_BATCH,
         });
       }
-    }
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (let i = 0; i < events.length; i++) {
+        const check = validatePushEvent(events[i], nowSec);
+        if (!check.ok) {
+          return res.status(400).json({
+            error: check.error,
+            code: 'INVALID_EVENT_PAYLOAD',
+            index: i,
+          });
+        }
+      }
 
-    let insertedCount = 0;
-    const insertEvent = db.prepare(`
+      let insertedCount = 0;
+      const insertEvent = db.prepare(`
       INSERT OR IGNORE INTO sync_events 
       (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
     `);
 
-    const crypto = require('crypto');
-    const transaction = db.transaction(eventsList => {
-      for (const ev of eventsList) {
-        const eventId = ev.event_id || ev.id || crypto.randomUUID();
-        const createdAt = ev.created_at || Math.floor(Date.now() / 1000);
-        const info = insertEvent.run(
-          eventId,
-          device_id,
-          ev.entity_type,
-          ev.entity_id,
-          ev.action,
-          JSON.stringify(ev.payload || {}),
-          createdAt
-        );
-        if (info.changes > 0) insertedCount++;
-      }
-      db.prepare('UPDATE mobile_devices SET last_sync_at = ? WHERE device_id = ?').run(
-        Math.floor(Date.now() / 1000),
-        device_id
-      );
-    });
+      const transaction = db.transaction(eventsList => {
+        for (const ev of eventsList) {
+          const eventId = ev.event_id || ev.id || crypto.randomUUID();
+          const createdAt = ev.created_at || Math.floor(Date.now() / 1000);
+          const info = insertEvent.run(
+            eventId,
+            device_id,
+            ev.entity_type.trim(),
+            String(ev.entity_id).trim(),
+            String(ev.action).trim().toUpperCase(),
+            JSON.stringify(ev.payload || {}),
+            createdAt
+          );
+          if (info.changes > 0) insertedCount++;
+        }
+        touchDeviceLastSync(db, device_id, Math.floor(Date.now() / 1000), req.ip || null);
+      });
 
-    transaction(events);
-    if (insertedCount > 0) {
-      try {
-        require('./ioShim').io.emit('mobile_counts_updated', {
-          action: 'pushed',
-          deviceId: device_id,
-          inserted: insertedCount,
-        });
-      } catch {
-        // non-fatal if socket not running
+      transaction(events);
+      if (insertedCount > 0) {
+        try {
+          require('./ioShim').io.emit('mobile_counts_updated', {
+            action: 'pushed',
+            deviceId: device_id,
+            inserted: insertedCount,
+          });
+        } catch {
+          // non-fatal if socket not running
+        }
       }
+      res.json({ success: true, received: events.length, inserted: insertedCount });
+    } catch (error) {
+      sendInternalError(res, error, 'POST /mobile/push');
     }
-    res.json({ success: true, received: events.length, inserted: insertedCount });
-  } catch (error) {
-    sendInternalError(res, error, 'POST /mobile/push');
   }
-});
+);
 
 // GET /api/mobile/counts/pending — get all pending mobile counts for desktop review
 router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
@@ -290,7 +355,37 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const forceApprove = req.body?.force === true;
-    const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
+    const hasExplicitIds = req.body?.ids !== undefined;
+    let requestedIds = null;
+
+    if (hasExplicitIds) {
+      if (!Array.isArray(req.body.ids)) {
+        return res.status(400).json({ error: 'ids must be an array', code: 'INVALID_COUNT_IDS' });
+      }
+      const normalized = [];
+      for (const rawId of req.body.ids) {
+        const num = Number(rawId);
+        if (!Number.isInteger(num) || num <= 0) {
+          return res
+            .status(400)
+            .json({ error: 'ids must contain positive integers only', code: 'INVALID_COUNT_IDS' });
+        }
+        normalized.push(num);
+      }
+      requestedIds = Array.from(new Set(normalized));
+      if (requestedIds.length === 0) {
+        return res.json({
+          success: true,
+          approvedCount: 0,
+          approvedProducts: [],
+          staleCount: 0,
+          staleIds: [],
+          missingCount: 0,
+          missingIds: [],
+          missingBarcodes: [],
+        });
+      }
+    }
 
     let pendingRows = [];
     if (requestedIds && requestedIds.length > 0) {
@@ -849,20 +944,45 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
 router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
-    const updateResult = db
-      .prepare(
-        `UPDATE pending_mobile_counts 
-         SET status = 'rejected', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
-         WHERE id = ? AND status = 'pending'`
-      )
-      .run(id);
+    const actor = req.user?.username || req.user?.fullName || 'system';
 
-    if (updateResult.changes === 0) {
-      const existing = db.prepare('SELECT status FROM pending_mobile_counts WHERE id = ?').get(id);
+    const txOutcome = db.transaction(() => {
+      const existing = db.prepare('SELECT * FROM pending_mobile_counts WHERE id = ?').get(id);
       if (!existing) {
-        return res.status(404).json({ error: 'Count record not found' });
+        return { ok: false, status: 404, error: 'Count record not found' };
       }
-      return res.status(409).json({ error: `Count is already ${existing.status}` });
+      if (existing.status !== 'pending') {
+        return { ok: false, status: 409, error: `Count is already ${existing.status}` };
+      }
+
+      const updateResult = db
+        .prepare(
+          `UPDATE pending_mobile_counts 
+           SET status = 'rejected', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+           WHERE id = ? AND status = 'pending'`
+        )
+        .run(id);
+      if (updateResult.changes === 0) {
+        return { ok: false, status: 409, error: 'Count is already processed' };
+      }
+
+      appendFromActor(db, {
+        actor,
+        action: 'MOBILE_COUNT_REJECTED',
+        entityType: 'pending_mobile_count',
+        entityId: id,
+        ip: req.ip || null,
+        details: {
+          barcode: existing.barcode,
+          deviceId: existing.device_id,
+          countedQuantity: existing.counted_quantity,
+        },
+      });
+      return { ok: true };
+    })();
+
+    if (!txOutcome.ok) {
+      return res.status(txOutcome.status).json({ error: txOutcome.error });
     }
 
     try {
@@ -877,24 +997,22 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
   }
 });
 
-router.get('/pull', (req, res) => {
+router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
   try {
-    const device_id = (req.query.device_id || req.headers['x-device-id'] || '').toString();
+    const device_id = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
+    const hasTokenHeader = Boolean(req.headers['x-device-token']);
     let verifiedDevice = false;
-    if (device_id) {
-      const device = db
-        .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
-        .get(device_id);
-      if (device && device.is_active === 0) {
-        return res.status(403).json({ error: 'Device is blocked' });
+    if (device_id || hasTokenHeader) {
+      const auth = resolveDeviceFromRequest(db, req);
+      if (!auth.ok) {
+        return res.status(auth.status).json({
+          success: false,
+          code: auth.code,
+          error: auth.error,
+        });
       }
-      if (device && !verifyDeviceToken(device, req)) {
-        return res.status(401).json({ error: 'Invalid or missing device credentials' });
-      }
-      if (device) {
-        verifiedDevice = true;
-        touchDeviceLastSync(db, device_id);
-      }
+      verifiedDevice = true;
+      touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
     }
 
     if (!req.user && !verifiedDevice) {
@@ -1033,36 +1151,12 @@ router.get('/pull', (req, res) => {
 });
 
 // POST /api/mobile/live-scan — forward a live barcode scan from paired mobile device to desktop POS/Inventory via Socket.IO
-router.post('/live-scan', (req, res) => {
+router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req, res) => {
   try {
-    const device_id = String(
-      req.body?.device_id || req.body?.deviceId || req.headers['x-device-id'] || ''
-    ).trim();
     const barcode = String(req.body?.barcode || '').trim();
-
-    if (!device_id || !barcode) {
+    if (!barcode) {
       return res.status(400).json({ success: false, error: 'device_id and barcode are required' });
     }
-
-    const device = db
-      .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
-      .get(device_id);
-    if (!device || device.is_active === 0) {
-      return res
-        .status(403)
-        .json({ success: false, error: 'Device is not registered or is blocked' });
-    }
-
-    if (!verifyDeviceToken(device, req)) {
-      return res
-        .status(401)
-        .json({ success: false, error: 'Invalid or missing device credentials' });
-    }
-
-    db.prepare('UPDATE mobile_devices SET last_sync_at = ? WHERE device_id = ?').run(
-      Math.floor(Date.now() / 1000),
-      device_id
-    );
 
     const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
     const resolved = resolveScannedProductWithDb(db, barcode);
@@ -1105,7 +1199,16 @@ router.post('/live-scan', (req, res) => {
       };
 
       ioModule.io.emit('phone_scan_barcode', payload);
-      return res.json({ success: true, product, scaleParsed, packParsed });
+
+      // M1-B privacy & blind-count guard: strip cost/stock/internal blobs from HTTP phone response
+      const sanitizedProduct = {
+        id: product.id,
+        name: product.name,
+        barcode: product.barcode,
+        sellPriceCents: product.sellPriceCents ?? 0,
+        wholesalePriceCents: product.wholesalePriceCents ?? 0,
+      };
+      return res.json({ success: true, product: sanitizedProduct, scaleParsed, packParsed });
     }
 
     ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });

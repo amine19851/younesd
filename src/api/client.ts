@@ -749,7 +749,11 @@ export type MobileDevice = {
   device_id: string;
   device_name: string;
   is_active: boolean;
+  is_revoked?: boolean;
+  revoked_at?: number | null;
+  token_rotated_at?: number | null;
   last_sync_at: number | null;
+  last_ip?: string | null;
   created_at: number | null;
 };
 
@@ -799,6 +803,18 @@ export const MobileAPI = {
       device_id: string;
       token: string;
     }>('/api/mobile/register', {
+      method: 'POST',
+      body: JSON.stringify({ device_id, device_name }),
+    }),
+  createPairingCode: (device_id: string, device_name: string) =>
+    apiFetch<{
+      success: boolean;
+      pairingCode: string;
+      device_id: string;
+      device_name: string;
+      expiresAt: number;
+      ttlSeconds: number;
+    }>('/api/mobile/pair/code', {
       method: 'POST',
       body: JSON.stringify({ device_id, device_name }),
     }),

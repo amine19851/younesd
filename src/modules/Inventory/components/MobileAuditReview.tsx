@@ -39,22 +39,54 @@ function computeProductStatus(totalStock: number, minStock?: number): string {
   return totalStock <= 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
 }
 
+function generateDefaultDeviceId(): string {
+  const bytes = new Uint8Array(3);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    return `device-expo-${hex}`;
+  }
+  return `device-expo-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+}
+
+function formatCountdown(secondsRemaining: number): string {
+  const clamped = Math.max(0, Math.floor(secondsRemaining));
+  const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const secs = String(clamped % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
 export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [counts, setCounts] = useState<PendingMobileCount[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [showPairingPanel, setShowPairingPanel] = useState(false);
-  const [pairingDeviceId, setPairingDeviceId] = useState('device-expo-1');
+  const [pairingDeviceId, setPairingDeviceId] = useState(() => generateDefaultDeviceId());
   const [pairingDeviceName, setPairingDeviceName] = useState('جهاز الجرد المحمول');
   const [isRegisteringDevice, setIsRegisteringDevice] = useState(false);
   const [pairedCredentials, setPairedCredentials] = useState<{
     device_id: string;
-    token: string;
+    device_name?: string;
+    token?: string;
+    pairingCode?: string;
+    expiresAt?: number;
     serverUrl: string;
   } | null>(null);
+  const [nowEpochSec, setNowEpochSec] = useState(() => Math.floor(Date.now() / 1000));
+  const pairingRemainingSec = pairedCredentials?.expiresAt
+    ? Math.max(0, pairedCredentials.expiresAt - nowEpochSec)
+    : null;
   const [devices, setDevices] = useState<MobileDevice[]>([]);
   const [lanWarning, setLanWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pairedCredentials?.expiresAt) return;
+    const timer = window.setInterval(() => {
+      setNowEpochSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pairedCredentials?.expiresAt]);
 
   const fetchDevices = useCallback(async () => {
     if (typeof MobileAPI.getDevices !== 'function') return;
@@ -372,16 +404,34 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         // use fallback getApiBase()
       }
 
-      const res = await MobileAPI.registerDevice(id, name);
-      if (res && res.success) {
-        setPairedCredentials({
-          device_id: res.device_id,
-          token: res.token,
-          serverUrl: resolvedUrl,
-        });
-        notify.success(`تم تسجيل الجهاز "${name}" وتوليد رمز المصادقة بنجاح`);
-        void fetchDevices();
-        void checkNetworkStatus();
+      if (typeof MobileAPI.createPairingCode === 'function') {
+        const res = await MobileAPI.createPairingCode(id, name);
+        if (res && res.success) {
+          setNowEpochSec(Math.floor(Date.now() / 1000));
+          setPairedCredentials({
+            device_id: res.device_id,
+            device_name: res.device_name,
+            pairingCode: res.pairingCode,
+            expiresAt: res.expiresAt,
+            serverUrl: resolvedUrl,
+          });
+          setPairingDeviceId(generateDefaultDeviceId());
+          notify.success(`تم توليد رمز اقتران مؤقت للجهاز "${name}" لمدة 5 دقائق`);
+          void fetchDevices();
+          void checkNetworkStatus();
+        }
+      } else {
+        const res = await MobileAPI.registerDevice(id, name);
+        if (res && res.success) {
+          setPairedCredentials({
+            device_id: res.device_id,
+            token: res.token,
+            serverUrl: resolvedUrl,
+          });
+          notify.success(`تم تسجيل الجهاز "${name}" وتوليد رمز المصادقة بنجاح`);
+          void fetchDevices();
+          void checkNetworkStatus();
+        }
       }
     } catch (err) {
       notifyError(err, 'تعذر تسجيل الجهاز المحمول');
@@ -405,6 +455,14 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         void fetchDevices();
       }
     } catch (err) {
+      const apiErr = err as { status?: unknown; payload?: { code?: unknown } | null };
+      if (apiErr?.status === 409 && apiErr?.payload?.code === 'DEVICE_REVOKED_REPAIR_REQUIRED') {
+        notify.warning(
+          `الجهاز "${device.device_name}" ملغى نهائياً — اضغط "إعادة ربط" لتوليد رمز اقتران جديد.`
+        );
+        void fetchDevices();
+        return;
+      }
       notifyError(err, 'تعذر تحديث حالة الجهاز');
     }
   };
@@ -571,11 +629,23 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               <div className="flex flex-col md:flex-row items-center gap-4">
                 <div className="bg-white p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm shrink-0">
                   <QRCodeSVG
-                    value={JSON.stringify({
-                      serverUrl: pairedCredentials.serverUrl,
-                      deviceId: pairedCredentials.device_id,
-                      token: pairedCredentials.token,
-                    })}
+                    value={JSON.stringify(
+                      pairedCredentials.pairingCode
+                        ? {
+                            type: 'superpos_pair',
+                            v: 2,
+                            serverUrl: pairedCredentials.serverUrl,
+                            pairingCode: pairedCredentials.pairingCode,
+                            deviceId: pairedCredentials.device_id,
+                            deviceName: pairedCredentials.device_name,
+                            expiresAt: pairedCredentials.expiresAt,
+                          }
+                        : {
+                            serverUrl: pairedCredentials.serverUrl,
+                            deviceId: pairedCredentials.device_id,
+                            token: pairedCredentials.token,
+                          }
+                    )}
                     size={110}
                     level="M"
                     includeMargin={false}
@@ -584,8 +654,25 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 <div className="space-y-1 text-right">
                   <div className="font-bold text-emerald-800 dark:text-emerald-300 text-sm flex items-center gap-1.5">
                     <QrCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>رمز الاقتران السريع (امسحه من شاشة إعدادات التطبيق):</span>
+                    <span>
+                      {pairedCredentials.pairingCode
+                        ? 'رمز اقتران مؤقت لمرة واحدة (امسحه من شاشة إعدادات التطبيق):'
+                        : 'رمز الاقتران السريع (امسحه من شاشة إعدادات التطبيق):'}
+                    </span>
                   </div>
+                  {pairedCredentials.pairingCode && pairingRemainingSec !== null && (
+                    <div
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                        pairingRemainingSec > 0
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+                          : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200'
+                      }`}
+                    >
+                      {pairingRemainingSec > 0
+                        ? `صالح لمدة ${formatCountdown(pairingRemainingSec)}`
+                        : 'انتهت الصلاحية — أنشئ رمزاً جديداً'}
+                    </div>
+                  )}
                   <p className="text-[11px] text-emerald-700 dark:text-emerald-400 leading-relaxed">
                     افتح تطبيق الهاتف ← شاشة الإعدادات ← اضغط زر &quot;مسح رمز QR للربط
                     التلقائي&quot; لملء بيانات الخادم والمصادقة وفحص الاتصال آلياً في ثانية واحدة.
@@ -616,17 +703,23 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 <div className="bg-white dark:bg-slate-800 p-2 rounded-lg border border-emerald-100 dark:border-emerald-900/40 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="text-slate-400 dark:text-slate-500 block text-[10px]">
-                      API Token
+                      {pairedCredentials.pairingCode ? 'Pairing Code (One-Time)' : 'API Token'}
                     </span>
                     <span className="text-slate-800 dark:text-slate-200 break-all">
-                      {pairedCredentials.token}
+                      {pairedCredentials.pairingCode || pairedCredentials.token}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(pairedCredentials.token);
-                      notify.success('تم نسخ رمز المصادقة');
+                      const secretToCopy =
+                        pairedCredentials.pairingCode || pairedCredentials.token || '';
+                      void navigator.clipboard?.writeText(secretToCopy);
+                      notify.success(
+                        pairedCredentials.pairingCode
+                          ? 'تم نسخ رمز الاقتران المؤقت'
+                          : 'تم نسخ رمز المصادقة'
+                      );
                     }}
                     className="p-1.5 bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 rounded-lg hover:bg-emerald-200 dark:hover:bg-emerald-800 shrink-0"
                     title="نسخ التوكن"
@@ -644,50 +737,77 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 الأجهزة المقترنة ({devices.length})
               </h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {devices.map(dev => (
-                  <div
-                    key={dev.device_id}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                        {dev.device_name}
+                {devices.map(dev => {
+                  const isRevoked = Boolean(dev.is_revoked);
+                  return (
+                    <div
+                      key={dev.device_id}
+                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {dev.device_name}
+                        </div>
+                        <div
+                          className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate"
+                          dir="ltr"
+                        >
+                          {dev.device_id}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          {isRevoked
+                            ? '🔴 ملغى — يتطلب إعادة ربط'
+                            : dev.is_active
+                              ? '🟢 نشط'
+                              : '🟡 محظور'}
+                          {dev.last_sync_at
+                            ? ` • آخر مزامنة: ${new Date(dev.last_sync_at * 1000).toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' })}`
+                            : ' • لم يزامن بعد'}
+                          {dev.last_ip ? ` • IP: ${dev.last_ip}` : ''}
+                        </div>
                       </div>
-                      <div
-                        className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate"
-                        dir="ltr"
-                      >
-                        {dev.device_id}
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        {dev.is_active ? '🟢 نشط' : '🔴 محظور'}
-                        {dev.last_sync_at
-                          ? ` • آخر مزامنة: ${new Date(dev.last_sync_at * 1000).toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' })}`
-                          : ' • لم يزامن بعد'}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isRevoked ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPairingDeviceId(dev.device_id);
+                              setPairingDeviceName(dev.device_name);
+                              setShowPairingPanel(true);
+                              notify.info(
+                                'أعد الضغط على "توليد رمز الربط" لإنشاء QR إعادة الاقتران'
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-lg font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 transition-colors"
+                          >
+                            إعادة ربط
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleDevice(dev)}
+                              className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
+                                dev.is_active
+                                  ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              }`}
+                            >
+                              {dev.is_active ? 'حظر' : 'تفعيل'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeDevice(dev)}
+                              className="px-2.5 py-1 rounded-lg font-bold bg-rose-100 hover:bg-rose-200 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 transition-colors"
+                            >
+                              إلغاء
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleDevice(dev)}
-                        className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
-                          dev.is_active
-                            ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                            : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        }`}
-                      >
-                        {dev.is_active ? 'حظر' : 'تفعيل'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeDevice(dev)}
-                        className="px-2.5 py-1 rounded-lg font-bold bg-rose-100 hover:bg-rose-200 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 transition-colors"
-                      >
-                        إلغاء
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

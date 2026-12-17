@@ -8,6 +8,8 @@ const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 const { sendInternalError } = require('../utils/sendInternalError');
+const { appendFromActor } = require('../services/auditLog.service');
+const { mobileDeviceAuthLimiter } = require('../middleware/mobileDeviceThrottle');
 const {
   resolveDeviceFromRequest,
   touchDeviceLastSync,
@@ -75,10 +77,10 @@ router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, 
 });
 
 function verifyMobileOcrDevice(req) {
-  const deviceId = String(req.headers['x-device-id'] || '').trim();
+  const headerDevId = String(req.headers['x-device-id'] || '').trim();
   const rawToken = String(req.headers['x-device-token'] || '').trim();
-  if (!deviceId || !rawToken) return { ok: false, status: 401, error: 'Login token required' };
-  return resolveDeviceFromRequest(db, req, deviceId);
+  if (!headerDevId && !rawToken) return { ok: false, status: 401, error: 'Login token required' };
+  return resolveDeviceFromRequest(db, req, headerDevId);
 }
 
 function requirePhoneOcrAuth(req, res, next) {
@@ -87,14 +89,16 @@ function requirePhoneOcrAuth(req, res, next) {
   }
   const auth = verifyMobileOcrDevice(req);
   if (!auth.ok) {
-    return res.status(auth.status).json({ success: false, error: auth.error });
+    return res
+      .status(auth.status)
+      .json({ success: false, ...(auth.code ? { code: auth.code } : {}), error: auth.error });
   }
   req.mobileDevice = auth.device;
-  touchDeviceLastSync(db, auth.device.device_id);
+  touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
   return next();
 }
 
-router.post('/phone/ocr', requirePhoneOcrAuth, async (req, res) => {
+router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (req, res) => {
   const controller = new AbortController();
   const abortIfClosed = () => {
     if (!res.writableEnded) controller.abort();
@@ -182,18 +186,32 @@ function isPosRemoteLocked(dbInstance = db) {
 }
 
 router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
-  const currentLocked = isPosRemoteLocked(db);
-  isPOSLocked = typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
   try {
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-      'posRemoteLocked',
-      isPOSLocked ? 'true' : 'false'
-    );
-  } catch {
-    // ignore if settings table unavailable
+    const currentLocked = isPosRemoteLocked(db);
+    const nextLocked = typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
+    const actor = req.user?.username || req.user?.fullName || 'admin';
+
+    db.transaction(() => {
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+        'posRemoteLocked',
+        nextLocked ? 'true' : 'false'
+      );
+      appendFromActor(db, {
+        actor,
+        action: 'REMOTE_LOCK',
+        entityType: 'pos_terminal',
+        entityId: 'primary',
+        ip: req.ip || null,
+        details: { locked: nextLocked, previousLocked: currentLocked },
+      });
+    })();
+
+    isPOSLocked = nextLocked;
+    io.emit('remote_lock', { locked: isPOSLocked });
+    res.json({ success: true, locked: isPOSLocked });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /phone/remote-lock', { includeSuccessFalse: true });
   }
-  io.emit('remote_lock', { locked: isPOSLocked });
-  res.json({ success: true, locked: isPOSLocked });
 });
 
 // 🚀 جلب حالة قفل الكاشير الحالية

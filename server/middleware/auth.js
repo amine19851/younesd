@@ -29,9 +29,6 @@ const PUBLIC_PATHS = [
   '/heartbeat',
   '/mobile/health',
   '/mobile/sync/health',
-  '/mobile/push',
-  '/mobile/sync/push',
-  '/mobile/live-scan',
 ];
 
 const PUBLIC_PATH_SET = new Set(PUBLIC_PATHS);
@@ -49,25 +46,56 @@ function normalizeRequestPath(reqPath) {
 
 function authMiddleware(req, res, next) {
   const normalizedPath = normalizeRequestPath(req.path);
+  const authHeader =
+    typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
+  const bearerValue = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const hasBearer = Boolean(bearerValue);
+  const hasNonJwtBearer = Boolean(bearerValue && !bearerValue.includes('.'));
+
+  const isChangeCredentialsException = pathStr =>
+    CHANGE_CREDENTIAL_EXCEPTION_SET.has(normalizeRequestPath(pathStr));
+
+  if (req.sessionExpiredReason === 'disabled' && !PUBLIC_PATH_SET.has(normalizedPath)) {
+    return res.status(401).json({ error: 'Token revoked or account disabled' });
+  }
+
+  if (
+    req.user?.mustChangeCredentials &&
+    !isChangeCredentialsException(req.path) &&
+    normalizedPath !== '/auth/logout'
+  ) {
+    return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
+  }
+
   const hasDeviceCredentials = Boolean(
-    req.headers['x-device-id'] &&
-    (req.headers['x-device-token'] ||
-      (typeof req.headers.authorization === 'string' &&
-        req.headers.authorization.startsWith('Bearer ')))
+    req.headers?.['x-device-id'] && (req.headers?.['x-device-token'] || hasBearer)
   );
   const isMobileDevicePull =
     normalizedPath === '/mobile/pull' &&
-    Boolean(req.query?.device_id || req.headers['x-device-id'] || req.headers['x-device-token']);
+    Boolean(
+      req.query?.device_id || req.headers?.['x-device-id'] || req.headers?.['x-device-token']
+    );
   const isMobileDevicePhoneOcr =
     normalizedPath === '/phone/ocr' &&
-    Boolean(req.headers['x-device-id'] && req.headers['x-device-token']);
+    Boolean(req.headers?.['x-device-id'] && (req.headers?.['x-device-token'] || hasNonJwtBearer));
   const isMobileDeviceVerifyOrConfig =
     (normalizedPath === '/mobile/verify' || normalizedPath === '/mobile/config') &&
     hasDeviceCredentials;
+  const isMobileDeviceWrite =
+    (normalizedPath === '/mobile/push' ||
+      normalizedPath === '/mobile/sync/push' ||
+      normalizedPath === '/mobile/live-scan') &&
+    Boolean(req.headers?.['x-device-token'] || hasDeviceCredentials || hasNonJwtBearer);
+  const isMobilePairExchange = normalizedPath === '/mobile/pair/exchange';
+
   if (
     PUBLIC_PATH_SET.has(normalizedPath) ||
     (!req.user?.mustChangeCredentials &&
-      (isMobileDevicePull || isMobileDevicePhoneOcr || isMobileDeviceVerifyOrConfig))
+      (isMobileDevicePull ||
+        isMobileDevicePhoneOcr ||
+        isMobileDeviceVerifyOrConfig ||
+        isMobileDeviceWrite ||
+        isMobilePairExchange))
   ) {
     return next();
   }
@@ -75,10 +103,6 @@ function authMiddleware(req, res, next) {
   if (req.sessionExpiredReason === 'disabled') {
     return res.status(401).json({ error: 'Token revoked or account disabled' });
   }
-
-  // Helper to check if a route is exempt from the mustChangeCredentials lockout
-  const isChangeCredentialsException = pathStr =>
-    CHANGE_CREDENTIAL_EXCEPTION_SET.has(normalizeRequestPath(pathStr));
 
   if (req.user) {
     if (req.user.mustChangeCredentials && !isChangeCredentialsException(req.path)) {

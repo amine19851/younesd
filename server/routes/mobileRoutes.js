@@ -63,18 +63,6 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
       }
     }
 
-    if (idempotencyKey) {
-      const existingKey = db
-        .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
-        .get(idempotencyKey);
-      if (existingKey?.document_id) {
-        const existingDoc = db
-          .prepare('SELECT id, status, amountCents, date FROM documents WHERE id = ?')
-          .get(existingKey.document_id);
-        if (existingDoc) return res.status(200).json(existingDoc);
-      }
-    }
-
     const priceStmt = db.prepare('SELECT sellPriceCents FROM products WHERE id = ?');
     let totalCents = 0;
     const resolvedItems = [];
@@ -96,6 +84,7 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
+    const resolvedOrderType = orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order';
     const details = JSON.stringify({ tableId: tableId || null, items: resolvedItems });
     const cashier = req.user?.username || 'mobile';
     // Legacy whole-unit column — rounded to a strict integer for the DB
@@ -103,13 +92,27 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
     // to clients. amountCents remains the single source of financial truth.
     const legacyAmountWhole = Math.round(totalCents / 100);
 
-    const createOrder = db.transaction(() => {
+    const createOrderTx = db.transaction(() => {
+      if (idempotencyKey) {
+        const existingKey = db
+          .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
+          .get(idempotencyKey);
+        if (existingKey?.document_id) {
+          const existingDoc = db
+            .prepare('SELECT id, status, amountCents, date FROM documents WHERE id = ?')
+            .get(existingKey.document_id);
+          if (existingDoc) {
+            return { replayed: true, doc: existingDoc };
+          }
+        }
+      }
+
       db.prepare(
         `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
-        orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
+        resolvedOrderType,
         now,
         legacyAmountWhole,
         'open',
@@ -119,7 +122,7 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
       );
 
       if (idempotencyKey) {
-        db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
+        db.prepare('INSERT INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
           idempotencyKey,
           id
         );
@@ -132,15 +135,23 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
         entityId: id,
         ip: req.ip,
         details: {
-          orderType: orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
+          orderType: resolvedOrderType,
           tableId: tableId || null,
           totalCents,
           itemCount: resolvedItems.length,
         },
       });
+
+      return {
+        replayed: false,
+        doc: { id, status: 'open', amountCents: totalCents, date: now },
+      };
     });
 
-    createOrder();
+    const outcome = createOrderTx.immediate();
+    if (outcome.replayed) {
+      return res.status(200).json(outcome.doc);
+    }
 
     try {
       const createdDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
@@ -158,7 +169,7 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
       // non-fatal if socket not running
     }
 
-    res.status(201).json({ id, status: 'open', amountCents: totalCents, date: now });
+    res.status(201).json(outcome.doc);
   } catch (err) {
     console.error('[mobileRoutes] create order failed:', err?.message);
     res.status(500).json({ error: 'Failed to create order' });

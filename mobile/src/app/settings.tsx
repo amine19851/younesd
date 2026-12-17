@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   StyleSheet,
   TextInput,
@@ -18,7 +18,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
 import { getMobilePalette } from '@/constants/theme';
 import { useSettingsStore } from '../store/settingsStore';
-import { pullMobileConfig, verifyDeviceConnection } from '../services/syncService';
+import {
+  exchangePairingCode,
+  pullMobileConfig,
+  verifyDeviceConnection,
+} from '../services/syncService';
 
 const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
 
@@ -34,15 +38,29 @@ function isPrivateLanOrHttps(rawUrl: string): boolean {
 export default function SettingsScreen() {
   const scheme = useColorScheme();
   const palette = getMobilePalette(scheme);
-  const { serverUrl, apiToken, deviceId, securePersistWarning, setSettings, clearSettings } =
-    useSettingsStore();
+  const {
+    serverUrl,
+    apiToken,
+    deviceId,
+    securePersistWarning,
+    authError,
+    ensureUniqueDeviceId,
+    setSettings,
+    clearSettings,
+  } = useSettingsStore();
+
+  useEffect(() => {
+    if (!deviceId) {
+      ensureUniqueDeviceId();
+    }
+  }, [deviceId, ensureUniqueDeviceId]);
 
   const [draftUrl, setUrl] = useState<string | null>(null);
   const [draftToken, setToken] = useState<string | null>(null);
   const [draftDevId, setDevId] = useState<string | null>(null);
   const url = draftUrl ?? serverUrl ?? '';
   const token = draftToken ?? apiToken ?? '';
-  const devId = draftDevId ?? deviceId ?? 'device-expo-mobile';
+  const devId = draftDevId ?? deviceId ?? '';
 
   const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
@@ -58,7 +76,7 @@ export default function SettingsScreen() {
   }) => {
     const finalUrl = (customSettings?.serverUrl ?? url).trim().replace(/\/+$/, '');
     const finalToken = (customSettings?.apiToken ?? token).trim();
-    const finalDevId = (customSettings?.deviceId ?? devId).trim() || 'device-expo-mobile';
+    const finalDevId = (customSettings?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
 
     if (finalUrl && !/^https?:\/\/.+/i.test(finalUrl)) {
       Alert.alert('رابط غير صالح', 'يجب أن يبدأ رابط الخادم بـ http:// أو https://');
@@ -100,7 +118,7 @@ export default function SettingsScreen() {
   }) => {
     const targetUrl = (overrides?.serverUrl ?? url).trim().replace(/\/+$/, '');
     const targetToken = (overrides?.apiToken ?? token).trim();
-    const targetDevId = (overrides?.deviceId ?? devId).trim() || 'device-expo-mobile';
+    const targetDevId = (overrides?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
 
     setIsTesting(true);
     setStatus({ text: 'جاري التحقق من الاتصال والمصادقة...', isError: false });
@@ -145,17 +163,54 @@ export default function SettingsScreen() {
     try {
       if (raw.startsWith('{') && raw.endsWith('}')) {
         const parsed = JSON.parse(raw) as {
+          type?: string;
           serverUrl?: string;
           url?: string;
           deviceId?: string;
           device_id?: string;
+          deviceName?: string;
+          pairingCode?: string;
+          code?: string;
           token?: string;
           apiToken?: string;
         };
 
         const resolvedUrl = (parsed.serverUrl || parsed.url || '').trim().replace(/\/+$/, '');
         const resolvedDevId = (parsed.deviceId || parsed.device_id || '').trim();
+        const pairingCode = (parsed.pairingCode || parsed.code || '').trim();
         const resolvedToken = (parsed.token || parsed.apiToken || '').trim();
+
+        // M1-B temporary one-time pairing code QR (exchanged safely over HTTPS/LAN for permanent token)
+        if (resolvedUrl && pairingCode) {
+          setIsTesting(true);
+          setStatus({ text: 'جاري استبدال رمز الاقتران المؤقت وتأمين الجهاز...', isError: false });
+          const exRes = await exchangePairingCode({
+            serverUrl: resolvedUrl,
+            pairingCode,
+            deviceId: resolvedDevId || ensureUniqueDeviceId(),
+            deviceName: parsed.deviceName,
+          });
+          if (!exRes.ok || !exRes.token) {
+            setIsTesting(false);
+            setStatus({ text: exRes.message, isError: true });
+            Alert.alert('فشل الاقتران المؤقت', exRes.message);
+            return;
+          }
+          setUrl(null);
+          setToken(null);
+          setDevId(null);
+          const verifyRes = await testConnection({
+            serverUrl: resolvedUrl,
+            deviceId: exRes.deviceId,
+            apiToken: exRes.token,
+          });
+          if (verifyRes.ok) {
+            Alert.alert('تم الاقتران بنجاح', verifyRes.message);
+          } else {
+            Alert.alert('فشل التحقق بعد الاقتران', verifyRes.message);
+          }
+          return;
+        }
 
         if (!resolvedUrl || !resolvedToken || !resolvedDevId) {
           Alert.alert(
@@ -209,6 +264,34 @@ export default function SettingsScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <Text style={[styles.title, { color: palette.text }]}>إعدادات الربط بالخادم</Text>
+
+          {authError && (
+            <View
+              style={[
+                styles.warningBox,
+                {
+                  backgroundColor:
+                    authError.status === 'revoked' ? palette.dangerSoftBg : palette.amberSoftBg,
+                  borderColor:
+                    authError.status === 'revoked' ? palette.dangerSoftBorder : palette.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.warningText,
+                  {
+                    color:
+                      authError.status === 'revoked'
+                        ? palette.dangerSoftText
+                        : palette.amberSoftText,
+                  },
+                ]}
+              >
+                {authError.message}
+              </Text>
+            </View>
+          )}
 
           {securePersistWarning && (
             <View

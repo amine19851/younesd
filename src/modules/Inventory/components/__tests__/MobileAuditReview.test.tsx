@@ -381,4 +381,64 @@ describe('MobileAuditReview UI Component', () => {
       expect(MobileAPI.revokeDevice).toHaveBeenCalledWith('phone-m0-1');
     });
   });
+
+  it('[M1-B] supports 5-min temporary pairing code QR, countdown timer, unique deviceId generation, and revoked badge UI', async () => {
+    const createPairingCode = vi.fn().mockResolvedValue({
+      success: true,
+      pairingCode: 'TMP-PAIR-9988',
+      device_id: 'device-expo-7f2a',
+      device_name: 'جهاز الجرد المؤقت',
+      expiresAt: Math.floor(Date.now() / 1000) + 300,
+      ttlSeconds: 300,
+    });
+    (MobileAPI as Record<string, unknown>).createPairingCode = createPairingCode;
+    try {
+      vi.mocked(MobileAPI.getDevices).mockResolvedValue({
+        success: true,
+        devices: [
+          {
+            device_id: 'phone-revoked-1',
+            device_name: 'هاتف ملغى قديم',
+            is_active: false,
+            is_revoked: true,
+            revoked_at: 1700001000,
+            last_sync_at: 1700000500,
+            created_at: 1700000000,
+          },
+        ],
+      });
+
+      render(<MobileAuditReview lang="ar" />);
+      await waitFor(() => {
+        expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /ربط جهاز جوال/i }));
+
+      // Unique auto-generated device ID instead of static 'device-expo-1'
+      const devIdInput = screen.getByPlaceholderText('device-expo-1') as HTMLInputElement;
+      expect(devIdInput.value).toMatch(/^device-expo-[a-z0-9]{4,}$/i);
+
+      // Revoked device badge and re-pair action (no misleading 'تفعيل' button!)
+      await waitFor(() => {
+        expect(screen.getByText(/ملغى — يتطلب إعادة ربط/i)).toBeDefined();
+      });
+      expect(screen.queryByRole('button', { name: 'تفعيل' })).toBeNull();
+      expect(screen.getByRole('button', { name: /إعادة ربط/i })).toBeDefined();
+
+      // Generate temporary pairing code
+      fireEvent.change(screen.getByPlaceholderText('جهاز الجرد المحمول'), {
+        target: { value: 'جهاز الجرد المؤقت' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /توليد رمز الربط/i }));
+
+      await waitFor(() => {
+        expect(createPairingCode).toHaveBeenCalled();
+        expect(screen.getByText('TMP-PAIR-9988')).toBeDefined();
+        expect(screen.getByText(/صالح لمدة/i)).toBeDefined();
+      });
+    } finally {
+      delete (MobileAPI as Record<string, unknown>).createPairingCode;
+    }
+  });
 });

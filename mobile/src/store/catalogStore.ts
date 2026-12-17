@@ -10,6 +10,10 @@ import {
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 import {
+  clearMobileAuthFailure,
+  handleMobileAuthHttpFailure,
+} from '../services/mobileAuthGuard';
+import {
   deleteCatalogProductsSqlite,
   getCatalogStatsSqlite,
   loadAllCatalogProductsSqlite,
@@ -428,13 +432,21 @@ export const useCatalogStore = create<CatalogState>()(
             const res = await fetchWithTimeout(endpoint, { method: 'GET', headers: authHeaders }, 20_000);
 
             if (!res.ok) {
+              const errBody = (await res.json?.().catch(() => null)) as {
+                code?: string;
+                error?: string;
+              } | null;
+              const authFail = handleMobileAuthHttpFailure(res.status, errBody);
               set({ isLoading: false });
               return {
                 success: false,
                 count: 0,
-                error: `فشل السحب من الخادم (HTTP ${res.status})`,
+                error: authFail.handled
+                  ? authFail.message
+                  : `فشل السحب من الخادم (HTTP ${res.status})`,
               };
             }
+            clearMobileAuthFailure();
 
             const body = (await res.json().catch(() => null)) as {
               serverTime?: string;
