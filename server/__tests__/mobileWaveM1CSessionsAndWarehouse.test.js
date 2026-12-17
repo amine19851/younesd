@@ -504,4 +504,97 @@ describe('Mobile Wave M1-C: Scale/Pack Offline Resolution, Sessions, Warehouse A
     // Audit chain intact across all sealed M1-C actions
     expect(verifyChain(db).ok).toBe(true);
   });
+
+  it('5. Supports direct mobile POST /ghost-items, audit_session SUBMIT, sync-events retry & validation guards', async () => {
+    const devId = 'm1c-retry-direct-ghost';
+    const token = await registerDev(devId, 'هاتف Retry');
+
+    const failEvId = `ev-fail-retry-${crypto.randomUUID()}`;
+    db.prepare(
+      `INSERT INTO sync_events (event_id, device_id, entity_type, entity_id, action, payload, sync_status, error_message, created_at)
+       VALUES (?, ?, 'inventory_count', '613X', 'INSERT', '{"counted":2}', 'failed', 'BAD_TEST', CAST(strftime('%s', 'now') AS INTEGER))`
+    ).run(failEvId, devId);
+
+    const retryRes = await request(app)
+      .post(`/api/mobile/sync-events/${failEvId}/retry`)
+      .set('x-test-role', 'manager');
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.body.success).toBe(true);
+    expect(
+      db
+        .prepare('SELECT sync_status, error_message FROM sync_events WHERE event_id = ?')
+        .get(failEvId)
+    ).toEqual({ sync_status: 'pending', error_message: null });
+
+    await request(app)
+      .post('/api/mobile/sync-events/nonexistent-ev/retry')
+      .set('x-test-role', 'manager')
+      .expect(404);
+
+    // Submit session via push
+    const sessId = 'MOBSESS-SUB-5';
+    createdSessionIds.push(sessId);
+    await request(app)
+      .post('/api/mobile/push')
+      .set('x-device-id', devId)
+      .set('x-device-token', token)
+      .send({
+        device_id: devId,
+        events: [
+          {
+            event_id: `ev-sub-${crypto.randomUUID()}`,
+            entity_type: 'audit_session',
+            entity_id: sessId,
+            action: 'SUBMIT',
+            payload: { name: 'جلسة منتهية', location: 'warehouse', countMode: 'blind' },
+          },
+        ],
+      })
+      .expect(200);
+
+    await request(app).get('/api/mobile/counts/pending').set('x-test-role', 'manager').expect(200);
+    const sessRow = db
+      .prepare('SELECT status, submitted_at FROM mobile_audit_sessions WHERE id = ?')
+      .get(sessId);
+    expect(sessRow.status).toBe('submitted');
+    expect(sessRow.submitted_at).toBeTruthy();
+
+    // Direct mobile POST /ghost-items with imageBase64
+    const directRes = await request(app)
+      .post('/api/ghost-items')
+      .set('x-device-id', devId)
+      .set('x-device-token', token)
+      .send({
+        device_id: devId,
+        barcode: '613DIRECTGHOST',
+        sessionId: sessId,
+        suggestedName: 'عطر مباشر',
+        suggestedPriceCents: 350000,
+        countedQuantity: 3,
+        imageBase64: 'data:image/jpeg;base64,testimg',
+        notes: 'صورة مباشرة',
+      });
+    expect(directRes.status).toBe(200);
+    expect(directRes.body.id).toBeGreaterThan(0);
+
+    const dismissRes = await request(app)
+      .post(`/api/ghost-items/${directRes.body.id}/resolve`)
+      .set('x-test-role', 'manager')
+      .send({ action: 'dismiss' });
+    expect(dismissRes.status).toBe(200);
+
+    // Double resolve returns 409
+    const doubleRes = await request(app)
+      .post(`/api/ghost-items/${directRes.body.id}/resolve`)
+      .set('x-test-role', 'manager')
+      .send({ action: 'dismiss' });
+    expect(doubleRes.status).toBe(409);
+
+    // Validation errors on bulk-reject & resolve
+    await request(app)
+      .post('/api/mobile/counts/bulk-reject')
+      .set('x-test-role', 'manager')
+      .send({ ids: 'bad' })
+      .expect(400);
+  });
 });
