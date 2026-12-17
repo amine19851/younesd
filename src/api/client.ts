@@ -739,10 +739,62 @@ export type PendingMobileCount = {
   product_id?: number | string;
   product_name?: string;
   current_stock?: number;
+  shopStock?: number;
+  warehouseStock?: number;
+  buyPriceCents?: number;
   counted_quantity: number;
   baseline_stock?: number | null;
+  session_id?: string | null;
+  session_name?: string | null;
+  location?: 'shop' | 'warehouse';
+  scan_mode?: string;
+  raw_barcode?: string | null;
+  note?: string | null;
+  is_stale_hint?: boolean;
   status: 'pending' | 'approved' | 'rejected';
   created_at: number;
+};
+
+export type MobileFailedSyncEvent = {
+  event_id: string;
+  device_id: string;
+  device_name?: string | null;
+  entity_type?: string;
+  entity_id?: string | null;
+  action?: string;
+  payload?: string | null;
+  error_message?: string | null;
+  created_at: number;
+};
+
+export type MobileAuditSession = {
+  id: string;
+  device_id: string;
+  device_name?: string | null;
+  name: string;
+  zone?: string | null;
+  location: 'shop' | 'warehouse';
+  count_mode: 'blind' | 'assisted';
+  status: 'open' | 'submitted' | 'closed' | 'cancelled';
+  started_at: number;
+  submitted_at?: number | null;
+  closed_at?: number | null;
+};
+
+export type MobileGhostItem = {
+  id: number;
+  barcode: string;
+  imageBase64?: string | null;
+  device_id?: string | null;
+  device_name?: string | null;
+  session_id?: string | null;
+  notes?: string | null;
+  suggested_name?: string | null;
+  suggested_price_cents?: number | null;
+  counted_quantity?: number | null;
+  resolved_product_id?: number | null;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt: string;
 };
 
 export type MobileDevice = {
@@ -772,16 +824,61 @@ export type PendingOcrDraft = {
 
 export const MobileAPI = {
   getPendingCounts: () =>
-    apiFetch<{ success: boolean; counts: PendingMobileCount[] }>('/api/mobile/counts/pending'),
-  approveCount: (id: number | string, opts?: { force?: boolean }) =>
-    apiFetch<{ success: boolean; approved: boolean; newStock: number; product?: Product }>(
+    apiFetch<{
+      success: boolean;
+      counts: PendingMobileCount[];
+      failedEvents?: MobileFailedSyncEvent[];
+      sessions?: MobileAuditSession[];
+    }>('/api/mobile/counts/pending'),
+  approveCount: (id: number | string, opts?: { force?: boolean; countedQuantity?: number }) => {
+    const bodyObj: Record<string, unknown> = {};
+    if (opts?.force) bodyObj.force = true;
+    if (opts?.countedQuantity !== undefined) bodyObj.countedQuantity = opts.countedQuantity;
+    const hasBody = Object.keys(bodyObj).length > 0;
+    return apiFetch<{ success: boolean; approved: boolean; newStock: number; product?: Product }>(
       `/api/mobile/counts/${id}/approve`,
-      opts?.force ? { method: 'POST', body: JSON.stringify({ force: true }) } : { method: 'POST' }
-    ),
+      hasBody ? { method: 'POST', body: JSON.stringify(bodyObj) } : { method: 'POST' }
+    );
+  },
   rejectCount: (id: number | string) =>
     apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/counts/${id}/reject`, {
       method: 'POST',
     }),
+  bulkRejectCounts: (ids: (number | string)[]) =>
+    apiFetch<{ success: boolean; rejectedCount: number; rejectedIds: number[] }>(
+      '/api/mobile/counts/bulk-reject',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      }
+    ),
+  retrySyncEvent: (eventId: string) =>
+    apiFetch<{ success: boolean; event_id: string; status: string }>(
+      `/api/mobile/sync-events/${encodeURIComponent(eventId)}/retry`,
+      { method: 'POST' }
+    ),
+  dismissSyncEvent: (eventId: string) =>
+    apiFetch<{ success: boolean; event_id: string; status: string }>(
+      `/api/mobile/sync-events/${encodeURIComponent(eventId)}/dismiss`,
+      { method: 'POST' }
+    ),
+  getGhostItems: (status: 'pending' | 'resolved' | 'dismissed' = 'pending') =>
+    apiFetch<MobileGhostItem[]>(`/api/ghost-items?status=${encodeURIComponent(status)}`),
+  resolveGhostItem: (
+    id: number,
+    body: {
+      action: 'link' | 'create' | 'dismiss';
+      targetProductId?: number;
+      name?: string;
+      sellPriceCents?: number;
+      buyPriceCents?: number;
+      category?: string;
+    }
+  ) =>
+    apiFetch<{ success: boolean; resolved: boolean; action: string; productId?: number }>(
+      `/api/ghost-items/${id}/resolve`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
   bulkApproveCounts: (body: { ids?: (number | string)[]; force?: boolean }) =>
     apiFetch<{
       success: boolean;

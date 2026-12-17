@@ -321,7 +321,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-15T20:30:58.993Z",
+    "measuredAt": "2026-12-17T02:55:51.485Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -391,7 +391,8 @@
       "server/migrations/0051_approvals.sql",
       "server/migrations/0052_audit_chain_continuity.sql",
       "server/migrations/0053_quick_return_ceiling_indexes.sql",
-      "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql"
+      "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
+      "server/migrations/0055_mobile_security_and_sessions.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -491,13 +492,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-15T20:30:58.993Z",
+    "timestamp": "2026-12-17T02:55:51.485Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-15T20:30:58.993Z",
+    "lastMeasuredAt": "2026-12-17T02:55:51.485Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "4ffbc59",
+    "lastMeasuredSha": "ceaa969",
     "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
