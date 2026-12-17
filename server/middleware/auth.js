@@ -86,6 +86,10 @@ function authMiddleware(req, res, next) {
       normalizedPath === '/mobile/sync/push' ||
       normalizedPath === '/mobile/live-scan') &&
     Boolean(req.headers?.['x-device-token'] || hasDeviceCredentials || hasNonJwtBearer);
+  const isMobileGhostPost =
+    normalizedPath === '/ghost-items' &&
+    String(req.method || '').toUpperCase() === 'POST' &&
+    hasDeviceCredentials;
   const isMobilePairExchange = normalizedPath === '/mobile/pair/exchange';
 
   if (
@@ -95,6 +99,7 @@ function authMiddleware(req, res, next) {
         isMobileDevicePhoneOcr ||
         isMobileDeviceVerifyOrConfig ||
         isMobileDeviceWrite ||
+        isMobileGhostPost ||
         isMobilePairExchange))
   ) {
     return next();
