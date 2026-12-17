@@ -23,6 +23,9 @@ export default function AppTabs() {
           <TabTrigger name="home" href="/" asChild>
             <TabButton>الرئيسية</TabButton>
           </TabTrigger>
+          <TabTrigger name="warehouse" href={'/warehouse' as Href} asChild>
+            <TabButton>المستودع</TabButton>
+          </TabTrigger>
           <TabTrigger name="review" href="/review" asChild>
             <TabButton>المراجعة</TabButton>
           </TabTrigger>

@@ -17,6 +17,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
 import { getMobilePalette } from '@/constants/theme';
+import { useActiveCamera } from '../hooks/useActiveCamera';
 import { useSettingsStore } from '../store/settingsStore';
 import { useCatalogStore } from '../store/catalogStore';
 import {
@@ -69,6 +70,10 @@ export default function SettingsScreen() {
   // QR Pairing Scanner Modal
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const qrLockRef = useRef(false);
+  const { cameraActive } = useActiveCamera({
+    enabled: isQrScannerOpen,
+    keepAwakeTag: 'younespos-qr-pairing',
+  });
 
   const handleSave = (customSettings?: {
     serverUrl?: string;
@@ -482,12 +487,14 @@ export default function SettingsScreen() {
         onRequestClose={() => setIsQrScannerOpen(false)}
       >
         <View style={styles.cameraModal}>
-          <CameraView
-            facing="back"
-            onBarcodeScanned={handleQrScanned}
-            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            style={StyleSheet.absoluteFill}
-          />
+          {cameraActive && (
+            <CameraView
+              facing="back"
+              onBarcodeScanned={handleQrScanned}
+              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
           <View style={styles.cameraOverlay}>
             <Text style={styles.cameraHint}>
               وجّه الكاميرا نحو رمز QR في شاشة «مراجعة جرد الهاتف» بالحاسوب

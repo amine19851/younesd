@@ -1,6 +1,6 @@
 import { getMobileDatabaseDriver, type MobileDatabaseDriver } from './sqliteDriver';
 
-export const MOBILE_SQLITE_SCHEMA_VERSION = 2;
+export const MOBILE_SQLITE_SCHEMA_VERSION = 3;
 
 const MIGRATION_V1_SQL = `
   CREATE TABLE IF NOT EXISTS catalog_products (
@@ -149,6 +149,117 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
         CREATE INDEX IF NOT EXISTS idx_inventory_counts_session
           ON inventory_counts(session_id, barcode);
       `);
+      await tx.execAsync('PRAGMA user_version = 2;');
+    });
+  }
+
+  if (currentVersion < 3) {
+    await driver.withExclusiveTransactionAsync(async tx => {
+      const catCols = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(catalog_products);');
+      const catColNames = new Set(catCols.map(c => c.name));
+      if (!catColNames.has('min_stock')) {
+        await tx.execAsync('ALTER TABLE catalog_products ADD COLUMN min_stock REAL;');
+      }
+      if (!catColNames.has('nearest_expiry')) {
+        await tx.execAsync('ALTER TABLE catalog_products ADD COLUMN nearest_expiry TEXT;');
+      }
+      if (!catColNames.has('active_batch_count')) {
+        await tx.execAsync(
+          'ALTER TABLE catalog_products ADD COLUMN active_batch_count INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
+
+      await tx.execAsync(`
+        CREATE TABLE IF NOT EXISTS po_cache (
+          id TEXT PRIMARY KEY NOT NULL,
+          order_number TEXT,
+          supplier_id TEXT,
+          supplier_name TEXT,
+          status TEXT,
+          expected_delivery TEXT,
+          items_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_po_cache_status
+          ON po_cache(status, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS mobile_receipt_drafts (
+          id TEXT PRIMARY KEY NOT NULL,
+          po_id TEXT,
+          supplier_id TEXT,
+          location TEXT NOT NULL DEFAULT 'shop',
+          items_json TEXT NOT NULL,
+          notes TEXT,
+          status TEXT NOT NULL DEFAULT 'draft',
+          event_id TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS mobile_transfer_drafts (
+          id TEXT PRIMARY KEY NOT NULL,
+          product_id INTEGER,
+          barcode TEXT NOT NULL,
+          product_name TEXT,
+          from_location TEXT NOT NULL,
+          to_location TEXT NOT NULL,
+          requested_qty REAL NOT NULL,
+          batch_number TEXT,
+          notes TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          event_id TEXT,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS mobile_product_edit_drafts (
+          id TEXT PRIMARY KEY NOT NULL,
+          product_id INTEGER,
+          barcode TEXT NOT NULL,
+          product_name TEXT,
+          proposed_sell_price_cents INTEGER,
+          proposed_wholesale_price_cents INTEGER,
+          proposed_additional_barcode TEXT,
+          notes TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          event_id TEXT,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS expiring_batches_cache (
+          id TEXT PRIMARY KEY NOT NULL,
+          product_id TEXT NOT NULL,
+          product_name TEXT,
+          barcode TEXT,
+          unit_type TEXT,
+          sell_price_cents INTEGER NOT NULL DEFAULT 0,
+          batch_number TEXT,
+          expiry_date TEXT NOT NULL,
+          quantity_cents INTEGER NOT NULL DEFAULT 0,
+          location TEXT NOT NULL DEFAULT 'shop',
+          cached_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_expiring_batches_date_loc
+          ON expiring_batches_cache(expiry_date ASC, location);
+
+        DELETE FROM catalog_products_fts;
+        INSERT INTO catalog_products_fts (product_id, name, category, barcode)
+        SELECT
+          p.id,
+          COALESCE(p.name, ''),
+          COALESCE(p.category, ''),
+          TRIM(
+            COALESCE(p.barcode, '') || ' ' ||
+            COALESCE((
+              SELECT GROUP_CONCAT(b.barcode, ' ')
+              FROM catalog_barcodes b
+              WHERE b.product_id = p.id AND b.kind != 'plu'
+            ), '')
+          )
+        FROM catalog_products p;
+      `);
+
       await tx.execAsync(`PRAGMA user_version = ${MOBILE_SQLITE_SCHEMA_VERSION};`);
     });
   }
@@ -156,15 +267,52 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
   return MOBILE_SQLITE_SCHEMA_VERSION;
 }
 
+const driverTxQueues = new WeakMap<MobileDatabaseDriver, Promise<unknown>>();
+const wrappedDrivers = new WeakMap<MobileDatabaseDriver, MobileDatabaseDriver>();
+
+function withSerializedDriverTx(driver: MobileDatabaseDriver): MobileDatabaseDriver {
+  const existing = wrappedDrivers.get(driver);
+  if (existing) return existing;
+
+  const wrapped: MobileDatabaseDriver = {
+    execAsync: sql => driver.execAsync(sql),
+    runAsync: (sql, params) => driver.runAsync(sql, params),
+    getFirstAsync: <T = Record<string, unknown>>(sql: string, params?: Parameters<MobileDatabaseDriver['getFirstAsync']>[1]) =>
+      driver.getFirstAsync<T>(sql, params),
+    getAllAsync: <T = Record<string, unknown>>(sql: string, params?: Parameters<MobileDatabaseDriver['getAllAsync']>[1]) =>
+      driver.getAllAsync<T>(sql, params),
+    closeAsync: () => driver.closeAsync(),
+    withExclusiveTransactionAsync: <T>(task: (tx: MobileDatabaseDriver) => Promise<T>): Promise<T> => {
+      const prev = driverTxQueues.get(driver) ?? Promise.resolve();
+      const next = prev.then(
+        () => driver.withExclusiveTransactionAsync(task),
+        () => driver.withExclusiveTransactionAsync(task)
+      );
+      driverTxQueues.set(
+        driver,
+        next.then(
+          () => undefined,
+          () => undefined
+        )
+      );
+      return next;
+    },
+  };
+
+  wrappedDrivers.set(driver, wrapped);
+  return wrapped;
+}
+
 export async function ensureMobileDatabaseReady(): Promise<MobileDatabaseDriver | null> {
   const driver = await getMobileDatabaseDriver();
   if (!driver) return null;
+  const serialized = withSerializedDriverTx(driver);
   if (initializedDriver === driver) {
-    return driver;
+    return serialized;
   }
   await runMobileSqliteMigrations(driver);
   initializedDriver = driver;
-  return driver;
+  return serialized;
 }
 
 export function resetMobileDatabaseInitState(): void {

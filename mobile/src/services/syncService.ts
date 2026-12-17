@@ -12,7 +12,14 @@ import {
   markOutboxEventDeadLetter,
   markOutboxEventsRetry,
   markOutboxEventsSynced,
-} from '../db/outboxRepository';
+  saveExpiringBatchesCacheSqlite,
+  loadExpiringBatchesCacheSqlite,
+  savePoCacheSqlite,
+  loadPoCacheSqlite,
+  type OutboxEventRecord,
+  type MobileExpiringBatchCache,
+  type MobilePurchaseOrderCache,
+} from '../db';
 
 export type LiveScanResult = {
   ok: boolean;
@@ -59,10 +66,160 @@ export type ExchangePairingResult = {
 
 export const MOBILE_PUSH_BATCH_SIZE = 500;
 
-let activePushPromise: Promise<PushSyncResult> | null = null;
+export type PushSyncOptions = {
+  ignoreBackoff?: boolean;
+};
 
-export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
+let activePushPromise: Promise<PushSyncResult> | null = null;
+let rerunRequested = false;
+let rerunIgnoreBackoff = false;
+
+async function pushOutboxBatchWithPoisonIsolation(params: {
+  apiUrl: string;
+  apiToken: string;
+  deviceId: string;
+  events: OutboxEventRecord[];
+  initialSynced: number;
+  initialDeadLettered: number;
+}): Promise<{
+  ok: boolean;
+  syncedCount: number;
+  deadLetterCount: number;
+  syncedEventIds: string[];
+  syncedGhostIds: string[];
+  authCode?: string;
+  error?: string;
+}> {
+  let totalSynced = params.initialSynced;
+  let totalDeadLettered = params.initialDeadLettered;
+  const syncedEventIds: string[] = [];
+  const syncedGhostIds: string[] = [];
+
+  for (let offset = 0; offset < params.events.length; offset += MOBILE_PUSH_BATCH_SIZE) {
+    let pendingBatch = params.events.slice(offset, offset + MOBILE_PUSH_BATCH_SIZE);
+    let maxIsolations = pendingBatch.length;
+
+    while (pendingBatch.length > 0) {
+      let response: Response;
+      try {
+        response = await fetchWithTimeout(params.apiUrl, {
+          method: 'POST',
+          headers: buildMobileAuthHeaders({
+            apiToken: params.apiToken,
+            deviceId: params.deviceId,
+          }),
+          body: JSON.stringify({
+            device_id: params.deviceId,
+            events: pendingBatch.map(ev => {
+              let parsedPayload: Record<string, unknown> = {};
+              try {
+                parsedPayload = JSON.parse(ev.payload_json) as Record<string, unknown>;
+              } catch {
+                parsedPayload = {};
+              }
+              return {
+                event_id: ev.event_id,
+                entity_type: ev.entity_type,
+                entity_id: ev.entity_id,
+                action: ev.action,
+                payload: parsedPayload,
+                created_at: ev.created_at,
+              };
+            }),
+          }),
+        });
+      } catch (netErr) {
+        const errMsg =
+          netErr instanceof Error ? netErr.message : 'تعذر الاتصال بالخادم أثناء مزامنة المهام المعلقة';
+        await markOutboxEventsRetry(
+          pendingBatch.map(ev => ev.event_id),
+          errMsg
+        ).catch(() => {});
+        return {
+          ok: false,
+          syncedCount: totalSynced,
+          deadLetterCount: totalDeadLettered,
+          syncedEventIds,
+          syncedGhostIds,
+          error: errMsg,
+        };
+      }
+
+      if (!response.ok) {
+        const errBody = (await response.json?.().catch(() => null)) as {
+          code?: string;
+          error?: string;
+          index?: number;
+        } | null;
+
+        if (
+          response.status === 400 &&
+          errBody?.code === 'INVALID_EVENT_PAYLOAD' &&
+          typeof errBody.index === 'number' &&
+          Number.isInteger(errBody.index) &&
+          errBody.index >= 0 &&
+          errBody.index < pendingBatch.length &&
+          maxIsolations > 0
+        ) {
+          const badEv = pendingBatch[errBody.index];
+          const reason = errBody.error || 'بيانات الحدث غير صالحة (INVALID_EVENT_PAYLOAD)';
+          if (badEv) {
+            await markOutboxEventDeadLetter(badEv.event_id, reason).catch(() => {});
+            totalDeadLettered += 1;
+          }
+          pendingBatch = pendingBatch.filter((_, idx) => idx !== errBody.index);
+          maxIsolations -= 1;
+          continue;
+        }
+
+        const authFail = handleMobileAuthHttpFailure(response.status, errBody);
+        const errMsg = authFail.handled
+          ? authFail.message
+          : `فشل مزامنة عمليات المستودع والجلسات (HTTP ${response.status})`;
+        await markOutboxEventsRetry(
+          pendingBatch.map(ev => ev.event_id),
+          errMsg
+        ).catch(() => {});
+        return {
+          ok: false,
+          syncedCount: totalSynced,
+          deadLetterCount: totalDeadLettered,
+          syncedEventIds,
+          syncedGhostIds,
+          ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
+          error: errMsg,
+        };
+      }
+
+      clearMobileAuthFailure();
+      const batchIds = pendingBatch.map(ev => ev.event_id);
+      await markOutboxEventsSynced(batchIds).catch(() => {});
+      syncedEventIds.push(...batchIds);
+      for (const ev of pendingBatch) {
+        if (ev.entity_type === 'ghost_item') {
+          syncedGhostIds.push(ev.event_id);
+        }
+      }
+      totalSynced += pendingBatch.length;
+      break;
+    }
+  }
+
+  return {
+    ok: true,
+    syncedCount: totalSynced,
+    deadLetterCount: totalDeadLettered,
+    syncedEventIds,
+    syncedGhostIds,
+  };
+}
+
+export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<PushSyncResult> => {
   if (activePushPromise) {
+    rerunRequested = true;
+    if (options?.ignoreBackoff) {
+      rerunIgnoreBackoff = true;
+    }
     return activePushPromise;
   }
 
@@ -88,6 +245,7 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
 
     let totalSynced = 0;
     let totalDeadLettered = 0;
+    let inFlightBatchIds: string[] = [];
     try {
       for (let offset = 0; offset < initialSnapshot.length; offset += MOBILE_PUSH_BATCH_SIZE) {
         let pendingBatch: ScannedItem[] = initialSnapshot.slice(
@@ -97,6 +255,7 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
         let maxIsolations = pendingBatch.length;
 
         while (pendingBatch.length > 0) {
+          inFlightBatchIds = pendingBatch.map(i => i.id);
           const response = await fetchWithTimeout(API_URL, {
             method: 'POST',
             headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
@@ -158,10 +317,8 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
             const errMsg = authFail.handled
               ? authFail.message
               : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`;
-            await markOutboxEventsRetry(
-              pendingBatch.map(i => i.id),
-              errMsg
-            ).catch(() => {});
+            await markOutboxEventsRetry(inFlightBatchIds, errMsg).catch(() => {});
+            inFlightBatchIds = [];
             console.error('Sync failed with status:', response.status);
             return {
               ok: false,
@@ -178,19 +335,34 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
             .markSnapshotSynced(
               pendingBatch.map(item => ({ id: item.id, quantity: item.quantity }))
             );
-          await markOutboxEventsSynced(pendingBatch.map(item => item.id)).catch(() => {});
+          await markOutboxEventsSynced(inFlightBatchIds).catch(() => {});
+          inFlightBatchIds = [];
           totalSynced += pendingBatch.length;
           break;
         }
       }
 
-      const outboxPending = await listPendingOutboxBatch(500).catch(() => []);
-      const nonCountEvents = outboxPending.filter(
-        ev => ev.entity_type === 'audit_session' || ev.entity_type === 'ghost_item'
-      );
       const pendingImageGhosts = (useInventoryStore.getState().ghostItems ?? []).filter(
         g => g.status === 'pending' && Boolean(g.imageBase64)
       );
+      const imageGhostIds = new Set(pendingImageGhosts.map(g => g.id));
+
+      const outboxPending = await listPendingOutboxBatch(500, Date.now(), {
+        ignoreBackoff: options?.ignoreBackoff,
+      }).catch(() => []);
+      const nonCountEvents = outboxPending.filter(ev => {
+        if (ev.entity_type === 'ghost_item' && imageGhostIds.has(ev.event_id)) {
+          // Image ghosts are sent once to /api/ghost-items below (avoid duplicate push + ghost upload)
+          return false;
+        }
+        return (
+          ev.entity_type === 'audit_session' ||
+          ev.entity_type === 'ghost_item' ||
+          ev.entity_type === 'receiving' ||
+          ev.entity_type === 'transfer' ||
+          ev.entity_type === 'product_edit'
+        );
+      });
 
       if (
         initialSnapshot.length === 0 &&
@@ -201,49 +373,27 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
       }
 
       if (nonCountEvents.length > 0) {
-        const metaEventsPayload = nonCountEvents.map(ev => {
-          let parsedPayload: Record<string, unknown> = {};
-          try {
-            parsedPayload = JSON.parse(ev.payload_json) as Record<string, unknown>;
-          } catch {
-            parsedPayload = {};
-          }
-          return {
-            event_id: ev.event_id,
-            entity_type: ev.entity_type,
-            entity_id: ev.entity_id,
-            action: ev.action,
-            payload: parsedPayload,
-            created_at: ev.created_at,
-          };
+        const outboxRes = await pushOutboxBatchWithPoisonIsolation({
+          apiUrl: API_URL,
+          apiToken,
+          deviceId: activeDeviceId,
+          events: nonCountEvents,
+          initialSynced: totalSynced,
+          initialDeadLettered: totalDeadLettered,
         });
-        const metaRes = await fetchWithTimeout(API_URL, {
-          method: 'POST',
-          headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
-          body: JSON.stringify({
-            device_id: activeDeviceId,
-            events: metaEventsPayload,
-          }),
-        });
-        if (!metaRes.ok) {
-          const errMsg = `فشل مزامنة بيانات الجلسة والأصناف غير المعرّفة (HTTP ${metaRes.status})`;
-          await markOutboxEventsRetry(
-            nonCountEvents.map(ev => ev.event_id),
-            errMsg
-          ).catch(() => {});
+        totalSynced = outboxRes.syncedCount;
+        totalDeadLettered = outboxRes.deadLetterCount;
+        if (outboxRes.syncedGhostIds.length > 0) {
+          useInventoryStore.getState().markGhostItemsSynced(outboxRes.syncedGhostIds);
+        }
+        if (!outboxRes.ok) {
           return {
             ok: false,
             syncedCount: totalSynced,
             ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
-            error: errMsg,
+            ...(outboxRes.authCode ? { authCode: outboxRes.authCode } : {}),
+            error: outboxRes.error,
           };
-        }
-        await markOutboxEventsSynced(nonCountEvents.map(ev => ev.event_id)).catch(() => {});
-        const syncedGhostIds = nonCountEvents
-          .filter(ev => ev.entity_type === 'ghost_item')
-          .map(ev => ev.event_id);
-        if (syncedGhostIds.length > 0) {
-          useInventoryStore.getState().markGhostItemsSynced(syncedGhostIds);
         }
       }
 
@@ -271,9 +421,16 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
           );
           if (gRes.ok) {
             syncedImageGhostIds.push(ghost.id);
+          } else {
+            const gErr = (await gRes.json?.().catch(() => null)) as {
+              code?: string;
+              error?: string;
+            } | null;
+            handleMobileAuthHttpFailure(gRes.status, gErr);
           }
         }
         if (syncedImageGhostIds.length > 0) {
+          await markOutboxEventsSynced(syncedImageGhostIds).catch(() => {});
           useInventoryStore.getState().markGhostItemsSynced(syncedImageGhostIds);
         }
       }
@@ -286,10 +443,9 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
       };
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة';
-      await markOutboxEventsRetry(
-        initialSnapshot.map(i => i.id),
-        errMsg
-      ).catch(() => {});
+      if (inFlightBatchIds.length > 0) {
+        await markOutboxEventsRetry(inFlightBatchIds, errMsg).catch(() => {});
+      }
       console.error('Sync failed:', error);
       return {
         ok: false,
@@ -304,6 +460,12 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
     return await activePushPromise;
   } finally {
     activePushPromise = null;
+    if (rerunRequested) {
+      const followIgnore = rerunIgnoreBackoff;
+      rerunRequested = false;
+      rerunIgnoreBackoff = false;
+      void pushUnsyncedItems({ ignoreBackoff: followIgnore });
+    }
   }
 };
 
@@ -690,6 +852,128 @@ export const exchangePairingCode = async (params: {
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'تعذر الوصول للخادم أثناء الاقتران.',
+    };
+  }
+};
+
+export const fetchMobilePurchaseOrders = async (): Promise<{
+  ok: boolean;
+  fromCache: boolean;
+  purchaseOrders: MobilePurchaseOrderCache[];
+  error?: string;
+}> => {
+  const settings = useSettingsStore.getState();
+  const baseUrl = settings.serverUrl?.trim().replace(/\/+$/, '');
+  const apiToken = settings.apiToken?.trim();
+  const activeDevId = settings.deviceId || settings.ensureUniqueDeviceId();
+  if (!baseUrl || !apiToken) {
+    const cached = await loadPoCacheSqlite().catch(() => []);
+    return { ok: false, fromCache: true, purchaseOrders: cached, error: 'الخادم غير مضبوط' };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/mobile/purchase-orders`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken,
+          deviceId: activeDevId,
+          includeContentType: false,
+        }),
+      },
+      12_000
+    );
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      code?: string;
+      error?: string;
+      purchaseOrders?: MobilePurchaseOrderCache[];
+    } | null;
+    if (!res.ok || !data?.success || !Array.isArray(data.purchaseOrders)) {
+      const authFail = handleMobileAuthHttpFailure(res.status, data);
+      const cached = await loadPoCacheSqlite().catch(() => []);
+      return {
+        ok: false,
+        fromCache: true,
+        purchaseOrders: cached,
+        error: authFail.handled ? authFail.message : data?.error || `HTTP ${res.status}`,
+      };
+    }
+    clearMobileAuthFailure();
+    await savePoCacheSqlite(data.purchaseOrders).catch(() => false);
+    return { ok: true, fromCache: false, purchaseOrders: data.purchaseOrders };
+  } catch {
+    const cached = await loadPoCacheSqlite().catch(() => []);
+    return {
+      ok: false,
+      fromCache: true,
+      purchaseOrders: cached,
+      error: 'تعذر جلب أوامر الشراء — عرض النسخة المخزنة محلياً',
+    };
+  }
+};
+
+export const fetchMobileExpiringBatches = async (params?: {
+  days?: number;
+  location?: 'all' | 'shop' | 'warehouse';
+}): Promise<{
+  ok: boolean;
+  fromCache: boolean;
+  batches: MobileExpiringBatchCache[];
+  error?: string;
+}> => {
+  const settings = useSettingsStore.getState();
+  const baseUrl = settings.serverUrl?.trim().replace(/\/+$/, '');
+  const apiToken = settings.apiToken?.trim();
+  const activeDevId = settings.deviceId || settings.ensureUniqueDeviceId();
+  if (!baseUrl || !apiToken) {
+    const cached = await loadExpiringBatchesCacheSqlite().catch(() => []);
+    return { ok: false, fromCache: true, batches: cached, error: 'الخادم غير مضبوط' };
+  }
+  const days = params?.days ?? 90;
+  const location = params?.location ?? 'all';
+  try {
+    const qs = new URLSearchParams({ days: String(days), location });
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/mobile/batches/expiring?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken,
+          deviceId: activeDevId,
+          includeContentType: false,
+        }),
+      },
+      12_000
+    );
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      code?: string;
+      error?: string;
+      batches?: MobileExpiringBatchCache[];
+    } | null;
+    if (!res.ok || !data?.success || !Array.isArray(data.batches)) {
+      const authFail = handleMobileAuthHttpFailure(res.status, data);
+      const cached = await loadExpiringBatchesCacheSqlite().catch(() => []);
+      return {
+        ok: false,
+        fromCache: true,
+        batches: cached,
+        error: authFail.handled ? authFail.message : data?.error || `HTTP ${res.status}`,
+      };
+    }
+    clearMobileAuthFailure();
+    if (days >= 90 && location === 'all') {
+      await saveExpiringBatchesCacheSqlite(data.batches).catch(() => false);
+    }
+    return { ok: true, fromCache: false, batches: data.batches };
+  } catch {
+    const cached = await loadExpiringBatchesCacheSqlite().catch(() => []);
+    return {
+      ok: false,
+      fromCache: true,
+      batches: cached,
+      error: 'تعذر تحديث رادار الصلاحية — عرض النسخة المخزنة محلياً',
     };
   }
 };

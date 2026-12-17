@@ -21,6 +21,8 @@ export interface MobileScaleConfig {
   currency?: string;
   wholeDinarsOnly?: boolean;
   allowExpectedStock?: boolean;
+  allowStockLookup?: boolean;
+  enableWarehouse?: boolean;
 }
 
 interface SettingsState {

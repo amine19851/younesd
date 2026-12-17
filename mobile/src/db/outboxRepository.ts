@@ -119,11 +119,21 @@ export async function enqueueOutboxEvent(input: OutboxEnqueueInput): Promise<boo
 
 export async function listPendingOutboxBatch(
   limit = 500,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: { ignoreBackoff?: boolean }
 ): Promise<OutboxEventRecord[]> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return [];
   const safeLimit = Math.max(1, Math.min(Math.floor(limit), 500));
+  if (options?.ignoreBackoff) {
+    return driver.getAllAsync<OutboxEventRecord>(
+      `SELECT * FROM sync_outbox
+        WHERE status = 'pending'
+        ORDER BY created_at ASC, event_id ASC
+        LIMIT ?`,
+      [safeLimit]
+    );
+  }
   return driver.getAllAsync<OutboxEventRecord>(
     `SELECT * FROM sync_outbox
       WHERE status = 'pending' AND next_retry_at <= ?
@@ -175,7 +185,7 @@ export async function markOutboxEventsRetry(
                 next_retry_at = ?,
                 last_error = ?,
                 updated_at = ?
-          WHERE event_id = ?`,
+          WHERE event_id = ? AND status = 'pending'`,
         [nextRetryCount, nowMs + delayMs, errorMessage, nowMs, id]
       );
     }

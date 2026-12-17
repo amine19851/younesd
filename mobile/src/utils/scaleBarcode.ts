@@ -6,6 +6,11 @@ export interface MobilePackTier {
   unitPriceCents?: number;
 }
 
+export interface MobileExpirySummary {
+  nearestExpiry: string | null;
+  activeBatchCount: number;
+}
+
 export interface MobileCatalogProductLike {
   id: number | string;
   barcode: string;
@@ -16,8 +21,11 @@ export interface MobileCatalogProductLike {
   name: string;
   sellPriceCents: number;
   wholesalePriceCents?: number;
+  unitType?: string;
+  minStock?: number;
   shopStock?: number;
   warehouseStock?: number;
+  expirySummary?: MobileExpirySummary;
   category?: string;
   updated_at?: string;
 }

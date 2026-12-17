@@ -51,3 +51,15 @@ export {
   type PersistedAuditSessionRow,
   type PersistedGhostItemRow,
 } from './outboxRepository';
+export {
+  savePoCacheSqlite,
+  loadPoCacheSqlite,
+  saveExpiringBatchesCacheSqlite,
+  loadExpiringBatchesCacheSqlite,
+  saveLocalTransferDraftSqlite,
+  saveLocalReceiptDraftSqlite,
+  saveLocalProductEditDraftSqlite,
+  type MobilePurchaseOrderItemCache,
+  type MobilePurchaseOrderCache,
+  type MobileExpiringBatchCache,
+} from './warehouseRepository';

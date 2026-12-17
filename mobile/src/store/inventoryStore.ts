@@ -659,6 +659,16 @@ export const useInventoryStore = create<InventoryState>()(
     {
       name: 'pos-inventory-storage',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: state => ({
+        scannedItems: state.scannedItems,
+        sessions: state.sessions,
+        activeSessionId: state.activeSessionId,
+        scanInputMode: state.scanInputMode,
+        ghostItems: (state.ghostItems ?? []).map(g => {
+          const { imageBase64: _strippedImg, ...rest } = g;
+          return rest;
+        }),
+      }),
     }
   )
 );
