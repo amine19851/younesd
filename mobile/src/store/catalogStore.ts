@@ -13,6 +13,7 @@ import {
   clearMobileAuthFailure,
   handleMobileAuthHttpFailure,
 } from '../services/mobileAuthGuard';
+import { useSettingsStore } from './settingsStore';
 import {
   deleteCatalogProductsSqlite,
   getCatalogStatsSqlite,
@@ -55,6 +56,7 @@ interface CatalogState {
     options?: MobileScaleOptions
   ) => MobileResolvedBarcode | null;
   searchProducts: (query: string, limit?: number) => Promise<CatalogProduct[]>;
+  searchCatalog: (query: string, limit?: number) => Promise<CatalogProduct[]>;
   hydrateFromSqlite: () => Promise<void>;
   pullCatalog: (
     serverUrl: string,
@@ -368,6 +370,10 @@ export const useCatalogStore = create<CatalogState>()(
         return matches;
       },
 
+      searchCatalog: async (query, limit = 30) => {
+        return get().searchProducts(query, limit);
+      },
+
       hydrateFromSqlite: async () => {
         await migrateLegacyAsyncCatalogToSqlite({
           legacyKey: LEGACY_CATALOG_STORAGE_KEY,
@@ -418,6 +424,9 @@ export const useCatalogStore = create<CatalogState>()(
 
           for (let page = 0; page < MAX_PAGES; page++) {
             const params = new URLSearchParams({ limit: '2000' });
+            if (useSettingsStore.getState().scaleConfig?.allowExpectedStock) {
+              params.set('include_stock', '1');
+            }
             if (page === 0) {
               if (isDelta && nextSince) {
                 params.set('since', nextSince);

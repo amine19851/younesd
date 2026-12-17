@@ -16,6 +16,8 @@ export interface MobileCatalogProductLike {
   name: string;
   sellPriceCents: number;
   wholesalePriceCents?: number;
+  shopStock?: number;
+  warehouseStock?: number;
   category?: string;
   updated_at?: string;
 }

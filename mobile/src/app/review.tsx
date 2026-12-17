@@ -30,6 +30,10 @@ export default function ReviewScreen() {
   const palette = getMobilePalette(scheme);
   const {
     scannedItems,
+    sessions,
+    activeSessionId,
+    ghostItems,
+    submitActiveSession,
     clearSyncedItems,
     updateQuantity,
     setQuantityExact,
@@ -65,6 +69,13 @@ export default function ReviewScreen() {
 
   const unsyncedItems = scannedItems.filter(i => !i.isSynced);
   const syncedItems = scannedItems.filter(i => i.isSynced);
+  const pendingGhostItems = ghostItems.filter(g => g.status === 'pending');
+  const activeSession = activeSessionId
+    ? sessions.find(s => s.id === activeSessionId) ?? null
+    : null;
+  const sessionItemCount = activeSession
+    ? scannedItems.filter(i => i.sessionId === activeSession.id).length
+    : 0;
 
   const displayedItems =
     activeFilter === 'unsynced'
@@ -87,11 +98,44 @@ export default function ReviewScreen() {
         'مزامنة الجرد',
         res.syncedCount > 0
           ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح إلى الخادم.`
-          : 'جميع العناصر متزامنة بالفعل.'
+          : 'تمت مزامنة الجلسات والبيانات المعلقة بنجاح.'
       );
     } else {
       Alert.alert('فشل المزامنة', res.error || 'تعذر إرسال البيانات إلى الخادم.');
     }
+  };
+
+  const handleSubmitAndSyncSession = () => {
+    if (!activeSession) return;
+    Alert.alert(
+      'إرسال وإنهاء الجلسة',
+      `هل تريد إغلاق جلسة "${activeSession.name}" (${activeSession.location === 'warehouse' ? 'المستودع' : 'المحل'}) وإرسال ${sessionItemCount} صنف للمراجعة على الحاسوب؟`,
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'إرسال وإنهاء',
+          onPress: async () => {
+            const submitted = submitActiveSession();
+            if (!submitted) return;
+            if (!isConfigured()) {
+              Alert.alert('تم إنهاء الجلسة محلياً', 'سيتم رفع الجلسة فور ربط الخادم.');
+              return;
+            }
+            setIsPushing(true);
+            const res = await pushUnsyncedItems();
+            setIsPushing(false);
+            if (res.ok) {
+              Alert.alert('تم إرسال الجلسة', `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب.`);
+            } else {
+              Alert.alert(
+                'محفوظ محلياً',
+                `أُغلقت الجلسة محلياً لكن تعذرت المزامنة الفورية: ${res.error || 'خطأ شبكة'}`
+              );
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handlePullCatalog = async (fullSync = false) => {
@@ -175,6 +219,24 @@ export default function ReviewScreen() {
           </Text>
           <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
             <Text style={[styles.barcodeText, { color: palette.textMuted }]}>{item.barcode}</Text>
+            <Text
+              style={[
+                styles.locationBadge,
+                {
+                  backgroundColor:
+                    item.location === 'warehouse' ? palette.primarySoftBg : palette.surfaceMuted,
+                  color:
+                    item.location === 'warehouse'
+                      ? palette.primarySoftText
+                      : palette.textSecondary,
+                },
+              ]}
+            >
+              {item.location === 'warehouse' ? 'المستودع' : 'المحل'}
+            </Text>
+            {item.packLabel ? (
+              <Text style={[styles.priceText, { color: palette.primary }]}>{item.packLabel}</Text>
+            ) : null}
             {priceText ? (
               <Text style={[styles.priceText, { color: palette.emerald }]}>{priceText}</Text>
             ) : null}
@@ -281,8 +343,40 @@ export default function ReviewScreen() {
       <Text style={[styles.catalogMeta, { color: palette.textMuted }]}>
         {isOnline ? '🟢 متصل بالشبكة' : '🟠 وضع أوفلاين'} • الكتالوج المحلي: {uniqueProductsCount}{' '}
         صنف
+        {pendingGhostItems.length > 0 ? ` • أصناف غير معروفة: ${pendingGhostItems.length}` : ''}
         {formattedLastUpdate ? ` • آخر تحديث: ${formattedLastUpdate}` : ''}
       </Text>
+
+      {activeSession && (
+        <View
+          style={[
+            styles.sessionCard,
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.primarySoftBorder,
+              flexDirection: RTL_ROW,
+            },
+          ]}
+        >
+          <View style={{ flex: 1, alignItems: 'flex-end' }}>
+            <Text style={[styles.sessionCardTitle, { color: palette.text }]} numberOfLines={1}>
+              {activeSession.location === 'warehouse' ? '📦 المستودع: ' : '🏪 المحل: '}
+              {activeSession.name}
+            </Text>
+            <Text style={[styles.sessionCardMeta, { color: palette.textMuted }]}>
+              {sessionItemCount} صنف •{' '}
+              {activeSession.countMode === 'assisted' ? 'جرد مساعد' : 'جرد أعمى'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.submitSessionBtn, { backgroundColor: palette.emerald }]}
+            onPress={handleSubmitAndSyncSession}
+            disabled={isPushing}
+          >
+            <Text style={styles.submitSessionBtnText}>إرسال وإنهاء الجلسة</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={[styles.topBar, { flexDirection: RTL_ROW }]}>
         <TouchableOpacity
@@ -373,13 +467,16 @@ export default function ReviewScreen() {
           style={[
             styles.button,
             styles.syncBtn,
-            (isPushing || unsyncedItems.length === 0) && styles.btnDisabled,
+            (isPushing || (unsyncedItems.length === 0 && pendingGhostItems.length === 0)) &&
+              styles.btnDisabled,
           ]}
           onPress={() => void handleSync()}
-          disabled={isPushing || unsyncedItems.length === 0}
+          disabled={isPushing || (unsyncedItems.length === 0 && pendingGhostItems.length === 0)}
         >
           <Text style={styles.buttonText}>
-            {isPushing ? 'جاري المزامنة...' : `مزامنة المعلق (${unsyncedItems.length})`}
+            {isPushing
+              ? 'جاري المزامنة...'
+              : `مزامنة المعلق (${unsyncedItems.length + pendingGhostItems.length})`}
           </Text>
         </TouchableOpacity>
 
@@ -508,6 +605,31 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 4,
   },
+  locationBadge: {
+    fontSize: 10,
+    fontWeight: '700',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  sessionCard: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  sessionCardTitle: { fontSize: 13, fontWeight: '700', textAlign: 'right' },
+  sessionCardMeta: { fontSize: 11, marginTop: 2, textAlign: 'right' },
+  submitSessionBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  submitSessionBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   qtyBtn: {
     width: 36,

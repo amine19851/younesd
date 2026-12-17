@@ -20,6 +20,7 @@ export interface MobileScaleConfig {
   storeName?: string;
   currency?: string;
   wholeDinarsOnly?: boolean;
+  allowExpectedStock?: boolean;
 }
 
 interface SettingsState {
