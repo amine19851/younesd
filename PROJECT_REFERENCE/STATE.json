@@ -409,8 +409,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
-    "migratedSchemaFilesCount": 55
+    "latestMigrationFile": "server/migrations/0055_mobile_security_and_sessions.sql",
+    "migratedSchemaFilesCount": 56
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -708,7 +708,8 @@
       "server/migrations/0051_approvals.sql",
       "server/migrations/0052_audit_chain_continuity.sql",
       "server/migrations/0053_quick_return_ceiling_indexes.sql",
-      "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql"
+      "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
+      "server/migrations/0055_mobile_security_and_sessions.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -723,8 +724,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
-    "migratedSchemaFilesCount": 55,
+    "latestMigrationFile": "server/migrations/0055_mobile_security_and_sessions.sql",
+    "migratedSchemaFilesCount": 56,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },
