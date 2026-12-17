@@ -49,12 +49,254 @@ function recoverStaleProcessingEvents(timeoutSeconds = 300) {
   return stmt.run(cutoff).changes;
 }
 
-function emitMobileCountsSocket(payload) {
+function emitMobileCountsSocket(payload, eventName = 'mobile_counts_updated') {
   try {
-    require('./socketService').emit('mobile_counts_updated', payload);
+    require('./socketService').emit(eventName, payload);
   } catch {
     // non-fatal when socket isn't initialized in unit tests
   }
+}
+
+function resolveProductForMobileEvent(dbInstance, { productId, barcode }) {
+  if (productId !== undefined && productId !== null && productId !== '') {
+    const numId = Number(productId);
+    if (Number.isInteger(numId) && numId > 0) {
+      const byId = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(numId);
+      if (byId) return byId;
+    }
+  }
+  if (barcode) {
+    return findProductByBarcode(dbInstance, barcode);
+  }
+  return null;
+}
+
+function processReceivingEvent(event, payload, eventCreatedAt) {
+  if (!hasTable(db, 'pending_mobile_receipts')) {
+    throw new Error('RECEIVING_TABLE_MISSING');
+  }
+  const rawItems = Array.isArray(payload?.items) ? payload.items : [];
+  if (rawItems.length === 0) {
+    throw new Error('receiving requires non-empty payload.items');
+  }
+
+  const poId =
+    typeof payload?.poId === 'string' && payload.poId.trim()
+      ? payload.poId.trim().slice(0, 128)
+      : typeof payload?.po_id === 'string' && payload.po_id.trim()
+        ? payload.po_id.trim().slice(0, 128)
+        : typeof event.entity_id === 'string' && event.entity_id.trim()
+          ? event.entity_id.trim().slice(0, 128)
+          : null;
+  const supplierId =
+    typeof payload?.supplierId === 'string' && payload.supplierId.trim()
+      ? payload.supplierId.trim().slice(0, 128)
+      : typeof payload?.supplier_id === 'string' && payload.supplier_id.trim()
+        ? payload.supplier_id.trim().slice(0, 128)
+        : null;
+  const location = payload?.location === 'warehouse' ? 'warehouse' : 'shop';
+  const notes =
+    typeof payload?.notes === 'string' && payload.notes.trim()
+      ? payload.notes.trim().slice(0, 500)
+      : null;
+
+  const normalizedItems = rawItems.map(item => {
+    const prod = resolveProductForMobileEvent(db, {
+      productId: item?.productId ?? item?.id,
+      barcode: item?.barcode || item?.rawBarcode,
+    });
+    // Contract M2: mobile converts pack/weight to baseUnitsQty before push; server NEVER re-multiplies.
+    const baseUnitsQty = Number(item?.baseUnitsQty ?? item?.qty ?? item?.quantity);
+    if (!Number.isFinite(baseUnitsQty) || baseUnitsQty <= 0) {
+      throw new Error(`Invalid receiving baseUnitsQty: ${String(item?.baseUnitsQty ?? item?.qty)}`);
+    }
+    if (prod) {
+      assertValidQuantityValue(baseUnitsQty, {
+        productId: prod.id,
+        isScale: isFractionalUnitType(prod.unitType) || prod.isScale === 1,
+        unitType: prod.unitType,
+        barcode: prod.barcode,
+        productBarcode: prod.barcode,
+      });
+    }
+    const itemLocation =
+      item?.location === 'warehouse' || item?.location === 'shop' ? item.location : location;
+    const batchNumber =
+      (item?.batchNumber ?? item?.batchNo ?? '').toString().trim().slice(0, 64) || null;
+    const expiryDate = (item?.expiryDate ?? '').toString().trim().slice(0, 32) || null;
+    return {
+      productId: prod?.id ?? item?.productId ?? null,
+      barcode:
+        (prod?.barcode && String(prod.barcode).trim()) ||
+        (item?.barcode ? String(item.barcode).trim() : null) ||
+        null,
+      rawBarcode: item?.rawBarcode ? String(item.rawBarcode).trim().slice(0, 128) : null,
+      productName: prod?.name ?? (item?.productName ? String(item.productName).trim() : null),
+      baseUnitsQty,
+      unitResolved: true,
+      location: itemLocation,
+      ...(batchNumber ? { batchNumber } : {}),
+      ...(expiryDate ? { expiryDate } : {}),
+    };
+  });
+
+  db.prepare(
+    `INSERT OR IGNORE INTO pending_mobile_receipts (
+       event_id, device_id, po_id, supplier_id, location, items_json, notes, status, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+  ).run(
+    event.event_id,
+    event.device_id,
+    poId,
+    supplierId,
+    location,
+    JSON.stringify(normalizedItems),
+    notes,
+    eventCreatedAt
+  );
+}
+
+function processTransferEvent(event, payload, eventCreatedAt) {
+  if (!hasTable(db, 'pending_mobile_transfers')) {
+    throw new Error('TRANSFER_TABLE_MISSING');
+  }
+  const fromLocation = payload?.fromLocation === 'warehouse' ? 'warehouse' : 'shop';
+  const toLocation = payload?.toLocation === 'warehouse' ? 'warehouse' : 'shop';
+  if (fromLocation === toLocation) {
+    throw new Error('transfer requires different fromLocation and toLocation');
+  }
+  const requestedQty = Number(
+    payload?.requestedQty ?? payload?.baseUnitsQty ?? payload?.qty ?? payload?.quantity
+  );
+  if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
+    throw new Error(`Invalid transfer quantity: ${String(requestedQty)}`);
+  }
+
+  const rawBarcode = String(payload?.barcode || event.entity_id || '').trim();
+  const matchedProduct = resolveProductForMobileEvent(db, {
+    productId: payload?.productId,
+    barcode: rawBarcode,
+  });
+
+  if (matchedProduct) {
+    assertValidQuantityValue(requestedQty, {
+      productId: matchedProduct.id,
+      isScale: isFractionalUnitType(matchedProduct.unitType) || matchedProduct.isScale === 1,
+      unitType: matchedProduct.unitType,
+      barcode: matchedProduct.barcode,
+      productBarcode: matchedProduct.barcode,
+    });
+  }
+
+  const canonicalBarcode =
+    matchedProduct && typeof matchedProduct.barcode === 'string' && matchedProduct.barcode.trim()
+      ? matchedProduct.barcode.trim()
+      : rawBarcode;
+
+  const baselineSourceStock = matchedProduct
+    ? Number(
+        fromLocation === 'warehouse'
+          ? (matchedProduct.warehouseStock ?? 0)
+          : (matchedProduct.shopStock ?? 0)
+      )
+    : null;
+  const baselineLedgerId = hasTable(db, 'stock_ledger')
+    ? (db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM stock_ledger').get()?.maxId ?? 0)
+    : 0;
+  const batchNumber =
+    typeof payload?.batchNumber === 'string' && payload.batchNumber.trim()
+      ? payload.batchNumber.trim().slice(0, 64)
+      : null;
+  const notes =
+    typeof payload?.notes === 'string' && payload.notes.trim()
+      ? payload.notes.trim().slice(0, 500)
+      : null;
+
+  db.prepare(
+    `INSERT OR IGNORE INTO pending_mobile_transfers (
+       event_id, device_id, product_id, barcode, from_location, to_location,
+       requested_quantity, batch_number, baseline_source_stock, baseline_ledger_id,
+       notes, status, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+  ).run(
+    event.event_id,
+    event.device_id,
+    matchedProduct?.id ?? null,
+    canonicalBarcode,
+    fromLocation,
+    toLocation,
+    requestedQty,
+    batchNumber,
+    baselineSourceStock,
+    baselineLedgerId,
+    notes,
+    eventCreatedAt
+  );
+}
+
+function processProductEditEvent(event, payload, eventCreatedAt) {
+  if (!hasTable(db, 'pending_mobile_product_edits')) {
+    throw new Error('PRODUCT_EDIT_TABLE_MISSING');
+  }
+  const rawBarcode = String(payload?.barcode || event.entity_id || '').trim();
+  const matchedProduct = resolveProductForMobileEvent(db, {
+    productId: payload?.productId,
+    barcode: rawBarcode,
+  });
+  const canonicalBarcode =
+    matchedProduct && typeof matchedProduct.barcode === 'string' && matchedProduct.barcode.trim()
+      ? matchedProduct.barcode.trim()
+      : rawBarcode;
+
+  const { toCents } = require('../money');
+  const sellPriceCents =
+    payload?.proposedSellPriceCents !== undefined && payload?.proposedSellPriceCents !== null
+      ? Math.round(Number(payload.proposedSellPriceCents))
+      : payload?.proposedSellPrice !== undefined && payload?.proposedSellPrice !== null
+        ? toCents(Number(payload.proposedSellPrice))
+        : null;
+  const wholesalePriceCents =
+    payload?.proposedWholesalePriceCents !== undefined &&
+    payload?.proposedWholesalePriceCents !== null
+      ? Math.round(Number(payload.proposedWholesalePriceCents))
+      : payload?.proposedWholesalePrice !== undefined && payload?.proposedWholesalePrice !== null
+        ? toCents(Number(payload.proposedWholesalePrice))
+        : null;
+  const additionalBarcode =
+    typeof payload?.proposedAdditionalBarcode === 'string' &&
+    payload.proposedAdditionalBarcode.trim()
+      ? payload.proposedAdditionalBarcode.trim().slice(0, 64)
+      : null;
+  const notes =
+    typeof payload?.notes === 'string' && payload.notes.trim()
+      ? payload.notes.trim().slice(0, 500)
+      : null;
+
+  if (
+    (sellPriceCents === null || sellPriceCents <= 0) &&
+    (wholesalePriceCents === null || wholesalePriceCents <= 0) &&
+    !additionalBarcode
+  ) {
+    throw new Error('product_edit requires proposed price or additional barcode');
+  }
+
+  db.prepare(
+    `INSERT OR IGNORE INTO pending_mobile_product_edits (
+       event_id, device_id, product_id, barcode,
+       proposed_sell_price_cents, proposed_wholesale_price_cents,
+       proposed_additional_barcode, notes, status, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+  ).run(
+    event.event_id,
+    event.device_id,
+    matchedProduct?.id ?? null,
+    canonicalBarcode,
+    sellPriceCents,
+    wholesalePriceCents,
+    additionalBarcode,
+    notes,
+    eventCreatedAt
+  );
 }
 
 function processAuditSessionEvent(event, payload, eventCreatedAt) {
@@ -377,7 +619,11 @@ function processSyncEvent(event) {
       } else if (event.entity_type === 'ghost_item') {
         processGhostItemEvent(event, payload, eventCreatedAt);
       } else if (event.entity_type === 'receiving') {
-        throw new Error('RECEIVING_NOT_SUPPORTED');
+        processReceivingEvent(event, payload, eventCreatedAt);
+      } else if (event.entity_type === 'transfer') {
+        processTransferEvent(event, payload, eventCreatedAt);
+      } else if (event.entity_type === 'product_edit') {
+        processProductEditEvent(event, payload, eventCreatedAt);
       } else {
         throw new Error(`UNSUPPORTED_ENTITY_TYPE: ${event.entity_type}`);
       }
@@ -409,6 +655,33 @@ function processSyncEvent(event) {
         barcode: event.entity_id,
         deviceId: event.device_id,
       });
+    } else if (event.entity_type === 'receiving') {
+      emitMobileCountsSocket(
+        {
+          action: 'ingested',
+          eventId: event.event_id,
+          deviceId: event.device_id,
+        },
+        'mobile_po_receipts_updated'
+      );
+    } else if (event.entity_type === 'transfer') {
+      emitMobileCountsSocket(
+        {
+          action: 'ingested',
+          eventId: event.event_id,
+          deviceId: event.device_id,
+        },
+        'mobile_transfers_updated'
+      );
+    } else if (event.entity_type === 'product_edit') {
+      emitMobileCountsSocket(
+        {
+          action: 'ingested',
+          eventId: event.event_id,
+          deviceId: event.device_id,
+        },
+        'mobile_product_edits_updated'
+      );
     }
   } catch (error) {
     console.error(`Failed to process event ${event.event_id}:`, error);

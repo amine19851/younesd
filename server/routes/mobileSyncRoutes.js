@@ -10,6 +10,91 @@ const { applyApprovedMobileCount } = require('../services/mobileCountApprovalSer
 const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('../services/auditLog.service');
 const { toCents } = require('../money');
+const AppError = require('../errors/AppError');
+const { extractIdempotencyKey } = require('../idempotency');
+const { formatAlgiersDateKey } = require('../utils/time');
+const {
+  emitDocumentsDelta,
+  emitLedgerDelta,
+  emitSuppliersDelta,
+} = require('../services/realtimeDelta');
+const purchaseService = require('../services/purchaseService');
+const {
+  listPendingReceipts,
+  approvePendingReceipt,
+  rejectPendingReceipt,
+  listPendingTransfers,
+  approvePendingTransfer,
+  rejectPendingTransfer,
+  listPendingProductEdits,
+  approvePendingProductEdit,
+  rejectPendingProductEdit,
+} = require('../services/mobileWarehouseApprovalService');
+
+function flushPendingSyncEvents() {
+  if (!hasTable(db, 'sync_events')) return;
+  const {
+    fetchAndLockPendingEvents,
+    processSyncEvent,
+  } = require('../services/mobileSyncProcessorService');
+  for (let batchIdx = 0; batchIdx < 25; batchIdx++) {
+    const pendingEvents = fetchAndLockPendingEvents(200);
+    if (pendingEvents.length === 0) break;
+    for (const ev of pendingEvents) {
+      processSyncEvent(ev);
+    }
+  }
+}
+
+function resolveMobileReadOrUserAuth(req, res) {
+  const hasDeviceHints = Boolean(
+    req.query?.device_id || req.headers['x-device-id'] || req.headers['x-device-token']
+  );
+  if (hasDeviceHints) {
+    const auth = resolveDeviceFromRequest(db, req);
+    if (!auth.ok) {
+      res.status(auth.status).json({
+        success: false,
+        code: auth.code,
+        error: auth.error,
+      });
+      return null;
+    }
+    touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
+    return { mode: 'device', device: auth.device };
+  }
+  if (!req.user) {
+    res.status(401).json({ success: false, error: 'Authentication required' });
+    return null;
+  }
+  const roleName = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || '';
+  if (!['admin', 'manager', 'cashier'].includes(roleName)) {
+    res.status(403).json({ success: false, error: 'Insufficient permission' });
+    return null;
+  }
+  return { mode: 'user', roleName };
+}
+
+function handleWarehouseApprovalError(res, error, context) {
+  if (error instanceof AppError) {
+    return res.status(error.statusCode).json({
+      success: false,
+      error: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.field ? { field: error.field } : {}),
+      ...(error.details ? { details: error.details } : {}),
+    });
+  }
+  if (error && (error.statusCode === 400 || error.statusCode === 404 || error.statusCode === 409)) {
+    return res.status(error.statusCode).json({
+      success: false,
+      error: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.details ? { details: error.details } : {}),
+    });
+  }
+  return sendInternalError(res, error, context, { includeSuccessFalse: true });
+}
 
 const {
   mobileDeviceAuthLimiter,
@@ -850,6 +935,336 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
   }
 });
 
+// ============================================================
+// M2 Warehouse, PO Receiving, Transfers & Product Edit Routes
+// ============================================================
+
+router.get('/purchase-orders', mobileDeviceAuthLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const authCtx = resolveMobileReadOrUserAuth(req, res);
+    if (!authCtx) return;
+
+    const allPos = purchaseService.listPurchaseOrders({ limit: 500 });
+    const closedStatuses = new Set([
+      'مستلم',
+      'received',
+      'ملغي',
+      'cancelled',
+      'canceled',
+      'closed',
+      'archived',
+    ]);
+    const hideCosts = authCtx.mode === 'device';
+
+    const purchaseOrders = allPos
+      .filter(po => {
+        const st = String(po.status || '')
+          .trim()
+          .toLowerCase();
+        return !closedStatuses.has(st) && !closedStatuses.has(String(po.status || '').trim());
+      })
+      .map(po => {
+        const items = Array.isArray(po.items)
+          ? po.items.map(it => {
+              const sanitizedItem = { ...it };
+              if (hideCosts) {
+                delete sanitizedItem.unitPrice;
+                delete sanitizedItem.unitCost;
+                delete sanitizedItem.buyPrice;
+                delete sanitizedItem.unitCostCents;
+                delete sanitizedItem.unitPriceCents;
+              }
+              return sanitizedItem;
+            })
+          : [];
+        const basePo = {
+          id: po.id,
+          orderNumber: po.orderNumber,
+          supplierId: po.supplierId,
+          supplierName: po.supplierName,
+          date: po.date,
+          expectedDelivery: po.expectedDelivery || null,
+          status: po.status,
+          items,
+          notesText: po.notesText || '',
+        };
+        if (!hideCosts) {
+          basePo.totalAmount = po.totalAmount;
+          basePo.totalAmountCents = po.totalAmountCents;
+        }
+        return basePo;
+      });
+
+    return res.json({ success: true, purchaseOrders });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/purchase-orders');
+  }
+});
+
+router.get('/batches/expiring', mobileDeviceAuthLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const authCtx = resolveMobileReadOrUserAuth(req, res);
+    if (!authCtx) return;
+
+    const rawDays = req.query.days;
+    const parsedDays =
+      rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== ''
+        ? parseInt(String(rawDays), 10)
+        : 30;
+    const days = Number.isFinite(parsedDays) ? Math.max(0, Math.min(365, parsedDays)) : 30;
+    const rawLocation = String(req.query.location || 'all')
+      .trim()
+      .toLowerCase();
+    const locationFilter =
+      rawLocation === 'shop' || rawLocation === 'warehouse' ? rawLocation : 'all';
+
+    const todayAlgiers = formatAlgiersDateKey();
+    const cutoffDateObj = new Date(`${todayAlgiers}T12:00:00Z`);
+    cutoffDateObj.setUTCDate(cutoffDateObj.getUTCDate() + days);
+    const cutoff = cutoffDateObj.toISOString().slice(0, 10);
+
+    const locationClause = locationFilter === 'all' ? '' : "AND COALESCE(pb.location, 'shop') = ?";
+    const params = locationFilter === 'all' ? [cutoff] : [cutoff, locationFilter];
+
+    const batches = hasTable(db, 'product_batches')
+      ? db
+          .prepare(
+            `SELECT pb.id, pb.productId, pb.batchNumber, pb.expiryDate, pb.quantityCents,
+                    COALESCE(pb.location, 'shop') AS location,
+                    p.name AS productName, p.barcode, COALESCE(p.unitType, 'piece') AS unitType,
+                    COALESCE(p.sellPriceCents, 0) AS sellPriceCents
+             FROM product_batches pb
+             JOIN products p ON p.id = pb.productId
+             WHERE pb.expiryDate <= ?
+               AND pb.quantityCents > 0
+               ${locationClause}
+               AND (p.status IS NULL OR (p.status != 'deleted' AND p.status != 'archived'))
+               AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+             ORDER BY pb.expiryDate ASC`
+          )
+          .all(...params)
+      : [];
+
+    return res.json({
+      success: true,
+      batches,
+      cutoffDate: cutoff,
+      daysAhead: days,
+      location: locationFilter,
+    });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/batches/expiring');
+  }
+});
+
+router.get('/receipts/pending', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const receipts = listPendingReceipts(db);
+    return res.json({ success: true, receipts });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/receipts/pending');
+  }
+});
+
+router.post('/receipts/:id/approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const idempotencyKey = extractIdempotencyKey(req);
+    const result = approvePendingReceipt({
+      db,
+      receiptId: req.params.id,
+      body: req.body || {},
+      idempotencyKey,
+      actor: req.user,
+      ip: req.ip || null,
+    });
+
+    if (!result.duplicate) {
+      const ioModule = require('./ioShim');
+      if (Array.isArray(result.changedProductIds) && result.changedProductIds.length > 0) {
+        const ph = result.changedProductIds.map(() => '?').join(', ');
+        const updatedProducts = db
+          .prepare(`SELECT * FROM products WHERE id IN (${ph})`)
+          .all(...result.changedProductIds);
+        if (updatedProducts.length > 0) ioModule.io.emit('products_delta', updatedProducts);
+      }
+      if (result.document?.id) {
+        emitDocumentsDelta(ioModule.io, db, [result.document.id]);
+        emitLedgerDelta(ioModule.io, db, result.document.id);
+      }
+      if (result.supplierId) {
+        const updatedSup = db
+          .prepare('SELECT * FROM suppliers WHERE id = ?')
+          .get(result.supplierId);
+        if (updatedSup) emitSuppliersDelta(ioModule.io, [updatedSup]);
+      }
+      if (result.purchaseOrder) {
+        ioModule.io.emit('purchase_orders_updated', { purchaseOrder: result.purchaseOrder });
+      }
+      ioModule.io.emit('stock_ledger_updated', true);
+      ioModule.io.emit('batches_updated', true);
+      ioModule.io.emit('mobile_po_receipts_updated', {
+        action: 'approved',
+        id: req.params.id,
+      });
+    }
+
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/receipts/:id/approve');
+  }
+});
+
+router.post('/receipts/:id/reject', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const result = rejectPendingReceipt({
+      db,
+      receiptId: req.params.id,
+      actor: req.user,
+      ip: req.ip || null,
+      reason: req.body?.reason,
+    });
+    try {
+      require('./ioShim').io.emit('mobile_po_receipts_updated', {
+        action: 'rejected',
+        id: req.params.id,
+      });
+    } catch {
+      // non-fatal
+    }
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/receipts/:id/reject');
+  }
+});
+
+router.get('/transfers/pending', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const transfers = listPendingTransfers(db);
+    return res.json({ success: true, transfers });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/transfers/pending');
+  }
+});
+
+router.post(
+  '/transfers/:id/approve',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    try {
+      flushPendingSyncEvents();
+      const result = approvePendingTransfer({
+        db,
+        transferId: req.params.id,
+        body: req.body || {},
+        actor: req.user,
+        ip: req.ip || null,
+      });
+      const ioModule = require('./ioShim');
+      if (result.product) {
+        ioModule.io.emit('products_delta', [result.product]);
+      }
+      ioModule.io.emit('stock_ledger_updated', true);
+      ioModule.io.emit('batches_updated', true);
+      ioModule.io.emit('mobile_transfers_updated', {
+        action: 'approved',
+        id: req.params.id,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleWarehouseApprovalError(res, error, 'POST /mobile/transfers/:id/approve');
+    }
+  }
+);
+
+router.post('/transfers/:id/reject', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const result = rejectPendingTransfer({
+      db,
+      transferId: req.params.id,
+      actor: req.user,
+      ip: req.ip || null,
+      reason: req.body?.reason,
+    });
+    try {
+      require('./ioShim').io.emit('mobile_transfers_updated', {
+        action: 'rejected',
+        id: req.params.id,
+      });
+    } catch {
+      // non-fatal
+    }
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/transfers/:id/reject');
+  }
+});
+
+router.get('/product-edits/pending', requireRole('admin'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const edits = listPendingProductEdits(db);
+    return res.json({ success: true, edits });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/product-edits/pending');
+  }
+});
+
+router.post('/product-edits/:id/approve', requireRole('admin'), lockDateGuard, (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const result = approvePendingProductEdit({
+      db,
+      editId: req.params.id,
+      body: req.body || {},
+      actor: req.user,
+      ip: req.ip || null,
+    });
+    const ioModule = require('./ioShim');
+    if (result.product) {
+      ioModule.io.emit('products_delta', [result.product]);
+    }
+    ioModule.io.emit('mobile_product_edits_updated', {
+      action: 'approved',
+      id: req.params.id,
+    });
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/product-edits/:id/approve');
+  }
+});
+
+router.post('/product-edits/:id/reject', requireRole('admin'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const result = rejectPendingProductEdit({
+      db,
+      editId: req.params.id,
+      actor: req.user,
+      ip: req.ip || null,
+      reason: req.body?.reason,
+    });
+    try {
+      require('./ioShim').io.emit('mobile_product_edits_updated', {
+        action: 'rejected',
+        id: req.params.id,
+      });
+    } catch {
+      // non-fatal
+    }
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/product-edits/:id/reject');
+  }
+});
+
 router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
   try {
     const device_id = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
@@ -891,6 +1306,10 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     const includeExpectedStock =
       mobileConfig.allowExpectedStock === true &&
       (req.query.include_stock === '1' || req.query.include_stock === 'true');
+    const includeLookupStock =
+      mobileConfig.allowStockLookup === true &&
+      (req.query.include_lookup_stock === '1' || req.query.include_lookup_stock === 'true');
+    const exposeStockInPull = includeExpectedStock || includeLookupStock;
 
     let rawProducts;
     if (hasSinceParam) {
@@ -898,21 +1317,21 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND (updated_at, id) > (?, ?)
-                 ORDER BY updated_at ASC, id ASC
+                   AND (COALESCE(updated_at, ''), id) > (?, ?)
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
               .all(since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND updated_at > ?
-                 ORDER BY updated_at ASC, id ASC
+                   AND COALESCE(updated_at, '') > ?
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
               .all(since, limit);
@@ -921,27 +1340,52 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND (
-                     updated_at > ''
-                     OR (updated_at = '' AND id > ?)
-                     OR (updated_at IS NULL AND id > ?)
+                     COALESCE(updated_at, '') > ''
+                     OR (COALESCE(updated_at, '') = '' AND id > ?)
                    )
-                 ORDER BY updated_at ASC, id ASC
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
-              .all(lastId, lastId, limit)
+              .all(lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                 ORDER BY updated_at ASC, id ASC
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
               .all(limit);
+    }
+
+    const expirySummaryByProductId = new Map();
+    if (rawProducts.length > 0 && hasTable(db, 'product_batches')) {
+      const prodIds = rawProducts.map(p => p.id);
+      const chunkSize = 500;
+      for (let idx = 0; idx < prodIds.length; idx += chunkSize) {
+        const chunk = prodIds.slice(idx, idx + chunkSize);
+        const ph = chunk.map(() => '?').join(', ');
+        const expRows = db
+          .prepare(
+            `SELECT productId,
+                    MIN(expiryDate) AS nearestExpiry,
+                    COUNT(*) AS activeBatchCount
+             FROM product_batches
+             WHERE quantityCents > 0 AND productId IN (${ph})
+             GROUP BY productId`
+          )
+          .all(...chunk);
+        for (const er of expRows) {
+          expirySummaryByProductId.set(er.productId, {
+            nearestExpiry: er.nearestExpiry || null,
+            activeBatchCount: Number(er.activeBatchCount || 0),
+          });
+        }
+      }
     }
 
     let deletedIds = [];
@@ -980,7 +1424,13 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       const { metadata: _ignoredMeta, shopStock, warehouseStock, ...rest } = p;
       return {
         ...rest,
-        ...(includeExpectedStock ? { shopStock, warehouseStock } : {}),
+        minStock: p.minStock ?? 5,
+        unitType: p.unitType || 'piece',
+        expirySummary: expirySummaryByProductId.get(p.id) || {
+          nearestExpiry: null,
+          activeBatchCount: 0,
+        },
+        ...(exposeStockInPull ? { shopStock, warehouseStock } : {}),
         ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
         ...(packTiers.length > 0 ? { packTiers } : {}),
       };
@@ -1049,8 +1499,13 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
         product.metadata = {};
       }
 
+      const {
+        buyPrice: _ignoredBuyPrice,
+        buyPriceCents: _ignoredBuyCents,
+        ...desktopSafeProduct
+      } = product;
       const payload = {
-        ...product,
+        ...desktopSafeProduct,
         scannedBarcode: barcode,
         ...(scaleParsed ? { scaleParsed } : {}),
         ...(packParsed ? { packParsed } : {}),

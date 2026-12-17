@@ -81,6 +81,11 @@ function authMiddleware(req, res, next) {
   const isMobileDeviceVerifyOrConfig =
     (normalizedPath === '/mobile/verify' || normalizedPath === '/mobile/config') &&
     hasDeviceCredentials;
+  const isMobileDeviceM2Read =
+    String(req.method || '').toUpperCase() === 'GET' &&
+    (normalizedPath === '/mobile/purchase-orders' ||
+      normalizedPath === '/mobile/batches/expiring') &&
+    hasDeviceCredentials;
   const isMobileDeviceWrite =
     (normalizedPath === '/mobile/push' ||
       normalizedPath === '/mobile/sync/push' ||
@@ -98,6 +103,7 @@ function authMiddleware(req, res, next) {
       (isMobileDevicePull ||
         isMobileDevicePhoneOcr ||
         isMobileDeviceVerifyOrConfig ||
+        isMobileDeviceM2Read ||
         isMobileDeviceWrite ||
         isMobileGhostPost ||
         isMobilePairExchange))

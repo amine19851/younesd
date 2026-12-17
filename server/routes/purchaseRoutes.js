@@ -32,6 +32,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       body: req.body,
       idempotencyKey,
       actor: req.user,
+      ip: req.ip || null,
     });
     if (result.duplicate) {
       return res.json({ success: true, duplicate: true, ...result.payload });
@@ -90,7 +91,12 @@ router.get('/purchase-orders', requireRole('admin', 'manager'), (req, res) => {
 router.post('/purchase-orders', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const idempotencyKey = extractIdempotencyKey(req);
   try {
-    const result = purchaseService.upsertPurchaseOrder({ body: req.body, idempotencyKey });
+    const result = purchaseService.upsertPurchaseOrder({
+      body: req.body,
+      idempotencyKey,
+      actor: req.user,
+      ip: req.ip || null,
+    });
     if (result.duplicate) {
       return res.json({ success: true, duplicate: true, ...result.payload });
     }
@@ -120,6 +126,8 @@ router.put('/purchase-orders/:id', requireRole('admin', 'manager'), lockDateGuar
     const updated = purchaseService.updatePurchaseOrder({
       id: String(req.params.id),
       body: req.body,
+      actor: req.user,
+      ip: req.ip || null,
     });
     if (!updated) {
       return res.status(404).json({ success: false, error: 'أمر الشراء غير موجود' });
