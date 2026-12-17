@@ -441,4 +441,313 @@ describe('MobileAuditReview UI Component', () => {
       delete (MobileAPI as Record<string, unknown>).createPairingCode;
     }
   });
+
+  it('[M1-C] excludes unmatched barcodes from surplus, shows warehouse & stale conflict badges, bulk-rejects selected rows, and manages ghost & failed events tabs', async () => {
+    const bulkRejectCounts = vi.fn().mockResolvedValue({ success: true, rejectedCount: 1 });
+    const getGhostItems = vi.fn().mockResolvedValue([
+      {
+        id: 501,
+        barcode: '613GHOST-501',
+        suggested_name: 'صنف مجهول بالرف',
+        suggested_price_cents: 12000,
+        counted_quantity: 4,
+        status: 'pending',
+        createdAt: '2026-12-17T00:00:00.000Z',
+      },
+    ]);
+    const resolveGhostItem = vi.fn().mockResolvedValue({ success: true, resolved: true });
+    const dismissSyncEvent = vi.fn().mockResolvedValue({ success: true });
+
+    const m = MobileAPI as Record<string, unknown>;
+    m.bulkRejectCounts = bulkRejectCounts;
+    m.getGhostItems = getGhostItems;
+    m.resolveGhostItem = resolveGhostItem;
+    m.dismissSyncEvent = dismissSyncEvent;
+
+    try {
+      vi.mocked(MobileAPI.getPendingCounts).mockResolvedValue({
+        success: true,
+        counts: [
+          {
+            id: 301,
+            event_id: 'EVT-301',
+            product_id: 11,
+            product_name: 'سكر مستودع',
+            barcode: '613WH301',
+            location: 'warehouse',
+            session_id: 'MOBSESS-WH-1',
+            session_name: 'جرد المستودع أ',
+            counted_quantity: 12,
+            current_stock: 15,
+            baseline_stock: 18,
+            buyPriceCents: 10000,
+            device_id: 'DEV-WH',
+            device_name: 'هاتف المستودع',
+            created_at: Date.now(),
+            status: 'pending',
+          },
+          {
+            id: 302,
+            event_id: 'EVT-302',
+            barcode: '613UNMATCHED99',
+            counted_quantity: 5,
+            current_stock: 0,
+            device_id: 'DEV-WH',
+            device_name: 'هاتف المستودع',
+            created_at: Date.now(),
+            status: 'pending',
+          },
+        ],
+        failedEvents: [
+          {
+            event_id: 'EV-FAIL-1',
+            device_id: 'DEV-WH',
+            device_name: 'هاتف المستودع',
+            entity_id: '613BAD',
+            error_message: 'INVALID_QTY',
+            created_at: Math.floor(Date.now() / 1000),
+          },
+        ],
+      } as unknown as Awaited<ReturnType<typeof MobileAPI.getPendingCounts>>);
+
+      render(<MobileAuditReview lang="ar" />);
+
+      await waitFor(() => {
+        expect(screen.getByText('سكر مستودع')).toBeDefined();
+      });
+
+      // Unmatched barcode MUST NOT inflate surplus metric ('0 صنف' inside surplus card)
+      expect(screen.getByText(/تعارض رصيد/i)).toBeDefined();
+      expect(screen.getAllByText(/المستودع/i).length).toBeGreaterThanOrEqual(1);
+      const surplusLabel = screen.getByText('أصناف بها زيادة');
+      expect(surplusLabel.parentElement?.textContent).toContain('0 صنف');
+
+      // Multi-select checkbox + bulk-reject
+      const checkboxes = screen.getAllByRole('checkbox');
+      const rowCheckbox = checkboxes.find(
+        el => (el as HTMLInputElement).getAttribute('aria-label') === 'تحديد القراءة 301'
+      );
+      expect(rowCheckbox).toBeDefined();
+      fireEvent.click(rowCheckbox!);
+      fireEvent.click(screen.getByRole('button', { name: /رفض المحدد/i }));
+
+      await waitFor(() => {
+        expect(bulkRejectCounts).toHaveBeenCalledWith([301]);
+      });
+
+      // Switch to Ghost Items tab & resolve
+      fireEvent.click(screen.getByRole('button', { name: /أصناف مجهولة/i }));
+      await waitFor(() => {
+        expect(screen.getByText('صنف مجهول بالرف')).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /تجاهل/i }));
+      await waitFor(() => {
+        expect(resolveGhostItem).toHaveBeenCalledWith(501, { action: 'dismiss' });
+      });
+
+      // Switch to Failed Events tab & dismiss
+      fireEvent.click(screen.getByRole('button', { name: /أحداث فاشلة/i }));
+      await waitFor(() => {
+        expect(screen.getByText('INVALID_QTY')).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /إغلاق الحدث/i }));
+      await waitFor(() => {
+        expect(dismissSyncEvent).toHaveBeenCalledWith('EV-FAIL-1');
+      });
+    } finally {
+      delete m.bulkRejectCounts;
+      delete m.getGhostItems;
+      delete m.resolveGhostItem;
+      delete m.dismissSyncEvent;
+    }
+  });
+
+  it('[M1-C] covers filters, select-all, inline qty edit approve, expected stock toggle, ghost link/create, and failed event retry', async () => {
+    const bulkRejectCounts = vi.fn().mockResolvedValue({ success: true, rejectedCount: 2 });
+    const getGhostItems = vi.fn().mockResolvedValue([
+      {
+        id: 601,
+        barcode: '613GHOST-601',
+        suggested_name: 'جبن مقترح',
+        suggested_price_cents: 18000,
+        counted_quantity: 2,
+        imageBase64: 'data:image/jpeg;base64,abc',
+        notes: 'رف 2',
+        status: 'pending',
+        createdAt: '2026-12-17T00:00:00.000Z',
+      },
+      {
+        id: 602,
+        barcode: '613GHOST-602',
+        suggested_name: 'عسل طبيعي',
+        suggested_price_cents: 95000,
+        counted_quantity: 1,
+        status: 'pending',
+        createdAt: '2026-12-17T00:00:00.000Z',
+      },
+    ]);
+    const resolveGhostItem = vi.fn().mockResolvedValue({ success: true, resolved: true });
+    const retrySyncEvent = vi.fn().mockResolvedValue({ success: true, status: 'pending' });
+    const dismissSyncEvent = vi.fn().mockResolvedValue({ success: true });
+
+    const m = MobileAPI as Record<string, unknown>;
+    m.bulkRejectCounts = bulkRejectCounts;
+    m.getGhostItems = getGhostItems;
+    m.resolveGhostItem = resolveGhostItem;
+    m.retrySyncEvent = retrySyncEvent;
+    m.dismissSyncEvent = dismissSyncEvent;
+
+    try {
+      vi.mocked(MobileAPI.approveCount).mockResolvedValue({
+        success: true,
+        approved: true,
+        newStock: 22,
+      });
+      vi.mocked(MobileAPI.getPendingCounts).mockResolvedValue({
+        success: true,
+        counts: [
+          {
+            id: 401,
+            event_id: 'EVT-401',
+            product_id: 21,
+            product_name: 'قهوة المستودع',
+            barcode: '613WH401',
+            location: 'warehouse',
+            session_id: 'SESS-W1',
+            session_name: 'جلسة المستودع',
+            counted_quantity: 20,
+            current_stock: 15,
+            baseline_stock: 12,
+            is_stale_hint: true,
+            buyPriceCents: 10000,
+            device_id: 'DEV-1',
+            device_name: 'ماسح 1',
+            created_at: Date.now(),
+            status: 'pending',
+          },
+          {
+            id: 402,
+            event_id: 'EVT-402',
+            product_id: 22,
+            product_name: 'شاي المحل',
+            barcode: '613SH402',
+            location: 'shop',
+            session_id: 'SESS-S1',
+            session_name: 'جلسة المحل',
+            counted_quantity: 10,
+            current_stock: 10,
+            buyPriceCents: 8000,
+            device_id: 'DEV-1',
+            device_name: 'ماسح 1',
+            created_at: Date.now(),
+            status: 'pending',
+          },
+        ],
+        sessions: [
+          {
+            id: 'SESS-W1',
+            device_id: 'DEV-1',
+            name: 'جلسة المستودع',
+            location: 'warehouse',
+            count_mode: 'blind',
+            status: 'open',
+            started_at: 1700000000,
+          },
+        ],
+        failedEvents: [
+          {
+            event_id: 'EV-FAIL-RETRY',
+            device_id: 'DEV-1',
+            entity_id: '613FAIL',
+            error_message: 'TIMEOUT_ERR',
+            created_at: 1700000000,
+          },
+        ],
+      } as unknown as Awaited<ReturnType<typeof MobileAPI.getPendingCounts>>);
+
+      render(<MobileAuditReview lang="ar" />);
+
+      await waitFor(() => {
+        expect(screen.getByText('قهوة المستودع')).toBeDefined();
+        expect(screen.getByText('شاي المحل')).toBeDefined();
+      });
+
+      // Toggle expected stock setting
+      fireEvent.click(screen.getByRole('button', { name: /وضع الجرد بالهاتف/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /مساعد مسموح/i })).toBeDefined();
+      });
+
+      // Filters (location, session, conflicts)
+      const selects = screen.getAllByRole('combobox');
+      fireEvent.change(selects[0]!, { target: { value: 'warehouse' } });
+      expect(screen.queryByText('شاي المحل')).toBeNull();
+      fireEvent.change(selects[0]!, { target: { value: 'all' } });
+      fireEvent.change(selects[1]!, { target: { value: 'SESS-S1' } });
+      expect(screen.getByText('شاي المحل')).toBeDefined();
+      fireEvent.change(selects[1]!, { target: { value: 'all' } });
+
+      fireEvent.click(screen.getByRole('button', { name: /حالات التضارب فقط/i }));
+      expect(screen.queryByText('شاي المحل')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /حالات التضارب فقط/i }));
+
+      // Inline quantity edit & approve
+      const editBtns = screen.getAllByTitle('تعديل الكمية قبل الاعتماد');
+      fireEvent.click(editBtns[0]!);
+      const qtyInput = screen.getByDisplayValue('20');
+      fireEvent.change(qtyInput, { target: { value: '22' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'اعتماد' })[0]!);
+      await waitFor(() => {
+        expect(MobileAPI.approveCount).toHaveBeenCalledWith(401, { countedQuantity: 22 });
+      });
+
+      // Select all remaining & bulk-reject
+      const selectAllBox = screen.getByLabelText('تحديد جميع القراءات');
+      fireEvent.click(selectAllBox);
+      fireEvent.click(screen.getByRole('button', { name: /رفض المحدد/i }));
+      await waitFor(() => {
+        expect(bulkRejectCounts).toHaveBeenCalledWith([402]);
+      });
+
+      // Ghost items tab: link and create
+      fireEvent.click(screen.getByRole('button', { name: /أصناف مجهولة/i }));
+      await waitFor(() => {
+        expect(screen.getByText('جبن مقترح')).toBeDefined();
+      });
+
+      const targetInputs = screen.getAllByPlaceholderText('معرف منتج للربط (ID)');
+      fireEvent.change(targetInputs[0]!, { target: { value: '55' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'ربط بصنف' })[0]!);
+      await waitFor(() => {
+        expect(resolveGhostItem).toHaveBeenCalledWith(601, { action: 'link', targetProductId: 55 });
+      });
+
+      const priceInputs = screen.getAllByPlaceholderText('السعر (دج)');
+      fireEvent.change(priceInputs[0]!, { target: { value: '950' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'إنشاء منتج' })[0]!);
+      await waitFor(() => {
+        expect(resolveGhostItem).toHaveBeenCalledWith(602, {
+          action: 'create',
+          name: 'عسل طبيعي',
+          sellPriceCents: 95000,
+        });
+      });
+
+      // Failed events tab: retry
+      fireEvent.click(screen.getByRole('button', { name: /أحداث فاشلة/i }));
+      await waitFor(() => {
+        expect(screen.getByText('TIMEOUT_ERR')).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /إعادة المحاولة/i }));
+      await waitFor(() => {
+        expect(retrySyncEvent).toHaveBeenCalledWith('EV-FAIL-RETRY');
+      });
+    } finally {
+      delete m.bulkRejectCounts;
+      delete m.getGhostItems;
+      delete m.resolveGhostItem;
+      delete m.retrySyncEvent;
+      delete m.dismissSyncEvent;
+    }
+  });
 });

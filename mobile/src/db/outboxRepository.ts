@@ -42,6 +42,35 @@ export interface PersistedInventoryCountRow {
   dead_letter_reason: string | null;
   raw_barcode: string | null;
   note: string | null;
+  location?: string | null;
+  unit_resolved?: number | null;
+  pack_label?: string | null;
+}
+
+export interface PersistedAuditSessionRow {
+  id: string;
+  name: string;
+  zone: string | null;
+  location: 'shop' | 'warehouse';
+  count_mode: 'blind' | 'assisted';
+  status: 'open' | 'submitted' | 'closed' | 'cancelled';
+  started_at: number;
+  submitted_at: number | null;
+  closed_at: number | null;
+  notes: string | null;
+}
+
+export interface PersistedGhostItemRow {
+  id: string;
+  barcode: string;
+  session_id: string | null;
+  suggested_name: string | null;
+  suggested_price_cents: number | null;
+  counted_quantity: number | null;
+  image_base64: string | null;
+  notes: string | null;
+  status: string;
+  created_at: number;
 }
 
 const BACKOFF_STEPS_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
@@ -229,11 +258,17 @@ export async function getOutboxStats(): Promise<OutboxStats | null> {
 export async function syncInventoryCountsToSqlite(
   items: Array<{
     id: string;
+    sessionId?: string | null;
     barcode: string;
     quantity: number;
     timestamp: string;
     isSynced: boolean;
     deadLetterReason?: string;
+    rawBarcode?: string;
+    note?: string;
+    location?: 'shop' | 'warehouse';
+    unitResolved?: boolean;
+    packLabel?: string;
   }>
 ): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
@@ -243,20 +278,124 @@ export async function syncInventoryCountsToSqlite(
     for (const item of items) {
       await tx.runAsync(
         `INSERT INTO inventory_counts
-           (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, NULL)`,
+           (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note, location, unit_resolved, pack_label)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           item.id,
+          item.sessionId ?? null,
           item.barcode,
           item.quantity,
           item.timestamp,
           item.isSynced ? 1 : 0,
           item.deadLetterReason ?? null,
+          item.rawBarcode ?? null,
+          item.note ?? null,
+          item.location === 'warehouse' ? 'warehouse' : 'shop',
+          item.unitResolved ? 1 : 0,
+          item.packLabel ?? null,
         ]
       );
     }
   });
   return true;
+}
+
+export async function saveAuditSessionsToSqlite(
+  sessions: Array<{
+    id: string;
+    name: string;
+    zone?: string | null;
+    location: 'shop' | 'warehouse';
+    countMode: 'blind' | 'assisted';
+    status: 'open' | 'submitted' | 'closed' | 'cancelled';
+    startedAt: number;
+    submittedAt?: number | null;
+    closedAt?: number | null;
+    notes?: string | null;
+  }>
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync('DELETE FROM audit_sessions');
+    for (const sess of sessions) {
+      await tx.runAsync(
+        `INSERT INTO audit_sessions
+           (id, name, zone, location, count_mode, status, started_at, submitted_at, closed_at, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sess.id,
+          sess.name,
+          sess.zone ?? null,
+          sess.location === 'warehouse' ? 'warehouse' : 'shop',
+          sess.countMode === 'assisted' ? 'assisted' : 'blind',
+          sess.status || 'open',
+          Math.floor(sess.startedAt),
+          sess.submittedAt ? Math.floor(sess.submittedAt) : null,
+          sess.closedAt ? Math.floor(sess.closedAt) : null,
+          sess.notes ?? null,
+        ]
+      );
+    }
+  });
+  return true;
+}
+
+export async function loadAuditSessionsFromSqlite(): Promise<PersistedAuditSessionRow[] | null> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  return driver.getAllAsync<PersistedAuditSessionRow>(
+    'SELECT * FROM audit_sessions ORDER BY started_at DESC'
+  );
+}
+
+export async function saveGhostItemsToSqlite(
+  items: Array<{
+    id: string;
+    barcode: string;
+    sessionId?: string | null;
+    suggestedName?: string | null;
+    suggestedPriceCents?: number | null;
+    countedQuantity?: number | null;
+    imageBase64?: string | null;
+    notes?: string | null;
+    status: string;
+    createdAt: number;
+  }>
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync('DELETE FROM ghost_items_local');
+    for (const g of items) {
+      await tx.runAsync(
+        `INSERT INTO ghost_items_local
+           (id, barcode, session_id, suggested_name, suggested_price_cents, counted_quantity, image_base64, notes, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          g.id,
+          g.barcode,
+          g.sessionId ?? null,
+          g.suggestedName ?? null,
+          typeof g.suggestedPriceCents === 'number' ? Math.round(g.suggestedPriceCents) : null,
+          typeof g.countedQuantity === 'number' ? Number(g.countedQuantity.toFixed(3)) : null,
+          g.imageBase64 ?? null,
+          g.notes ?? null,
+          g.status || 'pending',
+          Math.floor(g.createdAt),
+        ]
+      );
+    }
+  });
+  return true;
+}
+
+export async function loadGhostItemsFromSqlite(): Promise<PersistedGhostItemRow[] | null> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  return driver.getAllAsync<PersistedGhostItemRow>(
+    'SELECT * FROM ghost_items_local ORDER BY created_at DESC'
+  );
 }
 
 export async function loadInventoryCountsFromSqlite(): Promise<

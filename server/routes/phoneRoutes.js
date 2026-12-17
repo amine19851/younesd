@@ -325,18 +325,69 @@ router.post('/phone/ocr-drafts/:id/status', requireRole('admin', 'manager'), (re
   }
 });
 
-router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
+function requireGhostItemPostAuth(req, res, next) {
+  if (req.headers?.['x-device-id'] && req.headers?.['x-device-token']) {
+    const auth = resolveDeviceFromRequest(db, req);
+    if (!auth.ok) {
+      return res
+        .status(auth.status)
+        .json({ success: false, ...(auth.code ? { code: auth.code } : {}), error: auth.error });
+    }
+    req.mobileDevice = auth.device;
+    touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
+    return next();
+  }
+  return requireRole('admin', 'manager', 'cashier')(req, res, next);
+}
+
+router.post('/ghost-items', mobileDeviceAuthLimiter, requireGhostItemPostAuth, (req, res) => {
   try {
-    const { barcode, imageBase64, createdAt } = req.body;
+    const {
+      barcode,
+      imageBase64,
+      createdAt,
+      sessionId,
+      suggestedName,
+      suggestedPriceCents,
+      countedQuantity,
+      notes,
+    } = req.body || {};
+    const cleanBarcode = String(barcode || '').trim();
+    if (!cleanBarcode) {
+      return res.status(400).json({ error: 'barcode is required' });
+    }
+    const devId = req.mobileDevice?.device_id || req.body?.device_id || null;
+    const cleanPriceCents =
+      typeof suggestedPriceCents === 'number' &&
+      Number.isFinite(suggestedPriceCents) &&
+      suggestedPriceCents >= 0
+        ? Math.round(suggestedPriceCents)
+        : null;
+    const cleanQty =
+      typeof countedQuantity === 'number' &&
+      Number.isFinite(countedQuantity) &&
+      countedQuantity >= 0
+        ? Number(countedQuantity.toFixed(3))
+        : null;
     const stmt = db.prepare(
-      `INSERT INTO ghost_items (barcode, imageBase64, createdAt) VALUES (?, ?, ?)`
+      `INSERT INTO ghost_items (
+         barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, createdAt
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const info = stmt.run(
-      barcode || '',
+      cleanBarcode,
       imageBase64 || null,
+      devId,
+      typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null,
+      typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : null,
+      typeof suggestedName === 'string' && suggestedName.trim()
+        ? suggestedName.trim().slice(0, 160)
+        : null,
+      cleanPriceCents,
+      cleanQty,
       createdAt || new Date().toISOString()
     );
-    res.json({ id: info.lastInsertRowid, barcode, status: 'pending' });
+    res.json({ id: info.lastInsertRowid, barcode: cleanBarcode, status: 'pending' });
   } catch (err) {
     sendInternalError(res, err, 'phoneRoutes /ghost-items');
   }
@@ -344,14 +395,184 @@ router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
 
 router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   try {
+    const requestedStatus =
+      typeof req.query?.status === 'string' &&
+      ['pending', 'resolved', 'dismissed'].includes(req.query.status)
+        ? req.query.status
+        : 'pending';
     const rows = db
       .prepare(
-        `SELECT id, barcode, createdAt, status FROM ghost_items WHERE status = 'pending' ORDER BY createdAt DESC`
+        `SELECT g.id, g.barcode, g.imageBase64, g.device_id, d.device_name,
+                g.session_id, g.notes, g.suggested_name, g.suggested_price_cents,
+                g.counted_quantity, g.resolved_product_id, g.resolved_at, g.resolved_by,
+                g.status, g.createdAt
+         FROM ghost_items g
+         LEFT JOIN mobile_devices d ON d.device_id = g.device_id
+         WHERE g.status = ?
+         ORDER BY g.createdAt DESC, g.id DESC
+         LIMIT 100`
       )
-      .all();
+      .all(requestedStatus);
     res.json(rows);
   } catch (err) {
     sendInternalError(res, err, 'phoneRoutes /ghost-items');
+  }
+});
+
+router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const ghostId = Number(req.params.id);
+    if (!Number.isInteger(ghostId) || ghostId <= 0) {
+      return res.status(400).json({ error: 'Invalid ghost item id' });
+    }
+    const { action, targetProductId, name, sellPriceCents, buyPriceCents, category } =
+      req.body || {};
+    if (!['link', 'create', 'dismiss'].includes(action)) {
+      return res.status(400).json({ error: 'action must be link, create, or dismiss' });
+    }
+    const actor = req.user?.username || req.user?.fullName || 'admin';
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const outcome = db.transaction(() => {
+      const ghost = db.prepare('SELECT * FROM ghost_items WHERE id = ?').get(ghostId);
+      if (!ghost) return { ok: false, status: 404, error: 'Ghost item not found' };
+      if (ghost.status !== 'pending') {
+        return { ok: false, status: 409, error: `Ghost item is already ${ghost.status}` };
+      }
+
+      if (action === 'dismiss') {
+        db.prepare(
+          "UPDATE ghost_items SET status = 'dismissed', resolved_at = ?, resolved_by = ? WHERE id = ?"
+        ).run(nowSec, actor, ghostId);
+        appendFromActor(db, {
+          actor,
+          action: 'GHOST_ITEM_DISMISSED',
+          entityType: 'ghost_item',
+          entityId: ghostId,
+          ip: req.ip || null,
+          details: { barcode: ghost.barcode },
+        });
+        return { ok: true, resolved: true, action: 'dismiss' };
+      }
+
+      if (action === 'link') {
+        const prodId = Number(targetProductId);
+        if (!Number.isInteger(prodId) || prodId <= 0) {
+          return { ok: false, status: 400, error: 'Valid targetProductId is required for link' };
+        }
+        const product = db
+          .prepare(
+            "SELECT id, name, barcode, metadata FROM products WHERE id = ? AND (status IS NULL OR status != 'deleted')"
+          )
+          .get(prodId);
+        if (!product) return { ok: false, status: 404, error: 'Target product not found' };
+
+        const meta = safeParseJson(product.metadata, {});
+        const existingAdditional = Array.isArray(meta.additionalBarcodes)
+          ? meta.additionalBarcodes.filter(b => typeof b === 'string' && b.trim())
+          : [];
+        if (
+          ghost.barcode &&
+          ghost.barcode !== product.barcode &&
+          !existingAdditional.includes(ghost.barcode)
+        ) {
+          existingAdditional.push(ghost.barcode);
+        }
+        meta.additionalBarcodes = existingAdditional;
+        db.prepare(
+          "UPDATE products SET metadata = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(JSON.stringify(meta), prodId);
+        db.prepare(
+          "UPDATE ghost_items SET status = 'resolved', resolved_product_id = ?, resolved_at = ?, resolved_by = ? WHERE id = ?"
+        ).run(prodId, nowSec, actor, ghostId);
+
+        appendFromActor(db, {
+          actor,
+          action: 'GHOST_ITEM_LINKED',
+          entityType: 'ghost_item',
+          entityId: ghostId,
+          ip: req.ip || null,
+          details: { barcode: ghost.barcode, targetProductId: prodId },
+        });
+        return { ok: true, resolved: true, action: 'link', productId: prodId };
+      }
+
+      // action === 'create'
+      const cleanName = String(name || ghost.suggested_name || '').trim();
+      if (!cleanName) {
+        return { ok: false, status: 400, error: 'Product name is required to create product' };
+      }
+      const cleanSellCents =
+        sellPriceCents !== undefined && sellPriceCents !== null
+          ? Math.round(Number(sellPriceCents))
+          : Math.round(Number(ghost.suggested_price_cents || 0));
+      const cleanBuyCents =
+        buyPriceCents !== undefined && buyPriceCents !== null
+          ? Math.round(Number(buyPriceCents))
+          : 0;
+      if (
+        !Number.isFinite(cleanSellCents) ||
+        cleanSellCents < 0 ||
+        !Number.isFinite(cleanBuyCents) ||
+        cleanBuyCents < 0
+      ) {
+        return { ok: false, status: 400, error: 'Prices must be non-negative integer cents' };
+      }
+      if (ghost.barcode) {
+        const dup = db
+          .prepare(
+            "SELECT id FROM products WHERE barcode = ? AND (status IS NULL OR status != 'deleted')"
+          )
+          .get(ghost.barcode);
+        if (dup) {
+          return { ok: false, status: 409, error: 'A product with this barcode already exists' };
+        }
+      }
+
+      const sellWhole = cleanSellCents / 100;
+      const buyWhole = cleanBuyCents / 100;
+      const insertProd = db
+        .prepare(
+          `INSERT INTO products (
+             name, barcode, category, buyPrice, sellPrice, buyPriceCents, sellPriceCents,
+             shopStock, warehouseStock, status, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'out', datetime('now'))`
+        )
+        .run(
+          cleanName,
+          ghost.barcode || null,
+          typeof category === 'string' && category.trim() ? category.trim() : 'أخرى',
+          buyWhole,
+          sellWhole,
+          cleanBuyCents,
+          cleanSellCents
+        );
+      const newProductId = Number(insertProd.lastInsertRowid);
+      db.prepare(
+        "UPDATE ghost_items SET status = 'resolved', resolved_product_id = ?, resolved_at = ?, resolved_by = ? WHERE id = ?"
+      ).run(newProductId, nowSec, actor, ghostId);
+
+      appendFromActor(db, {
+        actor,
+        action: 'GHOST_ITEM_CREATED_PRODUCT',
+        entityType: 'ghost_item',
+        entityId: ghostId,
+        ip: req.ip || null,
+        details: {
+          barcode: ghost.barcode,
+          productId: newProductId,
+          sellPriceCents: cleanSellCents,
+        },
+      });
+      return { ok: true, resolved: true, action: 'create', productId: newProductId };
+    })();
+
+    if (!outcome.ok) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
+    return res.json({ success: true, ...outcome });
+  } catch (err) {
+    return sendInternalError(res, err, 'POST /ghost-items/:id/resolve');
   }
 });
 

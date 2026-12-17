@@ -5,12 +5,11 @@ const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
-const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
-const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
-const { reconcileBatchesAfterStockChange } = require('../services/costingService');
-const { getNowAlgiersStamp } = require('../utils/time');
+const { findProductByBarcode } = require('../services/mobileCountService');
+const { applyApprovedMobileCount } = require('../services/mobileCountApprovalService');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('../services/auditLog.service');
+const { toCents } = require('../money');
 
 const {
   mobileDeviceAuthLimiter,
@@ -298,54 +297,114 @@ router.post(
   }
 );
 
-// GET /api/mobile/counts/pending — get all pending mobile counts for desktop review
+// GET /api/mobile/counts/pending — get all pending mobile counts, sessions & failed sync events
 router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
   try {
-    // Ensure any newly pushed sync_events are processed before reading pending_mobile_counts
+    // Flush ALL newly pushed sync_events before reading pending_mobile_counts (bounded to 5000 events)
     if (hasTable(db, 'sync_events')) {
       const {
         fetchAndLockPendingEvents,
         processSyncEvent,
       } = require('../services/mobileSyncProcessorService');
-      const pendingEvents = fetchAndLockPendingEvents(50);
-      for (const ev of pendingEvents) {
-        processSyncEvent(ev);
+      for (let batchIdx = 0; batchIdx < 25; batchIdx++) {
+        const pendingEvents = fetchAndLockPendingEvents(200);
+        if (pendingEvents.length === 0) break;
+        for (const ev of pendingEvents) {
+          processSyncEvent(ev);
+        }
       }
     }
 
     const selectBaseline = hasColumn(db, 'pending_mobile_counts', 'baseline_stock')
       ? ', c.baseline_stock'
       : '';
+    const hasSessionCols = hasColumn(db, 'pending_mobile_counts', 'session_id');
+    const hasSessionsTable = hasTable(db, 'mobile_audit_sessions');
+    const selectSessionCols = hasSessionCols
+      ? ", c.session_id, COALESCE(c.location, 'shop') AS location, COALESCE(c.scan_mode, 'audit') AS scan_mode, c.raw_barcode, c.note, c.updated_at"
+      : ", NULL AS session_id, 'shop' AS location, 'audit' AS scan_mode, NULL AS raw_barcode, NULL AS note, NULL AS updated_at";
+    const sessionJoin =
+      hasSessionCols && hasSessionsTable
+        ? 'LEFT JOIN mobile_audit_sessions s ON s.id = c.session_id'
+        : '';
+    const selectSessionMeta =
+      hasSessionCols && hasSessionsTable
+        ? ', s.name AS session_name, s.zone AS session_zone, s.location AS session_location, s.status AS session_status'
+        : ', NULL AS session_name, NULL AS session_zone, NULL AS session_location, NULL AS session_status';
+    const currentStockExpr = hasSessionCols
+      ? "CASE WHEN COALESCE(c.location, 'shop') = 'warehouse' THEN p.warehouseStock ELSE p.shopStock END"
+      : 'p.shopStock';
+
     const counts = db
       .prepare(
         `
-      SELECT 
+      SELECT
         c.id, c.event_id, c.device_id, d.device_name,
-        c.barcode, p.id as product_id, p.name as product_name,
-        p.shopStock as current_stock, c.counted_quantity${selectBaseline},
+        c.barcode, p.id AS product_id, p.name AS product_name,
+        p.buyPriceCents, p.buyPrice, p.shopStock, p.warehouseStock,
+        ${currentStockExpr} AS current_stock, c.counted_quantity${selectBaseline}${selectSessionCols}${selectSessionMeta},
         c.status, c.created_at
       FROM pending_mobile_counts c
       LEFT JOIN products p ON (p.status IS NULL OR p.status != 'deleted') AND (p.barcode = c.barcode OR p.wholesaleBarcode = c.barcode)
       LEFT JOIN mobile_devices d ON d.device_id = c.device_id
+      ${sessionJoin}
       WHERE c.status = 'pending'
-      ORDER BY c.created_at DESC
+      ORDER BY c.created_at DESC, c.id DESC
     `
       )
       .all();
 
-    // Enrich any counts unlinked by primary/wholesale barcode with additionalBarcodes metadata
+    // Enrich any counts unlinked by primary/wholesale barcode & compute buyPriceCents + stale conflict hints
     counts.forEach(c => {
       if (!c.product_id && c.barcode) {
         const matched = findProductByBarcode(db, c.barcode);
         if (matched) {
           c.product_id = matched.id;
           c.product_name = matched.name;
-          c.current_stock = matched.shopStock;
+          c.shopStock = matched.shopStock;
+          c.warehouseStock = matched.warehouseStock;
+          c.current_stock = c.location === 'warehouse' ? matched.warehouseStock : matched.shopStock;
+          c.buyPriceCents =
+            matched.buyPriceCents != null ? matched.buyPriceCents : toCents(matched.buyPrice || 0);
         }
+      } else if (c.product_id) {
+        c.buyPriceCents = c.buyPriceCents != null ? c.buyPriceCents : toCents(c.buyPrice || 0);
       }
+      c.is_stale_hint = Boolean(
+        c.baseline_stock !== null &&
+        c.baseline_stock !== undefined &&
+        c.current_stock !== null &&
+        c.current_stock !== undefined &&
+        Math.abs(Number(c.baseline_stock) - Number(c.current_stock)) > 1e-6
+      );
     });
 
-    res.json({ success: true, counts });
+    const failedEvents = hasTable(db, 'sync_events')
+      ? db
+          .prepare(
+            `SELECT e.event_id, e.device_id, d.device_name, e.entity_type, e.entity_id, e.action, e.payload, e.error_message, e.created_at
+             FROM sync_events e
+             LEFT JOIN mobile_devices d ON d.device_id = e.device_id
+             WHERE e.sync_status = 'failed'
+             ORDER BY e.created_at DESC
+             LIMIT 100`
+          )
+          .all()
+      : [];
+
+    const sessions = hasSessionsTable
+      ? db
+          .prepare(
+            `SELECT s.*, d.device_name
+             FROM mobile_audit_sessions s
+             LEFT JOIN mobile_devices d ON d.device_id = s.device_id
+             ORDER BY s.started_at DESC
+             LIMIT 50`
+          )
+          .all()
+      : [];
+
+    res.json({ success: true, counts, failedEvents, sessions });
   } catch (error) {
     sendInternalError(res, error, 'GET /mobile/counts/pending');
   }
@@ -419,35 +478,9 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
     const missingIds = [];
     const missingBarcodes = [];
     const approvedCountIds = [];
+    const actor = req.user?.username || req.user?.fullName || 'admin';
 
     db.transaction(() => {
-      const dbModule = require('../db');
-      const { toCents, fromCents, mulCents } = require('../money');
-      const { ceilToDinarCents } = require('../settlementRounding');
-      const nowStr = getNowAlgiersStamp();
-
-      const updateCountStmt = db.prepare(
-        `UPDATE pending_mobile_counts 
-         SET status = 'approved', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
-         WHERE id = ? AND status = 'pending'`
-      );
-
-      const updateProductStmt = db.prepare(
-        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
-      );
-
-      const insertAdjustmentStmt = hasTable(db, 'inventory_adjustments')
-        ? db.prepare(
-            `INSERT INTO inventory_adjustments
-              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
-          )
-        : null;
-
-      const insertLedgerStmt = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      );
-
       for (const countRow of pendingRows) {
         const product = findProductByBarcode(db, countRow.barcode);
         if (!product) {
@@ -456,173 +489,28 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
           continue;
         }
 
-        if (!forceApprove) {
-          const staleCheck = detectStaleMobileCount(db, countRow, product);
-          if (staleCheck.stale) {
-            staleIds.push(countRow.id);
-            continue;
-          }
-        }
-
-        const updateRes = updateCountStmt.run(countRow.id);
-        if (updateRes.changes === 0) {
-          continue;
-        }
-
-        approvedCountIds.push(countRow.id);
-        approvedProductIds.push(product.id);
-
-        const oldShop = product.shopStock || 0;
-        const oldWarehouse = product.warehouseStock || 0;
-        const diff = countRow.counted_quantity - oldShop;
-        const nextTotal = countRow.counted_quantity + oldWarehouse;
-        const minThreshold =
-          product.minStock != null && product.minStock > 0 ? product.minStock : 10;
-        const newStatus = nextTotal <= 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
-
-        updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
-
-        if (diff > 0) {
-          restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
-        } else if (diff < 0) {
-          deductBatchFEFO(db, product.id, Math.abs(diff), {
-            allowExpired: true,
-            location: 'shop',
-          });
-        }
-        reconcileBatchesAfterStockChange(db, {
-          productId: product.id,
-          newShopStock: countRow.counted_quantity,
-          newWarehouseStock: oldWarehouse,
+        const applied = applyApprovedMobileCount({
+          db,
+          countRow,
+          product,
+          actor,
+          forceApprove,
+          sourceLabel: 'Mobile Bulk Count Approval',
         });
 
-        if (diff !== 0) {
-          const valuationRateCents =
-            product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
-          const rawValueDiffCents = mulCents(valuationRateCents, diff);
-          const wholeDinarValueDiffCents =
-            rawValueDiffCents === 0
-              ? 0
-              : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
-          const valueDiff = fromCents(wholeDinarValueDiffCents);
-
-          if (insertAdjustmentStmt) {
-            insertAdjustmentStmt.run(
-              product.id,
-              oldShop,
-              oldWarehouse,
-              countRow.counted_quantity,
-              oldWarehouse,
-              diff,
-              0,
-              valueDiff,
-              wholeDinarValueDiffCents,
-              `جرد هاتف جماعي (${countRow.device_id})`,
-              req.user?.username || 'admin',
-              `MOB-SESSION-${countRow.device_id}`,
-              `MOB-COUNT-${countRow.id}`
-            );
-          }
-
-          if (typeof dbModule.recordStockLedgerEntry === 'function') {
-            dbModule.recordStockLedgerEntry(db, {
-              productId: product.id,
-              location: 'shop',
-              qtyChange: diff,
-              valuationRateCents,
-              voucherType: 'Stock Reconciliation',
-              voucherRef: `MOB-COUNT-${countRow.id}`,
-              createdBy: req.user?.username || 'admin',
-            });
-          }
-
-          if (valueDiff !== 0) {
-            const docRef = `MOB-COUNT-${countRow.id}`;
-            const absValue = Math.abs(valueDiff);
-            const absValueCents = Math.abs(wholeDinarValueDiffCents);
-            const ledUid = crypto.randomUUID();
-            if (hasTable(db, 'documents')) {
-              const docDetails = JSON.stringify({
-                source: 'Mobile Bulk Count Approval',
-                productId: product.id,
-                deviceId: countRow.device_id,
-                oldShop,
-                counted: countRow.counted_quantity,
-                diff,
-                direction: valueDiff > 0 ? 'increase' : 'decrease',
-              });
-              const docMeta = JSON.stringify({
-                voucherType: 'Stock Reconciliation',
-                productId: product.id,
-                mobileCountId: countRow.id,
-              });
-              if (hasColumn(db, 'documents', 'amountCents')) {
-                db.prepare(
-                  `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-                   VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
-                ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
-              } else {
-                db.prepare(
-                  `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
-                   VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
-                ).run(docRef, nowStr, absValue, docDetails, docMeta);
-              }
-            }
-
-            if (valueDiff < 0) {
-              insertLedgerStmt.run(
-                `LED-${ledUid}-${countRow.id}-SHR`,
-                nowStr,
-                'Inventory Shrinkage',
-                absValue,
-                0,
-                absValueCents,
-                0,
-                'تسوية نقص جرد موبايل',
-                docRef
-              );
-              insertLedgerStmt.run(
-                `LED-${ledUid}-${countRow.id}-INV`,
-                nowStr,
-                'Inventory',
-                0,
-                absValue,
-                0,
-                absValueCents,
-                'تسوية نقص جرد موبايل',
-                docRef
-              );
-            } else {
-              insertLedgerStmt.run(
-                `LED-${ledUid}-${countRow.id}-INV`,
-                nowStr,
-                'Inventory',
-                absValue,
-                0,
-                absValueCents,
-                0,
-                'تسوية زيادة جرد موبايل',
-                docRef
-              );
-              insertLedgerStmt.run(
-                `LED-${ledUid}-${countRow.id}-GAIN`,
-                nowStr,
-                'Inventory Gain',
-                0,
-                absValue,
-                0,
-                absValueCents,
-                'تسوية زيادة جرد موبايل',
-                docRef
-              );
-            }
-          }
+        if (applied.stale) {
+          staleIds.push(countRow.id);
+          continue;
+        }
+        if (applied.ok) {
+          approvedCountIds.push(applied.countId);
+          approvedProductIds.push(applied.productId);
         }
       }
 
       if (approvedCountIds.length > 0) {
         appendFromActor(db, {
-          actor: req.user?.username || req.user?.fullName || 'system',
+          actor,
           action: 'MOBILE_COUNT_BULK_APPROVED',
           entityType: 'mobile_count_batch',
           entityId: approvedCountIds.join(','),
@@ -674,11 +562,79 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
   }
 });
 
-// POST /api/mobile/counts/:id/approve — approve pending count and apply inventory adjustment
+// POST /api/mobile/counts/bulk-reject — reject multiple pending counts in one atomic transaction
+router.post('/counts/bulk-reject', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds)) {
+      return res.status(400).json({ error: 'ids must be an array', code: 'INVALID_COUNT_IDS' });
+    }
+    const cleanIds = [];
+    for (const rawId of rawIds) {
+      const n = Number(rawId);
+      if (!Number.isInteger(n) || n <= 0) {
+        return res
+          .status(400)
+          .json({ error: 'ids must contain positive integers only', code: 'INVALID_COUNT_IDS' });
+      }
+      cleanIds.push(n);
+    }
+    const uniqueIds = Array.from(new Set(cleanIds));
+    if (uniqueIds.length === 0) {
+      return res.json({ success: true, rejectedCount: 0, rejectedIds: [] });
+    }
+
+    const actor = req.user?.username || req.user?.fullName || 'admin';
+    const rejectedIds = db.transaction(() => {
+      const placeholders = uniqueIds.map(() => '?').join(',');
+      const pending = db
+        .prepare(
+          `SELECT id FROM pending_mobile_counts WHERE id IN (${placeholders}) AND status = 'pending'`
+        )
+        .all(...uniqueIds)
+        .map(r => r.id);
+      if (pending.length === 0) return [];
+
+      const updatePlaceholders = pending.map(() => '?').join(',');
+      db.prepare(
+        `UPDATE pending_mobile_counts
+            SET status = 'rejected', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+          WHERE id IN (${updatePlaceholders}) AND status = 'pending'`
+      ).run(...pending);
+
+      appendFromActor(db, {
+        actor,
+        action: 'MOBILE_COUNT_BULK_REJECTED',
+        entityType: 'mobile_count_batch',
+        entityId: pending.join(','),
+        ip: req.ip,
+        details: { rejectedCount: pending.length, rejectedIds: pending },
+      });
+      return pending;
+    })();
+
+    try {
+      require('./ioShim').io.emit('mobile_counts_updated', {
+        action: 'bulk_rejected',
+        ids: rejectedIds,
+      });
+    } catch {
+      // non-fatal
+    }
+
+    return res.json({ success: true, rejectedCount: rejectedIds.length, rejectedIds });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/counts/bulk-reject');
+  }
+});
+
+// POST /api/mobile/counts/:id/approve — approve pending count (shop or warehouse) and apply inventory adjustment
 router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const forceApprove = req.body?.force === true;
+    const countedQuantityOverride = req.body?.countedQuantity;
+    const actor = req.user?.username || req.user?.fullName || 'admin';
     let approvedProductId = null;
     let countedQuantity = 0;
 
@@ -696,214 +652,52 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
       }
 
       const product = findProductByBarcode(db, countRow.barcode);
-
       if (!product) {
         const err = new Error(`Product with barcode ${countRow.barcode} not found`);
         err.statusCode = 404;
         throw err;
       }
 
-      if (!forceApprove) {
-        const staleCheck = detectStaleMobileCount(db, countRow, product);
-        if (staleCheck.stale) {
-          const err = new Error(
-            `تعارض جرد الهاتف: تم تسجيل حركة مخزون (${staleCheck.latestMovement?.voucher_type || 'تغيير رصيد'}) بعد وقت العدّ؛ يرجى إعادة الجرد أو تأكيد التجاوز`
-          );
-          err.statusCode = 409;
-          err.code = 'STALE_MOBILE_COUNT';
-          err.details = staleCheck;
-          throw err;
-        }
+      const applied = applyApprovedMobileCount({
+        db,
+        countRow,
+        product,
+        actor,
+        forceApprove,
+        countedQuantityOverride,
+        sourceLabel: 'Mobile Count Approval',
+      });
+
+      if (applied.stale) {
+        const err = new Error(
+          `تعارض جرد الهاتف: تم تسجيل حركة مخزون (${applied.staleCheck.latestMovement?.voucher_type || 'تغيير رصيد'}) بعد وقت العدّ؛ يرجى إعادة الجرد أو تأكيد التجاوز`
+        );
+        err.statusCode = 409;
+        err.code = 'STALE_MOBILE_COUNT';
+        err.details = applied.staleCheck;
+        throw err;
       }
-
-      const updateResult = db
-        .prepare(
-          `UPDATE pending_mobile_counts 
-           SET status = 'approved', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
-           WHERE id = ? AND status = 'pending'`
-        )
-        .run(id);
-
-      if (updateResult.changes === 0) {
+      if (!applied.ok) {
         const err = new Error('Count record is already processed or not pending');
         err.statusCode = 409;
         throw err;
       }
 
-      approvedProductId = product.id;
-      countedQuantity = countRow.counted_quantity;
-
-      const oldShop = product.shopStock || 0;
-      const oldWarehouse = product.warehouseStock || 0;
-      const diff = countRow.counted_quantity - oldShop;
-      const nextTotal = countRow.counted_quantity + oldWarehouse;
-      const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
-      const newStatus = nextTotal <= 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
-      db.prepare(
-        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(countRow.counted_quantity, newStatus, product.id);
-
-      if (diff > 0) {
-        restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
-      } else if (diff < 0) {
-        deductBatchFEFO(db, product.id, Math.abs(diff), {
-          allowExpired: true,
-          location: 'shop',
-        });
-      }
-      reconcileBatchesAfterStockChange(db, {
-        productId: product.id,
-        newShopStock: countRow.counted_quantity,
-        newWarehouseStock: oldWarehouse,
-      });
-
-      // Record inventory adjustment in stock_ledger, inventory_adjustments, and ledger if there is a difference
-      if (diff !== 0) {
-        const dbModule = require('../db');
-        const { toCents, fromCents, mulCents } = require('../money');
-        const { ceilToDinarCents } = require('../settlementRounding');
-        const valuationRateCents =
-          product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
-        const rawValueDiffCents = mulCents(valuationRateCents, diff);
-        const wholeDinarValueDiffCents =
-          rawValueDiffCents === 0
-            ? 0
-            : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
-        const valueDiff = fromCents(wholeDinarValueDiffCents);
-
-        if (hasTable(db, 'inventory_adjustments')) {
-          db.prepare(
-            `INSERT INTO inventory_adjustments
-              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
-          ).run(
-            product.id,
-            oldShop,
-            oldWarehouse,
-            countRow.counted_quantity,
-            oldWarehouse,
-            diff,
-            0,
-            valueDiff,
-            wholeDinarValueDiffCents,
-            `جرد هاتف (${countRow.device_id})`,
-            req.user?.username || 'admin',
-            `MOB-SESSION-${countRow.device_id}`,
-            `MOB-COUNT-${id}`
-          );
-        }
-
-        if (typeof dbModule.recordStockLedgerEntry === 'function') {
-          dbModule.recordStockLedgerEntry(db, {
-            productId: product.id,
-            location: 'shop',
-            qtyChange: diff,
-            valuationRateCents,
-            voucherType: 'Stock Reconciliation',
-            voucherRef: `MOB-COUNT-${id}`,
-            createdBy: req.user?.username || 'admin',
-          });
-        }
-
-        if (valueDiff !== 0) {
-          const nowStr = getNowAlgiersStamp();
-          const ledUid = crypto.randomUUID();
-          const docRef = `MOB-COUNT-${id}`;
-          const absValue = Math.abs(valueDiff);
-          const absValueCents = Math.abs(wholeDinarValueDiffCents);
-
-          const insertLedger = db.prepare(
-            'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-
-          if (hasTable(db, 'documents')) {
-            const docDetails = JSON.stringify({
-              source: 'Mobile Count Approval',
-              productId: product.id,
-              deviceId: countRow.device_id,
-              oldShop,
-              counted: countRow.counted_quantity,
-              diff,
-              direction: valueDiff > 0 ? 'increase' : 'decrease',
-            });
-            const docMeta = JSON.stringify({
-              voucherType: 'Stock Reconciliation',
-              productId: product.id,
-              mobileCountId: Number(id),
-            });
-            if (hasColumn(db, 'documents', 'amountCents')) {
-              db.prepare(
-                `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-                 VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
-              ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
-            } else {
-              db.prepare(
-                `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
-                 VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
-              ).run(docRef, nowStr, absValue, docDetails, docMeta);
-            }
-          }
-
-          if (valueDiff < 0) {
-            insertLedger.run(
-              `LED-${ledUid}-${id}-SHR`,
-              nowStr,
-              'Inventory Shrinkage',
-              absValue,
-              0,
-              absValueCents,
-              0,
-              'تسوية نقص جرد موبايل',
-              docRef
-            );
-            insertLedger.run(
-              `LED-${ledUid}-${id}-INV`,
-              nowStr,
-              'Inventory',
-              0,
-              absValue,
-              0,
-              absValueCents,
-              'تسوية نقص جرد موبايل',
-              docRef
-            );
-          } else {
-            insertLedger.run(
-              `LED-${ledUid}-${id}-INV`,
-              nowStr,
-              'Inventory',
-              absValue,
-              0,
-              absValueCents,
-              0,
-              'تسوية زيادة جرد موبايل',
-              docRef
-            );
-            insertLedger.run(
-              `LED-${ledUid}-${id}-GAIN`,
-              nowStr,
-              'Inventory Gain',
-              0,
-              absValue,
-              0,
-              absValueCents,
-              'تسوية زيادة جرد موبايل',
-              docRef
-            );
-          }
-        }
-      }
+      approvedProductId = applied.productId;
+      countedQuantity = applied.countedQuantity;
 
       appendFromActor(db, {
-        actor: req.user?.username || req.user?.fullName || 'system',
+        actor,
         action: 'MOBILE_COUNT_APPROVED',
         entityType: 'pending_mobile_count',
         entityId: id,
         ip: req.ip,
         details: {
           productId: approvedProductId,
+          location: applied.location,
           countedQuantity,
           forceApprove,
+          adjustedOverride: countedQuantityOverride !== undefined,
         },
       });
     })();
@@ -926,6 +720,9 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
       product: updatedProduct || null,
     });
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ error: error.message });
+    }
     if (error.statusCode === 404) {
       return res.status(404).json({ error: error.message });
     }
@@ -937,6 +734,62 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), lockDateGuar
       });
     }
     sendInternalError(res, error, 'POST /mobile/counts/:id/approve');
+  }
+});
+
+router.post('/sync-events/:eventId/retry', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const eventId = String(req.params.eventId || '').trim();
+    const actor = req.user?.username || req.user?.fullName || 'admin';
+    const result = db.transaction(() => {
+      const ev = db
+        .prepare('SELECT event_id, sync_status FROM sync_events WHERE event_id = ?')
+        .get(eventId);
+      if (!ev) return { ok: false, status: 404, error: 'Sync event not found' };
+      db.prepare(
+        "UPDATE sync_events SET sync_status = 'pending', error_message = NULL, processed_at = NULL WHERE event_id = ?"
+      ).run(eventId);
+      appendFromActor(db, {
+        actor,
+        action: 'MOBILE_SYNC_EVENT_RETRIED',
+        entityType: 'sync_event',
+        entityId: eventId,
+        ip: req.ip,
+      });
+      return { ok: true };
+    })();
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    return res.json({ success: true, eventId });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/sync-events/:eventId/retry');
+  }
+});
+
+router.post('/sync-events/:eventId/dismiss', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const eventId = String(req.params.eventId || '').trim();
+    const actor = req.user?.username || req.user?.fullName || 'admin';
+    const result = db.transaction(() => {
+      const ev = db
+        .prepare('SELECT event_id, sync_status FROM sync_events WHERE event_id = ?')
+        .get(eventId);
+      if (!ev) return { ok: false, status: 404, error: 'Sync event not found' };
+      db.prepare(
+        "UPDATE sync_events SET sync_status = 'dismissed', processed_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE event_id = ?"
+      ).run(eventId);
+      appendFromActor(db, {
+        actor,
+        action: 'MOBILE_SYNC_EVENT_DISMISSED',
+        entityType: 'sync_event',
+        entityId: eventId,
+        ip: req.ip,
+      });
+      return { ok: true };
+    })();
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    return res.json({ success: true, eventId });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/sync-events/:eventId/dismiss');
   }
 });
 
@@ -1034,6 +887,10 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
     const activeProdFilter = "(status IS NULL OR status NOT IN ('deleted', 'archived'))";
+    const mobileConfig = getMobileClientConfig(db);
+    const includeExpectedStock =
+      mobileConfig.allowExpectedStock === true &&
+      (req.query.include_stock === '1' || req.query.include_stock === 'true');
 
     let rawProducts;
     if (hasSinceParam) {
@@ -1041,7 +898,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND (updated_at, id) > (?, ?)
@@ -1051,7 +908,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
               .all(since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND updated_at > ?
@@ -1064,7 +921,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND (
@@ -1078,7 +935,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
               .all(lastId, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                  ORDER BY updated_at ASC, id ASC
@@ -1120,9 +977,10 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       } catch {
         /* ignore malformed metadata */
       }
-      const { metadata: _ignoredMeta, ...rest } = p;
+      const { metadata: _ignoredMeta, shopStock, warehouseStock, ...rest } = p;
       return {
         ...rest,
+        ...(includeExpectedStock ? { shopStock, warehouseStock } : {}),
         ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
         ...(packTiers.length > 0 ? { packTiers } : {}),
       };

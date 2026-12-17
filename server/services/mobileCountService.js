@@ -48,10 +48,13 @@ function findProductByBarcode(db, barcode) {
 }
 
 /**
- * Detects whether shop stock moved between the mobile count timestamp/baseline and approval time.
+ * Detects whether shop/warehouse stock moved between the mobile count timestamp/baseline and approval time.
  */
 function detectStaleMobileCount(db, countRow, product) {
-  const currentStock = Number(product?.shopStock || 0);
+  const location = countRow?.location === 'warehouse' ? 'warehouse' : 'shop';
+  const currentStock = Number(
+    location === 'warehouse' ? product?.warehouseStock || 0 : product?.shopStock || 0
+  );
   const baselineStock =
     hasColumn(db, 'pending_mobile_counts', 'baseline_stock') &&
     countRow?.baseline_stock !== null &&
@@ -71,11 +74,11 @@ function detectStaleMobileCount(db, countRow, product) {
       .prepare(
         `SELECT id, voucher_type, voucher_ref, qty_change, posting_date
          FROM stock_ledger
-         WHERE product_id = ? AND location = 'shop' AND id > ?
+         WHERE product_id = ? AND location = ? AND id > ?
          ORDER BY id DESC
          LIMIT 1`
       )
-      .get(product.id, baselineLedgerId);
+      .get(product.id, location, baselineLedgerId);
     if (postCountLedgerMove) {
       return {
         stale: true,
@@ -89,16 +92,16 @@ function detectStaleMobileCount(db, countRow, product) {
 
   if (countRow?.created_at != null && Number.isFinite(Number(countRow.created_at))) {
     const scanCreatedAtMs = Number(countRow.created_at) * 1000;
-    const recentShopLedgerMoves = db
+    const recentLedgerMoves = db
       .prepare(
         `SELECT id, voucher_type, voucher_ref, qty_change, posting_date
          FROM stock_ledger
-         WHERE product_id = ? AND location = 'shop'
+         WHERE product_id = ? AND location = ?
          ORDER BY id DESC
          LIMIT 15`
       )
-      .all(product.id);
-    const offlineGapMove = recentShopLedgerMoves.find(mv => {
+      .all(product.id, location);
+    const offlineGapMove = recentLedgerMoves.find(mv => {
       const raw = String(mv?.posting_date || '').trim();
       if (!raw) return false;
       const ms = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(raw)

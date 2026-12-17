@@ -66,6 +66,7 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'enforceOpenShift',
   'allowLan',
   'importRoundTo5',
+  'mobileAllowExpectedStock',
   'loyaltyEnabled',
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',

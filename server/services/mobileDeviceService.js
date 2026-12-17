@@ -653,6 +653,7 @@ function getMobileClientConfig(db) {
     'scalePricePrefixes',
     'scaleValidateChecksum',
     'scalePriceDivisor',
+    'mobileAllowExpectedStock',
     'storeName',
     'currency',
   ];
@@ -695,6 +696,8 @@ function getMobileClientConfig(db) {
     pricePrefixes: parsePrefixes(map.scalePricePrefixes, ['22', '23']),
     validateChecksum: map.scaleValidateChecksum === 'true' || map.scaleValidateChecksum === '1',
     priceDivisor: scalePriceDivisor,
+    allowExpectedStock:
+      map.mobileAllowExpectedStock === 'true' || map.mobileAllowExpectedStock === '1',
     storeName: typeof map.storeName === 'string' ? map.storeName.trim() : '',
     currency: typeof map.currency === 'string' && map.currency.trim() ? map.currency.trim() : 'DZD',
     wholeDinarsOnly: true,

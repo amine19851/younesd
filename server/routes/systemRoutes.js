@@ -265,6 +265,7 @@ const BOOLEAN_POLICY_KEYS = new Set([
   'allowNegativeStock',
   'negativeStockBlockFefo',
   'requirePinForNegativeStock',
+  'mobileAllowExpectedStock',
 ]);
 
 function isValidQuickReturnMaxCashDzd(value) {
@@ -416,6 +417,7 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
           negativeStockMaxCap: 'UPDATE_NEGATIVE_STOCK_POLICY',
           negativeStockBlockFefo: 'UPDATE_NEGATIVE_STOCK_POLICY',
           requirePinForNegativeStock: 'UPDATE_NEGATIVE_STOCK_POLICY',
+          mobileAllowExpectedStock: 'MOBILE_EXPECTED_STOCK_SETTING_CHANGED',
         };
         if (Object.prototype.hasOwnProperty.call(AUDITED_SETTING_ACTIONS, key)) {
           const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

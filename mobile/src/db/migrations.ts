@@ -1,6 +1,6 @@
 import { getMobileDatabaseDriver, type MobileDatabaseDriver } from './sqliteDriver';
 
-export const MOBILE_SQLITE_SCHEMA_VERSION = 1;
+export const MOBILE_SQLITE_SCHEMA_VERSION = 2;
 
 const MIGRATION_V1_SQL = `
   CREATE TABLE IF NOT EXISTS catalog_products (
@@ -107,6 +107,48 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
   if (currentVersion < 1) {
     await driver.withExclusiveTransactionAsync(async tx => {
       await tx.execAsync(MIGRATION_V1_SQL);
+      await tx.execAsync('PRAGMA user_version = 1;');
+    });
+  }
+
+  if (currentVersion < 2) {
+    await driver.withExclusiveTransactionAsync(async tx => {
+      const cols = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(inventory_counts);');
+      const colNames = new Set(cols.map(c => c.name));
+      if (!colNames.has('location')) {
+        await tx.execAsync(
+          "ALTER TABLE inventory_counts ADD COLUMN location TEXT NOT NULL DEFAULT 'shop';"
+        );
+      }
+      if (!colNames.has('unit_resolved')) {
+        await tx.execAsync(
+          'ALTER TABLE inventory_counts ADD COLUMN unit_resolved INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
+      if (!colNames.has('pack_label')) {
+        await tx.execAsync('ALTER TABLE inventory_counts ADD COLUMN pack_label TEXT;');
+      }
+
+      await tx.execAsync(`
+        CREATE TABLE IF NOT EXISTS ghost_items_local (
+          id TEXT PRIMARY KEY NOT NULL,
+          barcode TEXT NOT NULL,
+          session_id TEXT,
+          suggested_name TEXT,
+          suggested_price_cents INTEGER,
+          counted_quantity REAL,
+          image_base64 TEXT,
+          notes TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ghost_items_local_session
+          ON ghost_items_local(session_id, status);
+
+        CREATE INDEX IF NOT EXISTS idx_inventory_counts_session
+          ON inventory_counts(session_id, barcode);
+      `);
       await tx.execAsync(`PRAGMA user_version = ${MOBILE_SQLITE_SCHEMA_VERSION};`);
     });
   }

@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
 import { getMobilePalette } from '@/constants/theme';
 import { useSettingsStore } from '../store/settingsStore';
+import { useCatalogStore } from '../store/catalogStore';
 import {
   exchangePairingCode,
   pullMobileConfig,
@@ -130,7 +131,7 @@ export default function SettingsScreen() {
     setIsTesting(false);
     setStatus({ text: res.message, isError: !res.ok });
     if (res.ok) {
-      void pullMobileConfig({
+      await pullMobileConfig({
         serverUrl: targetUrl,
         apiToken: targetToken,
         deviceId: targetDevId,
@@ -205,7 +206,26 @@ export default function SettingsScreen() {
             apiToken: exRes.token,
           });
           if (verifyRes.ok) {
-            Alert.alert('تم الاقتران بنجاح', verifyRes.message);
+            setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
+            const pullRes = await useCatalogStore
+              .getState()
+              .pullCatalog(resolvedUrl, exRes.token, exRes.deviceId || '', { fullSync: true });
+            if (pullRes.success && pullRes.count === 0) {
+              Alert.alert(
+                'تم الاقتران (كتالوج فارغ)',
+                `${verifyRes.message}\n\nتنبيه: الكتالوج أعاد 0 أصناف. تأكد من وجود أصناف مسجلة على الخادم.`
+              );
+            } else if (pullRes.success) {
+              Alert.alert(
+                'تم الاقتران بنجاح',
+                `${verifyRes.message}\nتم تحميل ${pullRes.count} صنف للعمل بدون إنترنت.`
+              );
+            } else {
+              Alert.alert(
+                'تم الاقتران',
+                `${verifyRes.message}\nتعذر سحب الكتالوج الآن (${pullRes.error || 'خطأ شبكة'}) — يمكنك سحبه من شاشة المراجعة.`
+              );
+            }
           } else {
             Alert.alert('فشل التحقق بعد الاقتران', verifyRes.message);
           }
@@ -233,7 +253,26 @@ export default function SettingsScreen() {
           apiToken: resolvedToken,
         });
         if (verifyRes.ok) {
-          Alert.alert('تم الاقتران بنجاح', verifyRes.message);
+          setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
+          const pullRes = await useCatalogStore
+            .getState()
+            .pullCatalog(resolvedUrl, resolvedToken, resolvedDevId, { fullSync: true });
+          if (pullRes.success && pullRes.count === 0) {
+            Alert.alert(
+              'تم الاقتران (كتالوج فارغ)',
+              `${verifyRes.message}\n\nتنبيه: الكتالوج أعاد 0 أصناف.`
+            );
+          } else if (pullRes.success) {
+            Alert.alert(
+              'تم الاقتران بنجاح',
+              `${verifyRes.message}\nتم تحميل ${pullRes.count} صنف للعمل بدون إنترنت.`
+            );
+          } else {
+            Alert.alert(
+              'تم الاقتران',
+              `${verifyRes.message}\nتعذر سحب الكتالوج الآن؛ يمكنك سحبه من شاشة المراجعة.`
+            );
+          }
         } else {
           Alert.alert('فشل التحقق بعد المسح', verifyRes.message);
         }

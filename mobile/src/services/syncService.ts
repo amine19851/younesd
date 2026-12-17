@@ -8,6 +8,7 @@ import {
   resolveOrGenerateDeviceId,
 } from './mobileAuthGuard';
 import {
+  listPendingOutboxBatch,
   markOutboxEventDeadLetter,
   markOutboxEventsRetry,
   markOutboxEventsSynced,
@@ -85,10 +86,6 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
       .scannedItems.filter(item => !item.isSynced && !item.deadLetterReason)
       .map(item => ({ ...item }));
 
-    if (initialSnapshot.length === 0) {
-      return { ok: true, syncedCount: 0, deadLetterCount: 0 };
-    }
-
     let totalSynced = 0;
     let totalDeadLettered = 0;
     try {
@@ -110,7 +107,15 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
                 entity_type: 'inventory_count',
                 entity_id: item.barcode,
                 action: 'INSERT',
-                payload: { counted: item.quantity },
+                payload: {
+                  counted: item.quantity,
+                  ...(item.sessionId ? { sessionId: item.sessionId } : {}),
+                  ...(item.location ? { location: item.location } : {}),
+                  ...(item.rawBarcode ? { rawBarcode: item.rawBarcode } : {}),
+                  ...(item.unitResolved !== undefined ? { unitResolved: item.unitResolved } : {}),
+                  ...(item.packLabel ? { packLabel: item.packLabel } : {}),
+                  ...(item.note ? { note: item.note } : {}),
+                },
                 created_at:
                   item.timestamp && Number.isFinite(Date.parse(item.timestamp))
                     ? Math.floor(Date.parse(item.timestamp) / 1000)
@@ -176,6 +181,100 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
           await markOutboxEventsSynced(pendingBatch.map(item => item.id)).catch(() => {});
           totalSynced += pendingBatch.length;
           break;
+        }
+      }
+
+      const outboxPending = await listPendingOutboxBatch(500).catch(() => []);
+      const nonCountEvents = outboxPending.filter(
+        ev => ev.entity_type === 'audit_session' || ev.entity_type === 'ghost_item'
+      );
+      const pendingImageGhosts = (useInventoryStore.getState().ghostItems ?? []).filter(
+        g => g.status === 'pending' && Boolean(g.imageBase64)
+      );
+
+      if (
+        initialSnapshot.length === 0 &&
+        nonCountEvents.length === 0 &&
+        pendingImageGhosts.length === 0
+      ) {
+        return { ok: true, syncedCount: 0, deadLetterCount: 0 };
+      }
+
+      if (nonCountEvents.length > 0) {
+        const metaEventsPayload = nonCountEvents.map(ev => {
+          let parsedPayload: Record<string, unknown> = {};
+          try {
+            parsedPayload = JSON.parse(ev.payload_json) as Record<string, unknown>;
+          } catch {
+            parsedPayload = {};
+          }
+          return {
+            event_id: ev.event_id,
+            entity_type: ev.entity_type,
+            entity_id: ev.entity_id,
+            action: ev.action,
+            payload: parsedPayload,
+            created_at: ev.created_at,
+          };
+        });
+        const metaRes = await fetchWithTimeout(API_URL, {
+          method: 'POST',
+          headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
+          body: JSON.stringify({
+            device_id: activeDeviceId,
+            events: metaEventsPayload,
+          }),
+        });
+        if (!metaRes.ok) {
+          const errMsg = `فشل مزامنة بيانات الجلسة والأصناف غير المعرّفة (HTTP ${metaRes.status})`;
+          await markOutboxEventsRetry(
+            nonCountEvents.map(ev => ev.event_id),
+            errMsg
+          ).catch(() => {});
+          return {
+            ok: false,
+            syncedCount: totalSynced,
+            ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
+            error: errMsg,
+          };
+        }
+        await markOutboxEventsSynced(nonCountEvents.map(ev => ev.event_id)).catch(() => {});
+        const syncedGhostIds = nonCountEvents
+          .filter(ev => ev.entity_type === 'ghost_item')
+          .map(ev => ev.event_id);
+        if (syncedGhostIds.length > 0) {
+          useInventoryStore.getState().markGhostItemsSynced(syncedGhostIds);
+        }
+      }
+
+      if (pendingImageGhosts.length > 0) {
+        const ghostEndpoint = serverUrl.replace(/\/+$/, '') + '/api/ghost-items';
+        const syncedImageGhostIds: string[] = [];
+        for (const ghost of pendingImageGhosts) {
+          const gRes = await fetchWithTimeout(
+            ghostEndpoint,
+            {
+              method: 'POST',
+              headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
+              body: JSON.stringify({
+                device_id: activeDeviceId,
+                barcode: ghost.barcode,
+                sessionId: ghost.sessionId ?? null,
+                suggestedName: ghost.suggestedName ?? null,
+                suggestedPriceCents: ghost.suggestedPriceCents ?? null,
+                countedQuantity: ghost.countedQuantity ?? null,
+                imageBase64: ghost.imageBase64,
+                notes: ghost.notes ?? null,
+              }),
+            },
+            15_000
+          );
+          if (gRes.ok) {
+            syncedImageGhostIds.push(ghost.id);
+          }
+        }
+        if (syncedImageGhostIds.length > 0) {
+          useInventoryStore.getState().markGhostItemsSynced(syncedImageGhostIds);
         }
       }
 
