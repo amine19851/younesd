@@ -67,6 +67,7 @@ export default function ScannerScreen() {
   const addItem = useInventoryStore(state => state.addItem);
   const resolveScannedBarcode = useCatalogStore(state => state.resolveScannedBarcode);
   const scaleConfig = useSettingsStore(state => state.scaleConfig);
+  const authError = useSettingsStore(state => state.authError);
   const networkStatus = useNetworkStatusStore();
   const isOnline = isEffectivelyOnline(networkStatus);
 
@@ -303,6 +304,33 @@ export default function ScannerScreen() {
           </Text>
         </View>
       </View>
+
+      {authError && (
+        <View
+          style={{
+            marginBottom: 8,
+            padding: 10,
+            borderRadius: 10,
+            borderWidth: 1,
+            backgroundColor:
+              authError.status === 'revoked' ? palette.dangerSoftBg : palette.amberSoftBg,
+            borderColor:
+              authError.status === 'revoked' ? palette.dangerSoftBorder : palette.border,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 12,
+              fontWeight: '700',
+              textAlign: 'right',
+              color:
+                authError.status === 'revoked' ? palette.dangerSoftText : palette.amberSoftText,
+            }}
+          >
+            {authError.message}
+          </Text>
+        </View>
+      )}
 
       <View
         style={[

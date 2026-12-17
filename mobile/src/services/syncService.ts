@@ -3,6 +3,11 @@ import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
 import {
+  clearMobileAuthFailure,
+  handleMobileAuthHttpFailure,
+  resolveOrGenerateDeviceId,
+} from './mobileAuthGuard';
+import {
   markOutboxEventDeadLetter,
   markOutboxEventsRetry,
   markOutboxEventsSynced,
@@ -12,6 +17,7 @@ export type LiveScanResult = {
   ok: boolean;
   found?: boolean;
   productName?: string;
+  authCode?: string;
   message: string;
 };
 
@@ -19,6 +25,7 @@ export type PushSyncResult = {
   ok: boolean;
   syncedCount: number;
   deadLetterCount?: number;
+  authCode?: string;
   error?: string;
 };
 
@@ -27,6 +34,7 @@ export type PhoneOcrResult = {
   draftId?: number;
   supplierName?: string;
   productCount?: number;
+  authCode?: string;
   message: string;
 };
 
@@ -35,6 +43,16 @@ export type VerifyConnectionResult = {
   verified: boolean;
   status?: number;
   deviceName?: string;
+  authCode?: string;
+  message: string;
+};
+
+export type ExchangePairingResult = {
+  ok: boolean;
+  deviceId?: string;
+  deviceName?: string;
+  token?: string;
+  code?: string;
   message: string;
 };
 
@@ -60,6 +78,7 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
       };
     }
 
+    const activeDeviceId = settings.deviceId || settings.ensureUniqueDeviceId();
     const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
     const initialSnapshot = useInventoryStore
       .getState()
@@ -83,9 +102,9 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
         while (pendingBatch.length > 0) {
           const response = await fetchWithTimeout(API_URL, {
             method: 'POST',
-            headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+            headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
             body: JSON.stringify({
-              device_id: settings.deviceId || 'device-expo-mobile',
+              device_id: activeDeviceId,
               events: pendingBatch.map(item => ({
                 event_id: item.id,
                 entity_type: 'inventory_count',
@@ -130,10 +149,10 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
               continue;
             }
 
-            const errMsg =
-              response.status === 401 || response.status === 403
-                ? `الجهاز غير مصرح له أو محظور (HTTP ${response.status})`
-                : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`;
+            const authFail = handleMobileAuthHttpFailure(response.status, errBody);
+            const errMsg = authFail.handled
+              ? authFail.message
+              : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`;
             await markOutboxEventsRetry(
               pendingBatch.map(i => i.id),
               errMsg
@@ -143,10 +162,12 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
               ok: false,
               syncedCount: totalSynced,
               ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
+              ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
               error: errMsg,
             };
           }
 
+          clearMobileAuthFailure();
           useInventoryStore
             .getState()
             .markSnapshotSynced(
@@ -229,13 +250,15 @@ export const verifyDeviceConnection = async (params?: {
       8_000
     );
 
-    const body = (await res.json().catch(() => null)) as {
+    const body = (await res.json?.().catch(() => null)) as {
       verified?: boolean;
+      code?: string;
       device?: { device_name?: string };
       error?: string;
     } | null;
 
     if (res.ok && body?.verified === true) {
+      clearMobileAuthFailure();
       return {
         ok: true,
         verified: true,
@@ -247,12 +270,14 @@ export const verifyDeviceConnection = async (params?: {
       };
     }
 
+    const authFail = handleMobileAuthHttpFailure(res.status, body);
     if (res.status === 401) {
       return {
         ok: false,
         verified: false,
         status: 401,
-        message: '❌ فشل المصادقة: رمز التوكن غير صحيح (401)',
+        authCode: authFail.authCode,
+        message: `❌ ${authFail.message}`,
       };
     }
     if (res.status === 403) {
@@ -260,7 +285,8 @@ export const verifyDeviceConnection = async (params?: {
         ok: false,
         verified: false,
         status: 403,
-        message: '❌ هذا الجهاز غير مسجل أو محظور من الإدارة (403)',
+        authCode: authFail.authCode,
+        message: `❌ ${authFail.message}`,
       };
     }
 
@@ -305,7 +331,15 @@ export const pullMobileConfig = async (params?: {
       },
       8_000
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errBody = (await res.json?.().catch(() => null)) as {
+        code?: string;
+        error?: string;
+      } | null;
+      handleMobileAuthHttpFailure(res.status, errBody);
+      return null;
+    }
+    clearMobileAuthFailure();
     const data = (await res.json().catch(() => null)) as {
       success?: boolean;
       config?: MobileScaleConfig;
@@ -336,34 +370,41 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
     };
   }
 
+  const activeDeviceId = settings.deviceId || settings.ensureUniqueDeviceId();
   const endpoint = serverUrl.replace(/\/+$/, '') + '/api/mobile/live-scan';
   try {
     const response = await fetchWithTimeout(
       endpoint,
       {
         method: 'POST',
-        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
         body: JSON.stringify({
-          device_id: settings.deviceId || 'device-expo-mobile',
+          device_id: activeDeviceId,
           barcode: cleanBarcode,
         }),
       },
       10_000
     );
 
-    const data = (await response.json().catch(() => null)) as {
+    const data = (await response.json?.().catch(() => null)) as {
       success?: boolean;
+      code?: string;
       product?: { name?: string };
       error?: string;
     } | null;
 
     if (!response.ok) {
+      const authFail = handleMobileAuthHttpFailure(response.status, data);
       return {
         ok: false,
-        message: data?.error || `فشل الإرسال (HTTP ${response.status})`,
+        ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
+        message: authFail.handled
+          ? authFail.message
+          : data?.error || `فشل الإرسال (HTTP ${response.status})`,
       };
     }
 
+    clearMobileAuthFailure();
     if (data?.success && data.product?.name) {
       return {
         ok: true,
@@ -411,13 +452,14 @@ export const sendPhoneOcrInvoice = async ({
     };
   }
 
+  const activeDeviceId = settings.deviceId || settings.ensureUniqueDeviceId();
   const endpoint = serverUrl.replace(/\/+$/, '') + '/api/phone/ocr';
   try {
     const response = await fetchWithTimeout(
       endpoint,
       {
         method: 'POST',
-        headers: buildMobileAuthHeaders({ apiToken, deviceId: settings.deviceId }),
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
         body: JSON.stringify({
           ...(cleanImage ? { imageBase64: cleanImage, mimeType } : {}),
           ...(cleanText ? { text: cleanText } : {}),
@@ -426,8 +468,9 @@ export const sendPhoneOcrInvoice = async ({
       60_000
     );
 
-    const data = (await response.json().catch(() => null)) as {
+    const data = (await response.json?.().catch(() => null)) as {
       success?: boolean;
+      code?: string;
       draftId?: number;
       error?: string;
       items?: {
@@ -444,12 +487,17 @@ export const sendPhoneOcrInvoice = async ({
     }
 
     if (!response.ok || !data?.success) {
+      const authFail = handleMobileAuthHttpFailure(response.status, data);
       return {
         ok: false,
-        message: data?.error || `فشل تحليل الفاتورة عبر الخادم (HTTP ${response.status})`,
+        ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
+        message: authFail.handled
+          ? authFail.message
+          : data?.error || `فشل تحليل الفاتورة عبر الخادم (HTTP ${response.status})`,
       };
     }
 
+    clearMobileAuthFailure();
     const supplierName = data.items?.meta?.supplierName || '';
     const productCount = Array.isArray(data.items?.products) ? data.items.products.length : 0;
     const draftSuffix = data.draftId ? ` • محفوظة برقم #${data.draftId}` : '';
@@ -464,6 +512,85 @@ export const sendPhoneOcrInvoice = async ({
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'تعذر الاتصال بالخادم أثناء تحليل الفاتورة.',
+    };
+  }
+};
+
+export const exchangePairingCode = async (params: {
+  serverUrl: string;
+  pairingCode: string;
+  deviceId?: string;
+  deviceName?: string;
+}): Promise<ExchangePairingResult> => {
+  const cleanUrl = params.serverUrl.trim().replace(/\/+$/, '');
+  const cleanCode = params.pairingCode.trim();
+  if (!cleanUrl || !cleanCode) {
+    return {
+      ok: false,
+      message: 'يرجى توفير رابط الخادم ورمز الاقتران المؤقت.',
+    };
+  }
+
+  const targetDevId = resolveOrGenerateDeviceId(params.deviceId);
+  const endpoint = `${cleanUrl}/api/mobile/pair/exchange`;
+  try {
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: cleanCode,
+          device_id: targetDevId,
+          ...(params.deviceName ? { device_name: params.deviceName } : {}),
+        }),
+      },
+      10_000
+    );
+
+    const data = (await response.json?.().catch(() => null)) as {
+      success?: boolean;
+      code?: string;
+      device_id?: string;
+      device_name?: string;
+      token?: string;
+      error?: string;
+    } | null;
+
+    if (!response.ok || !data?.success || !data.token) {
+      const errCode = data?.code || '';
+      const message =
+        errCode === 'PAIRING_CODE_EXPIRED'
+          ? 'انتهت صلاحية رمز الاقتران المؤقت (5 دقائق). أنشئ رمزاً جديداً من الحاسوب.'
+          : errCode === 'PAIRING_CODE_ALREADY_USED'
+            ? 'تم استخدام رمز الاقتران هذا مسبقاً؛ أنشئ رمزاً جديداً من الحاسوب.'
+            : data?.error || `فشل استبدال رمز الاقتران (HTTP ${response.status})`;
+      return {
+        ok: false,
+        code: errCode || undefined,
+        message,
+      };
+    }
+
+    const finalDevId = data.device_id || targetDevId;
+    useSettingsStore.getState().setSettings({
+      serverUrl: cleanUrl,
+      deviceId: finalDevId,
+      apiToken: data.token,
+    });
+    return {
+      ok: true,
+      deviceId: finalDevId,
+      deviceName: data.device_name,
+      token: data.token,
+      message: data.device_name
+        ? `تم ربط الجهاز "${data.device_name}" بأمان.`
+        : 'تم ربط الجهاز بالخادم بنجاح.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'تعذر الوصول للخادم أثناء الاقتران.',
     };
   }
 };

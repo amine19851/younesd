@@ -36,7 +36,15 @@ export default function ReviewScreen() {
     removeItem,
     retryDeadLetterItem,
   } = useInventoryStore();
-  const { isConfigured, serverUrl, apiToken, deviceId, scaleConfig } = useSettingsStore();
+  const {
+    isConfigured,
+    serverUrl,
+    apiToken,
+    deviceId,
+    scaleConfig,
+    authError,
+    ensureUniqueDeviceId,
+  } = useSettingsStore();
   const networkStatus = useNetworkStatusStore();
   const isOnline = isEffectivelyOnline(networkStatus);
   const findProduct = useCatalogStore(state => state.findProduct);
@@ -91,7 +99,7 @@ export default function ReviewScreen() {
       Alert.alert('تنبيه', 'يرجى إعداد الخادم والرمز في الإعدادات أولاً.');
       return;
     }
-    const res = await pullCatalog(serverUrl, apiToken, deviceId || 'device-expo-mobile', {
+    const res = await pullCatalog(serverUrl, apiToken, deviceId || ensureUniqueDeviceId(), {
       fullSync,
     });
     if (res.success) {
@@ -242,6 +250,33 @@ export default function ReviewScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
       <Text style={[styles.title, { color: palette.text }]}>مراجعة قراءات الجرد</Text>
+
+      {authError && (
+        <View
+          style={{
+            marginBottom: 8,
+            padding: 10,
+            borderRadius: 10,
+            borderWidth: 1,
+            backgroundColor:
+              authError.status === 'revoked' ? palette.dangerSoftBg : palette.amberSoftBg,
+            borderColor:
+              authError.status === 'revoked' ? palette.dangerSoftBorder : palette.border,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 12,
+              fontWeight: '700',
+              textAlign: 'right',
+              color:
+                authError.status === 'revoked' ? palette.dangerSoftText : palette.amberSoftText,
+            }}
+          >
+            {authError.message}
+          </Text>
+        </View>
+      )}
 
       <Text style={[styles.catalogMeta, { color: palette.textMuted }]}>
         {isOnline ? '🟢 متصل بالشبكة' : '🟠 وضع أوفلاين'} • الكتالوج المحلي: {uniqueProductsCount}{' '}

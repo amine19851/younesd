@@ -6,6 +6,11 @@ import {
   loadSecureToken,
   clearSecureToken,
 } from '../services/secureTokenStorage';
+import {
+  registerMobileAuthErrorSink,
+  resolveOrGenerateDeviceId,
+  type MobileAuthErrorState,
+} from '../services/mobileAuthGuard';
 
 export interface MobileScaleConfig {
   weightPrefixes: string[];
@@ -24,8 +29,12 @@ interface SettingsState {
   scaleConfig: MobileScaleConfig | null;
   isHydrated: boolean;
   securePersistWarning: string | null;
+  authError: MobileAuthErrorState | null;
   setSettings: (settings: Partial<SettingsState>) => void;
   setScaleConfig: (config: MobileScaleConfig | null) => void;
+  setAuthError: (error: MobileAuthErrorState | null) => void;
+  handleDeviceRevokedAuthError: (error: MobileAuthErrorState) => void;
+  ensureUniqueDeviceId: () => string;
   clearSettings: () => void;
   hydrateSecureToken: () => Promise<string | null>;
   isConfigured: () => boolean;
@@ -86,6 +95,7 @@ export const useSettingsStore = create<SettingsState>()(
       scaleConfig: null,
       isHydrated: false,
       securePersistWarning: null,
+      authError: null,
 
       setSettings: settings => {
         if ('apiToken' in settings) {
@@ -100,11 +110,33 @@ export const useSettingsStore = create<SettingsState>()(
             }
           });
         }
-        set(state => ({ ...state, ...settings }));
+        set(state => ({
+          ...state,
+          ...settings,
+          ...('apiToken' in settings || 'serverUrl' in settings ? { authError: null } : {}),
+        }));
       },
 
       setScaleConfig: config => {
         set({ scaleConfig: config });
+      },
+
+      setAuthError: error => {
+        set({ authError: error });
+      },
+
+      handleDeviceRevokedAuthError: error => {
+        // Clear revoked credentials from Keystore/memory while preserving serverUrl, deviceId & unsynced scans
+        void clearSecureToken();
+        set({ apiToken: null, authError: error });
+      },
+
+      ensureUniqueDeviceId: () => {
+        const current = get().deviceId;
+        if (current && current.trim()) return current.trim();
+        const generated = resolveOrGenerateDeviceId(null);
+        set({ deviceId: generated });
+        return generated;
       },
 
       clearSettings: () => {
@@ -115,6 +147,7 @@ export const useSettingsStore = create<SettingsState>()(
           deviceId: null,
           scaleConfig: null,
           securePersistWarning: null,
+          authError: null,
         });
       },
 
@@ -125,14 +158,15 @@ export const useSettingsStore = create<SettingsState>()(
         const existingToken = await loadSecureToken();
         const legacy = await migrateLegacyPlaintextToken();
         const finalToken = existingToken || legacy.token;
-        const patch: Partial<SettingsState> = { isHydrated: true };
+        const resolvedDevId =
+          get().deviceId || legacy.deviceId || resolveOrGenerateDeviceId(null);
+        const patch: Partial<SettingsState> = { isHydrated: true, deviceId: resolvedDevId };
         if (finalToken) patch.apiToken = finalToken;
         if (legacy.migrationFailed) {
           patch.securePersistWarning =
             'تعذر نقل رمز المصادقة إلى المخزن الآمن للجهاز؛ يرجى إعادة التحقق من الربط.';
         }
         if (!get().serverUrl && legacy.serverUrl) patch.serverUrl = legacy.serverUrl;
-        if (!get().deviceId && legacy.deviceId) patch.deviceId = legacy.deviceId;
         set(patch);
         return finalToken;
       },
@@ -154,3 +188,17 @@ export const useSettingsStore = create<SettingsState>()(
     }
   )
 );
+
+registerMobileAuthErrorSink({
+  onRevoked: err => {
+    useSettingsStore.getState().handleDeviceRevokedAuthError(err);
+  },
+  onAuthError: err => {
+    useSettingsStore.getState().setAuthError(err);
+  },
+  onClearAuthError: () => {
+    if (useSettingsStore.getState().authError) {
+      useSettingsStore.getState().setAuthError(null);
+    }
+  },
+});
