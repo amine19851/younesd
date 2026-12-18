@@ -12,6 +12,7 @@ export interface NegativeStockCandidate {
   warehouseStock?: number;
   current_stock?: number;
   buyPrice?: number;
+  expiryDate?: string;
 }
 
 /**
@@ -65,6 +66,7 @@ export function buildNegativeStockDraftItems(
     draftItems.push({
       ...((live?.id ?? productId) ? { productId: live?.id ?? productId } : {}),
       ...(barcode ? { barcode } : {}),
+      ...(raw.expiryDate ? { expiryDate: raw.expiryDate } : {}),
       productName,
       qty,
       unitPrice,

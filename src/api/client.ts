@@ -822,6 +822,89 @@ export type PendingOcrDraft = {
   payload: Record<string, unknown> | null;
 };
 
+export type PendingMobileReceiptItem = {
+  productId: number | string | null;
+  productName: string | null;
+  barcode: string | null;
+  qty: number;
+  baseUnitsQty?: number;
+  batchNumber?: string;
+  expiryDate?: string;
+  location?: 'shop' | 'warehouse';
+  derivedUnitCostCents: number;
+  derivedUnitCost: number;
+  missingCostWarning: boolean;
+  orderedQty: number | null;
+  alreadyReceivedQty: number | null;
+  isUnlisted: boolean;
+};
+
+export type PendingMobileReceipt = {
+  id: number;
+  event_id: string;
+  device_id: string;
+  device_name?: string | null;
+  po_id?: string | null;
+  po_status?: string | null;
+  po_order_number?: string | null;
+  supplier_id?: string | number | null;
+  supplier_name?: string | null;
+  location: 'shop' | 'warehouse';
+  items: PendingMobileReceiptItem[];
+  notes?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+};
+
+export type PendingMobileTransferBatch = {
+  batchNumber: string;
+  expiryDate: string;
+  quantityCents: number;
+  location: 'shop' | 'warehouse';
+};
+
+export type PendingMobileTransfer = {
+  id: number;
+  event_id: string;
+  device_id: string;
+  device_name?: string | null;
+  product_id: number | string | null;
+  product_name?: string | null;
+  barcode?: string | null;
+  unitType?: string;
+  from_location: 'shop' | 'warehouse';
+  to_location: 'shop' | 'warehouse';
+  requested_quantity: number;
+  batch_number?: string | null;
+  baseline_source_stock?: number | null;
+  current_source_stock?: number | null;
+  current_target_stock?: number | null;
+  is_stale_hint?: boolean;
+  available_batches?: PendingMobileTransferBatch[];
+  notes?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+};
+
+export type PendingMobileProductEdit = {
+  id: number;
+  event_id: string;
+  device_id: string;
+  device_name?: string | null;
+  product_id: number | string | null;
+  product_name?: string | null;
+  barcode?: string | null;
+  current_buy_price_cents?: number | null;
+  current_sell_price_cents?: number | null;
+  current_wholesale_price_cents?: number | null;
+  proposed_sell_price_cents?: number | null;
+  proposed_wholesale_price_cents?: number | null;
+  proposed_additional_barcode?: string | null;
+  notes?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+};
+
 export const MobileAPI = {
   getPendingCounts: () =>
     apiFetch<{
@@ -943,6 +1026,87 @@ export const MobileAPI = {
         body: JSON.stringify({ status }),
       }
     ),
+  getPendingReceipts: () =>
+    apiFetch<{ success: boolean; receipts: PendingMobileReceipt[] }>(
+      '/api/mobile/receipts/pending'
+    ),
+  approveReceipt: (
+    id: number | string,
+    body: {
+      idempotencyKey?: string;
+      location?: 'shop' | 'warehouse';
+      allowZeroCost?: boolean;
+      allowOverReceipt?: boolean;
+      allowUnlistedItems?: boolean;
+      items?: Array<Record<string, unknown>>;
+    } = {}
+  ) => {
+    const idemKey =
+      body.idempotencyKey ||
+      (typeof globalThis.crypto?.randomUUID === 'function'
+        ? globalThis.crypto.randomUUID()
+        : `mob-rcv-${id}-${Date.now()}`);
+    return apiFetch<{
+      success: boolean;
+      receipt?: { id: number; status: string };
+      purchaseOrder?: unknown;
+      duplicate?: boolean;
+    }>(`/api/mobile/receipts/${id}/approve`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idemKey },
+      body: JSON.stringify({ ...body, idempotencyKey: idemKey }),
+    });
+  },
+  rejectReceipt: (id: number | string, reason?: string) =>
+    apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/receipts/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  getPendingTransfers: () =>
+    apiFetch<{ success: boolean; transfers: PendingMobileTransfer[] }>(
+      '/api/mobile/transfers/pending'
+    ),
+  approveTransfer: (
+    id: number | string,
+    body: { quantity?: number; batchNumber?: string; force?: boolean; allowExpired?: boolean } = {}
+  ) =>
+    apiFetch<{ success: boolean; approved: boolean; product?: Product }>(
+      `/api/mobile/transfers/${id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  rejectTransfer: (id: number | string, reason?: string) =>
+    apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/transfers/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  getPendingProductEdits: () =>
+    apiFetch<{ success: boolean; edits: PendingMobileProductEdit[] }>(
+      '/api/mobile/product-edits/pending'
+    ),
+  approveProductEdit: (
+    id: number | string,
+    body: {
+      sellPrice?: number;
+      wholesalePrice?: number;
+      additionalBarcode?: string | null;
+      forcePrice?: boolean;
+    } = {}
+  ) =>
+    apiFetch<{ success: boolean; approved: boolean; product?: Product }>(
+      `/api/mobile/product-edits/${id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  rejectProductEdit: (id: number | string, reason?: string) =>
+    apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/product-edits/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
 };
 
 export const PurchaseOrdersAPI = {

@@ -1,17 +1,39 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertTriangle, Clock, ShieldCheck, Search, Download, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  ShieldCheck,
+  Search,
+  Download,
+  X,
+  ArrowLeftRight,
+  Ban,
+} from 'lucide-react';
 import { useInventory } from '../hooks/useInventory';
+import { useStore, type AppState } from '../../../store/useStore';
+import { InventoryAPI, ProductsAPI } from '../../../api/client';
+import { notify, notifyError } from '../../../shared/notify';
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import { exportBatchesToCSV } from '../utils/exportProductsCsv';
 import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
+import {
+  buildStockTransferPayload,
+  resolveBatchLocationLabel,
+} from '../utils/warehouseTransferHelpers';
+import { uuid } from '../../../lib/uuid';
 
-type ExpirationBatch = ReturnType<typeof useInventory>['expirationBatches'][number];
+type ExpirationBatch = ReturnType<typeof useInventory>['expirationBatches'][number] & {
+  location?: 'shop' | 'warehouse' | string;
+};
 
 export function BatchManager() {
   const { expirationBatches } = useInventory();
+  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'expired' | 'critical' | 'safe'>('all');
+  const [locationFilter, setLocationFilter] = useState<'all' | 'shop' | 'warehouse'>('all');
+  const [busyBatchKey, setBusyBatchKey] = useState<string | null>(null);
 
   const expired = expirationBatches.filter((b: ExpirationBatch) => b.status === 'expired');
   const critical = expirationBatches.filter((b: ExpirationBatch) => b.status === 'critical');
@@ -34,11 +56,62 @@ export function BatchManager() {
         if (statusFilter === 'expired' && b.status !== 'expired') return false;
         if (statusFilter === 'critical' && b.status !== 'critical') return false;
         if (statusFilter === 'safe' && b.status !== 'warning' && b.status !== 'safe') return false;
+        const loc = resolveBatchLocationLabel(b.location);
+        if (locationFilter !== 'all' && loc !== locationFilter) return false;
         if (!q) return true;
         return searchIndex.includes(q);
       })
       .map(({ batch }) => batch);
-  }, [indexedBatches, search, statusFilter]);
+  }, [indexedBatches, search, statusFilter, locationFilter]);
+
+  const handleQuickTransfer = async (b: ExpirationBatch) => {
+    const fromLoc = resolveBatchLocationLabel(b.location);
+    const toLocLabel = fromLoc === 'warehouse' ? 'المحل' : 'المستودع';
+    const qty = Number(b.qty) || 0;
+    if (qty <= 0) return;
+    const key = `trf-${b.productId}-${b.batchNo}-${fromLoc}`;
+    setBusyBatchKey(key);
+    try {
+      const payload = buildStockTransferPayload({
+        productId: b.productId,
+        fromLocation: fromLoc,
+        quantity: qty,
+        batchNumber: b.batchNo,
+        reason: `نقل دفعة إلى ${toLocLabel}`,
+        idempotencyKey: `BATCH-TRF-${b.productId}-${b.batchNo}-${uuid()}`,
+      });
+      const res = (await InventoryAPI.packUnpack(payload)) as { product?: unknown };
+      if (res && res.product && typeof upsertProduct === 'function') {
+        await upsertProduct(res.product as never);
+      }
+      notify.success(`تم نقل الدفعة ${b.batchNo} إلى ${toLocLabel} بنجاح`);
+    } catch (err) {
+      notifyError(err, 'تعذر نقل الدفعة');
+    } finally {
+      setBusyBatchKey(null);
+    }
+  };
+
+  const handleWriteOffDamaged = async (b: ExpirationBatch) => {
+    const loc = resolveBatchLocationLabel(b.location);
+    const confirmed = await notify.confirm(
+      `هل تريد شطب الدفعة ${b.batchNo} (${b.productName}) كتالف من ${loc === 'warehouse' ? 'المستودع' : 'المحل'}؟ سيتم قيد فارق المخزون محاسبياً.`
+    );
+    if (!confirmed) return;
+    const key = `wo-${b.productId}-${b.batchNo}-${loc}`;
+    setBusyBatchKey(key);
+    try {
+      const res = await ProductsAPI.deleteBatch(b.productId, b.batchNo, loc);
+      if (res?.product && typeof upsertProduct === 'function') {
+        await upsertProduct(res.product);
+      }
+      notify.success(`تم شطب الدفعة ${b.batchNo} كتالفة وتسجيل الفارق المحاسبي`);
+    } catch (err) {
+      notifyError(err, 'تعذر شطب الدفعة');
+    } finally {
+      setBusyBatchKey(null);
+    }
+  };
 
   const batchScrollRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -100,7 +173,7 @@ export function BatchManager() {
           </div>
           <div>
             <p className="text-sm font-medium text-amber-600 dark:text-amber-400 mb-1">
-              قريبة الانتهاء (30 يوم)
+              قريبة الانتهاء (30 يوماً)
             </p>
             <p className="text-2xl font-bold text-amber-700 dark:text-amber-300">
               {critical.length} دفعة
@@ -144,6 +217,24 @@ export function BatchManager() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            {/* Location Filter */}
+            <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 text-xs font-bold">
+              {(['all', 'shop', 'warehouse'] as const).map(locOpt => (
+                <button
+                  key={locOpt}
+                  type="button"
+                  onClick={() => setLocationFilter(locOpt)}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+                    locationFilter === locOpt
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {locOpt === 'all' ? 'الكل' : locOpt === 'shop' ? 'المحل' : 'المستودع'}
+                </button>
+              ))}
+            </div>
+
             {/* Quick Search */}
             <div className="relative flex-1 sm:w-64">
               <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-4 h-4" />
@@ -209,6 +300,9 @@ export function BatchManager() {
                   رقم الدفعة
                 </th>
                 <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400 text-center">
+                  الموقع
+                </th>
+                <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400 text-center">
                   الكمية
                 </th>
                 <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400 text-center">
@@ -220,13 +314,16 @@ export function BatchManager() {
                 <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400 text-center">
                   الحالة
                 </th>
+                <th className="p-4 text-sm font-semibold text-slate-500 dark:text-slate-400 text-center">
+                  نقل / إتلاف
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredBatches.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-400 dark:text-slate-500">
-                    {search || statusFilter !== 'all'
+                  <td colSpan={8} className="p-8 text-center text-slate-400 dark:text-slate-500">
+                    {search || statusFilter !== 'all' || locationFilter !== 'all'
                       ? 'لا توجد دفعات مطابقة لخيارات التصفية والبحث'
                       : 'لا توجد بيانات للصلاحية حالياً'}
                   </td>
@@ -236,7 +333,7 @@ export function BatchManager() {
                   {batchPaddingTop > 0 && (
                     <tr aria-hidden="true">
                       <td
-                        colSpan={6}
+                        colSpan={8}
                         style={{ height: `${batchPaddingTop}px`, padding: 0, border: 0 }}
                       />
                     </tr>
@@ -244,9 +341,12 @@ export function BatchManager() {
                   {renderedBatchIndices.map(batchIdx => {
                     const b = filteredBatches[batchIdx];
                     if (!b) return null;
+                    const loc = resolveBatchLocationLabel(b.location);
+                    const trfBusy = busyBatchKey === `trf-${b.productId}-${b.batchNo}-${loc}`;
+                    const woBusy = busyBatchKey === `wo-${b.productId}-${b.batchNo}-${loc}`;
                     return (
                       <tr
-                        key={`${b.productId}-${b.batchNo}-${batchIdx}`}
+                        key={`${b.productId}-${b.batchNo}-${loc}-${batchIdx}`}
                         data-index={batchIdx}
                         className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                       >
@@ -255,6 +355,17 @@ export function BatchManager() {
                         </td>
                         <td className="p-4 font-mono text-sm text-slate-600 dark:text-slate-400">
                           {b.batchNo}
+                        </td>
+                        <td className="p-4 text-center">
+                          <span
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                              loc === 'warehouse'
+                                ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {loc === 'warehouse' ? 'المستودع' : 'المتجر'}
+                          </span>
                         </td>
                         <td className="p-4 text-center font-bold text-slate-800 dark:text-slate-100">
                           {b.qty}
@@ -286,13 +397,39 @@ export function BatchManager() {
                                   : 'سليمة'}
                           </span>
                         </td>
+                        <td className="p-4 text-center">
+                          <div className="inline-flex items-center gap-1.5">
+                            {b.qty > 0 && (
+                              <button
+                                type="button"
+                                disabled={trfBusy || woBusy}
+                                onClick={() => void handleQuickTransfer(b)}
+                                title="تحويل الدفعة بين المحل والمستودع"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs font-bold disabled:opacity-50"
+                              >
+                                <ArrowLeftRight className="w-3.5 h-3.5" />
+                                {loc === 'warehouse' ? 'تحويل للمحل' : 'تحويل للمستودع'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={trfBusy || woBusy}
+                              onClick={() => void handleWriteOffDamaged(b)}
+                              title="شطب الدفعة كتالفة"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg text-xs font-bold disabled:opacity-50"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              شطب تالف
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
                   {batchPaddingBottom > 0 && (
                     <tr aria-hidden="true">
                       <td
-                        colSpan={6}
+                        colSpan={8}
                         style={{ height: `${batchPaddingBottom}px`, padding: 0, border: 0 }}
                       />
                     </tr>

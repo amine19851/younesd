@@ -1,5 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { notify } from '../../../shared/notify';
+import { notify, notifyError } from '../../../shared/notify';
+import {
+  buildPurchaseProductsPayload,
+  applyPartialReceiptToOrder,
+  serializePurchaseOrderForServer,
+  resolveOrderTargetLocation,
+} from './utils/purchaseOrderHelpers';
 import { useStore, type AppState } from '../../../store/useStore';
 import {
   Package,
@@ -33,9 +39,14 @@ import type {
 } from '../../../data/procurementTypes';
 
 import { uuid } from '../../../lib/uuid';
-import { MobileAPI, type PendingOcrDraft } from '../../../api/client';
+import {
+  MobileAPI,
+  ProductsAPI,
+  AppError,
+  type PendingOcrDraft,
+  type PendingMobileReceipt,
+} from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
-import { ProductsAPI, AppError } from '../../../api/client';
 import { logger } from '../../../shared/utils/logger';
 
 type NewPoItem = {
@@ -66,6 +77,8 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
   const pendingPurchaseDraft = useStore((state: AppState) => state.pendingPurchaseDraft);
   const clearPendingPurchaseDraft = useStore((state: AppState) => state.clearPendingPurchaseDraft);
+  const settings = useStore((state: AppState) => state.settings);
+  const enableWarehousePolicy = warehouseEnabled || Boolean(settings?.enableWarehouse);
 
   const [search, setSearch] = useState('');
 
@@ -74,7 +87,46 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [phoneOcrDraft, setPhoneOcrDraft] = useState<ScanResponseData | null>(null);
   const [activeOcrDraftId, setActiveOcrDraftId] = useState<number | null>(null);
   const [pendingOcrDrafts, setPendingOcrDrafts] = useState<PendingOcrDraft[]>([]);
+  const [pendingMobileReceipts, setPendingMobileReceipts] = useState<PendingMobileReceipt[]>([]);
+  const [receiptCostOverrides, setReceiptCostOverrides] = useState<Record<string, string>>({});
+  const [receiptAllowUnlisted, setReceiptAllowUnlisted] = useState<Record<number, boolean>>({});
+  const [receiptProcessingId, setReceiptProcessingId] = useState<number | null>(null);
+  const [newPoLocation, setNewPoLocation] = useState<'shop' | 'warehouse'>(() =>
+    resolveOrderTargetLocation(undefined, enableWarehousePolicy)
+  );
   const [selectedPoForDetail, setSelectedPoForDetail] = useState<PurchaseOrder | null>(null);
+
+  const refreshPendingMobileReceipts = React.useCallback(async () => {
+    if (typeof MobileAPI.getPendingReceipts !== 'function') return;
+    try {
+      const res = await MobileAPI.getPendingReceipts();
+      if (res?.success && Array.isArray(res.receipts)) {
+        setPendingMobileReceipts(res.receipts);
+      }
+    } catch {
+      // non-fatal background fetch
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof MobileAPI.getPendingReceipts !== 'function') return undefined;
+    void MobileAPI.getPendingReceipts()
+      .then(res => {
+        if (active && res?.success && Array.isArray(res.receipts)) {
+          setPendingMobileReceipts(res.receipts);
+        }
+      })
+      .catch(() => {});
+    const onReceiptsUpdated = () => {
+      void refreshPendingMobileReceipts();
+    };
+    window.addEventListener('mobile-po-receipts-updated', onReceiptsUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('mobile-po-receipts-updated', onReceiptsUpdated);
+    };
+  }, [refreshPendingMobileReceipts]);
 
   const refreshPendingOcrDrafts = React.useCallback(async () => {
     if (typeof MobileAPI.getPendingOcrDrafts !== 'function') return;
@@ -135,6 +187,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       pendingPurchaseDraft.items.map(item => ({
         ...(item.productId !== undefined ? { productId: item.productId } : {}),
         ...(item.barcode ? { barcode: item.barcode } : {}),
+        ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
         productName: item.productName,
         qty: Math.max(1, Number(item.qty) || 1),
         unitPrice: Math.max(0, Number(item.unitPrice) || 0),
@@ -343,70 +396,108 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     setTimeout(() => printWindow.close(), 600);
   };
 
-  // تأكيد استلام أمر الشراء وتغذية المخزون
-  const handleConfirmReceipt = (order: PurchaseOrder) => {
+  // اعتماد / رفض استلام الهاتف المعلق (Maker-Checker)
+  const handleApproveMobileReceipt = async (receipt: PendingMobileReceipt) => {
+    if (typeof MobileAPI.approveReceipt !== 'function') return;
+    setReceiptProcessingId(receipt.id);
+    try {
+      const itemsPayload = receipt.items.map((item, idx) => {
+        const overrideKey = `${receipt.id}:${idx}`;
+        const rawCost = receiptCostOverrides[overrideKey];
+        const parsedCost =
+          rawCost !== undefined && rawCost.trim() !== '' ? Number(rawCost) : undefined;
+        return {
+          productId: item.productId,
+          barcode: item.barcode,
+          baseUnitsQty: item.qty,
+          ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
+          ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+          ...(parsedCost !== undefined && Number.isFinite(parsedCost) && parsedCost >= 0
+            ? { unitCost: parsedCost }
+            : {}),
+        };
+      });
+      const res = await MobileAPI.approveReceipt(receipt.id, {
+        location: receipt.location,
+        allowUnlistedItems: Boolean(receiptAllowUnlisted[receipt.id]),
+        items: itemsPayload,
+        idempotencyKey: `MOB-RCV-APR-${receipt.id}-${uuid()}`,
+      });
+      if (res?.success) {
+        setPendingMobileReceipts(prev => prev.filter(r => r.id !== receipt.id));
+        if (res.purchaseOrder && typeof res.purchaseOrder === 'object') {
+          const updatedServerPo = res.purchaseOrder as PurchaseOrder;
+          setPurchaseOrders(
+            purchaseOrders.map(po =>
+              String(po.id) === String(updatedServerPo.id) ? updatedServerPo : po
+            )
+          );
+        }
+        notify.success(`تم اعتماد استلام الهاتف #${receipt.id} وتحديث المخزون بنجاح`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر اعتماد طلب استلام الهاتف');
+    } finally {
+      setReceiptProcessingId(null);
+    }
+  };
+
+  const handleRejectMobileReceipt = async (receiptId: number) => {
+    if (typeof MobileAPI.rejectReceipt !== 'function') return;
+    setReceiptProcessingId(receiptId);
+    try {
+      const res = await MobileAPI.rejectReceipt(receiptId, 'تم الرفض من المراجعة المكتبية');
+      if (res?.success) {
+        setPendingMobileReceipts(prev => prev.filter(r => r.id !== receiptId));
+        notify.info(`تم رفض طلب الاستلام #${receiptId}`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر رفض طلب استلام الهاتف');
+    } finally {
+      setReceiptProcessingId(null);
+    }
+  };
+
+  // تأكيد استلام أمر الشراء (جزئياً أو كلياً) وتغذية المخزون
+  const handleConfirmReceipt = (
+    order: PurchaseOrder,
+    opts?: { quantitiesByIndex?: Record<number, number>; location?: 'shop' | 'warehouse' }
+  ) => {
     if (order.status === 'مستلم') return;
 
-    const productsMap = new Map<string, Product>();
-    const payloadMap = new Map<
-      string,
-      {
-        productId: string | number;
-        buyPrice: number;
-        qtyAdded: number;
-        batchNumber?: string;
-        expiryDate?: string;
-        location?: 'warehouse' | 'shop';
-      }
-    >();
-
-    const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
-    order.items.forEach((item: PurchaseOrderItem) => {
-      const existingProduct = products.find(
-        (p: Product) =>
-          (item.barcode && (p.barcode === item.barcode || p.wholesaleBarcode === item.barcode)) ||
-          p.name === item.productName
+    const targetLocation = resolveOrderTargetLocation(opts?.location, enableWarehousePolicy);
+    const defaultRemainingByIdx: Record<number, number> = {};
+    order.items.forEach((it, idx) => {
+      defaultRemainingByIdx[idx] = Math.max(
+        0,
+        (Number(it.qty) || 0) - (Number(it.receivedQty) || 0)
       );
-      if (existingProduct) {
-        const key = String(existingProduct.id);
-        const base = productsMap.get(key) ?? existingProduct;
-        const newBatches = [...(base.expiryBatches || [])];
-        let batchNo: string | undefined = item.batchNo;
-        if (item.expiryDate) {
-          if (!batchNo) {
-            const batchPrefix = uuid().split('-')[0] ?? 'TMP';
-            batchNo = `B-tmp_${batchPrefix.toUpperCase()}`;
-          }
-          newBatches.push({
-            batchNo,
-            qty: item.qty,
-            expiryDate: item.expiryDate,
-          });
-        }
-
-        productsMap.set(key, {
-          ...base,
-          ...(warehouseEnabled
-            ? { warehouseStock: (base.warehouseStock || 0) + item.qty }
-            : { shopStock: (base.shopStock || 0) + item.qty }),
-          buyPrice: item.unitPrice,
-          expiryBatches: newBatches,
-        });
-
-        const prevPayload = payloadMap.get(key);
-        payloadMap.set(key, {
-          productId: existingProduct.id,
-          buyPrice: item.unitPrice,
-          qtyAdded: (prevPayload?.qtyAdded || 0) + item.qty,
-          batchNumber: batchNo,
-          expiryDate: item.expiryDate,
-          location: targetLocation,
-        });
-      }
     });
 
-    const productsToUpdate = Array.from(productsMap.values());
-    const purchaseProductsPayload = Array.from(payloadMap.values());
+    const { updatedOrder, receiptLines } = applyPartialReceiptToOrder(
+      order,
+      opts?.quantitiesByIndex ?? defaultRemainingByIdx
+    );
+
+    if (receiptLines.length === 0) {
+      notify.warning('لا توجد كميات صالحة للاستلام');
+      return;
+    }
+
+    const { productsToUpdate, purchaseProductsPayload } = buildPurchaseProductsPayload(
+      receiptLines.map(({ item, receivedNow }) => ({
+        productId: item.productId,
+        barcode: item.barcode,
+        productName: item.productName,
+        qty: receivedNow,
+        unitPrice: item.unitPrice,
+        expiryDate: item.expiryDate,
+        batchNo: item.batchNo,
+      })),
+      products,
+      targetLocation,
+      () => `B-tmp_${(uuid().split('-')[0] ?? 'TMP').toUpperCase()}`
+    );
 
     if (productsToUpdate.length > 0) {
       updateProductsDelta(productsToUpdate);
@@ -416,7 +507,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     const invoiceId = `INV-PO-${order.id}`;
 
     if (purchaseProductsPayload.length > 0) {
-      const recvIdemKey = `RECV-${order.id}-${invoiceId}`;
+      const recvIdemKey = `RECV-${order.id}-${uuid()}`;
       void enqueue({
         endpoint: '/api/purchase',
         method: 'POST',
@@ -466,23 +557,28 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       });
     }
 
-    const updatedOrder: PurchaseOrder = {
-      ...order,
-      status: 'مستلم',
-      items: order.items.map(item => ({
-        ...item,
-        receivedQty: item.qty,
-      })),
-    };
+    const supplierName = suppliers.find(s => String(s.id) === String(order.supplierId))?.name || '';
+    void enqueue({
+      endpoint: `/api/purchase-orders/${encodeURIComponent(String(order.id))}`,
+      method: 'PUT',
+      payload: serializePurchaseOrderForServer(updatedOrder, supplierName),
+      idempotencyKey: `PO-UPD-${order.id}-${uuid()}`,
+    });
 
     setPurchaseOrders(
       purchaseOrders.map(po => (String(po.id) === String(order.id) ? updatedOrder : po))
     );
     setSelectedPoForDetail(updatedOrder);
-    notify.success('تم تأكيد استلام أمر الشراء وتغذية المخزون وقيد الفاتورة في حساب المورد بنجاح');
+    notify.success(
+      updatedOrder.status === 'استلام جزئي'
+        ? 'تم تسجيل الاستلام الجزئي وتحديث المخزون وقيد الفاتورة بنجاح'
+        : 'تم تأكيد استلام أمر الشراء وتغذية المخزون وقيد الفاتورة في حساب المورد بنجاح'
+    );
 
-    // كشف تغيرات أسعار الشراء وحماية هامش الربح (P6)
-    const priceChanges = detectBuyPriceChanges(order.items, products);
+    const priceChanges = detectBuyPriceChanges(
+      receiptLines.map(line => line.item),
+      products
+    );
     if (priceChanges.length > 0) {
       setPendingPriceChanges(priceChanges);
       setIsPriceModalOpen(true);
@@ -573,67 +669,24 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       })),
     };
 
+    void enqueue({
+      endpoint: '/api/purchase-orders',
+      method: 'POST',
+      payload: serializePurchaseOrderForServer(newPO, selectedSupplier.name),
+      idempotencyKey: `PO-CREATE-${newPoId}`,
+    });
+
     if (syncWithInventory) {
-      const productsMap = new Map<string, Product>();
-      const payloadMap = new Map<
-        string,
-        {
-          productId: string | number;
-          buyPrice: number;
-          qtyAdded: number;
-          batchNumber?: string;
-          expiryDate?: string;
-          location?: 'warehouse' | 'shop';
-        }
-      >();
-
-      const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
-      newPoItems.forEach((item: NewPoItem) => {
-        const existingProduct = products.find(
-          (p: Product) =>
-            (item.productId !== undefined && String(p.id) === String(item.productId)) ||
-            (item.barcode && p.barcode === item.barcode) ||
-            p.name === item.productName
-        );
-        if (existingProduct) {
-          const key = String(existingProduct.id);
-          const base = productsMap.get(key) ?? existingProduct;
-          // Add expiry batch if provided
-          const newBatches = [...(base.expiryBatches || [])];
-          let batchNo: string | undefined = undefined;
-          if (item.expiryDate) {
-            const batchPrefix = uuid().split('-')[0] ?? 'TMP';
-            batchNo = `B-tmp_${batchPrefix.toUpperCase()}`;
-            newBatches.push({
-              batchNo,
-              qty: item.qty,
-              expiryDate: item.expiryDate,
-            });
-          }
-
-          productsMap.set(key, {
-            ...base,
-            ...(warehouseEnabled
-              ? { warehouseStock: (base.warehouseStock || 0) + item.qty }
-              : { shopStock: (base.shopStock || 0) + item.qty }),
-            buyPrice: item.unitPrice,
-            expiryBatches: newBatches,
-          });
-
-          const prevPayload = payloadMap.get(key);
-          payloadMap.set(key, {
-            productId: existingProduct.id,
-            buyPrice: item.unitPrice,
-            qtyAdded: (prevPayload?.qtyAdded || 0) + item.qty,
-            batchNumber: batchNo,
-            expiryDate: item.expiryDate || undefined,
-            location: targetLocation,
-          });
-        }
-      });
-
-      const productsToUpdate = Array.from(productsMap.values());
-      const purchaseProductsPayload = Array.from(payloadMap.values());
+      const targetLocation = resolveOrderTargetLocation(
+        enableWarehousePolicy ? newPoLocation : undefined,
+        enableWarehousePolicy
+      );
+      const { productsToUpdate, purchaseProductsPayload } = buildPurchaseProductsPayload(
+        newPoItems,
+        products,
+        targetLocation,
+        () => `B-tmp_${(uuid().split('-')[0] ?? 'TMP').toUpperCase()}`
+      );
 
       if (productsToUpdate.length > 0) {
         updateProductsDelta(productsToUpdate);
@@ -764,6 +817,134 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           </div>
         </div>
 
+        {pendingMobileReceipts.length > 0 && (
+          <div className="mx-4 mt-3 mb-1 p-4 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black text-emerald-900 dark:text-emerald-200">
+                استلامات الهاتف المعلقة ({pendingMobileReceipts.length})
+              </span>
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">
+                مراجعة وتأكيد التكلفة قبل القيد المحاسبي والمخزني
+              </span>
+            </div>
+            <div className="space-y-2.5">
+              {pendingMobileReceipts.map(receipt => {
+                const hasUnlisted = receipt.items.some(it => it.isUnlisted);
+                const busy = receiptProcessingId === receipt.id;
+                return (
+                  <div
+                    key={receipt.id}
+                    className="p-3 bg-white dark:bg-slate-800 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-slate-800 dark:text-slate-100">
+                        #{receipt.id} • {receipt.device_name || receipt.device_id} •{' '}
+                        {receipt.po_order_number
+                          ? `أمر شراء: ${receipt.po_order_number}`
+                          : 'استلام حر'}
+                        <span className="mr-2 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-[10px]">
+                          {receipt.location === 'warehouse' ? 'المستودع' : 'المتجر'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {hasUnlisted && (
+                          <label className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300 font-bold">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(receiptAllowUnlisted[receipt.id])}
+                              onChange={e =>
+                                setReceiptAllowUnlisted(prev => ({
+                                  ...prev,
+                                  [receipt.id]: e.target.checked,
+                                }))
+                              }
+                            />
+                            السماح بأصناف غير مدرجة
+                          </label>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleApproveMobileReceipt(receipt)}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50"
+                        >
+                          اعتماد الاستلام
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRejectMobileReceipt(receipt.id)}
+                          className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg font-bold disabled:opacity-50"
+                        >
+                          رفض
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 dark:divide-slate-700">
+                      {receipt.items.map((item, idx) => {
+                        const overrideKey = `${receipt.id}:${idx}`;
+                        return (
+                          <div
+                            key={overrideKey}
+                            className="py-1.5 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div>
+                              <span className="font-bold text-slate-800 dark:text-slate-100">
+                                {item.productName ||
+                                  item.barcode ||
+                                  `#${item.productId ?? idx + 1}`}
+                              </span>
+                              <span className="mr-2 font-mono text-indigo-600 dark:text-indigo-400">
+                                ×{item.qty}
+                              </span>
+                              {item.orderedQty !== null && (
+                                <span className="mr-2 text-[10px] text-slate-500">
+                                  (مطلوب: {item.orderedQty} • مستلم مسبقاً:{' '}
+                                  {item.alreadyReceivedQty ?? 0})
+                                </span>
+                              )}
+                              {item.isUnlisted && (
+                                <span className="mr-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                  خارج أمر الشراء
+                                </span>
+                              )}
+                              {item.missingCostWarning && (
+                                <span className="mr-2 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">
+                                  تكلفة غير محددة
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                placeholder="سعر التكلفة (دج)"
+                                value={
+                                  receiptCostOverrides[overrideKey] ??
+                                  (item.derivedUnitCost > 0 ? String(item.derivedUnitCost) : '')
+                                }
+                                onChange={e =>
+                                  setReceiptCostOverrides(prev => ({
+                                    ...prev,
+                                    [overrideKey]: e.target.value,
+                                  }))
+                                }
+                                className="w-32 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-mono text-xs"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {pendingOcrDrafts.length > 0 && (
           <div className="mx-4 mt-3 mb-1 p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-indigo-900 dark:text-indigo-200">
@@ -854,9 +1035,11 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                           className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center justify-center gap-1 w-fit mx-auto ${
                             po.status === 'مستلم'
                               ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                              : po.status === 'قيد الموافقة'
-                                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
-                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              : po.status === 'استلام جزئي'
+                                ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800'
+                                : po.status === 'قيد الموافقة'
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                           }`}
                         >
                           {po.status === 'مستلم' ? (
@@ -1100,10 +1283,30 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                   استلام البضاعة فوراً وتحديث المخزون (Sync Inventory)
                 </span>
                 <span className="text-xs text-emerald-600/80 dark:text-emerald-400/80">
-                  سيتم إضافة الكميات مباشرة إلى رصيد المستودع (Warehouse)
+                  {enableWarehousePolicy
+                    ? 'سيتم إضافة الكميات مباشرة إلى الموقع المحدد'
+                    : 'سيتم إضافة الكميات مباشرة إلى رصيد المتجر'}
                 </span>
               </div>
             </label>
+
+            {syncWithInventory && enableWarehousePolicy && (
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  وجهة الاستلام:
+                </label>
+                <select
+                  value={newPoLocation}
+                  onChange={e =>
+                    setNewPoLocation(e.target.value === 'warehouse' ? 'warehouse' : 'shop')
+                  }
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100"
+                >
+                  <option value="warehouse">المستودع (Warehouse)</option>
+                  <option value="shop">المحل (Shop)</option>
+                </select>
+              </div>
+            )}
 
             <button
               onClick={handleSubmitPO}
@@ -1133,6 +1336,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               ) || null
             : null
         }
+        enableWarehouse={enableWarehousePolicy}
         onConfirmReceipt={handleConfirmReceipt}
         onPrint={handlePrintPo}
       />

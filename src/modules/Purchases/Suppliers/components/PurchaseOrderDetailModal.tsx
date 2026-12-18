@@ -15,7 +15,11 @@ interface PurchaseOrderDetailModalProps {
   order: PurchaseOrder | null;
   supplierName: string;
   invoice?: SupplierInvoice | null;
-  onConfirmReceipt?: (order: PurchaseOrder) => void;
+  enableWarehouse?: boolean;
+  onConfirmReceipt?: (
+    order: PurchaseOrder,
+    opts?: { quantitiesByIndex?: Record<number, number>; location?: 'shop' | 'warehouse' }
+  ) => void;
   onPrint?: (order: PurchaseOrder) => void;
 }
 
@@ -25,16 +29,62 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
   order,
   supplierName,
   invoice,
+  enableWarehouse = false,
   onConfirmReceipt,
   onPrint,
 }) => {
+  const [partialQuantities, setPartialQuantities] = React.useState<Record<number, string>>({});
+  const [receiptLocation, setReceiptLocation] = React.useState<'shop' | 'warehouse'>(
+    enableWarehouse ? 'warehouse' : 'shop'
+  );
+  const [lastOrderSyncKey, setLastOrderSyncKey] = React.useState<string>('');
+
+  const orderSyncKey = order
+    ? `${order.id}:${order.status}:${(order.items || []).map(i => i.receivedQty || 0).join(',')}:${enableWarehouse}`
+    : '';
+  if (orderSyncKey !== lastOrderSyncKey) {
+    setLastOrderSyncKey(orderSyncKey);
+    const nextQtyMap: Record<number, string> = {};
+    if (order?.items) {
+      order.items.forEach((it, idx) => {
+        const remaining = Math.max(0, (Number(it.qty) || 0) - (Number(it.receivedQty) || 0));
+        nextQtyMap[idx] = remaining > 0 ? String(remaining) : '0';
+      });
+    }
+    setPartialQuantities(nextQtyMap);
+    setReceiptLocation(enableWarehouse ? 'warehouse' : 'shop');
+  }
+
   if (!order) return null;
 
   const isReceived = order.status === 'مستلم';
+  const isPartial = order.status === 'استلام جزئي';
   const attachmentTargets = [
     ...(invoice?.id ? [{ entityType: 'supplier_invoice', entityId: invoice.id }] : []),
     { entityType: 'purchase_order', entityId: order.id },
   ];
+
+  const handlePartialSubmit = () => {
+    if (!onConfirmReceipt) return;
+    const numericMap: Record<number, number> = {};
+    order.items.forEach((it, idx) => {
+      const remaining = Math.max(0, (Number(it.qty) || 0) - (Number(it.receivedQty) || 0));
+      const parsed = Number(partialQuantities[idx] ?? remaining);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        numericMap[idx] = Math.min(remaining, parsed);
+      }
+    });
+    onConfirmReceipt(order, { quantitiesByIndex: numericMap, location: receiptLocation });
+  };
+
+  const handleFullRemainingSubmit = () => {
+    if (!onConfirmReceipt) return;
+    if (enableWarehouse) {
+      onConfirmReceipt(order, { location: receiptLocation });
+    } else {
+      onConfirmReceipt(order);
+    }
+  };
 
   return (
     <Modal
@@ -97,7 +147,9 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold w-fit ${
                   isReceived
                     ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300'
-                    : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300'
+                    : isPartial
+                      ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-300'
+                      : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300'
                 }`}
               >
                 {isReceived ? <CheckCircle2 size={13} /> : <Clock size={13} />}
@@ -107,7 +159,7 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
           </div>
 
           {/* شريط الفاتورة المحاسبية المرتبطة بدفتر الأستاذ */}
-          {isReceived && (
+          {(isReceived || isPartial) && (
             <div className="bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/80 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
@@ -149,7 +201,8 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
                   <tr>
                     <th className="p-3 font-bold">#</th>
                     <th className="p-3 font-bold">المنتج / الصنف</th>
-                    <th className="p-3 font-bold text-center">الكمية</th>
+                    <th className="p-3 font-bold text-center">المستلم / المطلوب</th>
+                    {!isReceived && <th className="p-3 font-bold text-center">استلام الآن</th>}
                     <th className="p-3 font-bold text-left">سعر الوحدة</th>
                     <th className="p-3 font-bold text-left">الإجمالي</th>
                   </tr>
@@ -158,48 +211,74 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
                   {!order.items || order.items.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={isReceived ? 5 : 6}
                         className="p-6 text-center text-slate-400 dark:text-slate-500 text-xs font-bold"
                       >
                         لا توجد أصناف في هذا الأمر
                       </td>
                     </tr>
                   ) : (
-                    order.items.map((item: PurchaseOrderItem, idx: number) => (
-                      <tr
-                        key={item.id || idx}
-                        className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors"
-                      >
-                        <td className="p-3 text-xs text-slate-400 dark:text-slate-500 font-mono">
-                          {idx + 1}
-                        </td>
-                        <td className="p-3">
-                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
-                            {item.productName}
-                          </span>
-                          {item.barcode && (
-                            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
-                              [{item.barcode}]
+                    order.items.map((item: PurchaseOrderItem, idx: number) => {
+                      const prevReceived = Number(item.receivedQty) || 0;
+                      const remaining = Math.max(0, (Number(item.qty) || 0) - prevReceived);
+                      return (
+                        <tr
+                          key={item.id || idx}
+                          className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors"
+                        >
+                          <td className="p-3 text-xs text-slate-400 dark:text-slate-500 font-mono">
+                            {idx + 1}
+                          </td>
+                          <td className="p-3">
+                            <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                              {item.productName}
                             </span>
+                            {item.barcode && (
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
+                                [{item.barcode}]
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-center font-bold text-slate-800 dark:text-slate-100 font-mono">
+                            {prevReceived > 0
+                              ? `${prevReceived} / ${item.qty} ${item.unit || 'حبة'}`
+                              : `${item.qty} ${item.unit || 'حبة'}`}
+                          </td>
+                          {!isReceived && (
+                            <td className="p-3 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={remaining}
+                                step="any"
+                                aria-label={`كمية الاستلام الآن - ${item.productName}`}
+                                value={partialQuantities[idx] ?? String(remaining)}
+                                onChange={e =>
+                                  setPartialQuantities(prev => ({
+                                    ...prev,
+                                    [idx]: e.target.value,
+                                  }))
+                                }
+                                disabled={remaining <= 0}
+                                className="w-20 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-50"
+                              />
+                            </td>
                           )}
-                        </td>
-                        <td className="p-3 text-center font-bold text-slate-800 dark:text-slate-100 font-mono">
-                          {item.qty} {item.unit || 'حبة'}
-                        </td>
-                        <td
-                          className="p-3 text-left font-mono text-slate-600 dark:text-slate-300"
-                          dir="ltr"
-                        >
-                          {formatDZD(item.unitPrice)}
-                        </td>
-                        <td
-                          className="p-3 text-left font-bold font-mono text-indigo-700 dark:text-indigo-400"
-                          dir="ltr"
-                        >
-                          {formatDZD(item.total ?? item.unitPrice * item.qty)}
-                        </td>
-                      </tr>
-                    ))
+                          <td
+                            className="p-3 text-left font-mono text-slate-600 dark:text-slate-300"
+                            dir="ltr"
+                          >
+                            {formatDZD(item.unitPrice)}
+                          </td>
+                          <td
+                            className="p-3 text-left font-bold font-mono text-indigo-700 dark:text-indigo-400"
+                            dir="ltr"
+                          >
+                            {formatDZD(item.total ?? item.unitPrice * item.qty)}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -234,16 +313,39 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {!isReceived && onConfirmReceipt && (
-              <button
-                type="button"
-                onClick={() => onConfirmReceipt(order)}
-                className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-all flex items-center gap-1.5 shadow-md shadow-emerald-200 dark:shadow-none active:scale-95"
+          <div className="flex flex-wrap items-center gap-2">
+            {!isReceived && enableWarehouse && (
+              <select
+                aria-label="وجهة الاستلام"
+                value={receiptLocation}
+                onChange={e =>
+                  setReceiptLocation(e.target.value === 'warehouse' ? 'warehouse' : 'shop')
+                }
+                className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-xl text-slate-700 dark:text-slate-100"
               >
-                <CheckCircle2 size={16} />
-                تأكيد الاستلام وتغذية المخزون
-              </button>
+                <option value="warehouse">المستودع (Warehouse)</option>
+                <option value="shop">المحل (Shop)</option>
+              </select>
+            )}
+            {!isReceived && onConfirmReceipt && (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePartialSubmit}
+                  className="px-4 py-2.5 text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <Clock size={15} />
+                  تسجيل استلام جزئي
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFullRemainingSubmit}
+                  className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-all flex items-center gap-1.5 shadow-md shadow-emerald-200 dark:shadow-none active:scale-95"
+                >
+                  <CheckCircle2 size={16} />
+                  تأكيد الاستلام وتغذية المخزون
+                </button>
+              </>
             )}
 
             <button
