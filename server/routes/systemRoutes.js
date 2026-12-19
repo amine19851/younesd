@@ -127,35 +127,57 @@ router.get('/heartbeat', (req, res) => {
   res.json({ success: true, status: 'alive' });
 });
 
-function getPreferredLanIp() {
-  const interfaces = os.networkInterfaces();
+function classifyPrivateIpv4Priority(ip) {
+  if (typeof ip !== 'string') return 99;
+  if (ip.startsWith('192.168.')) return 1;
+  if (ip.startsWith('10.')) return 2;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return 3;
+  return 4;
+}
+
+function collectLanIpCandidates(interfacesInput = os.networkInterfaces()) {
+  const interfaces = interfacesInput || {};
   const isVirtual = name => {
-    const low = name.toLowerCase();
+    const low = String(name || '').toLowerCase();
     return (
       low.includes('vethernet') ||
       low.includes('virtual') ||
       low.includes('wsl') ||
       low.includes('vmware') ||
       low.includes('hyper-v') ||
-      low.includes('docker')
+      low.includes('docker') ||
+      low.includes('tailscale') ||
+      low.includes('zerotier')
     );
   };
+  const physical = [];
+  const virtual = [];
+  const seen = new Set();
+
   for (const name of Object.keys(interfaces)) {
-    if (isVirtual(name)) continue;
-    for (const net of interfaces[name]) {
-      if (net.family === 'IPv4' && net.address !== '127.0.0.1' && !net.internal) {
-        return net.address;
+    const entries = Array.isArray(interfaces[name]) ? interfaces[name] : [];
+    const targetList = isVirtual(name) ? virtual : physical;
+    for (const net of entries) {
+      if (
+        net &&
+        (net.family === 'IPv4' || net.family === 4) &&
+        net.address &&
+        net.address !== '127.0.0.1' &&
+        !net.internal &&
+        !seen.has(net.address)
+      ) {
+        seen.add(net.address);
+        targetList.push({ ip: net.address, priority: classifyPrivateIpv4Priority(net.address) });
       }
     }
   }
-  for (const name of Object.keys(interfaces)) {
-    for (const net of interfaces[name]) {
-      if (net.family === 'IPv4' && net.address !== '127.0.0.1' && !net.internal) {
-        return net.address;
-      }
-    }
-  }
-  return 'localhost';
+
+  physical.sort((a, b) => a.priority - b.priority);
+  virtual.sort((a, b) => a.priority - b.priority);
+
+  const ordered =
+    physical.length > 0 ? [...physical, ...virtual].map(x => x.ip) : virtual.map(x => x.ip);
+  return ordered;
 }
 
 function getNetworkInfoPayload(terminalId = 'term_1') {
@@ -166,8 +188,10 @@ function getNetworkInfoPayload(terminalId = 'term_1') {
   } catch {
     /* ignore */
   }
+  const candidates = collectLanIpCandidates();
   return {
-    ip: getPreferredLanIp(),
+    ip: candidates[0] || 'localhost',
+    candidates,
     port: Number(process.env.PORT || 3000),
     boundHost: process.env.HOST || '0.0.0.0',
     allowLan,

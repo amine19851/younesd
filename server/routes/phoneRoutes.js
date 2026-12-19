@@ -495,6 +495,16 @@ router.post('/ghost-items', mobileDeviceAuthLimiter, requireGhostItemPostAuth, (
         });
       }
     }
+    try {
+      io.emit('mobile_counts_updated', {
+        action: 'ghost_created',
+        id: info.lastInsertRowid,
+        barcode: cleanBarcode,
+        deviceId: devId,
+      });
+    } catch {
+      // non-fatal if socket not running
+    }
     res.json({ id: info.lastInsertRowid, barcode: cleanBarcode, status: 'pending' });
   } catch (err) {
     sendInternalError(res, err, 'phoneRoutes /ghost-items');
