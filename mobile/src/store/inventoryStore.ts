@@ -1,17 +1,22 @@
-﻿import { create } from 'zustand';
+import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  deleteInventoryCountSqlite,
+  deletePendingOutboxEvents,
   enqueueOutboxEvent,
   loadAuditSessionsFromSqlite,
   loadGhostItemsFromSqlite,
   loadInventoryCountsFromSqlite,
+  markGhostItemsSyncedSqlite,
   markOutboxEventDeadLetter,
   migrateLegacyAsyncInventoryToSqlite,
   retryDeadLetterOutboxEvent,
   saveAuditSessionsToSqlite,
   saveGhostItemsToSqlite,
   syncInventoryCountsToSqlite,
+  upsertGhostItemSqlite,
+  upsertInventoryCountSqlite,
 } from '../db/outboxRepository';
 
 export type ScanInputMode = 'accumulate' | 'prompt_qty';
@@ -96,6 +101,19 @@ export function createAuditSessionId(): string {
     .padStart(6, '0')
     .toUpperCase();
   return `MOBSESS-${Date.now().toString(36).toUpperCase()}-${rand}`;
+}
+
+function mirrorSingleItemToSqlite(item: ScannedItem): void {
+  void upsertInventoryCountSqlite(item).catch(() => {});
+}
+
+function deleteSingleItemFromSqliteAndOutbox(id: string): void {
+  void deleteInventoryCountSqlite(id).catch(() => {});
+  void deletePendingOutboxEvents([id]).catch(() => {});
+}
+
+function mirrorSingleGhostToSqlite(ghost: GhostItemRecord): void {
+  void upsertGhostItemSqlite(ghost).catch(() => {});
 }
 
 function mirrorItemsToSqlite(items: ScannedItem[]): void {
@@ -318,7 +336,7 @@ export const useInventoryStore = create<InventoryState>()(
             const nextItems = state.scannedItems.map((item, idx) =>
               idx === existingIndex ? updatedItem : item
             );
-            mirrorItemsToSqlite(nextItems);
+            mirrorSingleItemToSqlite(updatedItem);
             enqueueInventoryCountToOutbox(updatedItem);
             return { scannedItems: nextItems, lastUndoSnapshot: snapshot };
           }
@@ -337,7 +355,7 @@ export const useInventoryStore = create<InventoryState>()(
             ...(opts?.note ? { note: opts.note } : {}),
           };
           const nextItems = [...state.scannedItems, newItem];
-          mirrorItemsToSqlite(nextItems);
+          mirrorSingleItemToSqlite(newItem);
           enqueueInventoryCountToOutbox(newItem);
           return {
             scannedItems: nextItems,
@@ -375,8 +393,13 @@ export const useInventoryStore = create<InventoryState>()(
           return changedItem;
         });
 
-        mirrorItemsToSqlite(nextItems);
-        if (changedItem) enqueueInventoryCountToOutbox(changedItem);
+        if (changedItem) {
+          if (resultingId !== id) {
+            deleteSingleItemFromSqliteAndOutbox(id);
+          }
+          mirrorSingleItemToSqlite(changedItem);
+          enqueueInventoryCountToOutbox(changedItem);
+        }
         set({
           scannedItems: nextItems,
           lastUndoSnapshot: { itemId: resultingId, previousItem: previousCopy },
@@ -391,7 +414,7 @@ export const useInventoryStore = create<InventoryState>()(
 
         if (!prev) {
           const nextItems = get().scannedItems.filter(item => item.id !== snap.itemId);
-          mirrorItemsToSqlite(nextItems);
+          deleteSingleItemFromSqliteAndOutbox(snap.itemId);
           set({ scannedItems: nextItems, lastUndoSnapshot: null });
           return true;
         }
@@ -403,7 +426,10 @@ export const useInventoryStore = create<InventoryState>()(
         } else {
           nextItems = [...get().scannedItems, { ...prev }];
         }
-        mirrorItemsToSqlite(nextItems);
+        if (snap.itemId !== prev.id) {
+          deleteSingleItemFromSqliteAndOutbox(snap.itemId);
+        }
+        mirrorSingleItemToSqlite(prev);
         if (!prev.isSynced && !prev.deadLetterReason) {
           enqueueInventoryCountToOutbox(prev);
         }
@@ -435,7 +461,7 @@ export const useInventoryStore = create<InventoryState>()(
           createdAt: nowSec,
         };
         const nextGhosts = [record, ...get().ghostItems];
-        mirrorGhostItemsToSqlite(nextGhosts);
+        mirrorSingleGhostToSqlite(record);
         enqueueGhostItemToOutbox(record);
         set({ ghostItems: nextGhosts });
         return record;
@@ -443,10 +469,13 @@ export const useInventoryStore = create<InventoryState>()(
 
       markGhostItemsSynced: ids =>
         set(state => {
-          const nextGhosts = state.ghostItems.map(g =>
-            ids.includes(g.id) ? { ...g, status: 'synced' as const } : g
-          );
-          mirrorGhostItemsToSqlite(nextGhosts);
+          const idSet = new Set(ids);
+          const nextGhosts = state.ghostItems.map(g => {
+            if (!idSet.has(g.id)) return g;
+            const { imageBase64: _cleared, ...rest } = g;
+            return { ...rest, status: 'synced' as const };
+          });
+          void markGhostItemsSyncedSqlite(ids).catch(() => {});
           return { ghostItems: nextGhosts };
         }),
 
@@ -454,14 +483,16 @@ export const useInventoryStore = create<InventoryState>()(
         set(state => {
           if (newQuantity <= 0) {
             const nextItems = state.scannedItems.filter(item => item.id !== id);
-            mirrorItemsToSqlite(nextItems);
+            deleteSingleItemFromSqliteAndOutbox(id);
             return { scannedItems: nextItems };
           }
           const cleanQty = Number(newQuantity.toFixed(3));
           let changedItem: ScannedItem | null = null;
+          let rotatedId = false;
           const nextItems = state.scannedItems.map(item => {
             if (item.id !== id) return item;
             if (item.isSynced || item.deadLetterReason) {
+              rotatedId = true;
               changedItem = {
                 ...item,
                 id: createInventoryEventId(),
@@ -475,8 +506,11 @@ export const useInventoryStore = create<InventoryState>()(
             changedItem = { ...item, quantity: cleanQty, timestamp: new Date().toISOString() };
             return changedItem;
           });
-          mirrorItemsToSqlite(nextItems);
-          if (changedItem) enqueueInventoryCountToOutbox(changedItem);
+          if (changedItem) {
+            if (rotatedId) deleteSingleItemFromSqliteAndOutbox(id);
+            mirrorSingleItemToSqlite(changedItem);
+            enqueueInventoryCountToOutbox(changedItem);
+          }
           return { scannedItems: nextItems };
         }),
 
@@ -485,9 +519,11 @@ export const useInventoryStore = create<InventoryState>()(
           if (!Number.isFinite(newQuantity) || newQuantity < 0) return state;
           const cleanQty = Number(newQuantity.toFixed(3));
           let changedItem: ScannedItem | null = null;
+          let rotatedId = false;
           const nextItems = state.scannedItems.map(item => {
             if (item.id !== id) return item;
             if (item.isSynced || item.deadLetterReason) {
+              rotatedId = true;
               changedItem = {
                 ...item,
                 id: createInventoryEventId(),
@@ -501,15 +537,18 @@ export const useInventoryStore = create<InventoryState>()(
             changedItem = { ...item, quantity: cleanQty, timestamp: new Date().toISOString() };
             return changedItem;
           });
-          mirrorItemsToSqlite(nextItems);
-          if (changedItem) enqueueInventoryCountToOutbox(changedItem);
+          if (changedItem) {
+            if (rotatedId) deleteSingleItemFromSqliteAndOutbox(id);
+            mirrorSingleItemToSqlite(changedItem);
+            enqueueInventoryCountToOutbox(changedItem);
+          }
           return { scannedItems: nextItems };
         }),
 
       removeItem: id =>
         set(state => {
           const nextItems = state.scannedItems.filter(item => item.id !== id);
-          mirrorItemsToSqlite(nextItems);
+          deleteSingleItemFromSqliteAndOutbox(id);
           return { scannedItems: nextItems };
         }),
 
@@ -583,8 +622,10 @@ export const useInventoryStore = create<InventoryState>()(
       clearSyncedItems: () =>
         set(state => {
           const nextItems = state.scannedItems.filter(item => !item.isSynced);
+          const nextGhosts = state.ghostItems.filter(g => g.status !== 'synced');
           mirrorItemsToSqlite(nextItems);
-          return { scannedItems: nextItems };
+          mirrorGhostItemsToSqlite(nextGhosts);
+          return { scannedItems: nextItems, ghostItems: nextGhosts };
         }),
 
       hydrateFromSqlite: async () => {
@@ -632,23 +673,61 @@ export const useInventoryStore = create<InventoryState>()(
           patch.activeSessionId = hydratedSessions.find(s => s.status === 'open')?.id ?? null;
         }
 
-        if (ghostRows && ghostRows.length > 0 && get().ghostItems.length === 0) {
-          patch.ghostItems = ghostRows.map(g => ({
-            id: g.id,
-            barcode: g.barcode,
-            sessionId: g.session_id,
-            ...(g.suggested_name ? { suggestedName: g.suggested_name } : {}),
-            ...(typeof g.suggested_price_cents === 'number'
-              ? { suggestedPriceCents: g.suggested_price_cents }
-              : {}),
-            ...(typeof g.counted_quantity === 'number'
-              ? { countedQuantity: g.counted_quantity }
-              : {}),
-            ...(g.image_base64 ? { imageBase64: g.image_base64 } : {}),
-            ...(g.notes ? { notes: g.notes } : {}),
-            status: (g.status as GhostItemRecord['status']) || 'pending',
-            createdAt: g.created_at,
-          }));
+        if (ghostRows && ghostRows.length > 0) {
+          const currentGhosts = get().ghostItems;
+          if (currentGhosts.length === 0) {
+            patch.ghostItems = ghostRows.map(g => ({
+              id: g.id,
+              barcode: g.barcode,
+              sessionId: g.session_id,
+              ...(g.suggested_name ? { suggestedName: g.suggested_name } : {}),
+              ...(typeof g.suggested_price_cents === 'number'
+                ? { suggestedPriceCents: g.suggested_price_cents }
+                : {}),
+              ...(typeof g.counted_quantity === 'number'
+                ? { countedQuantity: g.counted_quantity }
+                : {}),
+              ...(g.image_base64 ? { imageBase64: g.image_base64 } : {}),
+              ...(g.notes ? { notes: g.notes } : {}),
+              status: (g.status as GhostItemRecord['status']) || 'pending',
+              createdAt: g.created_at,
+            }));
+          } else {
+            const sqlById = new Map(ghostRows.map(g => [g.id, g]));
+            const mergedIds = new Set<string>();
+            const merged = currentGhosts.map(existing => {
+              mergedIds.add(existing.id);
+              const sqlRow = sqlById.get(existing.id);
+              if (!sqlRow) return existing;
+              return {
+                ...existing,
+                ...(sqlRow.image_base64 && !existing.imageBase64
+                  ? { imageBase64: sqlRow.image_base64 }
+                  : {}),
+              };
+            });
+            for (const g of ghostRows) {
+              if (!mergedIds.has(g.id)) {
+                merged.push({
+                  id: g.id,
+                  barcode: g.barcode,
+                  sessionId: g.session_id,
+                  ...(g.suggested_name ? { suggestedName: g.suggested_name } : {}),
+                  ...(typeof g.suggested_price_cents === 'number'
+                    ? { suggestedPriceCents: g.suggested_price_cents }
+                    : {}),
+                  ...(typeof g.counted_quantity === 'number'
+                    ? { countedQuantity: g.counted_quantity }
+                    : {}),
+                  ...(g.image_base64 ? { imageBase64: g.image_base64 } : {}),
+                  ...(g.notes ? { notes: g.notes } : {}),
+                  status: (g.status as GhostItemRecord['status']) || 'pending',
+                  createdAt: g.created_at,
+                });
+              }
+            }
+            patch.ghostItems = merged;
+          }
         }
 
         if (Object.keys(patch).length > 0) {

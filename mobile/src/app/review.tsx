@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   Modal,
   TextInput,
-  I18nManager,
   KeyboardAvoidingView,
   Platform,
   useColorScheme,
@@ -22,8 +21,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems } from '../services/syncService';
 import { isEffectivelyOnline, useNetworkStatusStore } from '../services/networkMonitor';
 import { formatDzdCents, parseManualQuantity } from '../utils/money';
-
-const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
+import { RTL_ROW } from '../utils/rtl';
 
 export default function ReviewScreen() {
   const scheme = useColorScheme();
@@ -467,11 +465,19 @@ export default function ReviewScreen() {
           style={[
             styles.button,
             styles.syncBtn,
-            (isPushing || (unsyncedItems.length === 0 && pendingGhostItems.length === 0)) &&
+            (isPushing ||
+              (unsyncedItems.length === 0 &&
+                pendingGhostItems.length === 0 &&
+                !sessions.some(s => s.status === 'submitted'))) &&
               styles.btnDisabled,
           ]}
           onPress={() => void handleSync()}
-          disabled={isPushing || (unsyncedItems.length === 0 && pendingGhostItems.length === 0)}
+          disabled={
+            isPushing ||
+            (unsyncedItems.length === 0 &&
+              pendingGhostItems.length === 0 &&
+              !sessions.some(s => s.status === 'submitted'))
+          }
         >
           <Text style={styles.buttonText}>
             {isPushing

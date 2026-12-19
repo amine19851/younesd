@@ -274,29 +274,34 @@ function withSerializedDriverTx(driver: MobileDatabaseDriver): MobileDatabaseDri
   const existing = wrappedDrivers.get(driver);
   if (existing) return existing;
 
+  const enqueueOp = <T>(op: () => Promise<T>): Promise<T> => {
+    const prev = driverTxQueues.get(driver) ?? Promise.resolve();
+    const next = prev.then(op, op);
+    driverTxQueues.set(
+      driver,
+      next.then(
+        () => undefined,
+        () => undefined
+      )
+    );
+    return next;
+  };
+
   const wrapped: MobileDatabaseDriver = {
-    execAsync: sql => driver.execAsync(sql),
-    runAsync: (sql, params) => driver.runAsync(sql, params),
-    getFirstAsync: <T = Record<string, unknown>>(sql: string, params?: Parameters<MobileDatabaseDriver['getFirstAsync']>[1]) =>
-      driver.getFirstAsync<T>(sql, params),
-    getAllAsync: <T = Record<string, unknown>>(sql: string, params?: Parameters<MobileDatabaseDriver['getAllAsync']>[1]) =>
-      driver.getAllAsync<T>(sql, params),
-    closeAsync: () => driver.closeAsync(),
-    withExclusiveTransactionAsync: <T>(task: (tx: MobileDatabaseDriver) => Promise<T>): Promise<T> => {
-      const prev = driverTxQueues.get(driver) ?? Promise.resolve();
-      const next = prev.then(
-        () => driver.withExclusiveTransactionAsync(task),
-        () => driver.withExclusiveTransactionAsync(task)
-      );
-      driverTxQueues.set(
-        driver,
-        next.then(
-          () => undefined,
-          () => undefined
-        )
-      );
-      return next;
-    },
+    execAsync: sql => enqueueOp(() => driver.execAsync(sql)),
+    runAsync: (sql, params) => enqueueOp(() => driver.runAsync(sql, params)),
+    getFirstAsync: <T = Record<string, unknown>>(
+      sql: string,
+      params?: Parameters<MobileDatabaseDriver['getFirstAsync']>[1]
+    ) => driver.getFirstAsync<T>(sql, params),
+    getAllAsync: <T = Record<string, unknown>>(
+      sql: string,
+      params?: Parameters<MobileDatabaseDriver['getAllAsync']>[1]
+    ) => driver.getAllAsync<T>(sql, params),
+    closeAsync: () => enqueueOp(() => driver.closeAsync()),
+    withExclusiveTransactionAsync: <T>(
+      task: (tx: MobileDatabaseDriver) => Promise<T>
+    ): Promise<T> => enqueueOp(() => driver.withExclusiveTransactionAsync(task)),
   };
 
   wrappedDrivers.set(driver, wrapped);

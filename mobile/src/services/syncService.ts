@@ -73,6 +73,19 @@ export type PushSyncOptions = {
 let activePushPromise: Promise<PushSyncResult> | null = null;
 let rerunRequested = false;
 let rerunIgnoreBackoff = false;
+let rerunDeferredPromise: Promise<PushSyncResult> | null = null;
+let rerunDeferredResolve: ((res: PushSyncResult) => void) | null = null;
+
+function isPermanentClientHttpError(status: number): boolean {
+  return (
+    status >= 400 &&
+    status < 500 &&
+    status !== 401 &&
+    status !== 403 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
 
 async function pushOutboxBatchWithPoisonIsolation(params: {
   apiUrl: string;
@@ -178,7 +191,9 @@ async function pushOutboxBatchWithPoisonIsolation(params: {
           : `فشل مزامنة عمليات المستودع والجلسات (HTTP ${response.status})`;
         await markOutboxEventsRetry(
           pendingBatch.map(ev => ev.event_id),
-          errMsg
+          errMsg,
+          Date.now(),
+          { isPermanentClientError: isPermanentClientHttpError(response.status) }
         ).catch(() => {});
         return {
           ok: false,
@@ -220,7 +235,12 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
     if (options?.ignoreBackoff) {
       rerunIgnoreBackoff = true;
     }
-    return activePushPromise;
+    if (!rerunDeferredPromise) {
+      rerunDeferredPromise = new Promise<PushSyncResult>(resolve => {
+        rerunDeferredResolve = resolve;
+      });
+    }
+    return rerunDeferredPromise;
   }
 
   activePushPromise = (async (): Promise<PushSyncResult> => {
@@ -317,7 +337,9 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
             const errMsg = authFail.handled
               ? authFail.message
               : `فشل الخادم في قبول المزامنة (HTTP ${response.status})`;
-            await markOutboxEventsRetry(inFlightBatchIds, errMsg).catch(() => {});
+            await markOutboxEventsRetry(inFlightBatchIds, errMsg, Date.now(), {
+              isPermanentClientError: isPermanentClientHttpError(response.status),
+            }).catch(() => {});
             inFlightBatchIds = [];
             console.error('Sync failed with status:', response.status);
             return {
@@ -401,32 +423,49 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
         const ghostEndpoint = serverUrl.replace(/\/+$/, '') + '/api/ghost-items';
         const syncedImageGhostIds: string[] = [];
         for (const ghost of pendingImageGhosts) {
-          const gRes = await fetchWithTimeout(
-            ghostEndpoint,
-            {
-              method: 'POST',
-              headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
-              body: JSON.stringify({
-                device_id: activeDeviceId,
-                barcode: ghost.barcode,
-                sessionId: ghost.sessionId ?? null,
-                suggestedName: ghost.suggestedName ?? null,
-                suggestedPriceCents: ghost.suggestedPriceCents ?? null,
-                countedQuantity: ghost.countedQuantity ?? null,
-                imageBase64: ghost.imageBase64,
-                notes: ghost.notes ?? null,
-              }),
-            },
-            15_000
-          );
-          if (gRes.ok) {
-            syncedImageGhostIds.push(ghost.id);
-          } else {
-            const gErr = (await gRes.json?.().catch(() => null)) as {
-              code?: string;
-              error?: string;
-            } | null;
-            handleMobileAuthHttpFailure(gRes.status, gErr);
+          try {
+            const gRes = await fetchWithTimeout(
+              ghostEndpoint,
+              {
+                method: 'POST',
+                headers: {
+                  ...buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
+                  'x-idempotency-key': ghost.id,
+                },
+                body: JSON.stringify({
+                  event_id: ghost.id,
+                  device_id: activeDeviceId,
+                  barcode: ghost.barcode,
+                  sessionId: ghost.sessionId ?? null,
+                  suggestedName: ghost.suggestedName ?? null,
+                  suggestedPriceCents: ghost.suggestedPriceCents ?? null,
+                  countedQuantity: ghost.countedQuantity ?? null,
+                  imageBase64: ghost.imageBase64,
+                  notes: ghost.notes ?? null,
+                }),
+              },
+              15_000
+            );
+            if (gRes.ok) {
+              syncedImageGhostIds.push(ghost.id);
+              totalSynced += 1;
+            } else {
+              const gErr = (await gRes.json?.().catch(() => null)) as {
+                code?: string;
+                error?: string;
+              } | null;
+              handleMobileAuthHttpFailure(gRes.status, gErr);
+              await markOutboxEventsRetry(
+                [ghost.id],
+                gErr?.error || `HTTP ${gRes.status}`,
+                Date.now(),
+                { isPermanentClientError: isPermanentClientHttpError(gRes.status) }
+              ).catch(() => {});
+            }
+          } catch (ghostErr) {
+            const ghostMsg =
+              ghostErr instanceof Error ? ghostErr.message : 'تعذر رفع صورة الصنف المجهول';
+            await markOutboxEventsRetry([ghost.id], ghostMsg).catch(() => {});
           }
         }
         if (syncedImageGhostIds.length > 0) {
@@ -462,9 +501,20 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
     activePushPromise = null;
     if (rerunRequested) {
       const followIgnore = rerunIgnoreBackoff;
+      const resolveWaiting = rerunDeferredResolve;
       rerunRequested = false;
       rerunIgnoreBackoff = false;
-      void pushUnsyncedItems({ ignoreBackoff: followIgnore });
+      rerunDeferredPromise = null;
+      rerunDeferredResolve = null;
+      void pushUnsyncedItems({ ignoreBackoff: followIgnore }).then(
+        res => resolveWaiting?.(res),
+        err =>
+          resolveWaiting?.({
+            ok: false,
+            syncedCount: 0,
+            error: err instanceof Error ? err.message : 'تعذر إعادة تشغيل المزامنة',
+          })
+      );
     }
   }
 };
