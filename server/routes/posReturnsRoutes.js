@@ -2470,7 +2470,12 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             forcedCreditOverride = true;
             refundMethod = 'credit';
           } else {
-            refundMethod = requestedRefundType === 'credit' ? 'credit' : 'cash';
+            refundMethod =
+              requestedRefundType === 'credit'
+                ? 'credit'
+                : requestedRefundType === 'bank'
+                  ? 'bank'
+                  : 'cash';
           }
 
           let supervisorOverrideMeta = null;

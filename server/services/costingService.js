@@ -139,6 +139,24 @@ function transferBatchesBetweenLocations(
     .get(productId, fromLocation);
   const validAvailableCents = Number(validRow?.totalCents || 0);
 
+  if (!allowExpired) {
+    const expiredRow = dbInstance
+      .prepare(
+        `SELECT COALESCE(SUM(quantityCents), 0) as totalCents
+         FROM product_batches
+         WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0 AND expiryDate < date('now', 'localtime')`
+      )
+      .get(productId, fromLocation);
+    const expiredAvailableCents = Number(expiredRow?.totalCents || 0);
+    const reqCents = Math.round(transferQty * 100);
+    if (expiredAvailableCents > 0 && validAvailableCents < reqCents) {
+      const err = new Error('لا يمكن تحويل دفعات منتهية الصلاحية دون تأكيد صريح (allowExpired)');
+      err.status = 409;
+      err.code = 'EXPIRED_BATCH_TRANSFER_BLOCKED';
+      throw err;
+    }
+  }
+
   let remainingQty = transferQty;
   const allAllocs = [];
 

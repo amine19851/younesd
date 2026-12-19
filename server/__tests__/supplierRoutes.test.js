@@ -300,15 +300,15 @@ describe('Supplier Routes', () => {
     expect(doc.amount).toBe(20);
     expect(JSON.parse(doc.metadata)).toEqual({ supplierId: 'supp_5' });
 
-    // Verify ledger entries
+    // Verify ledger entries (creditMemoOnly without stock items credits PurchaseDiscounts, not Inventory)
     const ledger = db.prepare('SELECT * FROM ledger WHERE documentRef = ?').all(body.docId);
     expect(ledger.length).toBe(2);
     const apEntry = ledger.find(e => e.account === 'AccountsPayable');
-    const invEntry = ledger.find(e => e.account === 'Inventory');
+    const discEntry = ledger.find(e => e.account === 'PurchaseDiscounts');
     expect(apEntry.debitCents).toBe(2000);
     expect(apEntry.creditCents).toBe(0);
-    expect(invEntry.debitCents).toBe(0);
-    expect(invEntry.creditCents).toBe(2000);
+    expect(discEntry.debitCents).toBe(0);
+    expect(discEntry.creditCents).toBe(2000);
   });
 
   it('POST /api/suppliers returns 400 if name is missing', async () => {

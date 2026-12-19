@@ -147,9 +147,14 @@ const LoanSchema = z
     totalAmount: z
       .number({ required_error: 'Missing required field: totalAmount' })
       .min(0, 'must be a non-negative number'),
+    paidAmount: z.number().min(0, 'must be a non-negative number').optional(),
     paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine(data => data.paidAmount === undefined || data.paidAmount <= data.totalAmount, {
+    message: 'paidAmount cannot exceed totalAmount',
+    path: ['paidAmount'],
+  });
 
 function validateLoan(req, res, next) {
   if (!req.body) return reject(res, { message: 'Request body is required' });
@@ -172,6 +177,7 @@ const AssetSchema = z
       .number({ required_error: 'Missing required field: purchaseValue' })
       .min(0, 'must be a non-negative number'),
     salvageValue: z.number().min(0, 'must be a non-negative number').optional(),
+    accumulatedDepreciation: z.number().min(0, 'must be a non-negative number').optional(),
     usefulLifeMonths: z.number().int().min(1, 'must be at least 1 month').optional(),
     paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
   })

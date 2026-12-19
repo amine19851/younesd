@@ -157,7 +157,11 @@ router.get('/supplier-invoices', requireRole('admin', 'manager'), (req, res) => 
 router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const idempotencyKey = extractIdempotencyKey(req);
   try {
-    const result = purchaseService.upsertSupplierInvoice({ body: req.body, idempotencyKey });
+    const result = purchaseService.upsertSupplierInvoice({
+      body: req.body,
+      idempotencyKey,
+      actor: req.user,
+    });
     if (result.duplicate) {
       return res.json({ success: true, duplicate: true, ...result.payload });
     }
@@ -223,7 +227,11 @@ router.post(
       }
 
       io.emit('supplier_invoices_updated', { invoice: result.invoice });
-      return res.json({ success: true, invoice: result.invoice });
+      return res.json({
+        success: true,
+        invoice: result.invoice,
+        ...(result.paymentDocId ? { paymentDocId: result.paymentDocId } : {}),
+      });
     } catch (err) {
       if (err.statusCode) {
         return res.status(err.statusCode).json({

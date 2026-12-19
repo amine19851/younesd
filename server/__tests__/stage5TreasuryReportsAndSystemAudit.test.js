@@ -50,6 +50,7 @@ describe('Stage 5 Audit Fixes: Treasury, Fixed Assets Depreciation, Profit Repor
           amount: 5000,
           amountCents: 500000,
           reference: 'BR-STAGE5-01',
+          allowNegativeBalance: true,
           idempotencyKey: 'idem-stage5-supret-1',
         });
       expect(supRetRes.status).toBe(200);
