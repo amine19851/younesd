@@ -662,9 +662,36 @@ function listPendingTransfers(dbInstance) {
 
 function approvePendingTransfer({ db: dbInstance, transferId, body = {}, actor, ip = null }) {
   const actorName = formatActorName(actor);
+  const idempotencyKey =
+    typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+      ? body.idempotencyKey.trim()
+      : null;
+
+  if (idempotencyKey) {
+    const seen = idem.findOp(idempotencyKey);
+    if (seen) {
+      try {
+        return { ...JSON.parse(seen.result_payload), duplicate: true };
+      } catch {
+        return { success: true, duplicate: true };
+      }
+    }
+  }
+
   let out = null;
 
   dbInstance.transaction(() => {
+    if (idempotencyKey) {
+      const innerSeen = idem.findOp(idempotencyKey);
+      if (innerSeen) {
+        try {
+          out = { ...JSON.parse(innerSeen.result_payload), duplicate: true };
+        } catch {
+          out = { success: true, duplicate: true };
+        }
+        return;
+      }
+    }
     const row = dbInstance
       .prepare('SELECT * FROM pending_mobile_transfers WHERE id = ?')
       .get(transferId);
@@ -894,6 +921,9 @@ function approvePendingTransfer({ db: dbInstance, transferId, body = {}, actor, 
       ledgerRef,
       product: updatedProduct,
     };
+    if (idempotencyKey) {
+      idem.recordOp(idempotencyKey, JSON.stringify(out));
+    }
   })();
 
   return out;

@@ -1102,7 +1102,7 @@ function listSupplierInvoices({ limit, supplierId } = {}) {
 /**
  * Creates or updates a supplier invoice atomically and links purchase documents when provided.
  */
-function upsertSupplierInvoice({ body, idempotencyKey }) {
+function upsertSupplierInvoice({ body, idempotencyKey, actor = null }) {
   const seen = findIdempotentReplay(idempotencyKey);
   if (seen) {
     return { duplicate: true, payload: seen };
@@ -1273,6 +1273,23 @@ function upsertSupplierInvoice({ body, idempotencyKey }) {
       .prepare('SELECT * FROM supplier_invoice_items WHERE invoiceId = ?')
       .all(String(id));
     savedInvoice = formatSupplierInvoiceRow(rawInv, invItems);
+    const actorName = actor?.username || actor?.fullName || 'system';
+    const actorRole = typeof actor?.role === 'string' ? actor.role : actor?.role?.name || null;
+    appendFromActor(db, {
+      actor: actorName,
+      actorId: actor?.id ?? actor?.uid ?? null,
+      actorRole,
+      action: existingInv ? 'SUPPLIER_INVOICE_UPDATED' : 'SUPPLIER_INVOICE_CREATED',
+      entityType: 'supplier_invoice',
+      entityId: String(id),
+      details: {
+        supplierId: String(supplierId),
+        totalAmountCents: resolvedTotalCents,
+        paidAmountCents: resolvedPaidCents,
+        dueAmountCents: resolvedDueCents,
+        idempotencyKey: idempotencyKey || null,
+      },
+    });
     if (idempotencyKey) {
       idem.recordOp(idempotencyKey, JSON.stringify({ invoice: savedInvoice }));
     }
@@ -1329,6 +1346,12 @@ function settleSupplierInvoiceRowInTx(
     }
     const targetPaidCents = toCents(parsedNewPaid);
     payDeltaCents = targetPaidCents - currentPaidCents;
+    if (payDeltaCents <= 0) {
+      const err = new Error('لا يمكن إنقاص المبلغ المدفوع أو تسجيل دفعة بصفر');
+      err.statusCode = 400;
+      err.code = 'INVALID_AMOUNT';
+      throw err;
+    }
     requestedCents = targetPaidCents;
   } else {
     const resolvedAllocCents =
@@ -1436,14 +1459,16 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
     return { duplicate: true, payload: seen };
   }
 
-  const { allocatedAmount, allocatedAmountCents, newPaidAmount } = body || {};
+  const { allocatedAmount, allocatedAmountCents, newPaidAmount, paymentMethod } = body || {};
   let updatedInvoice = null;
+  let paymentDocId = null;
 
   try {
     db.transaction(() => {
       const innerSeen = findIdempotentReplay(idempotencyKey);
       if (innerSeen) {
         updatedInvoice = innerSeen.invoice;
+        paymentDocId = innerSeen.paymentDocId || null;
         return;
       }
       const res = settleSupplierInvoiceRowInTx(db, {
@@ -1454,12 +1479,106 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
       });
       updatedInvoice = res.invoice;
 
+      if (res.payDeltaCents > 0) {
+        const supplierId = res.rawUpdated?.supplierId || updatedInvoice?.supplierId || null;
+        if (supplierId) {
+          db.prepare(
+            `UPDATE suppliers
+             SET balanceCents = MAX(0, balanceCents - ?),
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).run(res.payDeltaCents, supplierId);
+        }
+
+        const methodNorm = String(paymentMethod || 'cash')
+          .trim()
+          .toLowerCase();
+        const creditAccount =
+          methodNorm === 'safe'
+            ? 'Safe'
+            : ['bank', 'card', 'check', 'cheque', 'baridimob', 'transfer'].includes(methodNorm)
+              ? 'Bank'
+              : 'Cash';
+        const nowStr = getNowAlgiersStamp();
+        paymentDocId = 'DOC-SPAY-' + crypto.randomUUID();
+        const payDzd = fromCents(res.payDeltaCents);
+
+        db.prepare(
+          `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
+           VALUES (?, 'payment', ?, ?, ?, 'posted', ?, ?, ?)`
+        ).run(
+          paymentDocId,
+          nowStr,
+          payDzd,
+          res.payDeltaCents,
+          JSON.stringify({
+            source: 'Supplier Invoice Payment',
+            supplierId,
+            invoiceId: updatedInvoice?.id ?? invoiceId,
+            amountCents: res.payDeltaCents,
+            paymentMethod: methodNorm,
+          }),
+          JSON.stringify({
+            supplierId,
+            invoiceId: updatedInvoice?.id ?? invoiceId,
+            paymentMethod: methodNorm,
+          }),
+          idempotencyKey || null
+        );
+
+        const insertLedger = db.prepare(
+          `INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        const desc = `سداد فاتورة مورد ${updatedInvoice?.id ?? invoiceId}`;
+        const apDebitCents = Math.max(0, res.payDeltaCents - Math.max(0, res.roundingDeltaCents));
+        insertLedger.run(
+          `LED-${paymentDocId}-1`,
+          nowStr,
+          'AccountsPayable',
+          Math.round(apDebitCents / 100),
+          0,
+          apDebitCents,
+          0,
+          desc,
+          paymentDocId
+        );
+        if (res.roundingDeltaCents > 0) {
+          insertLedger.run(
+            `LED-${paymentDocId}-RND`,
+            nowStr,
+            'rounding_adjustment',
+            Math.round(res.roundingDeltaCents / 100),
+            0,
+            res.roundingDeltaCents,
+            0,
+            `تسوية تدوير فاتورة مورد ${updatedInvoice?.id ?? invoiceId}`,
+            paymentDocId
+          );
+        }
+        insertLedger.run(
+          `LED-${paymentDocId}-2`,
+          nowStr,
+          creditAccount,
+          0,
+          Math.round(res.payDeltaCents / 100),
+          0,
+          res.payDeltaCents,
+          desc,
+          paymentDocId
+        );
+      }
+
+      const actorRole = typeof actor?.role === 'string' ? actor.role : actor?.role?.name || null;
       appendFromActor(db, {
         actor: actor?.username || actor?.fullName || 'system',
+        actorId: actor?.id ?? actor?.uid ?? null,
+        actorRole,
         action: 'SUPPLIER_INVOICE_PAYMENT',
         entityType: 'supplier_invoice',
         entityId: updatedInvoice?.id ?? invoiceId,
         details: {
+          paymentDocId,
           payDeltaCents: res.payDeltaCents,
           roundingDeltaCents: res.roundingDeltaCents,
           paidAmountCents: updatedInvoice?.paidAmountCents ?? null,
@@ -1468,7 +1587,7 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
       });
 
       if (idempotencyKey) {
-        idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
+        idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice, paymentDocId }));
       }
     })();
   } catch (err) {
@@ -1481,7 +1600,7 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
     throw err;
   }
 
-  return { duplicate: false, invoice: updatedInvoice };
+  return { duplicate: false, invoice: updatedInvoice, paymentDocId };
 }
 
 module.exports = {

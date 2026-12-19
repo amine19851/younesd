@@ -1159,10 +1159,15 @@ router.post(
   (req, res) => {
     try {
       flushPendingSyncEvents();
+      const idempotencyKey =
+        req.headers['x-idempotency-key'] ||
+        req.headers['idempotency-key'] ||
+        req.body?.idempotencyKey ||
+        null;
       const result = approvePendingTransfer({
         db,
         transferId: req.params.id,
-        body: req.body || {},
+        body: { ...(req.body || {}), ...(idempotencyKey ? { idempotencyKey } : {}) },
         actor: req.user,
         ip: req.ip || null,
       });

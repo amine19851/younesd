@@ -247,6 +247,7 @@ function createSale(payload, ctx) {
   const bad2 = findNonWholeDinarField({
     amountPaid:
       resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
+    cardPaid: resolvedCardPaidCents !== undefined ? fromCents(resolvedCardPaidCents) : undefined,
     globalDiscount: fromCents(resolvedGlobalDiscountCents),
   });
   if (bad2) {
@@ -296,7 +297,11 @@ function createSale(payload, ctx) {
       }
     }
 
-    const val = validateFinancials(newDoc.amount, newDoc, entries);
+    const val = validateFinancials(newDoc.amount, newDoc, entries, {
+      allowZeroAmountEntries: true,
+      allowUniformNegativeAmount: true,
+      enforceTreasuryAccounts: false,
+    });
     if (!val.valid) throw new AppError(val.error, 400);
     try {
       const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
@@ -360,16 +365,16 @@ function createSale(payload, ctx) {
             e.id,
             newDoc.date,
             e.account,
-            e.debit,
-            e.credit,
+            fromCents(dCents),
+            fromCents(cCents),
             dCents,
             cCents,
             e.description,
-            e.documentRef
+            newDoc.id
           );
         });
 
-        // Cash pull or deposit
+        // Cash pull or deposit — always sealed inside the same transaction
         if (newDoc.type === 'cashflow') {
           logAudit(
             req?.user ? req.user.username || req.user.fullName : 'system',
@@ -383,6 +388,21 @@ function createSale(payload, ctx) {
             req?.ip || null
           );
         }
+        appendFromActor(db, {
+          actor: req?.user ? req.user.username || req.user.fullName : 'system',
+          actorId,
+          actorRole: actorRole || null,
+          action: 'POS_CASHFLOW_CREATED',
+          entityType: 'document',
+          entityId: newDoc.id,
+          ip: req?.ip || null,
+          details: {
+            type: newDoc.type,
+            amountCents: docAmountCents,
+            entryCount: entries.length,
+            idempotencyKey,
+          },
+        });
       })();
 
       emitDocumentsDelta(io, [newDoc]);
@@ -1481,7 +1501,10 @@ function createSale(payload, ctx) {
       throw e;
     }
 
-    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+    if (
+      error.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+      error.code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
+    ) {
       const again = db
         .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
         .get(idempotencyKey);

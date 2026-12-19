@@ -476,22 +476,34 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
         }
       }
 
-      db.prepare(
+      try {
+        db.prepare(
+          `
+          INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
-        INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-      ).run(
-        newDoc.id,
-        newDoc.type,
-        newDoc.date,
-        newDoc.amount,
-        docAmountCents,
-        newDoc.status || 'مكتملة',
-        typeof newDoc.details === 'string' ? newDoc.details : JSON.stringify(newDoc.details || ''),
-        JSON.stringify(docMetaObj),
-        idempotencyKey
-      );
+        ).run(
+          newDoc.id,
+          newDoc.type,
+          newDoc.date,
+          newDoc.amount,
+          docAmountCents,
+          newDoc.status || 'مكتملة',
+          typeof newDoc.details === 'string'
+            ? newDoc.details
+            : JSON.stringify(newDoc.details || ''),
+          JSON.stringify(docMetaObj),
+          idempotencyKey
+        );
+      } catch (docErr) {
+        if (String(docErr?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+          const conflictErr = new Error('معرّف المستند المالي مستخدم مسبقاً');
+          conflictErr.status = 409;
+          conflictErr.code = 'DUPLICATE_DOCUMENT_ID';
+          throw conflictErr;
+        }
+        throw docErr;
+      }
 
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)

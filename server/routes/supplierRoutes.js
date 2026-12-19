@@ -100,6 +100,20 @@ router.post('/', (req, res) => {
     } = req.body;
 
     if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
+    if (
+      creditLimitCents !== undefined &&
+      creditLimitCents !== null &&
+      (typeof creditLimitCents !== 'number' ||
+        !Number.isSafeInteger(creditLimitCents) ||
+        creditLimitCents < 0 ||
+        creditLimitCents % 100 !== 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_CREDIT_LIMIT',
+        error: 'السقف الائتماني للمورد يجب أن يكون عدداً صحيحاً غير سالب بمضاعفات 100 سنتيم',
+      });
+    }
 
     const resolvedTaxId = tax_id || req.body.nif || null;
     const availableCols = getAvailableSupplierCols();
@@ -193,6 +207,21 @@ router.put('/:id', (req, res) => {
       status,
     } = req.body;
 
+    if (
+      creditLimitCents !== undefined &&
+      creditLimitCents !== null &&
+      (typeof creditLimitCents !== 'number' ||
+        !Number.isSafeInteger(creditLimitCents) ||
+        creditLimitCents < 0 ||
+        creditLimitCents % 100 !== 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_CREDIT_LIMIT',
+        error: 'السقف الائتماني للمورد يجب أن يكون عدداً صحيحاً غير سالب بمضاعفات 100 سنتيم',
+      });
+    }
+
     const resolvedTaxId = tax_id ?? req.body.nif ?? null;
     const availableCols = getAvailableSupplierCols();
     const extraCols = EXTENDED_SUPPLIER_FIELDS.filter(col => availableCols.has(col));
@@ -200,44 +229,80 @@ router.put('/:id', (req, res) => {
       .map(col => `${col} = coalesce(?, ${col})`)
       .join(',\n        ');
 
-    const stmt = db.prepare(`
-      UPDATE suppliers SET 
-        name = coalesce(?, name),
-        company = coalesce(?, company),
-        phone = coalesce(?, phone),
-        email = coalesce(?, email),
-        address = coalesce(?, address),
-        tax_id = coalesce(?, tax_id),
-        category = coalesce(?, category),
-        creditLimitCents = coalesce(?, creditLimitCents),
-        communicationMethod = coalesce(?, communicationMethod),
-        driverName = coalesce(?, driverName),
-        paymentTerms = coalesce(?, paymentTerms),
-        internalNotes = coalesce(?, internalNotes),
-        status = coalesce(?, status)${extraAssignments ? `,\n        ${extraAssignments}` : ''},
-        updated_at = datetime('now')
-      WHERE id = ?
-    `);
+    let updated = null;
+    let notFound = false;
+    db.transaction(() => {
+      const before = db
+        .prepare('SELECT id, name, creditLimitCents, status FROM suppliers WHERE id = ?')
+        .get(id);
+      if (!before) {
+        notFound = true;
+        return;
+      }
 
-    const result = stmt.run(
-      name,
-      company,
-      phone,
-      email,
-      address,
-      resolvedTaxId,
-      category,
-      creditLimitCents,
-      communicationMethod,
-      driverName,
-      paymentTerms,
-      internalNotes,
-      status,
-      ...extraCols.map(col => req.body[col] ?? null),
-      id
-    );
+      const stmt = db.prepare(`
+        UPDATE suppliers SET 
+          name = coalesce(?, name),
+          company = coalesce(?, company),
+          phone = coalesce(?, phone),
+          email = coalesce(?, email),
+          address = coalesce(?, address),
+          tax_id = coalesce(?, tax_id),
+          category = coalesce(?, category),
+          creditLimitCents = coalesce(?, creditLimitCents),
+          communicationMethod = coalesce(?, communicationMethod),
+          driverName = coalesce(?, driverName),
+          paymentTerms = coalesce(?, paymentTerms),
+          internalNotes = coalesce(?, internalNotes),
+          status = coalesce(?, status)${extraAssignments ? `,\n        ${extraAssignments}` : ''},
+          updated_at = datetime('now')
+        WHERE id = ?
+      `);
 
-    if (result.changes === 0) {
+      stmt.run(
+        name,
+        company,
+        phone,
+        email,
+        address,
+        resolvedTaxId,
+        category,
+        creditLimitCents,
+        communicationMethod,
+        driverName,
+        paymentTerms,
+        internalNotes,
+        status,
+        ...extraCols.map(col => req.body[col] ?? null),
+        id
+      );
+
+      updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+      if (
+        updated &&
+        (before.creditLimitCents !== updated.creditLimitCents || before.status !== updated.status)
+      ) {
+        const actorRole =
+          typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name || null;
+        appendFromActor(db, {
+          actor: req.user?.username || req.user?.fullName || 'system',
+          actorId: req.user?.id ?? req.user?.uid ?? null,
+          actorRole,
+          action: 'SUPPLIER_UPDATED',
+          entityType: 'supplier',
+          entityId: String(id),
+          ip: req.ip,
+          details: {
+            oldCreditLimitCents: before.creditLimitCents,
+            newCreditLimitCents: updated.creditLimitCents,
+            oldStatus: before.status,
+            newStatus: updated.status,
+          },
+        });
+      }
+    })();
+
+    if (notFound) {
       return res.status(404).json({
         success: false,
         error: 'المورد غير موجود',
@@ -245,7 +310,6 @@ router.put('/:id', (req, res) => {
       });
     }
 
-    const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
     if (updated) emitSuppliersDelta(io, [updated]);
     res.json({ success: true, supplier: updated });
   } catch (err) {
@@ -280,20 +344,35 @@ router.patch('/:id/archive', (req, res) => {
       });
     }
 
-    db.prepare(
-      "UPDATE suppliers SET isArchived = 1, updated_at = datetime('now') WHERE id = ?"
-    ).run(id);
+    db.transaction(() => {
+      db.prepare(
+        "UPDATE suppliers SET isArchived = 1, updated_at = datetime('now') WHERE id = ?"
+      ).run(id);
 
-    if (balanceCents !== 0 && force) {
-      logAudit(
-        req.user?.username || 'system',
-        'SUPPLIER_ARCHIVE_ACTIVE_BALANCE',
-        'supplier',
-        String(id),
-        { balanceCents, name: supplier.name, force: true },
-        req.ip
-      );
-    }
+      const actorRole =
+        typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name || null;
+      if (balanceCents !== 0 && force) {
+        logAudit(
+          req.user?.username || 'system',
+          'SUPPLIER_ARCHIVE_ACTIVE_BALANCE',
+          'supplier',
+          String(id),
+          { balanceCents, name: supplier.name, force: true },
+          req.ip
+        );
+      }
+      appendFromActor(db, {
+        actor: req.user?.username || req.user?.fullName || 'system',
+        actorId: req.user?.id ?? req.user?.uid ?? null,
+        actorRole,
+        action:
+          balanceCents !== 0 && force ? 'SUPPLIER_ARCHIVE_ACTIVE_BALANCE' : 'SUPPLIER_ARCHIVED',
+        entityType: 'supplier',
+        entityId: String(id),
+        ip: req.ip,
+        details: { balanceCents, name: supplier.name, force },
+      });
+    })();
 
     io.emit('suppliers_delta', { deletedIds: [id] });
     res.json({ success: true, id });
@@ -754,7 +833,8 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         ? candidateReturnUserId
         : null;
 
-    const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
+    const docId = 'DOC-SRET-' + uuidv4();
+    const allowNegativeBalance = Boolean(req.body?.allowNegativeBalance);
     const nowStr = getNowAlgiersStamp();
     const totalAmount = fromCents(returnAmountCents);
     const incomingItems = Array.isArray(req.body.items) ? req.body.items : [];
@@ -870,6 +950,17 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         }
       }
 
+      const currentSup = db.prepare('SELECT balanceCents FROM suppliers WHERE id = ?').get(id);
+      const currentBalCents = Number(currentSup?.balanceCents || 0);
+      if (!allowNegativeBalance && returnAmountCents > Math.max(0, currentBalCents)) {
+        const overErr = new Error(
+          `قيمة المرتجع (${fromCents(returnAmountCents)} دج) تتجاوز رصيد المورد المستحق (${fromCents(Math.max(0, currentBalCents))} دج)`
+        );
+        overErr.statusCode = 409;
+        overErr.code = 'SUPPLIER_RETURN_EXCEEDS_BALANCE';
+        throw overErr;
+      }
+
       // Update supplier balance (reduce debt)
       db.prepare(
         `
@@ -892,8 +983,8 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       // Insert document
       db.prepare(
         `
-        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         docId,
@@ -904,6 +995,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         'posted',
         JSON.stringify(details),
         JSON.stringify(returnMetadata),
+        idempotencyKey || null,
         verifiedReturnUserId
       );
 
@@ -926,7 +1018,8 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         });
       }
 
-      // Insert ledger entries (Debit AccountsPayable, Credit Inventory)
+      // Insert ledger entries (Debit AccountsPayable, Credit Inventory when stock moved or PurchaseDiscounts for creditMemoOnly)
+      const creditAccount = itemizedDetails.length > 0 ? 'Inventory' : 'PurchaseDiscounts';
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -949,7 +1042,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       insertLedger.run(
         `LED-${docId}-2`,
         nowStr,
-        'Inventory',
+        creditAccount,
         0,
         totalAmount,
         0,
@@ -1045,7 +1138,7 @@ router.post(
   requireRole('admin', 'manager'),
   lockDateGuard,
   (req, res) => {
-    const result = recordInvoiceItems(db, req.params.invoiceId, req.body.items);
+    const result = recordInvoiceItems(db, req.params.invoiceId, req.body.items, req.user);
     if (!result.ok) return res.status(400).json(result);
     res.status(201).json(result);
   }

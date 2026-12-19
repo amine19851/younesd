@@ -86,7 +86,35 @@ function ledgerAmountFields(newDoc, entries) {
   return fields;
 }
 
-function insertTreasuryLedgerEntries(entries) {
+const DISALLOWED_TREASURY_ACCOUNTS = new Set([
+  'salesrevenue',
+  'sales revenue',
+  'accountsreceivable',
+  'accounts receivable',
+  'accountspayable',
+  'accounts payable',
+  'inventory',
+  'cogs',
+  'creditmarkup',
+  'credit markup',
+  'salestaxpayable',
+]);
+
+function insertTreasuryDocument(stmt, args) {
+  try {
+    stmt.run(...args);
+  } catch (err) {
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const conflictErr = new Error('معرّف المستند المالي مستخدم مسبقاً (تعارض في المستند)');
+      conflictErr.status = 409;
+      conflictErr.code = 'DUPLICATE_DOCUMENT_ID';
+      throw conflictErr;
+    }
+    throw err;
+  }
+}
+
+function insertTreasuryLedgerEntries(entries, forcedDocumentRef = null) {
   if (!entries || !Array.isArray(entries) || entries.length === 0) return;
   const insertLedger = db.prepare(
     'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -95,17 +123,18 @@ function insertTreasuryLedgerEntries(entries) {
     const dCents = typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
     const cCents =
       typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+    const effectiveDocRef = forcedDocumentRef || e.documentRef || null;
     try {
       insertLedger.run(
         e.id,
         e.date,
         e.account,
-        e.debit !== undefined ? e.debit : dCents / 100,
-        e.credit !== undefined ? e.credit : cCents / 100,
+        fromCents(dCents),
+        fromCents(cCents),
         dCents,
         cCents,
         e.description,
-        e.documentRef
+        effectiveDocRef
       );
     } catch (err) {
       if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
@@ -121,17 +150,73 @@ function insertTreasuryLedgerEntries(entries) {
 
 // MONEY-FLOAT-EQ-01: every comparison below is done on integer cents.
 // Comparing floats with !== made balanced entries look unbalanced.
-function validateFinancials(domainAmount, newDoc, entries) {
+function validateFinancials(domainAmount, newDoc, entries, options = {}) {
   const amountCents = toCents(Number(domainAmount) || 0);
+  const enforceTreasuryAccounts = options.enforceTreasuryAccounts !== false;
+  const allowZeroAmountEntries = Boolean(options.allowZeroAmountEntries);
+  const allowUniformNegativeAmount = Boolean(options.allowUniformNegativeAmount);
 
   if (entries && Array.isArray(entries) && entries.length > 0) {
     let debitCents = 0;
     let creditCents = 0;
+    const expectNegative = allowUniformNegativeAmount && amountCents < 0;
     for (const e of entries) {
-      const dCents =
-        typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
-      const cCents =
-        typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+      if (!e || typeof e !== 'object') {
+        return { valid: false, error: 'Invalid ledger entry object' };
+      }
+      const acct = typeof e.account === 'string' ? e.account.trim() : '';
+      if (!acct) {
+        return { valid: false, error: 'Ledger entry account is required' };
+      }
+      if (enforceTreasuryAccounts && DISALLOWED_TREASURY_ACCOUNTS.has(acct.toLowerCase())) {
+        return {
+          valid: false,
+          error: `Account "${acct}" is not allowed in treasury/cashflow ledger entries`,
+        };
+      }
+      const hasDebit = e.debit !== undefined && e.debit !== null;
+      const hasCredit = e.credit !== undefined && e.credit !== null;
+      const hasDebitCents = typeof e.debitCents === 'number';
+      const hasCreditCents = typeof e.creditCents === 'number';
+      if (hasDebit && !Number.isFinite(Number(e.debit))) {
+        return { valid: false, error: 'Invalid debit amount' };
+      }
+      if (hasCredit && !Number.isFinite(Number(e.credit))) {
+        return { valid: false, error: 'Invalid credit amount' };
+      }
+      if (hasDebitCents && !Number.isInteger(e.debitCents)) {
+        return { valid: false, error: 'Non-integer debitCents is not allowed' };
+      }
+      if (hasCreditCents && !Number.isInteger(e.creditCents)) {
+        return { valid: false, error: 'Non-integer creditCents is not allowed' };
+      }
+      const dCents = hasDebitCents ? e.debitCents : toCents(Number(e.debit) || 0);
+      const cCents = hasCreditCents ? e.creditCents : toCents(Number(e.credit) || 0);
+      if (hasDebit && hasDebitCents && toCents(Number(e.debit)) !== e.debitCents) {
+        return { valid: false, error: 'Conflicting debit and debitCents on ledger entry' };
+      }
+      if (hasCredit && hasCreditCents && toCents(Number(e.credit)) !== e.creditCents) {
+        return { valid: false, error: 'Conflicting credit and creditCents on ledger entry' };
+      }
+      if (expectNegative) {
+        if (dCents > 0 || cCents > 0) {
+          return { valid: false, error: 'Mixed-sign ledger entries are not allowed' };
+        }
+      } else if (dCents < 0 || cCents < 0) {
+        return { valid: false, error: 'Negative debit/credit amount is not allowed' };
+      }
+      if (dCents !== 0 && cCents !== 0) {
+        return {
+          valid: false,
+          error: 'Each ledger entry must have strictly one non-zero side (either debit or credit)',
+        };
+      }
+      if (dCents === 0 && cCents === 0 && !(allowZeroAmountEntries && amountCents === 0)) {
+        return {
+          valid: false,
+          error: 'Each ledger entry must have a non-zero debit or credit amount',
+        };
+      }
       debitCents = addCents(debitCents, dCents);
       creditCents = addCents(creditCents, cCents);
     }
@@ -257,34 +342,97 @@ router.post(
 
     try {
       db.transaction(() => {
-        // 1. Insert/Update Asset
-        db.prepare(
-          `
-        INSERT OR REPLACE INTO fixed_assets (
-          id, name, category, purchaseDate,
-          purchaseValue, purchaseValueCents,
-          salvageValue, salvageValueCents,
-          usefulLifeMonths,
-          accumulatedDepreciation, accumulatedDepreciationCents,
-          lastDepreciationDate, status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-        ).run(
-          asset.id,
-          asset.name,
-          asset.category,
-          asset.purchaseDate,
-          asset.purchaseValue,
-          toCents(Number(asset.purchaseValue) || 0),
-          asset.salvageValue,
-          toCents(Number(asset.salvageValue) || 0),
-          asset.usefulLifeMonths,
-          asset.accumulatedDepreciation,
-          toCents(Number(asset.accumulatedDepreciation) || 0),
-          asset.lastDepreciationDate,
-          asset.status
+        // 1. Insert new Asset (or update accumulatedDepreciation ONLY for depreciation postings)
+        const existingAsset = db
+          .prepare(
+            'SELECT id, purchaseValueCents, accumulatedDepreciationCents FROM fixed_assets WHERE id = ?'
+          )
+          .get(asset.id);
+        const incomingPurchaseCents = toCents(Number(asset.purchaseValue) || 0);
+        const assetHasLedgerOrDoc = Boolean(
+          newDoc || (Array.isArray(entries) && entries.length > 0)
         );
+        if (existingAsset) {
+          if (newDoc && newDoc.type === 'depreciation') {
+            const nextAccCents = toCents(Number(asset.accumulatedDepreciation) || 0);
+            const purchaseValCents = existingAsset.purchaseValueCents ?? 0;
+            if (
+              nextAccCents < (existingAsset.accumulatedDepreciationCents ?? 0) ||
+              nextAccCents > purchaseValCents
+            ) {
+              const err = new Error('قيمة الإهلاك المتراكم غير صالحة أو تتجاوز قيمة الأصل');
+              err.status = 400;
+              err.code = 'INVALID_DEPRECIATION';
+              throw err;
+            }
+            db.prepare(
+              `UPDATE fixed_assets
+               SET accumulatedDepreciation = ?, accumulatedDepreciationCents = ?,
+                   lastDepreciationDate = ?, status = ?
+               WHERE id = ?`
+            ).run(
+              fromCents(nextAccCents),
+              nextAccCents,
+              asset.lastDepreciationDate,
+              asset.status,
+              asset.id
+            );
+          } else if (
+            !assetHasLedgerOrDoc &&
+            incomingPurchaseCents === existingAsset.purchaseValueCents
+          ) {
+            db.prepare(
+              `UPDATE fixed_assets
+               SET name = ?, category = ?, purchaseDate = ?,
+                   salvageValue = ?, salvageValueCents = ?,
+                   usefulLifeMonths = ?, lastDepreciationDate = ?, status = ?
+               WHERE id = ?`
+            ).run(
+              asset.name,
+              asset.category,
+              asset.purchaseDate,
+              asset.salvageValue,
+              toCents(Number(asset.salvageValue) || 0),
+              asset.usefulLifeMonths,
+              asset.lastDepreciationDate,
+              asset.status,
+              asset.id
+            );
+          } else {
+            const conflictErr = new Error('معرّف الأصل الثابت مستخدم مسبقاً');
+            conflictErr.status = 409;
+            conflictErr.code = 'DUPLICATE_ID';
+            throw conflictErr;
+          }
+        } else {
+          db.prepare(
+            `
+          INSERT INTO fixed_assets (
+            id, name, category, purchaseDate,
+            purchaseValue, purchaseValueCents,
+            salvageValue, salvageValueCents,
+            usefulLifeMonths,
+            accumulatedDepreciation, accumulatedDepreciationCents,
+            lastDepreciationDate, status
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `
+          ).run(
+            asset.id,
+            asset.name,
+            asset.category,
+            asset.purchaseDate,
+            asset.purchaseValue,
+            toCents(Number(asset.purchaseValue) || 0),
+            asset.salvageValue,
+            toCents(Number(asset.salvageValue) || 0),
+            asset.usefulLifeMonths,
+            asset.accumulatedDepreciation,
+            toCents(Number(asset.accumulatedDepreciation) || 0),
+            asset.lastDepreciationDate,
+            asset.status
+          );
+        }
 
         // 2. Insert Document if provided
         if (newDoc) {
@@ -308,22 +456,25 @@ router.post(
           };
           if (shift) assetMetadata.shiftId = shift.id;
           if (req.user?.id || req.user?.uid) assetMetadata.recordedBy = req.user.id || req.user.uid;
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            docAmountCents,
-            newDoc.status,
-            typeof newDoc.reference === 'string' ? newDoc.reference : '',
-            JSON.stringify(assetMetadata)
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              newDoc.id,
+              newDoc.type,
+              newDoc.date,
+              newDoc.amount,
+              docAmountCents,
+              newDoc.status,
+              typeof newDoc.reference === 'string' ? newDoc.reference : '',
+              JSON.stringify(assetMetadata),
+            ]
           );
         }
 
         // 3. Insert Ledger if provided
-        insertTreasuryLedgerEntries(entries);
+        insertTreasuryLedgerEntries(entries, newDoc?.id || null);
 
         logAudit(
           req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
@@ -447,25 +598,28 @@ router.post(
             typeof newDoc.amountCents === 'number'
               ? newDoc.amountCents
               : toCents(Number(newDoc.amount) || 0);
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type || 'depreciation',
-            newDoc.date || effectiveDate,
-            newDoc.amount ?? writeOffVal,
-            docAmountCents,
-            newDoc.status || 'posted',
-            newDoc.reference || reason || `استبعاد وتكهين أصل ثابت: ${existing.name}`,
-            JSON.stringify({
-              assetId,
-              disposalReason: reason || '',
-              recordedBy: req.user?.id || req.user?.uid || 'system',
-            })
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              newDoc.id,
+              newDoc.type || 'depreciation',
+              newDoc.date || effectiveDate,
+              newDoc.amount ?? writeOffVal,
+              docAmountCents,
+              newDoc.status || 'posted',
+              newDoc.reference || reason || `استبعاد وتكهين أصل ثابت: ${existing.name}`,
+              JSON.stringify({
+                assetId,
+                disposalReason: reason || '',
+                recordedBy: req.user?.id || req.user?.uid || 'system',
+              }),
+            ]
           );
         }
 
-        insertTreasuryLedgerEntries(entries);
+        insertTreasuryLedgerEntries(entries, newDoc?.id || null);
 
         updatedAsset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get(assetId);
         logAudit(
@@ -634,26 +788,29 @@ router.post(
             typeof newDoc.amountCents === 'number'
               ? newDoc.amountCents
               : toCents(Number(newDoc.amount) || 0);
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            docAmountCents,
-            newDoc.status,
-            newDoc.reference || '',
-            JSON.stringify({
-              batchDepreciation: true,
-              assetCount: items.length,
-              recordedBy: req.user?.id || req.user?.uid || 'system',
-            })
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              newDoc.id,
+              newDoc.type,
+              newDoc.date,
+              newDoc.amount,
+              docAmountCents,
+              newDoc.status,
+              newDoc.reference || '',
+              JSON.stringify({
+                batchDepreciation: true,
+                assetCount: items.length,
+                recordedBy: req.user?.id || req.user?.uid || 'system',
+              }),
+            ]
           );
         }
 
         // 3. Insert shared ledger entries
-        insertTreasuryLedgerEntries(entries);
+        insertTreasuryLedgerEntries(entries, newDoc?.id || null);
 
         logAudit(
           req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
@@ -752,36 +909,74 @@ router.post(
 
     try {
       db.transaction(() => {
-        db.prepare(
-          `
-        INSERT INTO loans (
-          id, employeeName, issueDate,
-          totalAmount, totalAmountCents,
-          paidAmount, paidAmountCents,
-          status, notes
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          employeeName = excluded.employeeName,
-          issueDate = excluded.issueDate,
-          totalAmount = excluded.totalAmount,
-          totalAmountCents = excluded.totalAmountCents,
-          paidAmount = excluded.paidAmount,
-          paidAmountCents = excluded.paidAmountCents,
-          status = excluded.status,
-          notes = excluded.notes
-      `
-        ).run(
-          loan.id,
-          loan.employeeName,
-          loan.issueDate,
-          loan.totalAmount,
-          toCents(Number(loan.totalAmount) || 0),
-          loan.paidAmount,
-          toCents(Number(loan.paidAmount) || 0),
-          loan.status,
-          loan.notes || ''
+        const existingLoanRow = db
+          .prepare('SELECT id, totalAmountCents, paidAmountCents FROM loans WHERE id = ?')
+          .get(loan.id);
+        const incomingLoanTotalCents = toCents(Number(loan.totalAmount) || 0);
+        const incomingLoanPaidCents = toCents(Number(loan.paidAmount) || 0);
+        const loanHasLedgerOrDoc = Boolean(
+          newDoc || (Array.isArray(entries) && entries.length > 0)
         );
+        if (existingLoanRow) {
+          const hasPaymentsOrDoc = Boolean(
+            db
+              .prepare(
+                `SELECT 1 FROM loan_payments WHERE loan_id = ?
+                 UNION ALL
+                 SELECT 1 FROM documents WHERE json_extract(metadata, '$.loanId') = ?
+                 LIMIT 1`
+              )
+              .get(loan.id, loan.id)
+          );
+          const sameAmounts =
+            incomingLoanTotalCents === existingLoanRow.totalAmountCents &&
+            incomingLoanPaidCents === existingLoanRow.paidAmountCents;
+          if (!loanHasLedgerOrDoc && (sameAmounts || !hasPaymentsOrDoc)) {
+            db.prepare(
+              `UPDATE loans
+               SET employeeName = ?, issueDate = ?, totalAmount = ?, totalAmountCents = ?,
+                   paidAmount = ?, paidAmountCents = ?, status = ?, notes = ?
+               WHERE id = ?`
+            ).run(
+              loan.employeeName,
+              loan.issueDate,
+              loan.totalAmount,
+              incomingLoanTotalCents,
+              loan.paidAmount || 0,
+              incomingLoanPaidCents,
+              loan.status,
+              loan.notes || '',
+              loan.id
+            );
+          } else {
+            const conflictErr = new Error('معرّف السلفة مستخدم مسبقاً');
+            conflictErr.status = 409;
+            conflictErr.code = 'DUPLICATE_ID';
+            throw conflictErr;
+          }
+        } else {
+          db.prepare(
+            `
+          INSERT INTO loans (
+            id, employeeName, issueDate,
+            totalAmount, totalAmountCents,
+            paidAmount, paidAmountCents,
+            status, notes
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `
+          ).run(
+            loan.id,
+            loan.employeeName,
+            loan.issueDate,
+            loan.totalAmount,
+            incomingLoanTotalCents,
+            loan.paidAmount || 0,
+            incomingLoanPaidCents,
+            loan.status,
+            loan.notes || ''
+          );
+        }
 
         if (newDoc) {
           const loanCents = toCents(Number(loan.totalAmount) || 0);
@@ -803,21 +998,24 @@ router.post(
           if (shift) docMetadata.shiftId = shift.id;
           if (req.user?.id || req.user?.uid) docMetadata.recordedBy = req.user.id || req.user.uid;
 
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            loanCents,
-            newDoc.status,
-            newDoc.reference || '',
-            JSON.stringify(docMetadata)
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              newDoc.id,
+              newDoc.type,
+              newDoc.date,
+              newDoc.amount,
+              loanCents,
+              newDoc.status,
+              newDoc.reference || '',
+              JSON.stringify(docMetadata),
+            ]
           );
         }
 
-        insertTreasuryLedgerEntries(entries);
+        insertTreasuryLedgerEntries(entries, newDoc?.id || null);
 
         logAudit(
           req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
@@ -1003,21 +1201,24 @@ router.post(
           if (shift) loanMetadata.shiftId = shift.id;
           if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
 
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            docId,
-            newDoc?.type || 'loan_payment',
-            docDate,
-            docAmount,
-            docAmountCents,
-            newDoc?.status || 'posted',
-            newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
-            JSON.stringify(loanMetadata)
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              docId,
+              newDoc?.type || 'loan_payment',
+              docDate,
+              docAmount,
+              docAmountCents,
+              newDoc?.status || 'posted',
+              newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
+              JSON.stringify(loanMetadata),
+            ]
           );
 
           if (entries && Array.isArray(entries) && entries.length > 0) {
-            insertTreasuryLedgerEntries(entries);
+            insertTreasuryLedgerEntries(entries, docId);
           } else {
             // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
             const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
@@ -1152,26 +1353,66 @@ router.post(
 
     try {
       db.transaction(() => {
-        db.prepare(
-          `
-        INSERT OR REPLACE INTO expenses (
-          id, amount, amountCents,
-          date, notes, category, reference,
-          paymentSource, recipient
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-        ).run(
-          expense.id,
-          expense.amount,
-          amountCents,
-          expense.date,
-          expense.notes || '',
-          expense.category || '',
-          expense.reference || '',
-          paymentSource,
-          recipient
-        );
+        const existingExp = db
+          .prepare('SELECT id, amountCents FROM expenses WHERE id = ?')
+          .get(expense.id);
+        const expHasLedgerOrDoc = Boolean(newDoc || (Array.isArray(entries) && entries.length > 0));
+        if (existingExp) {
+          const hadPostedLedger = Boolean(
+            db
+              .prepare(
+                `SELECT 1 FROM audit_log
+                 WHERE action = 'EXPENSE_CREATED'
+                   AND (entity_id = ? OR json_extract(payload_json, '$.expenseId') = ?)
+                   AND COALESCE(json_extract(payload_json, '$.entryCount'), 0) > 0
+                 LIMIT 1`
+              )
+              .get(expense.id, expense.id)
+          );
+          if (!expHasLedgerOrDoc && (!hadPostedLedger || amountCents === existingExp.amountCents)) {
+            db.prepare(
+              `UPDATE expenses
+               SET amount = ?, amountCents = ?, date = ?, notes = ?, category = ?, reference = ?, paymentSource = ?, recipient = ?
+               WHERE id = ?`
+            ).run(
+              expense.amount,
+              amountCents,
+              expense.date,
+              expense.notes || '',
+              expense.category || '',
+              expense.reference || '',
+              paymentSource,
+              recipient,
+              expense.id
+            );
+          } else {
+            const conflictErr = new Error('معرّف المصروف مستخدم مسبقاً');
+            conflictErr.status = 409;
+            conflictErr.code = 'DUPLICATE_ID';
+            throw conflictErr;
+          }
+        } else {
+          db.prepare(
+            `
+          INSERT INTO expenses (
+            id, amount, amountCents,
+            date, notes, category, reference,
+            paymentSource, recipient
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `
+          ).run(
+            expense.id,
+            expense.amount,
+            amountCents,
+            expense.date,
+            expense.notes || '',
+            expense.category || '',
+            expense.reference || '',
+            paymentSource,
+            recipient
+          );
+        }
 
         if (newDoc) {
           const expenseCents = amountCents;
@@ -1194,22 +1435,25 @@ router.post(
           if (shift) docMetadata.shiftId = shift.id;
           if (req.user?.id) docMetadata.recordedBy = req.user.id;
 
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            expenseCents,
-            newDoc.status || 'posted',
-            newDoc.reference || '',
-            JSON.stringify(docMetadata),
-            idempotencyKey
+          insertTreasuryDocument(
+            db.prepare(
+              'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ),
+            [
+              newDoc.id,
+              newDoc.type,
+              newDoc.date,
+              newDoc.amount,
+              expenseCents,
+              newDoc.status || 'posted',
+              newDoc.reference || '',
+              JSON.stringify(docMetadata),
+              idempotencyKey,
+            ]
           );
         }
 
-        insertTreasuryLedgerEntries(entries);
+        insertTreasuryLedgerEntries(entries, newDoc?.id || null);
 
         idem.record(idempotencyKey, expense.id);
 
@@ -1221,6 +1465,7 @@ router.post(
           entityId: newDoc?.id || expense.id || null,
           ip: req.ip,
           details: {
+            expenseId: expense.id || null,
             amount: fromCents(amountCents),
             category: expense.category || null,
             entryCount: Array.isArray(entries) ? entries.length : 0,
@@ -1283,6 +1528,13 @@ router.post(
       return res.status(400).json({ error: 'amount must be positive' });
     }
 
+    if (!template.id || typeof template.id !== 'string' || !template.id.trim()) {
+      return res.status(400).json({ error: 'template id is required' });
+    }
+    if (!template.name || typeof template.name !== 'string' || !template.name.trim()) {
+      return res.status(400).json({ error: 'template name is required' });
+    }
+
     const tplAmountCents = toCents(Number(template.amount) || 0);
 
     db.transaction(() => {
@@ -1304,6 +1556,14 @@ router.post(
         template.isFixed ? 1 : 0
       );
       idem.record(idempotencyKey, template.id);
+      logAudit(
+        req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+        'UPSERT_EXPENSE_TEMPLATE',
+        'expense_template',
+        template.id,
+        { name: template.name, amountCents: tplAmountCents },
+        req.ip
+      );
     })();
 
     const mapped = { ...template, amountCents: tplAmountCents, isFixed: !!template.isFixed };

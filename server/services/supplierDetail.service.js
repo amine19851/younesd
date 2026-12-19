@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { SuppliersDetailRepository } = require('../repositories/suppliersDetail.repository');
+const { appendFromActor } = require('./auditLog.service');
 
 function buildPriceHistory(rows) {
   const byProduct = new Map();
@@ -28,7 +29,7 @@ function buildPriceHistory(rows) {
   });
 }
 
-function recordInvoiceItems(db, invoiceId, items) {
+function recordInvoiceItems(db, invoiceId, items, actor = null) {
   if (!Array.isArray(items) || items.length === 0) return { ok: false, code: 'EMPTY_ITEMS' };
 
   const invoice = db
@@ -80,6 +81,11 @@ function recordInvoiceItems(db, invoiceId, items) {
       )
       .get(invoiceId);
     const paidCents = invoice.paidAmountCents ?? 0;
+    if (sumRow.total < paidCents) {
+      const err = new Error('Invoice items total cannot be less than already paid amount');
+      err.code = 'TOTAL_BELOW_PAID';
+      throw err;
+    }
     const dueAmountCents = Math.max(0, sumRow.total - paidCents);
     const nextStatus =
       dueAmountCents === 0 && sumRow.total > 0
@@ -90,8 +96,25 @@ function recordInvoiceItems(db, invoiceId, items) {
     db.prepare(
       `UPDATE supplier_invoices SET totalAmountCents = ?, dueAmountCents = ?, status = ? WHERE id = ?`
     ).run(sumRow.total, dueAmountCents, nextStatus, invoiceId);
+    const actorRole = typeof actor?.role === 'string' ? actor.role : actor?.role?.name || null;
+    appendFromActor(db, {
+      actor: actor?.username || actor?.fullName || 'system',
+      actorId: actor?.id ?? actor?.uid ?? null,
+      actorRole,
+      action: 'SUPPLIER_INVOICE_ITEMS_RECORDED',
+      entityType: 'supplier_invoice',
+      entityId: String(invoiceId),
+      details: { itemCount: items.length, totalAmountCents: sumRow.total, paidCents },
+    });
   });
-  run();
+  try {
+    run();
+  } catch (err) {
+    if (err?.code === 'TOTAL_BELOW_PAID') {
+      return { ok: false, code: 'TOTAL_BELOW_PAID', error: err.message };
+    }
+    throw err;
+  }
   return { ok: true };
 }
 

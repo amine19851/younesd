@@ -275,7 +275,7 @@ function isValidQuickReturnMaxCashDzd(value) {
     return false;
   }
   const maxCash = Number(value);
-  return Number.isInteger(maxCash) && (maxCash === -1 || (maxCash >= 0 && maxCash <= 100000000));
+  return Number.isInteger(maxCash) && (maxCash === -1 || (maxCash >= 0 && maxCash <= 50000));
 }
 
 // 2. Update settings

@@ -227,12 +227,30 @@ function verifyChain(db, options = {}) {
  * actor is a username string, entity is a type, details is a free object.
  * The actor label lives in the hashed payload, so the row stays self-contained.
  */
-function appendFromActor(db, { actor, action, entityType, entityId, details, ip }) {
+function appendFromActor(
+  db,
+  { actor, actorId = null, actorRole = null, action, entityType, entityId, details, ip }
+) {
+  const normalizedActorId =
+    actorId !== undefined && actorId !== null && Number.isInteger(Number(actorId))
+      ? Number(actorId)
+      : null;
+  const normalizedActorRole =
+    typeof actorRole === 'string' && actorRole.trim() ? actorRole.trim() : null;
+  const payload = {
+    actor: actor || 'system',
+    ip: ip || null,
+    ...(normalizedActorId !== null ? { actorId: normalizedActorId } : {}),
+    ...(normalizedActorRole !== null ? { actorRole: normalizedActorRole } : {}),
+    ...(details || {}),
+  };
   return appendAudit(db, {
+    actorId: normalizedActorId,
+    actorRole: normalizedActorRole,
     action,
     entity: entityType,
     entityId,
-    payload: { actor: actor || 'system', ip: ip || null, ...(details || {}) },
+    payload,
   });
 }
 
@@ -416,7 +434,7 @@ function startChainIntegrityWatch(db, options = {}) {
 function ledgerHealth(db) {
   try {
     if (!hasSealedLedger(db)) return 'missing';
-    return verifyChain(db).ok ? 'ok' : 'broken';
+    return verifyChain(db, { windowSize: DEFAULT_CHAIN_WATCH_WINDOW_SIZE }).ok ? 'ok' : 'broken';
   } catch {
     return 'unknown';
   }
