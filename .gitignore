@@ -99,6 +99,7 @@ run_retool_architect.bat
 !scripts/start-superpos.bat
 !scripts/prepare-desktop-bin.mjs
 !electron-secret-helper.cjs
+!electron-ipc-auth-helper.cjs
 !scripts/smoke-packaged-desktop.mjs
 !scripts/check-security.mjs
 !scripts/guard-no-floats.mjs

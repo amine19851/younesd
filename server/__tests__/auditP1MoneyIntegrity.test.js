@@ -514,8 +514,8 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         0
       );
       db.prepare(
-        `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-         VALUES (?, 'sale', ?, ?, ?, 'posted', ?, ?)`
+        `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+         VALUES (?, 'sale', ?, ?, ?, 'posted', ?, ?, ?)`
       ).run(
         id,
         nowIso,
@@ -532,7 +532,8 @@ describe('Audit P1 Money Integrity Wave 1', () => {
         JSON.stringify({
           paymentMethod,
           ...(customerId ? { customerId } : {}),
-        })
+        }),
+        IDS.cashier2
       );
       const ledRows = [];
       if (amountPaidCents > 0) {

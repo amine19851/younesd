@@ -588,6 +588,18 @@ function validatePushEvent(ev, nowSec = Math.floor(Date.now() / 1000)) {
   if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {
     return { ok: false, error: 'Invalid event entry in payload' };
   }
+  const rawEventId = ev.event_id ?? ev.id;
+  const eventId =
+    typeof rawEventId === 'string' ||
+    (typeof rawEventId === 'number' && Number.isFinite(rawEventId))
+      ? String(rawEventId).trim()
+      : '';
+  if (!eventId || eventId.length > 128) {
+    return {
+      ok: false,
+      error: 'Each event must include a non-empty event_id (1..128 chars)',
+    };
+  }
   const entityType = typeof ev.entity_type === 'string' ? ev.entity_type.trim() : '';
   const entityId =
     typeof ev.entity_id === 'string' || typeof ev.entity_id === 'number'
@@ -777,7 +789,53 @@ function getMobileClientConfig(db) {
   };
 }
 
-function savePendingOcrDraft(db, { deviceId = null, userId = null, payload }) {
+function findExistingOcrDraftByIdempotencyKey(db, idempotencyKey, { maxAgeSec = null } = {}) {
+  const cleanKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (
+    !cleanKey ||
+    !hasTable(db, 'pending_ocr_drafts') ||
+    !hasColumn(db, 'pending_ocr_drafts', 'idempotency_key')
+  ) {
+    return null;
+  }
+  const minCreatedAt =
+    typeof maxAgeSec === 'number' && maxAgeSec > 0
+      ? Math.floor(Date.now() / 1000) - Math.floor(maxAgeSec)
+      : null;
+  const row =
+    minCreatedAt !== null
+      ? db
+          .prepare(
+            `SELECT id, payload_json, status, created_at
+           FROM pending_ocr_drafts
+           WHERE idempotency_key = ? AND created_at >= ?
+           ORDER BY id DESC
+           LIMIT 1`
+          )
+          .get(cleanKey, minCreatedAt)
+      : db
+          .prepare(
+            `SELECT id, payload_json, status, created_at
+           FROM pending_ocr_drafts
+           WHERE idempotency_key = ?
+           ORDER BY id DESC
+           LIMIT 1`
+          )
+          .get(cleanKey);
+  if (!row) return null;
+  let payload = {};
+  try {
+    payload = JSON.parse(row.payload_json || '{}');
+  } catch {
+    payload = {};
+  }
+  return { id: Number(row.id), status: row.status, createdAt: row.created_at, payload };
+}
+
+function savePendingOcrDraft(
+  db,
+  { deviceId = null, userId = null, payload, idempotencyKey = null }
+) {
   if (!hasTable(db, 'pending_ocr_drafts')) {
     return null;
   }
@@ -786,6 +844,34 @@ function savePendingOcrDraft(db, { deviceId = null, userId = null, payload }) {
   const usedModel = typeof payload?.usedModel === 'string' ? payload.usedModel.trim() : '';
   const productCount = Array.isArray(payload?.products) ? payload.products.length : 0;
   const nowSec = Math.floor(Date.now() / 1000);
+  const cleanIdemKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim().slice(0, 128)
+      : null;
+
+  if (hasColumn(db, 'pending_ocr_drafts', 'idempotency_key')) {
+    const info = db
+      .prepare(
+        `INSERT OR IGNORE INTO pending_ocr_drafts
+          (device_id, created_by_user_id, supplier_name, used_model, product_count, payload_json, status, created_at, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      )
+      .run(
+        deviceId || null,
+        userId ?? null,
+        supplierName || null,
+        usedModel || null,
+        productCount,
+        JSON.stringify(payload || {}),
+        nowSec,
+        cleanIdemKey
+      );
+    if (info.changes === 0 && cleanIdemKey) {
+      const existing = findExistingOcrDraftByIdempotencyKey(db, cleanIdemKey);
+      if (existing) return existing.id;
+    }
+    return Number(info.lastInsertRowid);
+  }
 
   const info = db
     .prepare(
@@ -889,6 +975,7 @@ module.exports = {
   revokeMobileDevice,
   validatePushEvent,
   getMobileClientConfig,
+  findExistingOcrDraftByIdempotencyKey,
   savePendingOcrDraft,
   listPendingOcrDrafts,
   updatePendingOcrDraftStatus,

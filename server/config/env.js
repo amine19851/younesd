@@ -74,6 +74,24 @@ function auditChainKeyOrExit(nodeEnv) {
   return resolved.key;
 }
 
+function assertNotVitestInProduction(nodeEnv, vitestEnv) {
+  if (nodeEnv === 'production' && vitestEnv) {
+    return { ok: false, reason: 'VITEST_IN_PRODUCTION' };
+  }
+  return { ok: true };
+}
+
+const vitestProdCheck = assertNotVitestInProduction(
+  process.env.NODE_ENV || 'development',
+  process.env.VITEST
+);
+if (!vitestProdCheck.ok) {
+  console.error(
+    '\n[FATAL] Refusing to start in production with VITEST environment variable set.\n'
+  );
+  process.exit(1);
+}
+
 const env = {
   PORT: parseInt(process.env.PORT || '3000', 10),
   JWT_SECRET: required('JWT_SECRET'),
@@ -88,3 +106,4 @@ env.AUDIT_CHAIN_KEY = auditChainKeyOrExit(env.NODE_ENV);
 module.exports = env;
 module.exports.resolveAuditChainKey = resolveAuditChainKey;
 module.exports.DEV_AUDIT_CHAIN_KEY = DEV_AUDIT_CHAIN_KEY;
+module.exports.assertNotVitestInProduction = assertNotVitestInProduction;

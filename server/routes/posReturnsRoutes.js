@@ -579,11 +579,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             throw err;
           }
 
+          const origMetadata = safeJsonParse(origDoc.metadata, {});
+
           // P1-6: whoever created the sale cannot approve its own refund. The guard
           // runs before the first write, so a rejection leaves no partial row.
           const approval = assertDistinctApprover({
             actor: req.user,
-            creatorId: origDoc.cashier_user_id ?? null,
+            creatorId: origDoc.cashier_user_id ?? origMetadata?.userId ?? null,
             action: 'cash refund',
           });
 
@@ -600,7 +602,6 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             throw err;
           }
 
-          const origMetadata = safeJsonParse(origDoc.metadata, {});
           const requestedMethodRaw = String(refundMethod || paymentMethod || 'cash')
             .trim()
             .toLowerCase();
@@ -2079,10 +2080,12 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               throw new AppError('لا يمكن الإرجاع من فاتورة بيع ملغاة', 400, 'INVOICE_CANCELLED');
             }
 
+            const origMeta = safeJsonParse(origDoc.metadata, {});
+
             // P1-6: a cashier may not refund a sale they created (manager/admin exempt).
             quickApproval = assertDistinctApprover({
               actor: req.user,
-              creatorId: origDoc.cashier_user_id ?? null,
+              creatorId: origDoc.cashier_user_id ?? origMeta?.userId ?? null,
               action: 'cash refund',
             });
             const rawDate = origDoc.date || origDoc.createdAt;
@@ -2096,7 +2099,6 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               );
             }
 
-            const origMeta = safeJsonParse(origDoc.metadata, {});
             linkedOrigCustomerId = origMeta.customerId ?? null;
             const origParsed = safeJsonParse(origDoc.details, {});
             linkedOrigTvaEnabled = origParsed.tvaEnabled === true;

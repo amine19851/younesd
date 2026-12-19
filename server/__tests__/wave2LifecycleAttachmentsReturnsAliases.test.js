@@ -187,8 +187,8 @@ describe('Wave 2 Lifecycle, Attachments Cleanup, Returns Policy & OCR Aliases', 
     // Sale 36 hours ago with 20% promo/manual discount (200 -> effective 160 DZD)
     const thirtySixHoursAgo = new Date(Date.now() - 36 * 3600 * 1000).toISOString();
     db.prepare(
-      `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-       VALUES (?, 'sale', ?, 160, 16000, 'completed', ?, '{}')`
+      `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+       VALUES (?, 'sale', ?, 160, 16000, 'completed', ?, '{}', 1)`
     ).run(
       'DOC-W2L-ORIG-1',
       thirtySixHoursAgo,

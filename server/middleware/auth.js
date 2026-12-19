@@ -49,7 +49,7 @@ function authMiddleware(req, res, next) {
   const authHeader =
     typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
   const bearerValue = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const hasBearer = Boolean(bearerValue);
+  const hasJwtBearer = Boolean(bearerValue && bearerValue.includes('.'));
   const hasNonJwtBearer = Boolean(bearerValue && !bearerValue.includes('.'));
 
   const isChangeCredentialsException = pathStr =>
@@ -68,10 +68,11 @@ function authMiddleware(req, res, next) {
   }
 
   const hasDeviceCredentials = Boolean(
-    req.headers?.['x-device-id'] && (req.headers?.['x-device-token'] || hasBearer)
+    req.headers?.['x-device-id'] && (req.headers?.['x-device-token'] || hasNonJwtBearer)
   );
   const isMobileDevicePull =
     normalizedPath === '/mobile/pull' &&
+    !(hasJwtBearer && !req.headers?.['x-device-token']) &&
     Boolean(
       req.query?.device_id || req.headers?.['x-device-id'] || req.headers?.['x-device-token']
     );
@@ -122,7 +123,11 @@ function authMiddleware(req, res, next) {
     return next();
   }
 
-  if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
+  if (
+    process.env.NODE_ENV === 'test' &&
+    process.env.VITEST &&
+    process.env.NODE_ENV !== 'production'
+  ) {
     const role = req.headers['x-test-role'] || 'admin';
     const parsedUid = req.headers['x-test-uid']
       ? parseInt(req.headers['x-test-uid'], 10)

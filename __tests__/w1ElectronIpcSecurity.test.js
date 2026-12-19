@@ -62,6 +62,15 @@ describe('Wave W1-B — Electron IPC Security & Android APK Build Config', () =>
             dialog: { showOpenDialog, showMessageBox },
           };
         }
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return {
+            assertAdminIpcSession: vi.fn(async () => ({
+              id: 1,
+              roleName: 'admin',
+              mustChangeCredentials: false,
+            })),
+          };
+        }
         return mainRequire(id);
       },
       process: {

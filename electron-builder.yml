@@ -29,6 +29,7 @@ files:
   - 'preload.js'
   - 'electron-db-helper.cjs'
   - 'electron-secret-helper.cjs'
+  - 'electron-ipc-auth-helper.cjs'
   - 'package.json'
 asarUnpack:
   - 'server/**/*'

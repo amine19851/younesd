@@ -397,6 +397,8 @@ describe('electron-secret-helper', () => {
             if (id === 'fs') return mockedFs;
             if (id === './electron-db-helper.cjs') return require('../electron-db-helper.cjs');
             if (id === './electron-secret-helper.cjs') return helperMock;
+            if (id === './electron-ipc-auth-helper.cjs')
+              return require('../electron-ipc-auth-helper.cjs');
             if (id === 'electron-updater') throw new Error('electron-updater not available');
             return require(id);
           },

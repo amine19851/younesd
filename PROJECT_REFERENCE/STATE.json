@@ -321,7 +321,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-17T21:27:24.662Z",
+    "measuredAt": "2026-12-19T15:19:17.634Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
     "routeFiles": {
@@ -393,7 +393,8 @@
       "server/migrations/0053_quick_return_ceiling_indexes.sql",
       "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
       "server/migrations/0055_mobile_security_and_sessions.sql",
-      "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql"
+      "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
+      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -411,8 +412,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
-    "migratedSchemaFilesCount": 57
+    "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
+    "migratedSchemaFilesCount": 58
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -493,13 +494,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-17T21:27:24.662Z",
+    "timestamp": "2026-12-19T15:19:17.634Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-17T21:27:24.662Z",
+    "lastMeasuredAt": "2026-12-19T15:19:17.634Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "1ef3a2e",
+    "lastMeasuredSha": "8a9dcbf",
     "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
@@ -712,7 +713,8 @@
       "server/migrations/0053_quick_return_ceiling_indexes.sql",
       "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
       "server/migrations/0055_mobile_security_and_sessions.sql",
-      "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql"
+      "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
+      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -727,8 +729,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
-    "migratedSchemaFilesCount": 57,
+    "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
+    "migratedSchemaFilesCount": 58,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },
