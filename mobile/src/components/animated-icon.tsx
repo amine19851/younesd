@@ -1,7 +1,8 @@
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeOut } from 'react-native-reanimated';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
+import { AppIcon, AppText } from '@/ui';
 
 export function AnimatedSplashOverlay() {
   const [visible, setVisible] = useState(true);
@@ -10,19 +11,25 @@ export function AnimatedSplashOverlay() {
     void SplashScreen.hideAsync().catch(() => {});
     const timer = setTimeout(() => {
       setVisible(false);
-    }, 350);
+    }, 420);
     return () => clearTimeout(timer);
   }, []);
 
   if (!visible) return null;
 
   return (
-    <Animated.View exiting={FadeOut.duration(250)} style={styles.splashOverlay}>
-      <View style={styles.badge}>
-        <Text style={styles.badgeText}>YP</Text>
-      </View>
-      <Text style={styles.brand}>يونس POS</Text>
-      <Text style={styles.sub}>تطبيق الجرد والمسح الذكي</Text>
+    <Animated.View exiting={FadeOut.duration(240)} style={styles.splashOverlay}>
+      <Animated.View entering={ZoomIn.duration(260)} style={styles.outerRing}>
+        <View style={styles.badge}>
+          <AppIcon name="scanner" size={38} color="#ffffff" />
+        </View>
+      </Animated.View>
+      <AppText variant="display" tone="inverse" align="center">
+        YounesPOS
+      </AppText>
+      <AppText variant="captionBold" align="center" style={styles.sub}>
+        منظومة الجرد والمستودع الذكية
+      </AppText>
     </Animated.View>
   );
 }
@@ -34,32 +41,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,
-    gap: 8,
+    gap: 10,
   },
-  badge: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.35)',
+  outerRing: {
+    width: 96,
+    height: 96,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
-  badgeText: {
-    color: '#ffffff',
-    fontSize: 28,
-    fontWeight: '900',
-  },
-  brand: {
-    color: '#ffffff',
-    fontSize: 24,
-    fontWeight: 'bold',
+  badge: {
+    width: 72,
+    height: 72,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sub: {
     color: '#e0e7ff',
-    fontSize: 13,
-    fontWeight: '600',
   },
 });

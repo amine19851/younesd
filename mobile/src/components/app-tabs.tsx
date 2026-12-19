@@ -1,37 +1,106 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Tabs } from 'expo-router';
-import { Text, useColorScheme } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FONT_FAMILY_ARABIC, Radii } from '@/constants/typography';
+import { getWarehouseOutboxPendingCount } from '@/db';
+import { useAppPalette } from '@/hooks/useAppPalette';
+import { useInventoryStore } from '@/store/inventoryStore';
+import { useOutboxUiStore } from '@/store/outboxUiStore';
+import { AppIcon, AppText, type AppIconName } from '@/ui';
+import { triggerHaptic } from '@/utils/haptics';
 
-import { getMobilePalette } from '@/constants/theme';
+interface TabIconProps {
+  name: AppIconName;
+  focused: boolean;
+  color: string;
+  pillBg: string;
+  badgeCount?: number;
+  badgeBg?: string;
+}
 
-function TabGlyph({ symbol, focused }: { symbol: string; focused: boolean }) {
-  return <Text style={{ fontSize: focused ? 20 : 18, opacity: focused ? 1 : 0.65 }}>{symbol}</Text>;
+/**
+ * Local per-tab Material 3 Active Pill + Live Badge:
+ * Rendered inside each tab item (never absolute screen-wide translateX),
+ * guaranteeing identical alignment on Arabic RTL and French/English LTR phones.
+ */
+function M3TabIcon({ name, focused, color, pillBg, badgeCount = 0, badgeBg }: TabIconProps) {
+  return (
+    <View style={[styles.pill, focused && { backgroundColor: pillBg }]}>
+      <AppIcon name={name} size={21} color={color} />
+      {badgeCount > 0 ? (
+        <View style={[styles.badge, { backgroundColor: badgeBg || '#ef4444' }]}>
+          <AppText variant="micro" tone="inverse" tabularNums style={styles.badgeText}>
+            {badgeCount > 99 ? '99+' : badgeCount}
+          </AppText>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export default function AppTabs() {
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
+  const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
+  const outboxRevision = useOutboxUiStore(s => s.outboxRevision);
+
+  // Review badge: unsynced counts + pending local ghost items (never double-counted with sync_outbox)
+  const reviewPendingCount = useInventoryStore(
+    s =>
+      s.scannedItems.filter(i => !i.isSynced).length +
+      s.ghostItems.filter(g => g.status === 'pending').length
+  );
+
+  // Warehouse badge: strictly warehouse-domain outbox events (receiving / transfer / product_edit)
+  const [warehousePendingCount, setWarehousePendingCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void getWarehouseOutboxPendingCount()
+      .then(count => {
+        if (active) setWarehousePendingCount(count);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [outboxRevision]);
+
+  const bottomPad = Math.max(insets.bottom, 8);
 
   return (
     <Tabs
+      screenListeners={{
+        tabPress: () => {
+          triggerHaptic('selection');
+        },
+      }}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: palette.primary,
         tabBarInactiveTintColor: palette.textMuted,
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
-          backgroundColor: palette.surface,
+          backgroundColor: palette.tabBarBg,
           borderTopColor: palette.border,
           borderTopWidth: 1,
-          height: 62,
-          paddingBottom: 6,
+          height: 60 + bottomPad,
+          paddingBottom: bottomPad,
           paddingTop: 6,
+          elevation: 8,
+          shadowColor: palette.shadowColor,
+          shadowOpacity: palette.isDark ? 0.35 : 0.06,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: -2 },
         },
         tabBarItemStyle: {
           paddingHorizontal: 2,
         },
         tabBarLabelStyle: {
-          fontSize: 10.5,
+          fontFamily: FONT_FAMILY_ARABIC,
+          fontSize: 11,
           fontWeight: '700',
+          marginTop: 2,
         },
       }}
     >
@@ -39,37 +108,102 @@ export default function AppTabs() {
         name="index"
         options={{
           title: 'الماسح',
-          tabBarIcon: ({ focused }) => <TabGlyph symbol="📷" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <M3TabIcon
+              name="scanner"
+              focused={focused}
+              color={focused ? palette.primary : palette.textMuted}
+              pillBg={palette.tabPillBg}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="warehouse"
         options={{
           title: 'المستودع',
-          tabBarIcon: ({ focused }) => <TabGlyph symbol="📦" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <M3TabIcon
+              name="warehouse"
+              focused={focused}
+              color={focused ? palette.primary : palette.textMuted}
+              pillBg={palette.tabPillBg}
+              badgeCount={warehousePendingCount}
+              badgeBg={palette.amber}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="review"
         options={{
           title: 'المراجعة',
-          tabBarIcon: ({ focused }) => <TabGlyph symbol="📋" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <M3TabIcon
+              name="review"
+              focused={focused}
+              color={focused ? palette.primary : palette.textMuted}
+              pillBg={palette.tabPillBg}
+              badgeCount={reviewPendingCount}
+              badgeBg={palette.primary}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="ocr"
         options={{
           title: 'الفواتير',
-          tabBarIcon: ({ focused }) => <TabGlyph symbol="🧾" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <M3TabIcon
+              name="receipt"
+              focused={focused}
+              color={focused ? palette.primary : palette.textMuted}
+              pillBg={palette.tabPillBg}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
           title: 'الإعدادات',
-          tabBarIcon: ({ focused }) => <TabGlyph symbol="⚙️" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <M3TabIcon
+              name="settings"
+              focused={focused}
+              color={focused ? palette.primary : palette.textMuted}
+              pillBg={palette.tabPillBg}
+            />
+          ),
         }}
       />
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  pill: {
+    width: 52,
+    height: 30,
+    borderRadius: Radii.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: 2,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    fontSize: 10,
+    lineHeight: 13,
+  },
+});
