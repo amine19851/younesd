@@ -1,90 +1,105 @@
-import React, { useState } from 'react';
-import {
-  StyleSheet,
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  Alert,
-  ActivityIndicator,
-  Modal,
-  TextInput,
-  KeyboardAvoidingView,
-  Platform,
-  useColorScheme,
-} from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Alert, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getMobilePalette } from '@/constants/theme';
-import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
-import { useCatalogStore } from '../store/catalogStore';
-import { useSettingsStore } from '../store/settingsStore';
-import { pushUnsyncedItems } from '../services/syncService';
-import { isEffectivelyOnline, useNetworkStatusStore } from '../services/networkMonitor';
-import { formatDzdCents, parseManualQuantity } from '../utils/money';
-import { RTL_ROW } from '../utils/rtl';
+import { Radii, Space, TouchTarget } from '@/constants/typography';
+import { useAppPalette } from '@/hooks/useAppPalette';
+import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { pushUnsyncedItems } from '@/services/syncService';
+import { useCatalogStore } from '@/store/catalogStore';
+import {
+  useInventoryStore,
+  type GhostItemRecord,
+  type ScannedItem,
+} from '@/store/inventoryStore';
+import { showMobileToast } from '@/store/outboxUiStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  BottomSheet,
+  EmptyState,
+  SegmentedControl,
+  StatusBadge,
+} from '@/ui';
+import { triggerHaptic } from '@/utils/haptics';
+import { formatDzdCents, parseManualQuantity } from '@/utils/money';
+import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
+
+type ReviewTab = 'all' | 'unsynced' | 'synced' | 'ghosts';
 
 export default function ReviewScreen() {
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
-  const {
-    scannedItems,
-    sessions,
-    activeSessionId,
-    ghostItems,
-    submitActiveSession,
-    clearSyncedItems,
-    updateQuantity,
-    setQuantityExact,
-    removeItem,
-    retryDeadLetterItem,
-  } = useInventoryStore();
-  const {
-    isConfigured,
-    serverUrl,
-    apiToken,
-    deviceId,
-    scaleConfig,
-    authError,
-    ensureUniqueDeviceId,
-  } = useSettingsStore();
+  const palette = useAppPalette();
+
+  // Atomic Zustand selectors
+  const scannedItems = useInventoryStore(s => s.scannedItems);
+  const sessions = useInventoryStore(s => s.sessions);
+  const activeSessionId = useInventoryStore(s => s.activeSessionId);
+  const ghostItems = useInventoryStore(s => s.ghostItems);
+  const submitActiveSession = useInventoryStore(s => s.submitActiveSession);
+  const clearSyncedItems = useInventoryStore(s => s.clearSyncedItems);
+  const updateQuantity = useInventoryStore(s => s.updateQuantity);
+  const setQuantityExact = useInventoryStore(s => s.setQuantityExact);
+  const removeItem = useInventoryStore(s => s.removeItem);
+  const retryDeadLetterItem = useInventoryStore(s => s.retryDeadLetterItem);
+
+  const serverUrl = useSettingsStore(s => s.serverUrl);
+  const apiToken = useSettingsStore(s => s.apiToken);
+  const deviceId = useSettingsStore(s => s.deviceId);
+  const scaleConfig = useSettingsStore(s => s.scaleConfig);
+  const authError = useSettingsStore(s => s.authError);
+  const ensureUniqueDeviceId = useSettingsStore(s => s.ensureUniqueDeviceId);
+  const isConfigured = Boolean(serverUrl && apiToken);
+
   const networkStatus = useNetworkStatusStore();
   const isOnline = isEffectivelyOnline(networkStatus);
-  const findProduct = useCatalogStore(state => state.findProduct);
-  const pullCatalog = useCatalogStore(state => state.pullCatalog);
-  const isCatalogLoading = useCatalogStore(state => state.isLoading);
-  const syncCursorSince = useCatalogStore(state => state.syncCursorSince);
-  const lastUpdated = useCatalogStore(state => state.lastUpdated);
-  const catalogProductCount = useCatalogStore(state => state.catalogProductCount);
-  const catalogBarcodeCount = useCatalogStore(state => state.catalogBarcodeCount);
+
+  const findProduct = useCatalogStore(s => s.findProduct);
+  const pullCatalog = useCatalogStore(s => s.pullCatalog);
+  const isCatalogLoading = useCatalogStore(s => s.isLoading);
+  const syncCursorSince = useCatalogStore(s => s.syncCursorSince);
+  const lastUpdated = useCatalogStore(s => s.lastUpdated);
+  const catalogProductCount = useCatalogStore(s => s.catalogProductCount);
+  const catalogBarcodeCount = useCatalogStore(s => s.catalogBarcodeCount);
 
   const hasCachedCatalog = Boolean(syncCursorSince) && catalogBarcodeCount > 0;
-  const uniqueProductsCount = catalogProductCount;
+  const currency = scaleConfig?.currency || 'DZD';
 
   const [isPushing, setIsPushing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<'all' | 'unsynced' | 'synced'>('all');
+  const [activeFilter, setActiveFilter] = useState<ReviewTab>('all');
   const [editingItem, setEditingItem] = useState<ScannedItem | null>(null);
   const [editingQtyText, setEditingQtyText] = useState('');
 
-  const unsyncedItems = scannedItems.filter(i => !i.isSynced);
-  const syncedItems = scannedItems.filter(i => i.isSynced);
-  const pendingGhostItems = ghostItems.filter(g => g.status === 'pending');
-  const activeSession = activeSessionId
-    ? sessions.find(s => s.id === activeSessionId) ?? null
-    : null;
-  const sessionItemCount = activeSession
-    ? scannedItems.filter(i => i.sessionId === activeSession.id).length
-    : 0;
+  const unsyncedItems = useMemo(() => scannedItems.filter(i => !i.isSynced), [scannedItems]);
+  const syncedItems = useMemo(() => scannedItems.filter(i => i.isSynced), [scannedItems]);
+  const pendingGhostItems = useMemo(
+    () => ghostItems.filter(g => g.status === 'pending'),
+    [ghostItems]
+  );
 
-  const displayedItems =
-    activeFilter === 'unsynced'
-      ? unsyncedItems
-      : activeFilter === 'synced'
-        ? syncedItems
-        : scannedItems;
+  const activeSession = useMemo(
+    () => (activeSessionId ? (sessions.find(s => s.id === activeSessionId) ?? null) : null),
+    [activeSessionId, sessions]
+  );
+  const sessionItemCount = useMemo(
+    () =>
+      activeSession ? scannedItems.filter(i => i.sessionId === activeSession.id).length : 0,
+    [activeSession, scannedItems]
+  );
+
+  const displayedItems = useMemo(() => {
+    if (activeFilter === 'unsynced') return unsyncedItems;
+    if (activeFilter === 'synced') return syncedItems;
+    return scannedItems;
+  }, [activeFilter, scannedItems, syncedItems, unsyncedItems]);
+
+  const totalPendingToPush = unsyncedItems.length + pendingGhostItems.length;
 
   const handleSync = async () => {
-    if (!isConfigured()) {
-      Alert.alert('تنبيه', 'يرجى إعداد الخادم والمصادقة في شاشة الإعدادات أولاً.');
+    if (!isConfigured) {
+      showMobileToast({ message: 'يرجى ربط الخادم في تبويب الإعدادات أولاً.', tone: 'warning' });
       return;
     }
     if (isPushing) return;
@@ -92,14 +107,20 @@ export default function ReviewScreen() {
     const res = await pushUnsyncedItems({ ignoreBackoff: true });
     setIsPushing(false);
     if (res.ok) {
-      Alert.alert(
-        'مزامنة الجرد',
-        res.syncedCount > 0
-          ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح إلى الخادم.`
-          : 'تمت مزامنة الجلسات والبيانات المعلقة بنجاح.'
-      );
+      triggerHaptic('success');
+      showMobileToast({
+        message:
+          res.syncedCount > 0
+            ? `تمت مزامنة ${res.syncedCount} عنصر مع الحاسوب بنجاح`
+            : 'كل القراءات والجلسات متزامنة مع الحاسوب',
+        tone: 'success',
+      });
     } else {
-      Alert.alert('فشل المزامنة', res.error || 'تعذر إرسال البيانات إلى الخادم.');
+      triggerHaptic('error');
+      showMobileToast({
+        message: res.error || 'تعذر إرسال البيانات — تبقى محفوظة محلياً',
+        tone: 'danger',
+      });
     }
   };
 
@@ -115,20 +136,28 @@ export default function ReviewScreen() {
           onPress: async () => {
             const submitted = submitActiveSession();
             if (!submitted) return;
-            if (!isConfigured()) {
-              Alert.alert('تم إنهاء الجلسة محلياً', 'سيتم رفع الجلسة فور ربط الخادم.');
+            if (!isConfigured) {
+              showMobileToast({
+                message: 'تم إنهاء الجلسة محلياً — ستُرفع فور ربط الخادم',
+                tone: 'warning',
+              });
               return;
             }
             setIsPushing(true);
             const res = await pushUnsyncedItems({ ignoreBackoff: true });
             setIsPushing(false);
             if (res.ok) {
-              Alert.alert('تم إرسال الجلسة', `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب.`);
+              triggerHaptic('success');
+              showMobileToast({
+                message: `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب`,
+                tone: 'success',
+              });
             } else {
-              Alert.alert(
-                'محفوظ محلياً',
-                `أُغلقت الجلسة محلياً لكن تعذرت المزامنة الفورية: ${res.error || 'خطأ شبكة'}`
-              );
+              triggerHaptic('error');
+              showMobileToast({
+                message: `أُغلقت محلياً لكن تعذرت المزامنة: ${res.error || 'خطأ شبكة'}`,
+                tone: 'warning',
+              });
             }
           },
         },
@@ -138,170 +167,253 @@ export default function ReviewScreen() {
 
   const handlePullCatalog = async (fullSync = false) => {
     if (!serverUrl || !apiToken) {
-      Alert.alert('تنبيه', 'يرجى إعداد الخادم والرمز في الإعدادات أولاً.');
+      showMobileToast({ message: 'يرجى إعداد الخادم والرمز في الإعدادات أولاً.', tone: 'warning' });
       return;
     }
     const res = await pullCatalog(serverUrl, apiToken, deviceId || ensureUniqueDeviceId(), {
       fullSync,
     });
     if (res.success) {
+      triggerHaptic('success');
       const mode = useCatalogStore.getState().lastSyncMode;
-      if (mode === 'delta') {
-        Alert.alert(
-          'تحديث الكتالوج السريع',
-          res.count > 0
-            ? `تم تحديث ${res.count} صنف عبر المزامنة التفاضلية.`
-            : 'الكتالوج محدث بالفعل؛ لا توجد تغييرات جديدة منذ آخر سحب.'
-        );
-      } else {
-        Alert.alert('تحديث الكتالوج', `تم بنجاح سحب وتحديث ${res.count} صنف بالكامل من الخادم.`);
-      }
+      showMobileToast({
+        message:
+          mode === 'delta'
+            ? res.count > 0
+              ? `تم تحديث ${res.count} صنف عبر المزامنة السريعة`
+              : 'الكتالوج محدّث بالفعل'
+            : `تم سحب وتحديث ${res.count} صنف بالكامل للعمل أوفلاين`,
+        tone: 'success',
+      });
     } else {
-      Alert.alert('خطأ', res.error || 'فشل سحب الكتالوج');
+      triggerHaptic('error');
+      showMobileToast({ message: res.error || 'فشل سحب الكتالوج', tone: 'danger' });
     }
   };
 
-  const confirmDelete = (item: ScannedItem) => {
-    Alert.alert('تأكيد الحذف', `هل تريد حذف قراءة الباركود (${item.barcode})؟`, [
-      { text: 'إلغاء', style: 'cancel' },
-      { text: 'حذف', style: 'destructive', onPress: () => removeItem(item.id) },
-    ]);
-  };
+  const confirmDelete = useCallback(
+    (item: ScannedItem) => {
+      Alert.alert('تأكيد الحذف', `هل تريد حذف قراءة الباركود (${item.barcode})؟`, [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'حذف',
+          style: 'destructive',
+          onPress: () => {
+            removeItem(item.id);
+            triggerHaptic('warning');
+            showMobileToast({ message: 'تم حذف السطر من قائمة الجرد', tone: 'info' });
+          },
+        },
+      ]);
+    },
+    [removeItem]
+  );
 
-  const handleDecrement = (item: ScannedItem) => {
-    const step = Number.isInteger(item.quantity) ? 1 : 0.1;
-    const next = Number((item.quantity - step).toFixed(3));
-    if (next <= 0) {
-      confirmDelete(item);
-      return;
-    }
-    updateQuantity(item.id, next);
-  };
+  const handleDecrement = useCallback(
+    (item: ScannedItem) => {
+      const step = Number.isInteger(item.quantity) ? 1 : 0.1;
+      const next = Number((item.quantity - step).toFixed(3));
+      if (next <= 0) {
+        confirmDelete(item);
+        return;
+      }
+      triggerHaptic('light');
+      updateQuantity(item.id, next);
+    },
+    [confirmDelete, updateQuantity]
+  );
 
-  const openEditModal = (item: ScannedItem) => {
+  const openEditSheet = useCallback((item: ScannedItem) => {
     setEditingItem(item);
     setEditingQtyText(String(item.quantity));
-  };
+  }, []);
 
   const submitEditQty = () => {
     if (!editingItem) return;
     const parsed = parseManualQuantity(editingQtyText, editingItem.quantity);
     if (parsed === null) {
-      Alert.alert('كمية غير صالحة', 'يرجى إدخال رقم صحيح أو عشري موجب (مثل 0 أو 2.5).');
+      showMobileToast({ message: 'أدخل رقماً صحيحاً أو عشرياً موجباً.', tone: 'danger' });
       return;
     }
     setQuantityExact(editingItem.id, parsed);
+    triggerHaptic('success');
     setEditingItem(null);
   };
 
-  const currency = scaleConfig?.currency || 'DZD';
+  const renderScannedItem = useCallback(
+    ({ item }: { item: ScannedItem }) => {
+      const catalogItem = findProduct(item.barcode);
+      const prodName = catalogItem?.name || 'صنف غير مدرج بالكتالوج';
+      const priceText =
+        catalogItem?.sellPriceCents !== undefined && Number.isFinite(catalogItem.sellPriceCents)
+          ? formatDzdCents(catalogItem.sellPriceCents, currency)
+          : null;
 
-  const renderItem = ({ item }: { item: ScannedItem }) => {
-    const catalogItem = findProduct(item.barcode);
-    const prodName = catalogItem?.name || 'صنف غير مدرج بالكتالوج';
-    const priceText =
-      catalogItem?.sellPriceCents !== undefined && Number.isFinite(catalogItem.sellPriceCents)
-        ? formatDzdCents(catalogItem.sellPriceCents, currency)
-        : null;
+      return (
+        <AppCard style={styles.itemCard}>
+          <View style={[styles.itemTop, { flexDirection: RTL_ROW }]}>
+            <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
+              <AppText variant="bodyBold" numberOfLines={1}>
+                {prodName}
+              </AppText>
+              <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
+                <AppText variant="mono" tone="muted">
+                  {item.barcode}
+                </AppText>
+                <StatusBadge
+                  label={item.location === 'warehouse' ? 'المستودع' : 'المحل'}
+                  tone={item.location === 'warehouse' ? 'sky' : 'neutral'}
+                />
+                {item.packLabel ? <StatusBadge label={item.packLabel} tone="primary" /> : null}
+                {priceText ? <StatusBadge label={priceText} tone="emerald" /> : null}
+                <StatusBadge
+                  label={
+                    item.deadLetterReason ? 'معزول' : item.isSynced ? 'متزامن' : 'معلق'
+                  }
+                  tone={
+                    item.deadLetterReason ? 'danger' : item.isSynced ? 'emerald' : 'amber'
+                  }
+                />
+              </View>
+            </View>
+          </View>
 
-    return (
-      <View
-        style={[
-          styles.itemRow,
-          { backgroundColor: palette.surface, borderColor: palette.border, flexDirection: RTL_ROW },
-        ]}
-      >
-        <View style={styles.itemDetails}>
-          <Text style={[styles.itemName, { color: palette.text }]} numberOfLines={1}>
-            {prodName}
-          </Text>
-          <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
-            <Text style={[styles.barcodeText, { color: palette.textMuted }]}>{item.barcode}</Text>
-            <Text
+          {item.deadLetterReason ? (
+            <View
               style={[
-                styles.locationBadge,
+                styles.deadLetterRow,
                 {
-                  backgroundColor:
-                    item.location === 'warehouse' ? palette.primarySoftBg : palette.surfaceMuted,
-                  color:
-                    item.location === 'warehouse'
-                      ? palette.primarySoftText
-                      : palette.textSecondary,
+                  flexDirection: RTL_ROW,
+                  backgroundColor: palette.dangerSoftBg,
+                  borderColor: palette.dangerSoftBorder,
                 },
               ]}
             >
-              {item.location === 'warehouse' ? 'المستودع' : 'المحل'}
-            </Text>
-            {item.packLabel ? (
-              <Text style={[styles.priceText, { color: palette.primary }]}>{item.packLabel}</Text>
-            ) : null}
-            {priceText ? (
-              <Text style={[styles.priceText, { color: palette.emerald }]}>{priceText}</Text>
-            ) : null}
-            <Text
-              style={[
-                styles.itemStatus,
-                item.deadLetterReason
-                  ? { backgroundColor: palette.dangerSoftBg, color: palette.dangerSoftText }
-                  : item.isSynced
-                    ? { backgroundColor: palette.emeraldSoftBg, color: palette.emeraldSoftText }
-                    : { backgroundColor: palette.amberSoftBg, color: palette.amberSoftText },
-              ]}
-            >
-              {item.deadLetterReason ? 'مرفوض (عزل)' : item.isSynced ? 'متزامن' : 'معلق'}
-            </Text>
-          </View>
-          {item.deadLetterReason ? (
-            <View style={{ marginTop: 4, flexDirection: RTL_ROW, alignItems: 'center', gap: 8 }}>
-              <Text style={{ fontSize: 11, color: palette.dangerSoftText, flex: 1 }}>
-                {item.deadLetterReason}
-              </Text>
-              <TouchableOpacity
-                onPress={() => retryDeadLetterItem(item.id)}
-                style={{
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                  borderRadius: 6,
-                  backgroundColor: palette.primarySoftBg,
-                }}
+              <AppText
+                variant="caption"
+                style={{ flex: 1, color: palette.dangerSoftText }}
+                numberOfLines={2}
               >
-                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.primarySoftText }}>
-                  إعادة المحاولة
-                </Text>
-              </TouchableOpacity>
+                {item.deadLetterReason}
+              </AppText>
+              <AppButton
+                label="إعادة المحاولة"
+                variant="soft"
+                compact
+                onPress={() => retryDeadLetterItem(item.id)}
+              />
             </View>
           ) : null}
-        </View>
 
-        <View style={styles.controlsRow}>
-          <TouchableOpacity
-            style={[
-              styles.qtyBtn,
-              { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
-            ]}
-            onPress={() => updateQuantity(item.id, item.quantity + 1)}
-          >
-            <Text style={[styles.qtyBtnText, { color: palette.text }]}>+</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => openEditModal(item)} style={styles.qtyValueBtn}>
-            <Text style={[styles.qtyValue, { color: palette.primary }]}>{item.quantity}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.qtyBtn,
-              { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
-            ]}
-            onPress={() => handleDecrement(item)}
-          >
-            <Text style={[styles.qtyBtnText, { color: palette.text }]}>-</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteBtn} onPress={() => confirmDelete(item)}>
-            <Text style={styles.deleteBtnText}>🗑️</Text>
-          </TouchableOpacity>
+          {/* Ergonomic >=44dp Stepper Row with separated Delete button */}
+          <View style={[styles.controlsBar, { flexDirection: RTL_ROW, borderTopColor: palette.border }]}>
+            <View style={[styles.stepperGroup, { flexDirection: RTL_ROW }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="زيادة الكمية"
+                onPress={() => {
+                  triggerHaptic('light');
+                  updateQuantity(item.id, item.quantity + 1);
+                }}
+                style={[
+                  styles.stepBtn,
+                  { backgroundColor: palette.primarySoftBg, borderColor: palette.primarySoftBorder },
+                ]}
+              >
+                <AppIcon name="add" size={20} color={palette.primary} />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تعديل الكمية يدوياً"
+                onPress={() => openEditSheet(item)}
+                style={[
+                  styles.qtyReadout,
+                  { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
+                ]}
+              >
+                <AppText variant="section" tone="primary" tabularNums align="center">
+                  {item.quantity}
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إنقاص الكمية"
+                onPress={() => handleDecrement(item)}
+                style={[
+                  styles.stepBtn,
+                  { backgroundColor: palette.surfaceMuted, borderColor: palette.borderStrong },
+                ]}
+              >
+                <AppIcon name="remove" size={20} color={palette.text} />
+              </Pressable>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="حذف السطر"
+              onPress={() => confirmDelete(item)}
+              style={[
+                styles.deleteBtn,
+                { backgroundColor: palette.dangerSoftBg, borderColor: palette.dangerSoftBorder },
+              ]}
+            >
+              <AppIcon name="delete" size={19} color={palette.danger} />
+            </Pressable>
+          </View>
+        </AppCard>
+      );
+    },
+    [
+      confirmDelete,
+      currency,
+      findProduct,
+      handleDecrement,
+      openEditSheet,
+      palette,
+      retryDeadLetterItem,
+      updateQuantity,
+    ]
+  );
+
+  const renderGhostItem = useCallback(
+    ({ item }: { item: GhostItemRecord }) => (
+      <AppCard style={styles.itemCard}>
+        <View style={[styles.ghostRow, { flexDirection: RTL_ROW }]}>
+          {item.imageBase64 ? (
+            <Image source={{ uri: item.imageBase64 }} style={styles.ghostThumb} />
+          ) : (
+            <View style={[styles.ghostPlaceholder, { backgroundColor: palette.amberSoftBg }]}>
+              <AppIcon name="addBox" size={22} color={palette.amber} />
+            </View>
+          )}
+          <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
+            <AppText variant="bodyBold" numberOfLines={1}>
+              {item.suggestedName || 'صنف غير مسمّى'}
+            </AppText>
+            <AppText variant="mono" tone="muted">
+              {item.barcode}
+            </AppText>
+            <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
+              <StatusBadge label={`الكمية: ${item.countedQuantity ?? 1}`} tone="primary" />
+              {typeof item.suggestedPriceCents === 'number' ? (
+                <StatusBadge
+                  label={formatDzdCents(item.suggestedPriceCents, currency)}
+                  tone="emerald"
+                />
+              ) : null}
+              <StatusBadge
+                label={item.status === 'pending' ? 'بانتظار الرفع' : 'مرفوع'}
+                tone={item.status === 'pending' ? 'amber' : 'emerald'}
+              />
+            </View>
+          </View>
         </View>
-      </View>
-    );
-  };
+      </AppCard>
+    ),
+    [currency, palette.amber, palette.amberSoftBg]
+  );
 
   const formattedLastUpdate = lastUpdated
     ? new Date(lastUpdated).toLocaleTimeString('ar-DZ', { hour: '2-digit', minute: '2-digit' })
@@ -309,375 +421,350 @@ export default function ReviewScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
-      <Text style={[styles.title, { color: palette.text }]}>مراجعة قراءات الجرد</Text>
-
-      {authError && (
-        <View
-          style={{
-            marginBottom: 8,
-            padding: 10,
-            borderRadius: 10,
-            borderWidth: 1,
-            backgroundColor:
-              authError.status === 'revoked' ? palette.dangerSoftBg : palette.amberSoftBg,
-            borderColor:
-              authError.status === 'revoked' ? palette.dangerSoftBorder : palette.border,
-          }}
-        >
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              textAlign: 'right',
-              color:
-                authError.status === 'revoked' ? palette.dangerSoftText : palette.amberSoftText,
-            }}
-          >
-            {authError.message}
-          </Text>
-        </View>
-      )}
-
-      <Text style={[styles.catalogMeta, { color: palette.textMuted }]}>
-        {isOnline ? '🟢 متصل بالشبكة' : '🟠 وضع أوفلاين'} • الكتالوج المحلي: {uniqueProductsCount}{' '}
-        صنف
-        {pendingGhostItems.length > 0 ? ` • أصناف غير معروفة: ${pendingGhostItems.length}` : ''}
-        {formattedLastUpdate ? ` • آخر تحديث: ${formattedLastUpdate}` : ''}
-      </Text>
-
-      {activeSession && (
-        <View
-          style={[
-            styles.sessionCard,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.primarySoftBorder,
-              flexDirection: RTL_ROW,
-            },
-          ]}
-        >
-          <View style={{ flex: 1, alignItems: 'flex-end' }}>
-            <Text style={[styles.sessionCardTitle, { color: palette.text }]} numberOfLines={1}>
-              {activeSession.location === 'warehouse' ? '📦 المستودع: ' : '🏪 المحل: '}
-              {activeSession.name}
-            </Text>
-            <Text style={[styles.sessionCardMeta, { color: palette.textMuted }]}>
-              {sessionItemCount} صنف •{' '}
-              {activeSession.countMode === 'assisted' ? 'جرد مساعد' : 'جرد أعمى'}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={[styles.submitSessionBtn, { backgroundColor: palette.emerald }]}
-            onPress={handleSubmitAndSyncSession}
-            disabled={isPushing}
-          >
-            <Text style={styles.submitSessionBtnText}>إرسال وإنهاء الجلسة</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <View style={[styles.topBar, { flexDirection: RTL_ROW }]}>
-        <TouchableOpacity
-          style={[
-            styles.pullBtn,
-            {
-              backgroundColor: palette.primarySoftBg,
-              borderColor: palette.primarySoftBorder,
-            },
-          ]}
-          onPress={() => void handlePullCatalog(false)}
-          disabled={isCatalogLoading}
-        >
-          {isCatalogLoading ? (
-            <ActivityIndicator size="small" color={palette.primary} />
-          ) : (
-            <Text style={[styles.pullBtnText, { color: palette.primarySoftText }]}>
-              {hasCachedCatalog ? '⚡ تحديث الكتالوج (سريع)' : '🔄 سحب الكتالوج من الخادم'}
-            </Text>
-          )}
-        </TouchableOpacity>
-
-        {hasCachedCatalog && (
-          <TouchableOpacity
-            style={[
-              styles.fullSyncBtn,
-              {
-                backgroundColor: palette.surfaceMuted,
-                borderColor: palette.border,
-              },
-            ]}
-            onPress={() => void handlePullCatalog(true)}
-            disabled={isCatalogLoading}
-          >
-            <Text style={[styles.fullSyncBtnText, { color: palette.textSecondary }]}>
-              ♻️ مزامنة كاملة
-            </Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <View style={[styles.stats, { backgroundColor: palette.surfaceMuted, flexDirection: RTL_ROW }]}>
-        {(['all', 'unsynced', 'synced'] as const).map(filter => {
-          const count =
-            filter === 'all'
-              ? scannedItems.length
-              : filter === 'unsynced'
-                ? unsyncedItems.length
-                : syncedItems.length;
-          const label = filter === 'all' ? 'الكل' : filter === 'unsynced' ? 'معلق' : 'متزامن';
-          const isActive = activeFilter === filter;
-          return (
-            <TouchableOpacity
-              key={filter}
-              style={[
-                styles.filterTab,
-                isActive && [styles.filterTabActive, { backgroundColor: palette.surface }],
-              ]}
-              onPress={() => setActiveFilter(filter)}
-            >
-              <Text
-                style={[
-                  styles.filterText,
-                  { color: palette.textMuted },
-                  isActive && [styles.filterTextActive, { color: palette.text }],
-                ]}
-              >
-                {label} ({count})
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <FlatList
-        data={displayedItems}
-        keyExtractor={item => item.id}
-        renderItem={renderItem}
-        ListEmptyComponent={
-          <Text style={[styles.empty, { color: palette.textMuted }]}>
-            لا توجد عناصر مسجلة في هذا القسم
-          </Text>
-        }
-      />
-
-      <View style={[styles.actions, { flexDirection: RTL_ROW }]}>
-        <TouchableOpacity
-          style={[
-            styles.button,
-            styles.syncBtn,
-            (isPushing ||
-              (unsyncedItems.length === 0 &&
-                pendingGhostItems.length === 0 &&
-                !sessions.some(s => s.status === 'submitted'))) &&
-              styles.btnDisabled,
-          ]}
-          onPress={() => void handleSync()}
-          disabled={
-            isPushing ||
-            (unsyncedItems.length === 0 &&
-              pendingGhostItems.length === 0 &&
-              !sessions.some(s => s.status === 'submitted'))
-          }
-        >
-          <Text style={styles.buttonText}>
-            {isPushing
-              ? 'جاري المزامنة...'
-              : `مزامنة المعلق (${unsyncedItems.length + pendingGhostItems.length})`}
-          </Text>
-        </TouchableOpacity>
-
-        {syncedItems.length > 0 && (
-          <TouchableOpacity
-            style={[styles.button, styles.clearBtn]}
-            onPress={() =>
-              Alert.alert('مسح المتزامنة', 'هل تريد إزالة القراءات المتزامنة من قائمة الهاتف؟', [
-                { text: 'إلغاء', style: 'cancel' },
-                { text: 'مسح', onPress: clearSyncedItems },
-              ])
-            }
-          >
-            <Text style={styles.buttonText}>مسح المتزامنة</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <Modal
-        visible={Boolean(editingItem)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditingItem(null)}
+      {/* Header */}
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: palette.surface, borderBottomColor: palette.border },
+        ]}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalBackdrop}
-        >
-          <View style={[styles.modalContent, { backgroundColor: palette.surface }]}>
-            <Text style={[styles.modalTitle, { color: palette.text }]}>
-              تعديل الكمية ({editingItem?.barcode})
-            </Text>
-            <TextInput
-              value={editingQtyText}
-              onChangeText={setEditingQtyText}
-              keyboardType="decimal-pad"
-              autoFocus
-              style={[
-                styles.modalInput,
-                {
-                  borderColor: palette.inputBorder,
-                  backgroundColor: palette.inputBg,
-                  color: palette.text,
-                },
-              ]}
-            />
-            <View style={[styles.modalActions, { flexDirection: RTL_ROW }]}>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.syncBtn]}
-                onPress={submitEditQty}
-              >
-                <Text style={styles.buttonText}>حفظ</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: palette.surfaceMuted }]}
-                onPress={() => setEditingItem(null)}
-              >
-                <Text style={[styles.buttonText, { color: palette.textSecondary }]}>إلغاء</Text>
-              </TouchableOpacity>
-            </View>
+        <View style={[styles.headerRow, { flexDirection: RTL_ROW }]}>
+          <View style={styles.flexOne}>
+            <AppText variant="title">مراجعة ومزامنة الجرد</AppText>
+            <AppText variant="caption" tone="muted">
+              الكتالوج المحلي: {catalogProductCount} صنف
+              {formattedLastUpdate ? ` • آخر تحديث ${formattedLastUpdate}` : ''}
+            </AppText>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          <StatusBadge
+            label={isOnline ? 'متصل' : 'أوفلاين'}
+            tone={isOnline ? 'emerald' : 'amber'}
+            dot
+          />
+        </View>
+
+        {/* 4 KPI Summary Cards */}
+        <View style={[styles.kpiGrid, { flexDirection: RTL_ROW }]}>
+          <View style={[styles.kpiBox, { backgroundColor: palette.surfaceMuted }]}>
+            <AppText variant="section" tabularNums align="center">
+              {scannedItems.length}
+            </AppText>
+            <AppText variant="micro" tone="muted" align="center">
+              الإجمالي
+            </AppText>
+          </View>
+          <View style={[styles.kpiBox, { backgroundColor: palette.amberSoftBg }]}>
+            <AppText variant="section" tone="amber" tabularNums align="center">
+              {unsyncedItems.length}
+            </AppText>
+            <AppText variant="micro" style={{ color: palette.amberSoftText }} align="center">
+              معلق
+            </AppText>
+          </View>
+          <View style={[styles.kpiBox, { backgroundColor: palette.emeraldSoftBg }]}>
+            <AppText variant="section" tone="emerald" tabularNums align="center">
+              {syncedItems.length}
+            </AppText>
+            <AppText variant="micro" style={{ color: palette.emeraldSoftText }} align="center">
+              متزامن
+            </AppText>
+          </View>
+          <View style={[styles.kpiBox, { backgroundColor: palette.primarySoftBg }]}>
+            <AppText variant="section" tone="primary" tabularNums align="center">
+              {pendingGhostItems.length}
+            </AppText>
+            <AppText variant="micro" style={{ color: palette.primarySoftText }} align="center">
+              مجهول
+            </AppText>
+          </View>
+        </View>
+
+        {/* Active Session Banner */}
+        {activeSession ? (
+          <AppCard variant="primary" style={styles.sessionBanner}>
+            <View style={[styles.sessionRow, { flexDirection: RTL_ROW }]}>
+              <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
+                <AppText variant="captionBold" tone="primary">
+                  الجلسة النشطة: {activeSession.name}
+                </AppText>
+                <AppText variant="micro" tone="muted">
+                  {activeSession.location === 'warehouse' ? 'المستودع' : 'المحل'} • {sessionItemCount} صنف
+                </AppText>
+              </View>
+              <AppButton
+                label="إنهاء وإرسال"
+                icon="check"
+                variant="primary"
+                compact
+                onPress={handleSubmitAndSyncSession}
+              />
+            </View>
+          </AppCard>
+        ) : null}
+
+        {authError ? (
+          <AppCard variant="danger" style={styles.sessionBanner}>
+            <AppText variant="captionBold" style={{ color: palette.dangerSoftText }}>
+              {authError.message}
+            </AppText>
+          </AppCard>
+        ) : null}
+
+        <SegmentedControl
+          value={activeFilter}
+          onChange={setActiveFilter}
+          options={[
+            { value: 'all', label: 'الكل' },
+            { value: 'unsynced', label: 'معلق', badge: unsyncedItems.length },
+            { value: 'synced', label: 'متزامن' },
+            { value: 'ghosts', label: 'مجهول', badge: pendingGhostItems.length },
+          ]}
+        />
+      </View>
+
+      {/* Main List */}
+      {activeFilter === 'ghosts' ? (
+        <FlatList
+          data={ghostItems}
+          keyExtractor={item => item.id}
+          renderItem={renderGhostItem}
+          contentContainerStyle={styles.listContent}
+          ListEmptyComponent={
+            <EmptyState
+              icon="addBox"
+              title="لا توجد أصناف مجهولة"
+              description="أي باركود غير موجود في الكتالوج يتم تصويره وتسجيله سيظهر هنا قبل رفعه للحاسوب."
+            />
+          }
+        />
+      ) : (
+        <FlatList
+          data={displayedItems}
+          keyExtractor={item => item.id}
+          renderItem={renderScannedItem}
+          contentContainerStyle={styles.listContent}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          ListEmptyComponent={
+            <EmptyState
+              icon="review"
+              title="القائمة فارغة حالياً"
+              description="ابدأ بمسح الباركود من تبويب «الماسح» وستظهر القراءات هنا تلقائياً حتى بدون إنترنت."
+            />
+          }
+        />
+      )}
+
+      {/* Sticky Bottom Action Dock */}
+      <View
+        style={[
+          styles.stickyDock,
+          { backgroundColor: palette.surface, borderTopColor: palette.border },
+        ]}
+      >
+        <View style={[styles.dockRow, { flexDirection: RTL_ROW }]}>
+          <AppButton
+            label={totalPendingToPush > 0 ? `مزامنة الآن (${totalPendingToPush})` : 'مزامنة الآن'}
+            icon="sync"
+            variant="primary"
+            loading={isPushing}
+            disabled={isPushing || totalPendingToPush === 0}
+            onPress={() => void handleSync()}
+            style={styles.flexTwo}
+          />
+          <AppButton
+            label={hasCachedCatalog ? 'تحديث الكتالوج' : 'سحب الكتالوج'}
+            icon="refresh"
+            variant="secondary"
+            loading={isCatalogLoading}
+            onPress={() => void handlePullCatalog(!hasCachedCatalog)}
+            style={styles.flexOne}
+          />
+        </View>
+        {syncedItems.length > 0 ? (
+          <AppButton
+            label={`تنظيف القراءات المتزامنة (${syncedItems.length})`}
+            icon="delete"
+            variant="ghost"
+            compact
+            fullWidth
+            onPress={() => {
+              clearSyncedItems();
+              showMobileToast({ message: 'تم تنظيف السطور المتزامنة من القائمة', tone: 'info' });
+            }}
+          />
+        ) : null}
+      </View>
+
+      {/* Edit Quantity BottomSheet */}
+      <BottomSheet
+        visible={Boolean(editingItem)}
+        onClose={() => setEditingItem(null)}
+        title="تعديل الكمية بدقة"
+        subtitle={editingItem ? `الباركود: ${editingItem.barcode}` : undefined}
+        footer={
+          <View style={[styles.dockRow, { flexDirection: RTL_ROW }]}>
+            <AppButton
+              label="إلغاء"
+              variant="secondary"
+              onPress={() => setEditingItem(null)}
+              style={styles.flexOne}
+            />
+            <AppButton
+              label="حفظ الكمية"
+              icon="check"
+              variant="emerald"
+              onPress={submitEditQty}
+              style={styles.flexTwo}
+            />
+          </View>
+        }
+      >
+        <AppInput
+          label="الكمية الجديدة"
+          value={editingQtyText}
+          onChangeText={setEditingQtyText}
+          keyboardType="decimal-pad"
+          ltr
+          mono
+          autoFocus
+        />
+      </BottomSheet>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingHorizontal: 16, paddingBottom: 12 },
-  title: {
-    textAlign: 'center',
-    marginTop: 8,
-    marginBottom: 2,
-    fontSize: 19,
-    lineHeight: 28,
-    fontWeight: 'bold',
+  container: {
+    flex: 1,
   },
-  catalogMeta: {
-    textAlign: 'center',
-    fontSize: 11,
-    marginBottom: 10,
+  header: {
+    paddingHorizontal: Space.md,
+    paddingTop: Space.xs,
+    paddingBottom: Space.sm,
+    borderBottomWidth: 1,
+    gap: Space.xs + 2,
   },
-  topBar: {
-    flexWrap: 'wrap',
-    justifyContent: 'center',
+  headerRow: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Space.xs,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  flexTwo: {
+    flex: 2,
+  },
+  kpiGrid: {
     gap: 8,
-    marginBottom: 10,
-    alignItems: 'center',
   },
-  pullBtn: {
-    borderWidth: 1,
+  kpiBox: {
+    flex: 1,
+    borderRadius: Radii.md,
     paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-  },
-  pullBtnText: { fontWeight: '700', fontSize: 13 },
-  fullSyncBtn: {
-    borderWidth: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-  },
-  fullSyncBtnText: { fontWeight: '600', fontSize: 12 },
-  stats: { borderRadius: 12, padding: 4, marginBottom: 12 },
-  filterTab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 9 },
-  filterTabActive: { elevation: 1 },
-  filterText: { fontSize: 12, fontWeight: '600' },
-  filterTextActive: { fontWeight: 'bold' },
-  itemRow: {
-    justifyContent: 'space-between',
+    paddingHorizontal: 6,
     alignItems: 'center',
-    padding: 12,
-    marginBottom: 8,
-    borderRadius: 12,
-    borderWidth: 1,
+    justifyContent: 'center',
   },
-  itemDetails: { flex: 1, alignItems: 'flex-end', marginHorizontal: 8 },
-  itemName: { fontSize: 14, fontWeight: 'bold', textAlign: 'right' },
-  metaRow: { gap: 8, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' },
-  barcodeText: { fontSize: 11, fontFamily: 'monospace' },
-  priceText: { fontSize: 11, fontWeight: 'bold' },
-  itemStatus: {
-    fontSize: 10,
-    fontWeight: 'bold',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+  sessionBanner: {
+    padding: 10,
   },
-  locationBadge: {
-    fontSize: 10,
-    fontWeight: '700',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  sessionCard: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
+  sessionRow: {
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  listContent: {
+    padding: Space.md,
+    gap: Space.sm,
+    paddingBottom: 24,
+  },
+  itemCard: {
     gap: 10,
   },
-  sessionCardTitle: { fontSize: 13, fontWeight: '700', textAlign: 'right' },
-  sessionCardMeta: { fontSize: 11, marginTop: 2, textAlign: 'right' },
-  submitSessionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 9,
+  itemTop: {
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  submitSessionBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  qtyBtn: {
-    width: 36,
-    height: 36,
-    borderWidth: 1,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qtyBtnText: { fontSize: 18, fontWeight: 'bold' },
-  qtyValueBtn: {
-    minWidth: 34,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    alignItems: 'center',
-    borderRadius: 6,
-  },
-  qtyValue: { fontSize: 15, fontWeight: 'bold', textAlign: 'center' },
-  deleteBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  deleteBtnText: { fontSize: 15 },
-  empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
-  actions: { gap: 10, paddingTop: 10 },
-  button: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
-  syncBtn: { backgroundColor: '#4f46e5' },
-  clearBtn: { backgroundColor: '#64748b' },
-  btnDisabled: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-  modalBackdrop: {
+  itemDetails: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    padding: 20,
+    gap: 4,
   },
-  modalContent: { borderRadius: 16, padding: 20, gap: 12 },
-  modalTitle: { fontSize: 15, fontWeight: 'bold', textAlign: 'center' },
-  modalInput: {
+  metaRow: {
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  deadLetterRow: {
+    padding: 8,
+    borderRadius: Radii.sm,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 16,
-    textAlign: 'center',
+    alignItems: 'center',
+    gap: 8,
   },
-  modalActions: { gap: 10 },
-  modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  controlsBar: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  stepperGroup: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepBtn: {
+    width: TouchTarget.min,
+    height: TouchTarget.min,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyReadout: {
+    minWidth: 58,
+    height: TouchTarget.min,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteBtn: {
+    width: TouchTarget.min,
+    height: TouchTarget.min,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ghostRow: {
+    alignItems: 'center',
+    gap: 12,
+  },
+  ghostThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: Radii.md,
+  },
+  ghostPlaceholder: {
+    width: 56,
+    height: 56,
+    borderRadius: Radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickyDock: {
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
+    borderTopWidth: 1,
+    gap: 6,
+  },
+  dockRow: {
+    gap: 8,
+    alignItems: 'center',
+  },
 });

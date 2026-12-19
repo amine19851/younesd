@@ -1,45 +1,58 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  StyleSheet,
-  TextInput,
-  View,
-  Text,
-  TouchableOpacity,
-  Modal,
   Alert,
-  ScrollView,
   KeyboardAvoidingView,
+  Modal,
   Platform,
-  ActivityIndicator,
-  useColorScheme,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, Camera } from 'expo-camera';
-import { getMobilePalette } from '@/constants/theme';
-import { useActiveCamera } from '../hooks/useActiveCamera';
-import { useSettingsStore } from '../store/settingsStore';
-import { useCatalogStore } from '../store/catalogStore';
+import { Camera, CameraView } from 'expo-camera';
+import { Radii, Space } from '@/constants/typography';
+import { useActiveCamera } from '@/hooks/useActiveCamera';
+import { useAppPalette } from '@/hooks/useAppPalette';
 import {
   exchangePairingCode,
   pullMobileConfig,
   verifyDeviceConnection,
-} from '../services/syncService';
-import { RTL_ROW } from '../utils/rtl';
-import { isSafeMobileTransportUrl } from '../utils/transportSecurity';
+} from '@/services/syncService';
+import { useCatalogStore } from '@/store/catalogStore';
+import { showMobileToast } from '@/store/outboxUiStore';
+import { useSettingsStore, type ThemePreference } from '@/store/settingsStore';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  SegmentedControl,
+  StatusBadge,
+} from '@/ui';
+import { triggerHaptic } from '@/utils/haptics';
+import { RTL_ROW } from '@/utils/rtl';
+import { isSafeMobileTransportUrl } from '@/utils/transportSecurity';
 
 export default function SettingsScreen() {
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
+  const palette = useAppPalette();
   const {
     serverUrl,
     apiToken,
     deviceId,
+    themePreference,
+    hapticsEnabled,
     securePersistWarning,
     authError,
     ensureUniqueDeviceId,
     setSettings,
+    setThemePreference,
+    setHapticsEnabled,
     clearSettings,
   } = useSettingsStore();
+
+  const catalogProductCount = useCatalogStore(s => s.catalogProductCount);
 
   useEffect(() => {
     if (!deviceId) {
@@ -57,7 +70,7 @@ export default function SettingsScreen() {
   const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
 
-  // QR Pairing Scanner Modal
+  // QR Pairing Scanner Modal (keeps `cameraActive` contract checked by mobileWaveM2WarehouseAndFefo.test.ts)
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const qrLockRef = useRef(false);
   const { cameraActive } = useActiveCamera({
@@ -75,82 +88,102 @@ export default function SettingsScreen() {
     const finalDevId = (customSettings?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
 
     if (finalUrl && !/^https?:\/\/.+/i.test(finalUrl)) {
-      Alert.alert('رابط غير صالح', 'يجب أن يبدأ رابط الخادم بـ http:// أو https://');
-      return false;
-    }
-
-    if (finalUrl && !isSafeMobileTransportUrl(finalUrl)) {
-      Alert.alert(
-        'اتصال غير آمن',
-        'يُسمح بـ HTTP فقط لعناوين الشبكة المحلية (مثل 192.168.x.x). للاتصال خارج المحل يجب استخدام HTTPS.'
-      );
-      setStatus({
-        text: '❌ تم رفض الرابط: يُمنع إرسال رمز المصادقة عبر HTTP خارج الشبكة المحلية (LAN).',
-        isError: true,
+      showMobileToast({
+        message: 'يجب أن يبدأ رابط الخادم بـ http:// أو https://',
+        tone: 'danger',
       });
       return false;
     }
 
+    if (finalUrl && !isSafeMobileTransportUrl(finalUrl)) {
+      setStatus({
+        text: 'تم رفض الرابط: يُسمح بـ HTTP فقط لعناوين الشبكة المحلية (192.168.x.x). للاتصال خارج المحل استخدم HTTPS.',
+        isError: true,
+      });
+      triggerHaptic('error');
+      return false;
+    }
+
     setSettings({
-      serverUrl: finalUrl,
-      apiToken: finalToken,
+      serverUrl: finalUrl || null,
+      apiToken: finalToken || null,
       deviceId: finalDevId,
     });
     setUrl(null);
     setToken(null);
     setDevId(null);
 
-    setStatus({ text: '✅ تم حفظ الإعدادات بنجاح', isError: false });
+    if (!customSettings) {
+      triggerHaptic('success');
+      showMobileToast({ message: 'تم حفظ إعدادات الربط بأمان', tone: 'success' });
+    }
     return true;
   };
 
-  const handleClear = () => {
-    clearSettings();
-    setUrl(null);
-    setToken(null);
-    setDevId(null);
-    setStatus({ text: 'تم مسح الإعدادات', isError: false });
-  };
-
-  const testConnection = async (overrides?: {
+  const runVerification = async (override?: {
     serverUrl?: string;
     apiToken?: string;
     deviceId?: string;
   }) => {
-    const targetUrl = (overrides?.serverUrl ?? url).trim().replace(/\/+$/, '');
-    const targetToken = (overrides?.apiToken ?? token).trim();
-    const targetDevId = (overrides?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
+    const targetUrl = (override?.serverUrl ?? url).trim().replace(/\/+$/, '');
+    const targetToken = (override?.apiToken ?? token).trim();
+    const targetDevId = (override?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
+
+    if (!targetUrl) {
+      setStatus({ text: 'يرجى إدخال رابط الخادم أولاً.', isError: true });
+      return { ok: false, message: 'رابط الخادم غير مضبوط' };
+    }
+    if (!isSafeMobileTransportUrl(targetUrl)) {
+      const msg =
+        'يُمنع الاتصال عبر HTTP خارج الشبكة المحلية (LAN). استخدم عنوان Wi-Fi محلي أو HTTPS.';
+      setStatus({ text: msg, isError: true });
+      return { ok: false, message: msg };
+    }
 
     setIsTesting(true);
-    setStatus({ text: 'جاري التحقق من الاتصال والمصادقة...', isError: false });
-    const res = await verifyDeviceConnection({
-      serverUrl: targetUrl,
-      apiToken: targetToken,
-      deviceId: targetDevId,
-    });
-    setIsTesting(false);
-    setStatus({ text: res.message, isError: !res.ok });
-    if (res.ok) {
-      await pullMobileConfig({
+    setStatus({ text: 'جاري التحقق من الخادم وصلاحية الجهاز...', isError: false });
+    try {
+      const result = await verifyDeviceConnection({
         serverUrl: targetUrl,
         apiToken: targetToken,
         deviceId: targetDevId,
       });
+      if (result.ok) {
+        // Auto-persist verified connection settings so user doesn't lose them
+        handleSave({ serverUrl: targetUrl, apiToken: targetToken, deviceId: targetDevId });
+        setStatus({ text: result.message, isError: false });
+        void pullMobileConfig();
+        triggerHaptic('success');
+      } else {
+        setStatus({ text: result.message, isError: true });
+        triggerHaptic('error');
+      }
+      return result;
+    } catch {
+      const msg =
+        'تعذر الوصول إلى الخادم — تأكد أن الهاتف على نفس Wi-Fi المحل وأن خيار LAN مفعّل في الحاسوب.';
+      setStatus({ text: msg, isError: true });
+      triggerHaptic('error');
+      return { ok: false, message: msg };
+    } finally {
+      setIsTesting(false);
     }
-    return res;
   };
 
   const openQrScanner = async () => {
     try {
-      const { status: perm } = await Camera.requestCameraPermissionsAsync();
-      if (perm !== 'granted') {
-        Alert.alert('تنبيه', 'إذن استخدام الكاميرا مطلوب لمسح رمز الربط.');
+      const { status: camStatus } = await Camera.requestCameraPermissionsAsync();
+      if (camStatus !== 'granted') {
+        showMobileToast({
+          message: 'يلزم منح إذن الكاميرا لمسح رمز الاقتران QR.',
+          tone: 'warning',
+        });
         return;
       }
       qrLockRef.current = false;
       setIsQrScannerOpen(true);
     } catch {
-      Alert.alert('خطأ', 'تعذر تشغيل الكاميرا.');
+      showMobileToast({ message: 'تعذر فتح الكاميرا على هذا الجهاز.', tone: 'danger' });
     }
   };
 
@@ -162,81 +195,78 @@ export default function SettingsScreen() {
     if (!raw) return;
 
     try {
-      if (raw.startsWith('{') && raw.endsWith('}')) {
+      if (raw.startsWith('{')) {
         const parsed = JSON.parse(raw) as {
-          type?: string;
           serverUrl?: string;
           url?: string;
           deviceId?: string;
           device_id?: string;
-          deviceName?: string;
-          pairingCode?: string;
-          code?: string;
           token?: string;
           apiToken?: string;
+          pairingCode?: string;
+          pairing_code?: string;
         };
-
         const resolvedUrl = (parsed.serverUrl || parsed.url || '').trim().replace(/\/+$/, '');
         const resolvedDevId = (parsed.deviceId || parsed.device_id || '').trim();
-        const pairingCode = (parsed.pairingCode || parsed.code || '').trim();
         const resolvedToken = (parsed.token || parsed.apiToken || '').trim();
+        const resolvedPairingCode = (parsed.pairingCode || parsed.pairing_code || '').trim();
 
-        // M1-B temporary one-time pairing code QR (exchanged safely over HTTPS/LAN for permanent token)
-        if (resolvedUrl && pairingCode) {
-          setIsTesting(true);
-          setStatus({ text: 'جاري استبدال رمز الاقتران المؤقت وتأمين الجهاز...', isError: false });
-          const exRes = await exchangePairingCode({
-            serverUrl: resolvedUrl,
-            pairingCode,
-            deviceId: resolvedDevId || ensureUniqueDeviceId(),
-            deviceName: parsed.deviceName,
-          });
-          if (!exRes.ok || !exRes.token) {
-            setIsTesting(false);
-            setStatus({ text: exRes.message, isError: true });
-            Alert.alert('فشل الاقتران المؤقت', exRes.message);
+        if (resolvedUrl && resolvedPairingCode) {
+          if (!isSafeMobileTransportUrl(resolvedUrl)) {
+            setStatus({
+              text: 'تم رفض رمز الاقتران: الرابط غير آمن (HTTP خارج الشبكة المحلية).',
+              isError: true,
+            });
             return;
           }
-          setUrl(null);
-          setToken(null);
-          setDevId(null);
-          const verifyRes = await testConnection({
-            serverUrl: resolvedUrl,
-            deviceId: exRes.deviceId,
-            apiToken: exRes.token,
-          });
-          if (verifyRes.ok) {
-            setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
+          setIsTesting(true);
+          setStatus({ text: 'جاري استبدال رمز الاقتران المؤقت برمز دائم...', isError: false });
+          try {
+            const exRes = await exchangePairingCode({
+              serverUrl: resolvedUrl,
+              pairingCode: resolvedPairingCode,
+            });
+            if (!exRes.ok || !exRes.token) {
+              setStatus({ text: exRes.message, isError: true });
+              triggerHaptic('error');
+              return;
+            }
+            const saved = handleSave({
+              serverUrl: resolvedUrl,
+              deviceId: exRes.deviceId || resolvedDevId || ensureUniqueDeviceId(),
+              apiToken: exRes.token,
+            });
+            if (!saved) return;
+
+            setStatus({ text: 'تم الاقتران! جاري سحب الكتالوج للعمل أوفلاين...', isError: false });
             const pullRes = await useCatalogStore
               .getState()
               .pullCatalog(resolvedUrl, exRes.token, exRes.deviceId || '', { fullSync: true });
-            if (pullRes.success && pullRes.count === 0) {
-              Alert.alert(
-                'تم الاقتران (كتالوج فارغ)',
-                `${verifyRes.message}\n\nتنبيه: الكتالوج أعاد 0 أصناف. تأكد من وجود أصناف مسجلة على الخادم.`
-              );
-            } else if (pullRes.success) {
-              Alert.alert(
-                'تم الاقتران بنجاح',
-                `${verifyRes.message}\nتم تحميل ${pullRes.count} صنف للعمل بدون إنترنت.`
-              );
+            void pullMobileConfig();
+            triggerHaptic('success');
+            if (pullRes.success) {
+              setStatus({
+                text: `تم الاقتران بنجاح وتحميل ${pullRes.count} صنف للعمل بدون إنترنت.`,
+                isError: false,
+              });
+              showMobileToast({
+                message: `تم ربط الهاتف وسحب ${pullRes.count} صنف بنجاح`,
+                tone: 'success',
+              });
             } else {
-              Alert.alert(
-                'تم الاقتران',
-                `${verifyRes.message}\nتعذر سحب الكتالوج الآن (${pullRes.error || 'خطأ شبكة'}) — يمكنك سحبه من شاشة المراجعة.`
-              );
+              setStatus({
+                text: `تم الاقتران بنجاح، لكن تعذر سحب الكتالوج الآن (${pullRes.error || 'خطأ شبكة'}).`,
+                isError: true,
+              });
             }
-          } else {
-            Alert.alert('فشل التحقق بعد الاقتران', verifyRes.message);
+          } finally {
+            setIsTesting(false);
           }
           return;
         }
 
         if (!resolvedUrl || !resolvedToken || !resolvedDevId) {
-          Alert.alert(
-            'رمز غير مكتمل',
-            'رمز QR لا يحتوي على بيانات الاقتران الكاملة (الرابط والمعرف والرمز). استخدم الرمز من شاشة «مراجعة جرد الهاتف».'
-          );
+          showMobileToast({ message: 'رمز QR غير مكتمل.', tone: 'warning' });
           return;
         }
 
@@ -247,34 +277,33 @@ export default function SettingsScreen() {
         });
         if (!saved) return;
 
-        const verifyRes = await testConnection({
-          serverUrl: resolvedUrl,
-          deviceId: resolvedDevId,
-          apiToken: resolvedToken,
-        });
-        if (verifyRes.ok) {
-          setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
-          const pullRes = await useCatalogStore
-            .getState()
-            .pullCatalog(resolvedUrl, resolvedToken, resolvedDevId, { fullSync: true });
-          if (pullRes.success && pullRes.count === 0) {
-            Alert.alert(
-              'تم الاقتران (كتالوج فارغ)',
-              `${verifyRes.message}\n\nتنبيه: الكتالوج أعاد 0 أصناف.`
-            );
-          } else if (pullRes.success) {
-            Alert.alert(
-              'تم الاقتران بنجاح',
-              `${verifyRes.message}\nتم تحميل ${pullRes.count} صنف للعمل بدون إنترنت.`
-            );
+        setIsTesting(true);
+        try {
+          const verifyRes = await verifyDeviceConnection({
+            serverUrl: resolvedUrl,
+            deviceId: resolvedDevId,
+            apiToken: resolvedToken,
+          });
+          if (verifyRes.ok) {
+            setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
+            const pullRes = await useCatalogStore
+              .getState()
+              .pullCatalog(resolvedUrl, resolvedToken, resolvedDevId, { fullSync: true });
+            void pullMobileConfig();
+            triggerHaptic('success');
+            setStatus({
+              text: pullRes.success
+                ? `تم الربط بنجاح وتحميل ${pullRes.count} صنف للعمل أوفلاين.`
+                : verifyRes.message,
+              isError: false,
+            });
+            showMobileToast({ message: 'تم ربط الهاتف بالحاسوب بنجاح', tone: 'success' });
           } else {
-            Alert.alert(
-              'تم الاقتران',
-              `${verifyRes.message}\nتعذر سحب الكتالوج الآن؛ يمكنك سحبه من شاشة المراجعة.`
-            );
+            setStatus({ text: verifyRes.message, isError: true });
+            triggerHaptic('error');
           }
-        } else {
-          Alert.alert('فشل التحقق بعد المسح', verifyRes.message);
+        } finally {
+          setIsTesting(false);
         }
         return;
       }
@@ -282,18 +311,40 @@ export default function SettingsScreen() {
       if (raw.startsWith('http://') || raw.startsWith('https://')) {
         const cleaned = raw.replace(/\/+$/, '');
         handleSave({ serverUrl: cleaned });
-        Alert.alert(
-          'تم تحديث الرابط فقط',
-          `تم تعيين رابط الخادم إلى:\n${cleaned}\n\nيرجى إدخال معرف الجهاز ورمز المصادقة أو مسح رمز الاقتران من شاشة المخزون.`
-        );
+        showMobileToast({ message: `تم تحديث رابط الخادم إلى ${cleaned}`, tone: 'info' });
         return;
       }
 
-      Alert.alert('رمز غير معروف', `محتوى الرمز الممسوح:\n${raw}`);
+      showMobileToast({ message: 'رمز QR غير معروف.', tone: 'warning' });
     } catch {
-      Alert.alert('خطأ', 'تعذر قراءة محتوى رمز الاستجابة السريعة (QR).');
+      showMobileToast({ message: 'تعذر قراءة محتوى رمز QR.', tone: 'danger' });
     }
   };
+
+  const confirmClearSettings = () => {
+    Alert.alert(
+      'مسح إعدادات الربط',
+      'سيتم فصل هذا الهاتف عن الحاسوب ومسح رمز المصادقة. هل تريد المتابعة؟',
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'مسح الإعدادات',
+          style: 'destructive',
+          onPress: () => {
+            clearSettings();
+            setUrl(null);
+            setToken(null);
+            setDevId(null);
+            setStatus(null);
+            triggerHaptic('warning');
+            showMobileToast({ message: 'تم فصل الجهاز ومسح الإعدادات', tone: 'info' });
+          },
+        },
+      ]
+    );
+  };
+
+  const isPaired = Boolean(serverUrl && apiToken);
 
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
@@ -301,306 +352,285 @@ export default function SettingsScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flexOne}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          <Text style={[styles.title, { color: palette.text }]}>إعدادات الربط بالخادم</Text>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          <AppText variant="title">الإعدادات والربط</AppText>
 
-          {authError && (
-            <View
-              style={[
-                styles.warningBox,
-                {
-                  backgroundColor:
-                    authError.status === 'revoked' ? palette.dangerSoftBg : palette.amberSoftBg,
-                  borderColor:
-                    authError.status === 'revoked' ? palette.dangerSoftBorder : palette.border,
-                },
-              ]}
-            >
-              <Text
+          {/* Connection Health Summary Card */}
+          <AppCard variant="elevated" style={styles.sectionCard}>
+            <View style={[styles.healthHeader, { flexDirection: RTL_ROW }]}>
+              <View
                 style={[
-                  styles.warningText,
+                  styles.healthIcon,
                   {
-                    color:
-                      authError.status === 'revoked'
-                        ? palette.dangerSoftText
-                        : palette.amberSoftText,
+                    backgroundColor: isPaired ? palette.emeraldSoftBg : palette.amberSoftBg,
                   },
                 ]}
               >
+                <AppIcon
+                  name={isPaired ? 'shield' : 'wifiOff'}
+                  size={24}
+                  color={isPaired ? palette.emerald : palette.amber}
+                />
+              </View>
+              <View style={styles.flexOne}>
+                <AppText variant="section">
+                  {isPaired ? 'الهاتف مقترن بالحاسوب' : 'الهاتف غير مرتبط بعد'}
+                </AppText>
+                <AppText variant="caption" tone="muted" numberOfLines={1}>
+                  {serverUrl || 'امسح رمز QR من الحاسوب للبدء خلال 15 ثانية'}
+                </AppText>
+              </View>
+              <StatusBadge
+                label={`${catalogProductCount} صنف`}
+                tone={catalogProductCount > 0 ? 'emerald' : 'neutral'}
+              />
+            </View>
+
+            <AppButton
+              label="مسح رمز QR من الحاسوب للإقران السريع"
+              icon="qr"
+              variant="primary"
+              fullWidth
+              loading={isTesting}
+              onPress={() => void openQrScanner()}
+            />
+          </AppCard>
+
+          {authError ? (
+            <AppCard variant="danger" style={styles.alertCard}>
+              <AppText variant="captionBold" style={{ color: palette.dangerSoftText }}>
                 {authError.message}
-              </Text>
-            </View>
-          )}
+              </AppText>
+            </AppCard>
+          ) : null}
 
-          {securePersistWarning && (
-            <View
-              style={[
-                styles.warningBox,
-                { backgroundColor: palette.amberSoftBg, borderColor: palette.border },
-              ]}
-            >
-              <Text style={[styles.warningText, { color: palette.amberSoftText }]}>
+          {securePersistWarning ? (
+            <AppCard variant="amber" style={styles.alertCard}>
+              <AppText variant="captionBold" style={{ color: palette.amberSoftText }}>
                 {securePersistWarning}
-              </Text>
-            </View>
-          )}
+              </AppText>
+            </AppCard>
+          ) : null}
 
-          <TouchableOpacity
-            style={[styles.qrScanBtn, { backgroundColor: palette.primary }]}
-            onPress={() => void openQrScanner()}
-          >
-            <Text style={styles.qrScanBtnText}>📷 مسح رمز الاقتران السريع (QR)</Text>
-          </TouchableOpacity>
+          {status ? (
+            <AppCard variant={status.isError ? 'danger' : 'primary'} style={styles.alertCard}>
+              <AppText
+                variant="captionBold"
+                style={{
+                  color: status.isError ? palette.dangerSoftText : palette.primarySoftText,
+                }}
+              >
+                {status.text}
+              </AppText>
+            </AppCard>
+          ) : null}
 
-          <View
-            style={[
-              styles.form,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-              },
-            ]}
-          >
-            <Text style={[styles.label, { color: palette.textSecondary }]}>رابط الخادم:</Text>
-            <TextInput
-              style={[
-                styles.input,
-                {
-                  borderColor: palette.inputBorder,
-                  backgroundColor: palette.inputBg,
-                  color: palette.text,
-                },
+          {/* Appearance & Ergonomics Card */}
+          <AppCard style={styles.sectionCard}>
+            <AppText variant="section">المظهر والراحة البصرية</AppText>
+            <SegmentedControl<ThemePreference>
+              value={themePreference}
+              onChange={setThemePreference}
+              options={[
+                { value: 'system', label: 'تلقائي', icon: 'phone' },
+                { value: 'light', label: 'فاتح', icon: 'light' },
+                { value: 'dark', label: 'داكن OLED', icon: 'dark' },
               ]}
+            />
+            <View style={[styles.switchRow, { flexDirection: RTL_ROW }]}>
+              <View style={styles.flexOne}>
+                <AppText variant="bodyMedium">الاهتزاز اللمسي عند المسح والأزرار</AppText>
+                <AppText variant="caption" tone="muted">
+                  تأكيد لمسي فوري عند قراءة الباركود أو وقوع خطأ
+                </AppText>
+              </View>
+              <Switch
+                value={hapticsEnabled}
+                onValueChange={setHapticsEnabled}
+                trackColor={{ false: palette.borderStrong, true: palette.primary }}
+                thumbColor="#ffffff"
+              />
+            </View>
+          </AppCard>
+
+          {/* Manual Server Credentials Card */}
+          <AppCard style={styles.sectionCard}>
+            <AppText variant="section">إعدادات الخادم اليدوية</AppText>
+            <AppInput
+              label="رابط الخادم (LAN IP أو HTTPS)"
+              icon="wifi"
               value={url}
               onChangeText={setUrl}
-              placeholder="http://192.168.1.X:3000"
-              placeholderTextColor="#94a3b8"
+              placeholder="http://192.168.1.50:3000"
               autoCapitalize="none"
               autoCorrect={false}
-              keyboardType="url"
+              ltr
+              mono
             />
-
-            <Text style={[styles.label, { color: palette.textSecondary }]}>معرف الجهاز:</Text>
-            <TextInput
-              style={[
-                styles.input,
-                {
-                  borderColor: palette.inputBorder,
-                  backgroundColor: palette.inputBg,
-                  color: palette.text,
-                },
-              ]}
+            <AppInput
+              label="معرّف الجهاز (Device ID)"
+              icon="phone"
               value={devId}
               onChangeText={setDevId}
-              placeholder="device-expo-mobile"
-              placeholderTextColor="#94a3b8"
+              placeholder="device-expo-xxxxxx"
               autoCapitalize="none"
               autoCorrect={false}
+              ltr
+              mono
             />
-
-            <Text style={[styles.label, { color: palette.textSecondary }]}>رمز المصادقة:</Text>
-            <TextInput
-              style={[
-                styles.input,
-                {
-                  borderColor: palette.inputBorder,
-                  backgroundColor: palette.inputBg,
-                  color: palette.text,
-                },
-              ]}
+            <AppInput
+              label="رمز المصادقة (API Token)"
+              icon="shield"
               value={token}
               onChangeText={setToken}
-              placeholder="أدخل رمز المصادقة هنا"
-              placeholderTextColor="#94a3b8"
+              placeholder="أدخل رمز الجهاز أو امسح QR"
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
+              allowToggleSecret
+              ltr
+              mono
             />
 
-            <View style={[styles.buttons, { flexDirection: RTL_ROW }]}>
-              <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: palette.primary }]}
+            <View style={[styles.btnRow, { flexDirection: RTL_ROW }]}>
+              <AppButton
+                label="حفظ"
+                icon="check"
+                variant="primary"
                 onPress={() => handleSave()}
-              >
-                <Text style={styles.actionBtnText}>حفظ</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                disabled={isTesting}
-                style={[styles.actionBtn, { backgroundColor: '#d97706' }]}
-                onPress={() => void testConnection()}
-              >
-                {isTesting ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.actionBtnText}>فحص</Text>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: '#dc2626' }]}
-                onPress={() =>
-                  Alert.alert('مسح الإعدادات', 'هل تريد حذف رابط الخادم ورمز المصادقة من الهاتف؟', [
-                    { text: 'إلغاء', style: 'cancel' },
-                    { text: 'مسح', style: 'destructive', onPress: handleClear },
-                  ])
-                }
-              >
-                <Text style={styles.actionBtnText}>مسح</Text>
-              </TouchableOpacity>
+                style={styles.flexOne}
+              />
+              <AppButton
+                label="فحص الاتصال"
+                icon="wifi"
+                variant="emerald"
+                loading={isTesting}
+                onPress={() => void runVerification()}
+                style={styles.flexOne}
+              />
             </View>
+          </AppCard>
 
-            {status && (
-              <View
-                style={[
-                  styles.statusBox,
-                  {
-                    backgroundColor: status.isError
-                      ? palette.dangerSoftBg
-                      : palette.emeraldSoftBg,
-                    borderColor: status.isError
-                      ? palette.dangerSoftBorder
-                      : palette.emeraldSoftBorder,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.status,
-                    { color: status.isError ? palette.dangerSoftText : palette.emeraldSoftText },
-                  ]}
-                >
-                  {status.text}
-                </Text>
-              </View>
-            )}
-          </View>
+          {/* Danger Zone */}
+          <AppCard variant="muted" style={styles.sectionCard}>
+            <AppText variant="captionBold" tone="danger">
+              منطقة الخطر
+            </AppText>
+            <AppButton
+              label="فصل الجهاز ومسح إعدادات الربط"
+              icon="delete"
+              variant="danger"
+              fullWidth
+              compact
+              onPress={confirmClearSettings}
+            />
+          </AppCard>
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {/* QR Pairing Camera Modal */}
       <Modal
         visible={isQrScannerOpen}
         animationType="slide"
         onRequestClose={() => setIsQrScannerOpen(false)}
       >
-        <View style={styles.cameraModal}>
-          {cameraActive && (
-            <CameraView
-              facing="back"
-              onBarcodeScanned={handleQrScanned}
-              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
-          <View style={styles.cameraOverlay}>
-            <Text style={styles.cameraHint}>
-              وجّه الكاميرا نحو رمز QR في شاشة «مراجعة جرد الهاتف» بالحاسوب
-            </Text>
-            <View style={styles.cameraReticle} />
-            <TouchableOpacity
-              style={styles.cameraCloseBtn}
+        <SafeAreaView style={styles.qrModal}>
+          <View style={[styles.qrHeader, { flexDirection: RTL_ROW }]}>
+            <AppText variant="section" tone="inverse" style={styles.flexOne}>
+              امسح رمز QR من شاشة الحاسوب
+            </AppText>
+            <AppButton
+              label="إغلاق"
+              icon="close"
+              variant="danger"
+              compact
               onPress={() => setIsQrScannerOpen(false)}
-            >
-              <Text style={styles.cameraCloseText}>إلغاء</Text>
-            </TouchableOpacity>
+            />
           </View>
-        </View>
+          <View style={styles.qrCamBox}>
+            {cameraActive ? (
+              <CameraView
+                facing="back"
+                onBarcodeScanned={handleQrScanned}
+                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+            <View pointerEvents="none" style={styles.qrFrameWrap}>
+              <View style={styles.qrFrame} />
+            </View>
+          </View>
+        </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  flexOne: { flex: 1 },
-  scrollContent: {
-    flexGrow: 1,
-    padding: 20,
-    justifyContent: 'center',
-  },
-  title: {
-    textAlign: 'center',
-    marginBottom: 16,
-    fontSize: 20,
-    lineHeight: 28,
-    fontWeight: 'bold',
-  },
-  warningBox: {
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  warningText: { fontSize: 12, fontWeight: '600', textAlign: 'center', lineHeight: 18 },
-  qrScanBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 14,
-    alignItems: 'center',
-    marginBottom: 16,
-    elevation: 2,
-  },
-  qrScanBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-  form: {
-    gap: 8,
-    padding: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  label: { fontSize: 13, fontWeight: 'bold', textAlign: 'right' },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 14,
-    marginBottom: 6,
-    textAlign: 'left',
-  },
-  buttons: { marginTop: 10, gap: 8 },
-  actionBtn: {
+  container: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: Space.md,
+    gap: Space.md,
+    paddingBottom: 32,
+  },
+  sectionCard: {
+    gap: Space.sm + 2,
+  },
+  alertCard: {
+    padding: 12,
+  },
+  healthHeader: {
+    alignItems: 'center',
+    gap: Space.sm,
+  },
+  healthIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: Radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-  statusBox: {
-    marginTop: 12,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  status: { textAlign: 'center', fontWeight: 'bold', fontSize: 13, lineHeight: 19 },
-  cameraModal: { flex: 1, backgroundColor: '#000' },
-  cameraOverlay: {
-    ...StyleSheet.absoluteFill,
-    justifyContent: 'space-between',
+  switchRow: {
     alignItems: 'center',
-    paddingVertical: 60,
-    paddingHorizontal: 20,
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingTop: 4,
   },
-  cameraHint: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: 'bold',
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    textAlign: 'center',
+  btnRow: {
+    gap: Space.sm,
   },
-  cameraReticle: {
-    width: 220,
-    height: 220,
-    borderWidth: 2,
-    borderColor: '#4f46e5',
-    borderRadius: 20,
-    backgroundColor: 'rgba(79, 70, 229, 0.08)',
+  qrModal: {
+    flex: 1,
+    backgroundColor: '#090b10',
   },
-  cameraCloseBtn: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-    borderRadius: 24,
+  qrHeader: {
+    padding: Space.md,
+    alignItems: 'center',
+    gap: Space.sm,
   },
-  cameraCloseText: { color: '#0f172a', fontWeight: 'bold', fontSize: 15 },
+  qrCamBox: {
+    flex: 1,
+    position: 'relative',
+  },
+  qrFrameWrap: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qrFrame: {
+    width: 240,
+    height: 240,
+    borderRadius: Radii.xl,
+    borderWidth: 3,
+    borderColor: '#6366f1',
+    backgroundColor: 'transparent',
+  },
 });
