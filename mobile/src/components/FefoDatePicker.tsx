@@ -1,13 +1,16 @@
 import React from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
-import { getMobilePalette } from '@/constants/theme';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { FONT_FAMILY_MONO, Radii, TouchTarget } from '@/constants/typography';
+import { useAppPalette } from '@/hooks/useAppPalette';
+import { AppIcon, AppText } from '@/ui';
+import { triggerHaptic } from '@/utils/haptics';
+import { RTL_ROW } from '@/utils/rtl';
 import {
   addDaysToYmd,
   addMonthsToYmd,
   getTodayLocalYmd,
   isValidYmdDate,
 } from '../utils/warehouseOps';
-import { RTL_ROW } from '../utils/rtl';
 
 export interface FefoDatePickerProps {
   value: string;
@@ -28,31 +31,46 @@ export function FefoDatePicker({
   onChange,
   label = 'تاريخ انتهاء الصلاحية (FEFO)',
 }: FefoDatePickerProps) {
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
+  const palette = useAppPalette();
   const today = getTodayLocalYmd();
   const hasValid = isValidYmdDate(value);
 
   return (
-    <View style={[styles.wrap, { borderColor: palette.border, backgroundColor: palette.surfaceMuted }]}>
-      <View style={styles.headerRow}>
-        <Text style={[styles.label, { color: palette.textSecondary }]}>{label}</Text>
+    <View
+      style={[styles.wrap, { borderColor: palette.border, backgroundColor: palette.surfaceMuted }]}
+    >
+      <View style={[styles.headerRow, { flexDirection: RTL_ROW }]}>
+        <View style={[styles.labelRow, { flexDirection: RTL_ROW }]}>
+          <AppIcon name="calendar" size={16} color={palette.primary} />
+          <AppText variant="captionBold" tone="secondary">
+            {label}
+          </AppText>
+        </View>
         {value ? (
-          <TouchableOpacity onPress={() => onChange('')} hitSlop={8}>
-            <Text style={[styles.clearText, { color: palette.danger }]}>مسح</Text>
-          </TouchableOpacity>
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              onChange('');
+            }}
+            style={styles.clearBtn}
+          >
+            <AppText variant="captionBold" tone="danger">
+              مسح
+            </AppText>
+          </Pressable>
         ) : null}
       </View>
 
-      <View style={styles.presetsRow}>
+      <View style={[styles.presetsRow, { flexDirection: RTL_ROW }]}>
         {PRESETS.map(p => (
-          <TouchableOpacity
+          <Pressable
             key={p.label}
             style={[
               styles.presetChip,
               { borderColor: palette.primarySoftBorder, backgroundColor: palette.primarySoftBg },
             ]}
             onPress={() => {
+              triggerHaptic('selection');
               const next =
                 p.kind === 'days'
                   ? addDaysToYmd(today, p.amount)
@@ -60,18 +78,26 @@ export function FefoDatePicker({
               onChange(next);
             }}
           >
-            <Text style={[styles.presetText, { color: palette.primarySoftText }]}>{p.label}</Text>
-          </TouchableOpacity>
+            <AppText variant="captionBold" style={{ color: palette.primarySoftText }}>
+              {p.label}
+            </AppText>
+          </Pressable>
         ))}
       </View>
 
-      <View style={styles.inputRow}>
-        <TouchableOpacity
-          style={[styles.stepBtn, { borderColor: palette.border, backgroundColor: palette.surface }]}
-          onPress={() => onChange(addDaysToYmd(hasValid ? value : today, -1))}
+      <View style={[styles.inputRow, { flexDirection: RTL_ROW }]}>
+        <Pressable
+          style={[
+            styles.stepBtn,
+            { borderColor: palette.borderStrong, backgroundColor: palette.surface },
+          ]}
+          onPress={() => {
+            triggerHaptic('light');
+            onChange(addDaysToYmd(hasValid ? value : today, 1));
+          }}
         >
-          <Text style={[styles.stepText, { color: palette.text }]}>-1 يوم</Text>
-        </TouchableOpacity>
+          <AppText variant="captionBold">+1 يوم</AppText>
+        </Pressable>
 
         <TextInput
           value={value}
@@ -84,24 +110,32 @@ export function FefoDatePicker({
             styles.dateInput,
             {
               color: palette.text,
+              fontFamily: FONT_FAMILY_MONO,
               borderColor: value && !hasValid ? palette.danger : palette.inputBorder,
               backgroundColor: palette.inputBg,
+              ...(Platform.OS === 'android' ? { includeFontPadding: false } : {}),
             },
           ]}
         />
 
-        <TouchableOpacity
-          style={[styles.stepBtn, { borderColor: palette.border, backgroundColor: palette.surface }]}
-          onPress={() => onChange(addDaysToYmd(hasValid ? value : today, 1))}
+        <Pressable
+          style={[
+            styles.stepBtn,
+            { borderColor: palette.borderStrong, backgroundColor: palette.surface },
+          ]}
+          onPress={() => {
+            triggerHaptic('light');
+            onChange(addDaysToYmd(hasValid ? value : today, -1));
+          }}
         >
-          <Text style={[styles.stepText, { color: palette.text }]}>+1 يوم</Text>
-        </TouchableOpacity>
+          <AppText variant="captionBold">-1 يوم</AppText>
+        </Pressable>
       </View>
 
       {value && !hasValid ? (
-        <Text style={[styles.errText, { color: palette.danger }]}>
+        <AppText variant="micro" tone="danger">
           الصيغة المطلوبة: YYYY-MM-DD (مثال: 2027-06-30)
-        </Text>
+        </AppText>
       ) : null}
     </View>
   );
@@ -110,65 +144,55 @@ export function FefoDatePicker({
 const styles = StyleSheet.create({
   wrap: {
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    gap: 8,
+    borderRadius: Radii.md,
+    padding: 12,
+    gap: 10,
   },
   headerRow: {
-    flexDirection: RTL_ROW,
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  label: {
-    fontSize: 12,
-    fontWeight: '700',
+  labelRow: {
+    alignItems: 'center',
+    gap: 6,
   },
-  clearText: {
-    fontSize: 12,
-    fontWeight: '700',
+  clearBtn: {
+    minHeight: 36,
+    paddingHorizontal: 8,
+    justifyContent: 'center',
   },
   presetsRow: {
-    flexDirection: RTL_ROW,
     flexWrap: 'wrap',
     gap: 6,
   },
   presetChip: {
+    minHeight: 36,
     borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  presetText: {
-    fontSize: 12,
-    fontWeight: '700',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   inputRow: {
-    flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   stepBtn: {
+    minHeight: TouchTarget.min,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  stepText: {
-    fontSize: 12,
-    fontWeight: '700',
+    borderRadius: Radii.md,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dateInput: {
     flex: 1,
+    minHeight: TouchTarget.min,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: Radii.md,
     paddingHorizontal: 10,
-    paddingVertical: 8,
     fontSize: 14,
     textAlign: 'center',
     fontWeight: '700',
-  },
-  errText: {
-    fontSize: 11,
-    fontWeight: '600',
   },
 });

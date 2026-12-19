@@ -1,42 +1,86 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  TextInput,
-  StyleSheet,
   ActivityIndicator,
-  ScrollView,
   Image,
   KeyboardAvoidingView,
   Platform,
-  useColorScheme,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, Camera } from 'expo-camera';
+import { useFocusEffect } from 'expo-router';
+import { Camera, CameraView } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { getMobilePalette } from '@/constants/theme';
-import { sendPhoneOcrInvoice } from '../services/syncService';
-import { useActiveCamera } from '../hooks/useActiveCamera';
-import { RTL_ROW } from '../utils/rtl';
+import { Radii, Space, TouchTarget } from '@/constants/typography';
+import { useActiveCamera } from '@/hooks/useActiveCamera';
+import { useAppPalette } from '@/hooks/useAppPalette';
+import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { sendPhoneOcrInvoice } from '@/services/syncService';
+import { showMobileToast } from '@/store/outboxUiStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  SegmentedControl,
+  StatusBadge,
+} from '@/ui';
+import { triggerHaptic } from '@/utils/haptics';
+import { RTL_ROW } from '@/utils/rtl';
 
 export default function MobileOcrScreen() {
+  const palette = useAppPalette();
+  const cameraRef = useRef<CameraView | null>(null);
+
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [mode, setMode] = useState<'camera' | 'text'>('camera');
+  const [torchEnabled, setTorchEnabled] = useState(false);
   const [invoiceText, setInvoiceText] = useState('');
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [stageLabel, setStageLabel] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const authError = useSettingsStore(s => s.authError);
+  const networkStatus = useNetworkStatusStore();
+  const isOnline = isEffectivelyOnline(networkStatus);
+
+  const resetTorch = useCallback(() => setTorchEnabled(false), []);
   const { cameraActive } = useActiveCamera({
     enabled: mode === 'camera' && !previewUri,
     keepAwakeTag: 'younespos-ocr-invoice',
+    onDeactivate: resetTorch,
   });
-  const scheme = useColorScheme();
-  const palette = getMobilePalette(scheme);
-  const cameraRef = useRef<CameraView | null>(null);
-  const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [lastSuccess, setLastSuccess] = useState<boolean | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void Camera.getCameraPermissionsAsync()
+        .then(async res => {
+          if (!active) return;
+          if (res.status === 'granted') {
+            setHasPermission(true);
+          } else if (res.canAskAgain && hasPermission === null) {
+            const req = await Camera.requestCameraPermissionsAsync();
+            if (active) setHasPermission(req.status === 'granted');
+          } else {
+            setHasPermission(false);
+          }
+        })
+        .catch(() => {
+          if (active) setHasPermission(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [hasPermission])
+  );
 
   const requestCameraPermission = async () => {
     try {
@@ -47,30 +91,12 @@ export default function MobileOcrScreen() {
     }
   };
 
-  useEffect(() => {
-    let active = true;
-    void Camera.requestCameraPermissionsAsync()
-      .then(({ status }) => {
-        if (active) setHasPermission(status === 'granted');
-      })
-      .catch(() => {
-        if (active) setHasPermission(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const compressInvoiceImage = async (uri: string): Promise<{ uri: string; base64: string }> => {
-    const manipulated = await ImageManipulator.manipulateAsync(
-      uri,
-      [{ resize: { width: 1600 } }],
-      {
-        compress: 0.72,
-        format: ImageManipulator.SaveFormat.JPEG,
-        base64: true,
-      }
-    );
+    const manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], {
+      compress: 0.72,
+      format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
+    });
     if (!manipulated.base64) {
       throw new Error('تعذر ضغط بيانات الصورة.');
     }
@@ -80,27 +106,29 @@ export default function MobileOcrScreen() {
   const handleCapturePreview = async () => {
     if (!cameraRef.current || isProcessing) return;
     setIsProcessing(true);
-    setStatusMsg('جاري التقاط وتحسين وضوح الفاتورة...');
-    setLastSuccess(null);
+    setStageLabel('1/2 جاري التقاط وتحسين وضوح الفاتورة...');
+    setLastResult(null);
     try {
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.85,
         skipProcessing: false,
       });
       if (!photo?.uri) {
-        setStatusMsg('تعذر التقاط الصورة، يرجى المحاولة مرة أخرى.');
-        setLastSuccess(false);
+        setLastResult({ ok: false, message: 'تعذر التقاط الصورة، حاول مرة أخرى.' });
         return;
       }
       const compressed = await compressInvoiceImage(photo.uri);
       setPreviewUri(compressed.uri);
       setCompressedBase64(compressed.base64);
-      setStatusMsg('تم التقاط الصورة وضغطها بنجاح. راجعها ثم اضغط إرسال.');
-      setLastSuccess(true);
+      triggerHaptic('success');
+      showMobileToast({ message: 'تم التقاط الفاتورة — راجعها ثم اضغط إرسال', tone: 'info' });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'حدث خطأ أثناء التقاط الصورة.');
-      setLastSuccess(false);
+      setLastResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'حدث خطأ أثناء التقاط الصورة.',
+      });
     } finally {
+      setStageLabel(null);
       setIsProcessing(false);
     }
   };
@@ -110,8 +138,7 @@ export default function MobileOcrScreen() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        setStatusMsg('إذن الوصول إلى المعرض غير ممنوح.');
-        setLastSuccess(false);
+        showMobileToast({ message: 'إذن الوصول إلى المعرض غير ممنوح.', tone: 'warning' });
         return;
       }
       const picked = await ImagePicker.launchImageLibraryAsync({
@@ -120,218 +147,249 @@ export default function MobileOcrScreen() {
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
       setIsProcessing(true);
-      setStatusMsg('جاري ضغط صورة الفاتورة المختارة...');
+      setStageLabel('جاري ضغط صورة الفاتورة المختارة...');
       const compressed = await compressInvoiceImage(picked.assets[0].uri);
       setPreviewUri(compressed.uri);
       setCompressedBase64(compressed.base64);
-      setStatusMsg('تم تجهيز الصورة. اضغط إرسال لتحليلها وحفظها على الحاسوب.');
-      setLastSuccess(true);
+      setLastResult(null);
+      triggerHaptic('success');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'تعذر قراءة الصورة من المعرض.');
-      setLastSuccess(false);
+      setLastResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'تعذر قراءة الصورة من المعرض.',
+      });
     } finally {
+      setStageLabel(null);
       setIsProcessing(false);
     }
   };
 
   const handleSendCompressedImage = async () => {
     if (!compressedBase64 || isProcessing) return;
+    if (!isOnline) {
+      showMobileToast({
+        message: 'أنت في وضع أوفلاين — تبقى الصورة محفوظة في المعاينة حتى عودة الواي فاي',
+        tone: 'warning',
+      });
+      return;
+    }
     setIsProcessing(true);
-    setStatusMsg('جاري تحليل الفاتورة وحفظها على الحاسوب...');
-    setLastSuccess(null);
+    setStageLabel('2/2 جاري إرسال الفاتورة واستخراج الأصناف بالذكاء الاصطناعي...');
+    setLastResult(null);
     try {
       const res = await sendPhoneOcrInvoice({
         imageBase64: compressedBase64,
         mimeType: 'image/jpeg',
       });
-      setLastSuccess(res.ok);
-      setStatusMsg(res.message);
+      setLastResult({ ok: res.ok, message: res.message });
       if (res.ok) {
+        triggerHaptic('success');
+        showMobileToast({ message: 'تم تحليل الفاتورة وإرسالها للحاسوب بنجاح', tone: 'success' });
         setPreviewUri(null);
         setCompressedBase64(null);
+      } else {
+        triggerHaptic('error');
       }
     } finally {
+      setStageLabel(null);
       setIsProcessing(false);
     }
   };
 
   const handleSendText = async () => {
     if (isProcessing || !invoiceText.trim()) return;
+    if (!isOnline) {
+      showMobileToast({ message: 'تحليل النص يتطلب اتصالاً بشبكة المحل.', tone: 'warning' });
+      return;
+    }
     setIsProcessing(true);
-    setStatusMsg('جاري تحليل نص الفاتورة وإرساله للحاسوب...');
-    setLastSuccess(null);
+    setStageLabel('جاري تحليل نص الفاتورة وإرساله للحاسوب...');
+    setLastResult(null);
     try {
       const res = await sendPhoneOcrInvoice({ text: invoiceText });
-      setLastSuccess(res.ok);
-      setStatusMsg(res.message);
-      if (res.ok) setInvoiceText('');
+      setLastResult({ ok: res.ok, message: res.message });
+      if (res.ok) {
+        triggerHaptic('success');
+        showMobileToast({ message: 'تم إرسال مسودة الفاتورة إلى الحاسوب', tone: 'success' });
+        setInvoiceText('');
+      } else {
+        triggerHaptic('error');
+      }
     } finally {
+      setStageLabel(null);
       setIsProcessing(false);
     }
   };
 
-  const bannerPalette =
-    lastSuccess === false
-      ? {
-          bg: palette.dangerSoftBg,
-          border: palette.dangerSoftBorder,
-          text: palette.dangerSoftText,
-        }
-      : {
-          bg: palette.emeraldSoftBg,
-          border: palette.emeraldSoftBorder,
-          text: palette.emeraldSoftText,
-        };
-
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
-      <Text style={[styles.headerTitle, { color: palette.text }]}>
-        مسح فواتير الموردين (OCR)
-      </Text>
-
       <View
         style={[
-          styles.modeSwitch,
-          { backgroundColor: palette.surfaceMuted, flexDirection: RTL_ROW },
+          styles.header,
+          { backgroundColor: palette.surface, borderBottomColor: palette.border },
         ]}
       >
-        <TouchableOpacity
-          style={[styles.modeBtn, mode === 'camera' && { backgroundColor: palette.primary }]}
-          onPress={() => setMode('camera')}
-        >
-          <Text
-            style={[
-              styles.modeBtnText,
-              { color: mode === 'camera' ? '#fff' : palette.textSecondary },
-            ]}
-          >
-            تصوير / معرض
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.modeBtn, mode === 'text' && { backgroundColor: palette.primary }]}
-          onPress={() => setMode('text')}
-        >
-          <Text
-            style={[
-              styles.modeBtnText,
-              { color: mode === 'text' ? '#fff' : palette.textSecondary },
-            ]}
-          >
-            إدخال نصي
-          </Text>
-        </TouchableOpacity>
+        <View style={[styles.headerRow, { flexDirection: RTL_ROW }]}>
+          <View style={styles.flexOne}>
+            <AppText variant="title">مسح فواتير الموردين</AppText>
+            <AppText variant="caption" tone="muted">
+              تصوير الفاتورة وإرسال مسودة الشراء مباشرة إلى الحاسوب
+            </AppText>
+          </View>
+          <StatusBadge
+            label={isOnline ? 'متصل' : 'أوفلاين'}
+            tone={isOnline ? 'emerald' : 'amber'}
+            dot
+          />
+        </View>
+
+        {authError ? (
+          <AppCard variant="danger" style={styles.bannerCard}>
+            <AppText variant="captionBold" style={{ color: palette.dangerSoftText }}>
+              {authError.message}
+            </AppText>
+          </AppCard>
+        ) : null}
+
+        <SegmentedControl
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'camera', label: 'تصوير / معرض', icon: 'camera' },
+            { value: 'text', label: 'إدخال نصي', icon: 'edit' },
+          ]}
+        />
+
+        {stageLabel ? (
+          <AppCard variant="primary" style={styles.bannerCard}>
+            <View style={[styles.stageRow, { flexDirection: RTL_ROW }]}>
+              <ActivityIndicator size="small" color={palette.primary} />
+              <AppText variant="captionBold" tone="primary" style={styles.flexOne}>
+                {stageLabel}
+              </AppText>
+            </View>
+          </AppCard>
+        ) : null}
+
+        {lastResult ? (
+          <AppCard variant={lastResult.ok ? 'default' : 'danger'} style={styles.bannerCard}>
+            <AppText
+              variant="captionBold"
+              style={{
+                color: lastResult.ok ? palette.emeraldSoftText : palette.dangerSoftText,
+              }}
+            >
+              {lastResult.message}
+            </AppText>
+          </AppCard>
+        ) : null}
       </View>
 
-      {statusMsg && (
-        <View
-          style={[
-            styles.banner,
-            { backgroundColor: bannerPalette.bg, borderColor: bannerPalette.border },
-          ]}
-        >
-          <Text style={[styles.bannerText, { color: bannerPalette.text }]}>{statusMsg}</Text>
-        </View>
-      )}
-
       {mode === 'camera' ? (
-        <View style={styles.cameraWrapper}>
+        <View style={styles.cameraArea}>
           {previewUri ? (
-            <View style={styles.previewBox}>
-              <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
-              <View style={[styles.previewActions, { flexDirection: RTL_ROW }]}>
-                <TouchableOpacity
+            <View style={styles.previewWrap}>
+              <Image
+                source={{ uri: previewUri }}
+                style={styles.previewImg}
+                resizeMode="contain"
+              />
+              <View style={[styles.previewDock, { flexDirection: RTL_ROW, backgroundColor: palette.surface, borderTopColor: palette.border }]}>
+                <AppButton
+                  label="إعادة التصوير"
+                  icon="refresh"
+                  variant="secondary"
                   disabled={isProcessing}
-                  style={[
-                    styles.primaryBtn,
-                    styles.flexOne,
-                    { backgroundColor: palette.primary },
-                    isProcessing && styles.btnDisabled,
-                  ]}
-                  onPress={() => void handleSendCompressedImage()}
-                >
-                  {isProcessing ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>إرسال وتحليل</Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                  disabled={isProcessing}
-                  style={[
-                    styles.secondaryBtn,
-                    { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
-                  ]}
                   onPress={() => {
                     setPreviewUri(null);
                     setCompressedBase64(null);
-                    setStatusMsg(null);
                   }}
-                >
-                  <Text style={[styles.secondaryBtnText, { color: palette.text }]}>إعادة</Text>
-                </TouchableOpacity>
+                  style={styles.flexOne}
+                />
+                <AppButton
+                  label="إرسال وتحليل"
+                  icon="check"
+                  variant="primary"
+                  loading={isProcessing}
+                  onPress={() => void handleSendCompressedImage()}
+                  style={styles.flexTwo}
+                />
               </View>
-            </View>
-          ) : hasPermission === null ? (
-            <View style={styles.centerCard}>
-              <ActivityIndicator size="large" color={palette.primary} />
-              <Text style={[styles.infoText, { color: palette.text }]}>
-                جاري التحقق من إذن الكاميرا...
-              </Text>
             </View>
           ) : hasPermission === false ? (
-            <View style={styles.centerCard}>
-              <Text style={[styles.infoText, { color: palette.text }]}>
-                إذن الكاميرا غير ممنوح لتصوير الفواتير.
-              </Text>
-              <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
-                onPress={() => void requestCameraPermission()}
-              >
-                <Text style={styles.primaryBtnText}>طلب إذن الكاميرا</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.secondaryBtn,
-                  { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
-                ]}
+            <View style={styles.centerBox}>
+              <AppIcon name="camera" size={38} color={palette.primary} />
+              <AppText variant="section" align="center">
+                إذن الكاميرا مطلوب لتصوير الفواتير
+              </AppText>
+              <AppButton label="منح إذن الكاميرا" icon="camera" onPress={() => void requestCameraPermission()} />
+              <AppButton
+                label="اختيار صورة من المعرض"
+                icon="gallery"
+                variant="secondary"
                 onPress={() => void handlePickFromGallery()}
-              >
-                <Text style={[styles.secondaryBtnText, { color: palette.text }]}>
-                  🖼️ اختيار من المعرض
-                </Text>
-              </TouchableOpacity>
+              />
             </View>
           ) : (
-            <>
-              {cameraActive && (
-                <CameraView ref={cameraRef} style={styles.camera} facing="back" />
-              )}
-              <View style={[styles.captureRow, { flexDirection: RTL_ROW }]}>
-                <TouchableOpacity
-                  disabled={isProcessing}
-                  style={[
-                    styles.captureBtn,
-                    { backgroundColor: palette.primary },
-                    isProcessing && styles.btnDisabled,
-                  ]}
-                  onPress={() => void handleCapturePreview()}
+            <View style={styles.cameraBox}>
+              {cameraActive ? (
+                <CameraView
+                  ref={cameraRef}
+                  facing="back"
+                  enableTorch={torchEnabled}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+
+              {/* Top Torch Control */}
+              <View style={styles.cameraTopBar}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    setTorchEnabled(prev => !prev);
+                  }}
+                  style={[styles.torchPill, { flexDirection: RTL_ROW }]}
                 >
-                  {isProcessing ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>📸 التقاط الفاتورة</Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                  disabled={isProcessing}
-                  style={styles.galleryBtn}
-                  onPress={() => void handlePickFromGallery()}
-                >
-                  <Text style={styles.primaryBtnText}>🖼️ المعرض</Text>
-                </TouchableOpacity>
+                  <AppIcon
+                    name={torchEnabled ? 'flashOn' : 'flashOff'}
+                    size={17}
+                    color={torchEnabled ? '#fde047' : '#ffffff'}
+                  />
+                  <AppText variant="captionBold" tone="inverse">
+                    {torchEnabled ? 'إيقاف الفلاش' : 'إضاءة الفاتورة'}
+                  </AppText>
+                </Pressable>
               </View>
-            </>
+
+              {/* Document Framing Guide */}
+              <View pointerEvents="none" style={styles.docGuideWrap}>
+                <View style={styles.docGuideFrame}>
+                  <AppText variant="micro" tone="inverse" align="center" style={styles.docHint}>
+                    ضع الفاتورة داخل الإطار بوضوح
+                  </AppText>
+                </View>
+              </View>
+
+              {/* Bottom Shutter + Gallery Bar */}
+              <View style={[styles.shutterBar, { flexDirection: RTL_ROW }]}>
+                <AppButton
+                  label="المعرض"
+                  icon="gallery"
+                  variant="secondary"
+                  disabled={isProcessing}
+                  onPress={() => void handlePickFromGallery()}
+                  style={styles.flexOne}
+                />
+                <AppButton
+                  label="التقاط الفاتورة"
+                  icon="camera"
+                  variant="primary"
+                  loading={isProcessing}
+                  onPress={() => void handleCapturePreview()}
+                  style={styles.flexTwo}
+                />
+              </View>
+            </View>
           )}
         </View>
       ) : (
@@ -339,38 +397,29 @@ export default function MobileOcrScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.flexOne}
         >
-          <ScrollView contentContainerStyle={styles.textSection}>
-            <TextInput
-              multiline
-              numberOfLines={8}
-              value={invoiceText}
-              onChangeText={setInvoiceText}
-              placeholder="ألصق نص أو بنود فاتورة المورد هنا..."
-              placeholderTextColor="#94a3b8"
-              style={[
-                styles.textInput,
-                {
-                  color: palette.text,
-                  backgroundColor: palette.surface,
-                  borderColor: palette.inputBorder,
-                },
-              ]}
-            />
-            <TouchableOpacity
-              disabled={isProcessing || !invoiceText.trim()}
-              style={[
-                styles.primaryBtn,
-                { backgroundColor: palette.primary },
-                (isProcessing || !invoiceText.trim()) && styles.btnDisabled,
-              ]}
-              onPress={() => void handleSendText()}
-            >
-              {isProcessing ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.primaryBtnText}>تحليل وإرسال للحاسوب</Text>
-              )}
-            </TouchableOpacity>
+          <ScrollView
+            contentContainerStyle={styles.textForm}
+            keyboardShouldPersistTaps="handled"
+          >
+            <AppCard style={styles.textCard}>
+              <AppInput
+                label="نص الفاتورة (لصق من واتساب أو كتابة الأصناف)"
+                value={invoiceText}
+                onChangeText={setInvoiceText}
+                placeholder="مثال:&#10;حليب كونديا 1 لتر - 24 حبة - 110 دج&#10;سكر سيفيتال 1 كغ - 10 حبات - 90 دج"
+                multiline
+                style={styles.multilineInput}
+              />
+              <AppButton
+                label="تحليل وإرسال للحاسوب"
+                icon="check"
+                variant="primary"
+                fullWidth
+                loading={isProcessing}
+                disabled={!invoiceText.trim()}
+                onPress={() => void handleSendText()}
+              />
+            </AppCard>
           </ScrollView>
         </KeyboardAvoidingView>
       )}
@@ -379,80 +428,117 @@ export default function MobileOcrScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  flexOne: { flex: 1 },
-  headerTitle: { fontSize: 19, fontWeight: 'bold', textAlign: 'center', marginVertical: 10 },
-  modeSwitch: {
-    marginHorizontal: 16,
-    marginBottom: 10,
-    borderRadius: 12,
-    padding: 4,
+  container: {
+    flex: 1,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  flexTwo: {
+    flex: 2,
+  },
+  header: {
+    paddingHorizontal: Space.md,
+    paddingTop: Space.xs,
+    paddingBottom: Space.sm,
+    borderBottomWidth: 1,
+    gap: Space.xs + 2,
+  },
+  headerRow: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  bannerCard: {
+    padding: 10,
+  },
+  stageRow: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  cameraArea: {
+    flex: 1,
+  },
+  cameraBox: {
+    flex: 1,
+    backgroundColor: '#090b10',
+  },
+  cameraTopBar: {
+    position: 'absolute',
+    top: Space.sm,
+    right: Space.sm,
+    zIndex: 10,
+  },
+  torchPill: {
+    minHeight: TouchTarget.min,
+    paddingHorizontal: 14,
+    borderRadius: Radii.pill,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
     gap: 6,
   },
-  modeBtn: { flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center' },
-  modeBtnText: { fontSize: 13, fontWeight: '700' },
-  banner: {
-    marginHorizontal: 16,
-    marginBottom: 10,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  bannerText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
-  cameraWrapper: { flex: 1, position: 'relative', marginHorizontal: 16, marginBottom: 14 },
-  camera: { flex: 1, borderRadius: 16, overflow: 'hidden' },
-  captureRow: {
-    position: 'absolute',
-    bottom: 18,
-    left: 12,
-    right: 12,
-    gap: 10,
+  docGuideWrap: {
+    ...StyleSheet.absoluteFill,
+    paddingHorizontal: Space.lg,
+    paddingTop: 64,
+    paddingBottom: 96,
     justifyContent: 'center',
   },
-  captureBtn: {
+  docGuideFrame: {
     flex: 1,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 24,
-    alignItems: 'center',
-    elevation: 4,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255,255,255,0.55)',
+    borderRadius: Radii.lg,
+    justifyContent: 'flex-end',
+    paddingBottom: 12,
   },
-  galleryBtn: {
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 24,
-    alignItems: 'center',
+  docHint: {
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+    overflow: 'hidden',
   },
-  previewBox: { flex: 1, gap: 12 },
-  previewImage: { flex: 1, borderRadius: 16, backgroundColor: '#000' },
-  previewActions: { gap: 10 },
-  textSection: { paddingHorizontal: 16, paddingBottom: 32, gap: 12 },
-  textInput: {
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 14,
-    minHeight: 180,
-    textAlign: 'right',
+  shutterBar: {
+    position: 'absolute',
+    left: Space.md,
+    right: Space.md,
+    bottom: Space.md,
+    gap: 10,
+    zIndex: 15,
+  },
+  previewWrap: {
+    flex: 1,
+    backgroundColor: '#090b10',
+  },
+  previewImg: {
+    flex: 1,
+    width: '100%',
+  },
+  previewDock: {
+    padding: Space.md,
+    borderTopWidth: 1,
+    gap: 10,
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Space.xl,
+    gap: Space.sm,
+  },
+  textForm: {
+    padding: Space.md,
+  },
+  textCard: {
+    gap: Space.md,
+  },
+  multilineInput: {
+    minHeight: 160,
     textAlignVertical: 'top',
-    fontSize: 14,
   },
-  primaryBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  primaryBtnText: { color: '#fff', fontSize: 14, fontWeight: 'bold' },
-  secondaryBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  secondaryBtnText: { fontSize: 14, fontWeight: 'bold' },
-  btnDisabled: { opacity: 0.5 },
-  centerCard: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12, padding: 20 },
-  infoText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
 });
