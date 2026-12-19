@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-10T17:55:00+01:00",
+  "updatedAt": "2026-12-19T17:28:52.786Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -321,15 +321,40 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-19T15:19:17.634Z",
+    "measuredAt": "2026-12-19T17:28:52.786Z",
     "measuredFrom": "[LOCAL-RAW@3adec22]",
     "routesDir": "server/routes/",
-    "routeFiles": {
-      "reportRoutes": "server/routes/reportRoutes.js",
-      "treasuryRoutes": "server/routes/treasuryRoutes.js",
-      "posRoutes": "server/routes/posRoutes.js",
-      "inventoryRoutes": "server/routes/inventoryRoutes.js"
-    },
+    "routeFiles": [
+      "server/routes/aiImageRoutes.js",
+      "server/routes/aiRoutes.js",
+      "server/routes/auth.routes.js",
+      "server/routes/authRoutes.js",
+      "server/routes/customerRoutes.js",
+      "server/routes/generalRoutes.js",
+      "server/routes/hardwareRoutes.js",
+      "server/routes/importRoutes.js",
+      "server/routes/inventoryOpsRoutes.js",
+      "server/routes/inventoryRoutes.js",
+      "server/routes/ioShim.js",
+      "server/routes/loyaltyPromoRoutes.js",
+      "server/routes/mobileRoutes.js",
+      "server/routes/mobileSyncRoutes.js",
+      "server/routes/parkedSalesRoutes.js",
+      "server/routes/phoneRoutes.js",
+      "server/routes/posReturnsRoutes.js",
+      "server/routes/posRouteHelpers.js",
+      "server/routes/posRoutes.js",
+      "server/routes/productRoutes.js",
+      "server/routes/purchaseRoutes.js",
+      "server/routes/reportRoutes.js",
+      "server/routes/shift.routes.js",
+      "server/routes/supplierRoutes.js",
+      "server/routes/suspendedCarts.routes.js",
+      "server/routes/syncRoutes.js",
+      "server/routes/systemRoutes.js",
+      "server/routes/treasuryRoutes.js",
+      "server/routes/usersRoutes.js"
+    ],
     "serverTestDirs": ["server/tests/", "server/__tests__/"],
     "serverPackageScripts": ["check"],
     "serverEntryPoint": "server/index.js",
@@ -413,7 +438,8 @@
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
     "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
-    "migratedSchemaFilesCount": 58
+    "migratedSchemaFilesCount": 58,
+    "routeFilesCount": 29
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -494,13 +520,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 982400,
     "machine": "home",
-    "timestamp": "2026-12-19T15:19:17.634Z",
+    "timestamp": "2026-12-19T17:28:52.786Z",
     "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
     "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-19T15:19:17.634Z",
+    "lastMeasuredAt": "2026-12-19T17:28:52.786Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "8a9dcbf",
+    "lastMeasuredSha": "d7d75a7",
     "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
     "e2eTestsPassed": 8,
     "e2eDurationSeconds": 90,
@@ -731,7 +757,7 @@
     },
     "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
     "migratedSchemaFilesCount": 58,
-    "freshSchemaExpectedUserVersion": 8,
+    "freshSchemaExpectedUserVersion": 58,
     "liveDatabaseUserVersion": null
   },
   "dirtyLocalRepository": {

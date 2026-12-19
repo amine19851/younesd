@@ -81,7 +81,7 @@ export const SyncIndicator = () => {
               <div className="bg-white/20 p-1.5 rounded-full">
                 <CheckCircle2 size={16} />
               </div>
-              <span className="text-sm font-bold ml-1">تمت المزامنة بنجاح</span>
+              <span className="text-sm font-bold me-1">تمت المزامنة بنجاح</span>
             </div>
           )}
         </motion.div>
