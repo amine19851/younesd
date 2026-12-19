@@ -365,6 +365,41 @@ router.post(
 
       transaction(events);
       if (insertedCount > 0) {
+        // Immediately process newly ingested warehouse-domain events (receiving/transfer/product_edit)
+        // so Desktop PurchaseOrders & MobileAuditReview receive live socket updates right away (< 50ms),
+        // while leaving inventory_count/audit_session pending for the normal count-queue contract.
+        const hasWarehouseEvents = events.some(
+          ev =>
+            ev &&
+            (ev.entity_type === 'receiving' ||
+              ev.entity_type === 'transfer' ||
+              ev.entity_type === 'product_edit')
+        );
+        if (hasWarehouseEvents) {
+          try {
+            const { processSyncEvent } = require('../services/mobileSyncProcessorService');
+            const immediateBatch = db
+              .prepare(
+                `UPDATE sync_events
+                 SET sync_status = 'processing', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+                 WHERE event_id IN (
+                   SELECT event_id FROM sync_events
+                   WHERE sync_status = 'pending'
+                     AND device_id = ?
+                     AND entity_type IN ('receiving', 'transfer', 'product_edit')
+                   ORDER BY created_at ASC
+                   LIMIT ?
+                 )
+                 RETURNING *`
+              )
+              .all(device_id, Math.min(insertedCount + 10, MAX_PUSH_EVENTS_PER_BATCH));
+            for (const ev of immediateBatch) {
+              processSyncEvent(ev);
+            }
+          } catch {
+            // non-fatal: background processor will retry pending rows
+          }
+        }
         try {
           require('./ioShim').io.emit('mobile_counts_updated', {
             action: 'pushed',

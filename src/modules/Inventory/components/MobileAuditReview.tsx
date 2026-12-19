@@ -97,6 +97,10 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     : null;
   const [devices, setDevices] = useState<MobileDevice[]>([]);
   const [lanWarning, setLanWarning] = useState<string | null>(null);
+  const [networkCandidates, setNetworkCandidates] = useState<string[]>([]);
+  const [selectedNetworkIp, setSelectedNetworkIp] = useState<string>('');
+  const [networkPort, setNetworkPort] = useState<number>(3000);
+  const [isEnablingLan, setIsEnablingLan] = useState(false);
 
   useEffect(() => {
     if (!pairedCredentials?.expiresAt) return;
@@ -130,23 +134,99 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
   }, []);
 
-  const checkNetworkStatus = useCallback(async () => {
-    if (typeof apiFetch !== 'function') return;
-    try {
-      const netRes = await apiFetch<{ ip?: string; boundHost?: string; allowLan?: boolean }>(
-        '/api/system/network'
-      );
-      if (netRes?.boundHost === '127.0.0.1') {
+  const applyNetworkResponse = useCallback(
+    (netRes?: {
+      ip?: string;
+      candidates?: string[];
+      port?: number;
+      boundHost?: string;
+      allowLan?: boolean;
+    }) => {
+      if (!netRes) return;
+      if (netRes.boundHost === '127.0.0.1') {
         setLanWarning(
-          'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) من الإعدادات ← الأجهزة.'
+          'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) أدناه أو من الإعدادات ← الأجهزة.'
         );
       } else {
         setLanWarning(null);
       }
+      if (typeof netRes.port === 'number' && Number.isFinite(netRes.port) && netRes.port > 0) {
+        setNetworkPort(netRes.port);
+      }
+      const list = Array.isArray(netRes.candidates)
+        ? netRes.candidates.filter(
+            (ip): ip is string => typeof ip === 'string' && ip.trim().length > 0
+          )
+        : netRes.ip && netRes.ip !== 'localhost'
+          ? [netRes.ip]
+          : [];
+      setNetworkCandidates(list);
+      if (list.length > 0) {
+        const fallbackIp = netRes.ip || list[0] || '';
+        setSelectedNetworkIp(prev => (prev && list.includes(prev) ? prev : fallbackIp));
+      }
+    },
+    []
+  );
+
+  const checkNetworkStatus = useCallback(async () => {
+    if (typeof apiFetch !== 'function') return;
+    try {
+      const netRes = await apiFetch<{
+        ip?: string;
+        candidates?: string[];
+        port?: number;
+        boundHost?: string;
+        allowLan?: boolean;
+      }>('/api/system/network');
+      applyNetworkResponse(netRes);
     } catch {
       // ignore if network check unavailable in test
     }
-  }, []);
+  }, [applyNetworkResponse]);
+
+  const handleEnableLanNow = async () => {
+    const electronApi = (
+      window as unknown as {
+        electron?: {
+          setNetworkConfig?: (cfg: {
+            allowLan: boolean;
+            restartBackend?: boolean;
+          }) => Promise<{ success?: boolean; allowLan?: boolean; cancelled?: boolean }>;
+        };
+      }
+    ).electron;
+    if (!electronApi || typeof electronApi.setNetworkConfig !== 'function') {
+      notify.info('لتفعيل الشبكة المحلية، انتقل إلى الإعدادات ← الأجهزة ← تفعيل الشبكة المحلية.');
+      return;
+    }
+    setIsEnablingLan(true);
+    try {
+      const res = await electronApi.setNetworkConfig({ allowLan: true, restartBackend: true });
+      if (res?.cancelled) {
+        notify.info('تم إلغاء تفعيل الشبكة المحلية');
+        return;
+      }
+      if (res?.success && res?.allowLan) {
+        try {
+          await apiFetch('/api/settings', {
+            method: 'POST',
+            body: JSON.stringify({ allowLan: true }),
+          });
+        } catch {
+          // non-fatal if settings update fails after restart
+        }
+        notify.success('تم فتح الخادم على شبكة Wi-Fi المحلية بنجاح — يمكنك مسح رمز QR الآن');
+        await checkNetworkStatus();
+      } else {
+        notify.error('تعذر تفعيل اتصال الشبكة المحلية (LAN)');
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر تفعيل اتصال الشبكة المحلية (LAN)');
+    } finally {
+      setIsEnablingLan(false);
+    }
+  };
 
   const fetchPendingCounts = useCallback(async () => {
     try {
@@ -264,16 +344,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         .catch(() => {});
     }
     if (typeof apiFetch === 'function') {
-      void apiFetch<{ ip?: string; boundHost?: string; allowLan?: boolean }>('/api/system/network')
+      void apiFetch<{
+        ip?: string;
+        candidates?: string[];
+        port?: number;
+        boundHost?: string;
+        allowLan?: boolean;
+      }>('/api/system/network')
         .then(netRes => {
           if (!active) return;
-          if (netRes?.boundHost === '127.0.0.1') {
-            setLanWarning(
-              'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) من الإعدادات ← الأجهزة.'
-            );
-          } else {
-            setLanWarning(null);
-          }
+          applyNetworkResponse(netRes);
         })
         .catch(() => {});
       void apiFetch<{ success?: boolean; settings?: Record<string, unknown> }>('/api/settings')
@@ -287,7 +367,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyNetworkResponse]);
 
   useEffect(() => {
     const handleCountsUpdated = () => {
@@ -828,23 +908,32 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     try {
       let resolvedUrl = getApiBase();
       try {
-        const netRes = await apiFetch<{ ip?: string; boundHost?: string; allowLan?: boolean }>(
-          '/api/system/network'
-        );
-        if (netRes?.boundHost === '127.0.0.1') {
-          setLanWarning(
-            'تنبيه: الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). لتوصيل الهواتف عبر Wi-Fi، فعّل خيار الشبكة المحلية (LAN) من الإعدادات ← الأجهزة.'
-          );
-        } else {
-          setLanWarning(null);
-        }
+        const netRes = await apiFetch<{
+          ip?: string;
+          candidates?: string[];
+          port?: number;
+          boundHost?: string;
+          allowLan?: boolean;
+        }>('/api/system/network');
+        applyNetworkResponse(netRes);
+        const preferredIp =
+          (selectedNetworkIp &&
+          Array.isArray(netRes?.candidates) &&
+          netRes.candidates.includes(selectedNetworkIp)
+            ? selectedNetworkIp
+            : netRes?.ip) || selectedNetworkIp;
         if (
-          netRes?.ip &&
+          preferredIp &&
+          preferredIp !== 'localhost' &&
           (!resolvedUrl || resolvedUrl.includes('localhost') || resolvedUrl.includes('127.0.0.1'))
         ) {
           const port =
-            window.location.port && window.location.port !== '5173' ? window.location.port : '3000';
-          resolvedUrl = `http://${netRes.ip}:${port}`;
+            netRes?.port && Number.isFinite(netRes.port)
+              ? String(netRes.port)
+              : window.location.port && window.location.port !== '5173'
+                ? window.location.port
+                : String(networkPort || 3000);
+          resolvedUrl = `http://${preferredIp}:${port}`;
         }
       } catch {
         // Fallback to getApiBase / window origin
@@ -1130,13 +1219,58 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{lanWarning}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => void checkNetworkStatus()}
-                className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100 transition-colors"
+              <div className="flex items-center gap-2">
+                {Boolean(
+                  (
+                    window as unknown as {
+                      electron?: { setNetworkConfig?: unknown };
+                    }
+                  ).electron?.setNetworkConfig
+                ) && (
+                  <button
+                    type="button"
+                    disabled={isEnablingLan}
+                    onClick={() => void handleEnableLanNow()}
+                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-colors disabled:opacity-50"
+                  >
+                    {isEnablingLan ? 'جاري التفعيل...' : 'تفعيل اتصال Wi-Fi (LAN) الآن'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void checkNetworkStatus()}
+                  className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100 transition-colors"
+                >
+                  فحص الشبكة مجدداً
+                </button>
+              </div>
+            </div>
+          )}
+
+          {networkCandidates.length > 1 && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="font-bold text-slate-700 dark:text-slate-200">
+                اختر عنوان شبكة Wi-Fi المتصل بها الهاتف ({networkCandidates.length} شبكات متاحة):
+              </span>
+              <select
+                aria-label="عنوان الشبكة المحلية لرمز QR"
+                value={selectedNetworkIp}
+                onChange={e => {
+                  const nextIp = e.target.value;
+                  setSelectedNetworkIp(nextIp);
+                  setPairedCredentials(prev =>
+                    prev ? { ...prev, serverUrl: `http://${nextIp}:${networkPort || 3000}` } : prev
+                  );
+                }}
+                dir="ltr"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono text-xs"
               >
-                فحص الشبكة مجدداً
-              </button>
+                {networkCandidates.map(ip => (
+                  <option key={ip} value={ip}>
+                    http://{ip}:{networkPort || 3000}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
