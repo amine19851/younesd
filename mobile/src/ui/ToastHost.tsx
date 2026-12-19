@@ -1,0 +1,135 @@
+import React, { useEffect } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Radii, Space } from '../constants/typography';
+import { useAppPalette } from '../hooks/useAppPalette';
+import { useOutboxUiStore, type ToastTone } from '../store/outboxUiStore';
+import { RTL_ROW } from '../utils/rtl';
+import { AppIcon, type AppIconName } from './AppIcon';
+import { AppText } from './AppText';
+
+const TONE_ICONS: Record<ToastTone, AppIconName> = {
+  info: 'info',
+  success: 'check',
+  warning: 'warning',
+  danger: 'error',
+};
+
+export function ToastHost() {
+  const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
+  const toast = useOutboxUiStore(s => s.toast);
+  const dismissToast = useOutboxUiStore(s => s.dismissToast);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => {
+      dismissToast(toast.id);
+    }, toast.durationMs);
+    return () => clearTimeout(timer);
+  }, [toast, dismissToast]);
+
+  if (!toast) return null;
+
+  const toneColors: Record<ToastTone, { bg: string; border: string; fg: string; accent: string }> = {
+    info: {
+      bg: palette.surfaceElevated,
+      border: palette.primarySoftBorder,
+      fg: palette.text,
+      accent: palette.primary,
+    },
+    success: {
+      bg: palette.emeraldSoftBg,
+      border: palette.emeraldSoftBorder,
+      fg: palette.emeraldSoftText,
+      accent: palette.emerald,
+    },
+    warning: {
+      bg: palette.amberSoftBg,
+      border: palette.amberSoftBorder,
+      fg: palette.amberSoftText,
+      accent: palette.amber,
+    },
+    danger: {
+      bg: palette.dangerSoftBg,
+      border: palette.dangerSoftBorder,
+      fg: palette.dangerSoftText,
+      accent: palette.danger,
+    },
+  };
+
+  const c = toneColors[toast.tone];
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.host, { bottom: Math.max(insets.bottom, 12) + 74 }]}
+    >
+      <Animated.View
+        key={toast.id}
+        entering={FadeInDown.duration(200)}
+        exiting={FadeOutDown.duration(180)}
+        style={[
+          styles.toast,
+          {
+            flexDirection: RTL_ROW,
+            backgroundColor: c.bg,
+            borderColor: c.border,
+            shadowColor: palette.shadowColor,
+          },
+        ]}
+      >
+        <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
+        <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
+          {toast.message}
+        </AppText>
+        {toast.actionLabel && toast.onAction ? (
+          <Pressable
+            onPress={() => {
+              const fn = toast.onAction;
+              dismissToast(toast.id);
+              fn?.();
+            }}
+            style={[styles.actionBtn, { backgroundColor: c.accent }]}
+          >
+            <AppText variant="micro" tone="inverse">
+              {toast.actionLabel}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  host: {
+    position: 'absolute',
+    left: Space.md,
+    right: Space.md,
+    zIndex: 999,
+    alignItems: 'center',
+  },
+  toast: {
+    width: '100%',
+    borderRadius: Radii.md + 2,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    alignItems: 'center',
+    gap: 10,
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  msg: {
+    flex: 1,
+  },
+  actionBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: Radii.sm,
+  },
+});

@@ -25,16 +25,22 @@ export interface MobileScaleConfig {
   enableWarehouse?: boolean;
 }
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 interface SettingsState {
   serverUrl: string | null;
   apiToken: string | null;
   deviceId: string | null;
   scaleConfig: MobileScaleConfig | null;
+  themePreference: ThemePreference;
+  hapticsEnabled: boolean;
   isHydrated: boolean;
   securePersistWarning: string | null;
   authError: MobileAuthErrorState | null;
   setSettings: (settings: Partial<SettingsState>) => void;
   setScaleConfig: (config: MobileScaleConfig | null) => void;
+  setThemePreference: (pref: ThemePreference) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
   setAuthError: (error: MobileAuthErrorState | null) => void;
   handleDeviceRevokedAuthError: (error: MobileAuthErrorState) => void;
   ensureUniqueDeviceId: () => string;
@@ -96,6 +102,8 @@ export const useSettingsStore = create<SettingsState>()(
       apiToken: null,
       deviceId: null,
       scaleConfig: null,
+      themePreference: 'system',
+      hapticsEnabled: true,
       isHydrated: false,
       securePersistWarning: null,
       authError: null,
@@ -122,6 +130,14 @@ export const useSettingsStore = create<SettingsState>()(
 
       setScaleConfig: config => {
         set({ scaleConfig: config });
+      },
+
+      setThemePreference: pref => {
+        set({ themePreference: pref });
+      },
+
+      setHapticsEnabled: enabled => {
+        set({ hapticsEnabled: enabled });
       },
 
       setAuthError: error => {
@@ -187,6 +203,8 @@ export const useSettingsStore = create<SettingsState>()(
         serverUrl: state.serverUrl,
         deviceId: state.deviceId,
         scaleConfig: state.scaleConfig,
+        themePreference: state.themePreference,
+        hapticsEnabled: state.hapticsEnabled,
       }),
     }
   )

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureMobileDatabaseReady } from './migrations';
+import { bumpOutboxRevision } from '../store/outboxUiStore';
 
 export type OutboxEventStatus = 'pending' | 'synced' | 'dead_letter';
 
@@ -115,6 +116,7 @@ export async function enqueueOutboxEvent(input: OutboxEnqueueInput): Promise<boo
       nowMs,
     ]
   );
+  bumpOutboxRevision();
   return true;
 }
 
@@ -159,6 +161,7 @@ export async function markOutboxEventsSynced(eventIds: string[]): Promise<boolea
       );
     }
   });
+  bumpOutboxRevision();
   return true;
 }
 
@@ -171,6 +174,7 @@ export async function deletePendingOutboxEvents(eventIds: string[]): Promise<boo
       await tx.runAsync(`DELETE FROM sync_outbox WHERE event_id = ? AND status = 'pending'`, [id]);
     }
   });
+  bumpOutboxRevision();
   return true;
 }
 
@@ -227,13 +231,14 @@ export async function markOutboxEventDeadLetter(
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
   const nowMs = Date.now();
-  await driver.runAsync(
-    `UPDATE sync_outbox
+      await driver.runAsync(
+        `UPDATE sync_outbox
         SET status = 'dead_letter', last_error = ?, updated_at = ?
       WHERE event_id = ?`,
-    [errorMessage, nowMs, eventId]
-  );
-  return true;
+        [errorMessage, nowMs, eventId]
+      );
+      bumpOutboxRevision();
+      return true;
 }
 
 export async function retryDeadLetterOutboxEvent(
@@ -290,6 +295,18 @@ export async function getOutboxStats(): Promise<OutboxStats | null> {
     else if (row.status === 'dead_letter') stats.deadLetter = Number(row.cnt ?? 0);
   }
   return stats;
+}
+
+export async function getWarehouseOutboxPendingCount(): Promise<number> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return 0;
+  const row = await driver.getFirstAsync<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt
+       FROM sync_outbox
+      WHERE entity_type IN ('receiving', 'transfer', 'product_edit')
+        AND status IN ('pending', 'dead_letter')`
+  );
+  return Number(row?.cnt ?? 0);
 }
 
 export async function upsertInventoryCountSqlite(item: {

@@ -37,6 +37,7 @@ export {
   retryDeadLetterOutboxEvent,
   listDeadLetterOutboxEvents,
   getOutboxStats,
+  getWarehouseOutboxPendingCount,
   upsertInventoryCountSqlite,
   deleteInventoryCountSqlite,
   upsertGhostItemSqlite,
