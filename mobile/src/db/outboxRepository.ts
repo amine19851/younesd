@@ -74,6 +74,7 @@ export interface PersistedGhostItemRow {
 }
 
 const BACKOFF_STEPS_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
+const MAX_PERMANENT_CLIENT_ERROR_RETRIES = 5;
 const META_KEY_INVENTORY_MIGRATED = 'inventory_legacy_async_migrated_v1';
 
 export function computeOutboxBackoffMs(retryCount: number): number {
@@ -161,10 +162,23 @@ export async function markOutboxEventsSynced(eventIds: string[]): Promise<boolea
   return true;
 }
 
+export async function deletePendingOutboxEvents(eventIds: string[]): Promise<boolean> {
+  if (eventIds.length === 0) return true;
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    for (const id of eventIds) {
+      await tx.runAsync(`DELETE FROM sync_outbox WHERE event_id = ? AND status = 'pending'`, [id]);
+    }
+  });
+  return true;
+}
+
 export async function markOutboxEventsRetry(
   eventIds: string[],
   errorMessage: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: { isPermanentClientError?: boolean }
 ): Promise<boolean> {
   if (eventIds.length === 0) return true;
   const driver = await ensureMobileDatabaseReady();
@@ -177,6 +191,19 @@ export async function markOutboxEventsRetry(
         [id]
       );
       const nextRetryCount = Number(existing?.retry_count ?? 0) + 1;
+      if (options?.isPermanentClientError && nextRetryCount >= MAX_PERMANENT_CLIENT_ERROR_RETRIES) {
+        await tx.runAsync(
+          `UPDATE sync_outbox
+              SET status = 'dead_letter',
+                  retry_count = ?,
+                  next_retry_at = 0,
+                  last_error = ?,
+                  updated_at = ?
+            WHERE event_id = ? AND status = 'pending'`,
+          [nextRetryCount, errorMessage, nowMs, id]
+        );
+        continue;
+      }
       const delayMs = computeOutboxBackoffMs(nextRetryCount - 1);
       await tx.runAsync(
         `UPDATE sync_outbox
@@ -263,6 +290,121 @@ export async function getOutboxStats(): Promise<OutboxStats | null> {
     else if (row.status === 'dead_letter') stats.deadLetter = Number(row.cnt ?? 0);
   }
   return stats;
+}
+
+export async function upsertInventoryCountSqlite(item: {
+  id: string;
+  sessionId?: string | null;
+  barcode: string;
+  quantity: number;
+  timestamp: string;
+  isSynced: boolean;
+  deadLetterReason?: string;
+  rawBarcode?: string;
+  note?: string;
+  location?: 'shop' | 'warehouse';
+  unitResolved?: boolean;
+  packLabel?: string;
+}): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync(
+    `INSERT INTO inventory_counts
+       (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note, location, unit_resolved, pack_label)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       session_id = excluded.session_id,
+       barcode = excluded.barcode,
+       quantity = excluded.quantity,
+       timestamp = excluded.timestamp,
+       is_synced = excluded.is_synced,
+       dead_letter_reason = excluded.dead_letter_reason,
+       raw_barcode = excluded.raw_barcode,
+       note = excluded.note,
+       location = excluded.location,
+       unit_resolved = excluded.unit_resolved,
+       pack_label = excluded.pack_label`,
+    [
+      item.id,
+      item.sessionId ?? null,
+      item.barcode,
+      item.quantity,
+      item.timestamp,
+      item.isSynced ? 1 : 0,
+      item.deadLetterReason ?? null,
+      item.rawBarcode ?? null,
+      item.note ?? null,
+      item.location === 'warehouse' ? 'warehouse' : 'shop',
+      item.unitResolved ? 1 : 0,
+      item.packLabel ?? null,
+    ]
+  );
+  return true;
+}
+
+export async function deleteInventoryCountSqlite(id: string): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync('DELETE FROM inventory_counts WHERE id = ?', [id]);
+  return true;
+}
+
+export async function upsertGhostItemSqlite(g: {
+  id: string;
+  barcode: string;
+  sessionId?: string | null;
+  suggestedName?: string | null;
+  suggestedPriceCents?: number | null;
+  countedQuantity?: number | null;
+  imageBase64?: string | null;
+  notes?: string | null;
+  status: string;
+  createdAt: number;
+}): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync(
+    `INSERT INTO ghost_items_local
+       (id, barcode, session_id, suggested_name, suggested_price_cents, counted_quantity, image_base64, notes, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       barcode = excluded.barcode,
+       session_id = excluded.session_id,
+       suggested_name = excluded.suggested_name,
+       suggested_price_cents = excluded.suggested_price_cents,
+       counted_quantity = excluded.counted_quantity,
+       image_base64 = excluded.image_base64,
+       notes = excluded.notes,
+       status = excluded.status`,
+    [
+      g.id,
+      g.barcode,
+      g.sessionId ?? null,
+      g.suggestedName ?? null,
+      typeof g.suggestedPriceCents === 'number' ? Math.round(g.suggestedPriceCents) : null,
+      typeof g.countedQuantity === 'number' ? Number(g.countedQuantity.toFixed(3)) : null,
+      g.imageBase64 ?? null,
+      g.notes ?? null,
+      g.status || 'pending',
+      Math.floor(g.createdAt),
+    ]
+  );
+  return true;
+}
+
+export async function markGhostItemsSyncedSqlite(ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    for (const id of ids) {
+      await tx.runAsync(
+        `UPDATE ghost_items_local SET status = 'synced', image_base64 = NULL WHERE id = ?`,
+        [id]
+      );
+    }
+  });
+  return true;
 }
 
 export async function syncInventoryCountsToSqlite(

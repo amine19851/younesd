@@ -10,7 +10,6 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  I18nManager,
   ActivityIndicator,
   useColorScheme,
 } from 'react-native';
@@ -25,17 +24,8 @@ import {
   pullMobileConfig,
   verifyDeviceConnection,
 } from '../services/syncService';
-
-const RTL_ROW = I18nManager.isRTL ? 'row' : 'row-reverse';
-
-function isPrivateLanOrHttps(rawUrl: string): boolean {
-  const lower = rawUrl.trim().toLowerCase();
-  if (lower.startsWith('https://')) return true;
-  if (!lower.startsWith('http://')) return false;
-  return /^http:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|127\.0\.0\.1|localhost|[\w-]+\.local)(:\d+)?(\/|$)/i.test(
-    lower
-  );
-}
+import { RTL_ROW } from '../utils/rtl';
+import { isSafeMobileTransportUrl } from '../utils/transportSecurity';
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
@@ -89,6 +79,18 @@ export default function SettingsScreen() {
       return false;
     }
 
+    if (finalUrl && !isSafeMobileTransportUrl(finalUrl)) {
+      Alert.alert(
+        'اتصال غير آمن',
+        'يُسمح بـ HTTP فقط لعناوين الشبكة المحلية (مثل 192.168.x.x). للاتصال خارج المحل يجب استخدام HTTPS.'
+      );
+      setStatus({
+        text: '❌ تم رفض الرابط: يُمنع إرسال رمز المصادقة عبر HTTP خارج الشبكة المحلية (LAN).',
+        isError: true,
+      });
+      return false;
+    }
+
     setSettings({
       serverUrl: finalUrl,
       apiToken: finalToken,
@@ -98,14 +100,7 @@ export default function SettingsScreen() {
     setToken(null);
     setDevId(null);
 
-    if (finalUrl && !isPrivateLanOrHttps(finalUrl)) {
-      setStatus({
-        text: '⚠️ تم الحفظ، لكن الرابط يستخدم HTTP خارج الشبكة المحلية؛ يفضّل HTTPS لحماية البيانات.',
-        isError: false,
-      });
-    } else {
-      setStatus({ text: '✅ تم حفظ الإعدادات بنجاح', isError: false });
-    }
+    setStatus({ text: '✅ تم حفظ الإعدادات بنجاح', isError: false });
     return true;
   };
 

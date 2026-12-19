@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as Haptics from 'expo-haptics';
 import { getMobilePalette } from '@/constants/theme';
 import { useInventoryStore } from '../store/inventoryStore';
@@ -487,14 +488,21 @@ export default function ScannerScreen() {
   const captureGhostThumbnail = async () => {
     try {
       const pic = await cameraRef.current?.takePictureAsync({
-        base64: true,
-        quality: 0.35,
+        base64: false,
+        quality: 0.7,
       });
-      if (pic?.base64) {
-        setGhostImageBase64(`data:image/jpeg;base64,${pic.base64}`);
-      } else {
-        Alert.alert('تنبيه', 'تعذر التقاط صورة في هذا الجهاز.');
+      if (pic?.uri) {
+        const resized = await ImageManipulator.manipulateAsync(
+          pic.uri,
+          [{ resize: { width: 640 } }],
+          { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+        );
+        if (resized?.base64) {
+          setGhostImageBase64(`data:image/jpeg;base64,${resized.base64}`);
+          return;
+        }
       }
+      Alert.alert('تنبيه', 'تعذر التقاط صورة في هذا الجهاز.');
     } catch {
       Alert.alert('تنبيه', 'تعذر التقاط الصورة بالكاميرا حالياً.');
     }
@@ -556,7 +564,9 @@ export default function ScannerScreen() {
     }
   };
 
-  const pendingCount = scannedItems.filter(i => !i.isSynced).length;
+  const pendingCount =
+    scannedItems.filter(i => !i.isSynced).length +
+    (useInventoryStore.getState().ghostItems ?? []).filter(g => g.status === 'pending').length;
   const activeHudItem = lastScannedProduct?.itemId
     ? scannedItems.find(i => i.id === lastScannedProduct.itemId)
     : undefined;
