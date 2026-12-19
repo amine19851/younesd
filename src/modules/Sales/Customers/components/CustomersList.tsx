@@ -235,7 +235,7 @@ export const CustomersList = ({
       {/* Status Filters and Sorting Toolbar */}
       <div className="px-4 py-2.5 sm:px-5 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar">
-          <span className="flex items-center gap-1 font-bold text-slate-500 dark:text-slate-400 ml-1">
+          <span className="flex items-center gap-1 font-bold text-slate-500 dark:text-slate-400 me-1">
             <Filter size={13} /> الحالة:
           </span>
           {STATUS_FILTERS.map(st => {

@@ -58,18 +58,24 @@ export function collectMeasuredRepoSnapshot(baseDir = rootDir) {
 
 export function applySnapshotToState(state, snapshot) {
   const next = JSON.parse(JSON.stringify(state));
+  next.updatedAt = snapshot.measuredAt;
 
   if (next.repoLayout && typeof next.repoLayout === 'object') {
     next.repoLayout.measuredAt = snapshot.measuredAt;
     next.repoLayout.migrationFiles = snapshot.migrationFiles;
     next.repoLayout.latestMigrationFile = snapshot.latestMigrationFile;
     next.repoLayout.migratedSchemaFilesCount = snapshot.migratedSchemaFilesCount;
+    if (Array.isArray(snapshot.routeFilesList)) {
+      next.repoLayout.routeFiles = snapshot.routeFilesList;
+      next.repoLayout.routeFilesCount = snapshot.routeFilesList.length;
+    }
   }
 
   if (next.schema && typeof next.schema === 'object') {
     next.schema.migrationFiles = snapshot.migrationFiles;
     next.schema.latestMigrationFile = snapshot.latestMigrationFile;
     next.schema.migratedSchemaFilesCount = snapshot.migratedSchemaFilesCount;
+    next.schema.freshSchemaExpectedUserVersion = snapshot.migratedSchemaFilesCount;
   }
 
   if (next.gate && typeof next.gate === 'object' && snapshot.baseline) {
@@ -122,6 +128,7 @@ if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
   if (checkOnly) {
     const normalizeVolatile = s => {
       const copy = JSON.parse(JSON.stringify(s));
+      delete copy.updatedAt;
       if (copy.repoLayout) delete copy.repoLayout.measuredAt;
       if (copy.gate) {
         delete copy.gate.timestamp;

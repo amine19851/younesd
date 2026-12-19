@@ -544,7 +544,7 @@ export default function Layout({
             <div className="w-px h-6 bg-slate-200/60 dark:bg-slate-800 mx-0.5"></div>
 
             {/* User Profile & Logout */}
-            <div className="flex items-center gap-1.5 pl-1">
+            <div className="flex items-center gap-1.5 ps-1">
               <div className="hidden xl:flex flex-col items-end">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                   {currentUser?.fullName || currentUser?.fullName || t.admin}
@@ -560,7 +560,7 @@ export default function Layout({
                 data-testid="logout-button"
                 onClick={handleLogoutClick}
                 title={t.logout}
-                className="w-9 h-9 ml-1 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center transition-all shadow-sm group"
+                className="w-9 h-9 ms-1 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center transition-all shadow-sm group"
               >
                 <LogOut
                   size={16}

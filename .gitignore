@@ -107,3 +107,4 @@ run_retool_architect.bat
 !scripts/sync-state.mjs
 !scripts/build-desktop-win.mjs
 !scripts/guard-migrations.mjs
+!scripts/run-knip.mjs

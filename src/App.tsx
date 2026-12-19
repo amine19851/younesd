@@ -6,6 +6,7 @@ import { parseSettings } from './modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from './db/reconcile';
 import { Wifi, RefreshCw, Lock, ShoppingCart } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
+import { ModuleErrorBoundary } from './core/errors/ModuleErrorBoundary';
 import { POSErrorBoundary } from './modules/Sales/POS/components/POSErrorBoundary';
 import toast from 'react-hot-toast';
 import { CustomersAPI, ProductsAPI, getApiBase, apiFetch } from './api/client';
@@ -665,7 +666,15 @@ function App() {
                 isCashier && !['pos', 'dashboard'].includes(activeTab) ? 'pos' : activeTab;
               switch (effectiveTab) {
                 case 'dashboard':
-                  return <Dashboard lang={lang} setActiveTab={handleNavigate} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="dashboard"
+                      moduleName="لوحة التحكم"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Dashboard lang={lang} setActiveTab={handleNavigate} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'pos':
                   return (
                     <POSErrorBoundary>
@@ -673,23 +682,95 @@ function App() {
                     </POSErrorBoundary>
                   );
                 case 'treasury':
-                  return <Treasury lang={lang} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="treasury"
+                      moduleName="الخزينة"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Treasury lang={lang} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'expenses':
-                  return <Expenses />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="expenses"
+                      moduleName="المصاريف"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Expenses />
+                    </ModuleErrorBoundary>
+                  );
                 case 'assets':
-                  return <Assets />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="assets"
+                      moduleName="الأصول الثابتة"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Assets />
+                    </ModuleErrorBoundary>
+                  );
                 case 'loans':
-                  return <Loans />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="loans"
+                      moduleName="السلف"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Loans />
+                    </ModuleErrorBoundary>
+                  );
                 case 'inventory':
-                  return <Inventory lang={lang} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="inventory"
+                      moduleName="المخزون"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Inventory lang={lang} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'suppliers':
-                  return <Suppliers lang={lang} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="suppliers"
+                      moduleName="الموردين"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Suppliers lang={lang} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'customers':
-                  return <CustomersModule lang={lang} setActiveTab={handleNavigate} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="customers"
+                      moduleName="الزبائن"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <CustomersModule lang={lang} setActiveTab={handleNavigate} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'reports':
-                  return <Reports lang={lang} initialSubTab={reportsSubTab} />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="reports"
+                      moduleName="التقارير"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Reports lang={lang} initialSubTab={reportsSubTab} />
+                    </ModuleErrorBoundary>
+                  );
                 case 'settings':
-                  return <Settings />;
+                  return (
+                    <ModuleErrorBoundary
+                      key="settings"
+                      moduleName="الإعدادات"
+                      onBackToPos={() => handleNavigate('pos')}
+                    >
+                      <Settings />
+                    </ModuleErrorBoundary>
+                  );
                 default:
                   return (
                     <POSErrorBoundary>

@@ -21,7 +21,7 @@
     "format:check": "prettier --check .",
     "test:cov": "node -e \"const fs = require('fs'); fs.rmSync('coverage', { recursive: true, force: true });\" && vitest run --coverage --reporter=default --reporter=json --outputFile=coverage/vitest-report.json",
     "build:check": "vite build",
-    "deadcode": "knip",
+    "deadcode": "node scripts/run-knip.mjs",
     "audit:deps": "npm audit --audit-level=high",
     "check:all": "npm run typecheck && npm run typecheck:mobile && npm run lint && npm run format:check && npm run test:cov && npm run test:mobile && npm run build:check && npm run deadcode && npm run audit:deps",
     "check:security": "node scripts/check-security.mjs",

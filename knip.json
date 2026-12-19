@@ -1,11 +1,12 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
       "entry": [
         "src/App.tsx",
         "electron-db-helper.cjs",
         "electron-secret-helper.cjs",
+        "electron-ipc-auth-helper.cjs",
         "preload.js",
         "scripts/*.mjs"
       ],

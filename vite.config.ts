@@ -10,10 +10,25 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
+      workbox: {
+        globIgnores: [
+          '**/html2canvas-*.js',
+          '**/index.es-*.js',
+          '**/excel-*.js',
+          '**/jspdf*.js',
+          '**/pdf-*.js',
+          '**/importParser.worker-*.js',
+          '**/scanner-*.js',
+          '**/charts-*.js',
+          '**/AreaChart-*.js',
+        ],
+      },
       manifest: {
         name: 'Younes POS & ERP',
         short_name: 'Younes POS',
         description: 'تطبيق إدارة السوبرماركت والجرد الذكي',
+        lang: 'ar',
+        dir: 'rtl',
         theme_color: '#0f172a',
         background_color: '#f8fafc',
         display: 'standalone',
@@ -23,12 +38,19 @@ export default defineConfig({
             src: '/icons/icon-192.png',
             sizes: '192x192',
             type: 'image/png',
+            purpose: 'any',
           },
           {
             src: '/icons/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: '/icons/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       },
@@ -61,22 +83,19 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/')) {
             if (
-              id.includes('react') ||
-              id.includes('zustand') ||
-              id.includes('framer') ||
-              id.includes('lucide')
+              /\/node_modules\/(react|react-dom|scheduler|react-is|zustand|framer-motion|motion-dom|motion-utils|lucide-react)\//.test(
+                normalized
+              )
             ) {
               return 'vendor';
             }
-            if (id.includes('dexie')) return 'db';
-            if (id.includes('jspdf') || id.includes('pdfmake') || id.includes('html2pdf'))
-              return 'pdf';
-            if (id.includes('@e965/xlsx') || id.includes('xlsx')) return 'excel';
-            if (id.includes('html5-qrcode') || id.includes('zxing')) return 'scanner';
-            if (id.includes('recharts') || id.includes('d3-')) return 'charts';
-            if (id.includes('zod')) return 'utils';
+            if (/\/node_modules\/dexie/.test(normalized)) return 'db';
+            if (/\/node_modules\/(@e965\/xlsx|xlsx)\//.test(normalized)) return 'excel';
+            if (/\/node_modules\/(html5-qrcode|zxing)/.test(normalized)) return 'scanner';
+            if (/\/node_modules\/zod\//.test(normalized)) return 'utils';
           }
         },
       },
