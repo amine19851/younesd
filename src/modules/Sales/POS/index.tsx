@@ -68,53 +68,9 @@ import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
 
 import { uuid } from '../../../lib/uuid';
 import type { Supplier } from '../../../data/procurementTypes';
-
-const ClockDisplay = React.memo(function ClockDisplay() {
-  const [currentTime, setCurrentTime] = useState(new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  return (
-    <span
-      className="shrink-0 whitespace-nowrap text-slate-600 dark:text-slate-300 font-bold font-mono tabular-nums text-[13px] tracking-tight px-1"
-      dir="ltr"
-    >
-      {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
-    </span>
-  );
-});
-
-const isCustomer = (value: unknown): value is Customer => {
-  return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
-};
-
-const computeCustomerDebtAfterPayment = (customer: Customer, amountCents: number): Customer => {
-  const currentDebtCents =
-    customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-  let creditBalanceCents =
-    customer.creditBalanceCents ??
-    (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
-
-  let newDebtCents = currentDebtCents;
-  if (amountCents > currentDebtCents) {
-    creditBalanceCents += amountCents - currentDebtCents;
-    newDebtCents = 0;
-  } else {
-    newDebtCents -= amountCents;
-  }
-
-  return {
-    ...customer,
-    debt: newDebtCents / 100,
-    currentDebt: newDebtCents / 100,
-    currentDebtCents: newDebtCents,
-    creditBalance: creditBalanceCents / 100,
-    creditBalanceCents,
-  };
-};
+import { ClockDisplay } from './components/PosHeaderClock';
+import { computeCustomerDebtAfterPayment, isCustomer } from './utils/posCustomerMath';
+import { usePosShiftHandlers } from './hooks/usePosShiftHandlers';
 
 export default function POSModule({
   allowNegativeStock,
@@ -361,6 +317,20 @@ export default function POSModule({
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(() => posSounds.isMuted);
+
+  const { handleOpenShift, handleCloseShift } = usePosShiftHandlers({
+    cashierFullName: currentUser?.fullName || 'admin',
+    currentShift,
+    setCurrentShift,
+    isShiftOpening,
+    setIsShiftOpening,
+    setIsShiftOpenModalOpen,
+    isShiftClosing,
+    setIsShiftClosing,
+    setIsShiftCloseModalOpen,
+    setShiftCloseError,
+    setZReport,
+  });
 
   const handleToggleAudio = useCallback(() => {
     const nextMuted = posSounds.toggleMute();
@@ -1672,30 +1642,7 @@ export default function POSModule({
           if (isShiftOpening) return;
           setIsShiftOpenModalOpen(false);
         }}
-        onOpenShift={async cash => {
-          if (isShiftOpening) return;
-          setIsShiftOpening(true);
-          try {
-            const res = await ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash);
-            if (res?.ok) {
-              const openingCents = Math.round(cash * 100);
-              setCurrentShift({
-                id: res.shiftId as string,
-                cashier: currentUser?.fullName || 'admin',
-                openedAt: new Date().toISOString(),
-                openingCash: openingCents,
-                openingCashCents: openingCents,
-              });
-              setIsShiftOpenModalOpen(false);
-            } else {
-              notify.error('فشل فتح الوردية: ' + (res?.error || res?.code || 'خطأ غير معروف'));
-            }
-          } catch {
-            notify.error('حدث خطأ أثناء فتح الوردية');
-          } finally {
-            setIsShiftOpening(false);
-          }
-        }}
+        onOpenShift={handleOpenShift}
       />
       <ShiftCloseModal
         isOpen={isShiftCloseModalOpen}
@@ -1707,57 +1654,7 @@ export default function POSModule({
         shiftData={currentShift}
         serverError={shiftCloseError}
         isSubmitting={isShiftClosing}
-        onCloseShift={cash => {
-          if (!currentShift?.id || isShiftClosing) return;
-          setIsShiftClosing(true);
-          setShiftCloseError(null);
-          void (async () => {
-            try {
-              try {
-                const outboxMod = await import('../../../db/outbox');
-                if (typeof outboxMod.flushOutbox === 'function') {
-                  await outboxMod.flushOutbox();
-                }
-                if (typeof outboxMod.pendingCount === 'function') {
-                  const stillPending = await outboxMod.pendingCount();
-                  if (stillPending > 0) {
-                    const msg = `توجد ${stillPending} عمليات غير مزامنة في صندوق الإرسال. يرجى استعادة الاتصال أو مزامنتها قبل إغلاق الوردية لضمان دقة التقرير المالي (Z-Report).`;
-                    posSounds.playError();
-                    setShiftCloseError(msg);
-                    notify.error(msg);
-                    return;
-                  }
-                }
-              } catch {
-                // ignore if outbox is unavailable in restricted mocks
-              }
-
-              const res = await ShiftsAPI.closeShift(currentShift.id, cash);
-              if (res?.success && res.zReport) {
-                posSounds.playSuccess();
-                setZReport(res.zReport as ZReportData);
-                setCurrentShift(null);
-                setIsShiftCloseModalOpen(false);
-                setShiftCloseError(null);
-              } else {
-                posSounds.playError();
-                const errMsg = String(res?.error || res?.code || 'فشل إغلاق الوردية');
-                setShiftCloseError(errMsg);
-                notify.error('فشل إغلاق الوردية: ' + errMsg);
-              }
-            } catch (err: unknown) {
-              posSounds.playError();
-              const errObj = err as { payload?: { code?: unknown }; message?: unknown };
-              const errMsg = String(
-                errObj?.payload?.code || errObj?.message || 'فشل إغلاق الوردية'
-              );
-              setShiftCloseError(errMsg);
-              notify.error('فشل إغلاق الوردية: ' + errMsg);
-            } finally {
-              setIsShiftClosing(false);
-            }
-          })();
-        }}
+        onCloseShift={handleCloseShift}
       />
       <ZReportModal isOpen={!!zReport} onClose={() => setZReport(null)} zReport={zReport} />
       <OutboxManagerModal
