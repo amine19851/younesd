@@ -233,6 +233,12 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
     return { ok: false, code: 'PIN_REQUIRED' };
   }
 
+  // Pre-check owner eligibility BEFORE expensive Argon2 PIN verification
+  const ownerCheck = isActiveOwnerById(db, userId);
+  if (!ownerCheck.ok) {
+    return { ok: false, code: 'OWNER_INELIGIBLE' };
+  }
+
   const { checkLoginRateLimit, recordFailedAttempt, clearAttempts } = require('./loginThrottle');
 
   const throttleCheck = checkLoginRateLimit(db, userId, ip);
@@ -250,12 +256,6 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
 
   // Snapshot of credentials actually verified by Argon2
   const verifiedPinHash = pinCheck.verifiedPinHash;
-
-  // Pre-check owner eligibility (supports multi-owner shops by targeting explicit active admin userId)
-  const ownerCheck = isActiveOwnerById(db, userId);
-  if (!ownerCheck.ok) {
-    return { ok: false, code: 'OWNER_INELIGIBLE' };
-  }
 
   // Generate high-entropy 16-byte code in uppercase groups (REC-XXXX-XXXX-XXXX-XXXX)
   const raw = crypto.randomBytes(16).toString('hex').toUpperCase();

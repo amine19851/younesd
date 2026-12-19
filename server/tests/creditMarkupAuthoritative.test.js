@@ -448,6 +448,7 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
           idempotencyKey: 'CANCEL-' + idempotencyKey,
           reason: 'Customer dispute credit order',
           actor: 'admin',
+          reqUser: { id: 1, role: 'admin' },
         });
       })();
 

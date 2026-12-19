@@ -173,6 +173,15 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
           };
         }
         if (id === 'electron-updater') throw new Error('not installed');
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return {
+            assertAdminIpcSession: vi.fn(async () => ({
+              id: 1,
+              roleName: 'admin',
+              mustChangeCredentials: false,
+            })),
+          };
+        }
         if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
         return require(id);
       },
@@ -309,6 +318,15 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
         if (id === 'net') return busyNetMock;
         if (id === 'child_process') return { spawn: spawnSpy, execFileSync: vi.fn() };
         if (id === 'electron-updater') throw new Error('not installed');
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return {
+            assertAdminIpcSession: vi.fn(async () => ({
+              id: 1,
+              roleName: 'admin',
+              mustChangeCredentials: false,
+            })),
+          };
+        }
         if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
         return require(id);
       },
@@ -424,6 +442,15 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
           };
         }
         if (id === 'electron-updater') throw new Error('not installed');
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return {
+            assertAdminIpcSession: vi.fn(async () => ({
+              id: 1,
+              roleName: 'admin',
+              mustChangeCredentials: false,
+            })),
+          };
+        }
         if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
         return require(id);
       },
@@ -601,6 +628,15 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
           return { get: httpGetMock };
         }
         if (id === 'electron-updater') throw new Error('not installed');
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return {
+            assertAdminIpcSession: vi.fn(async () => ({
+              id: 1,
+              roleName: 'admin',
+              mustChangeCredentials: false,
+            })),
+          };
+        }
         if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
         return require(id);
       },

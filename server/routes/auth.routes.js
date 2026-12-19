@@ -10,12 +10,12 @@ const {
 
 const authRouter = Router();
 const { requirePermission } = require('../middleware/requirePermission');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const { publicUsersThrottle, publicOwnerThrottle } = require('../middleware/publicUsersThrottle');
 
 // P1-1: the full user directory is no longer public. It requires a session and
-// the same permission that already governs employee management.
-authRouter.get('/api/auth/users', requireAuth, (req, res) => {
+// manager/admin role governing employee management.
+authRouter.get('/api/auth/users', requireAuth, requireRole('admin', 'manager'), (req, res) => {
   const users = db.prepare('SELECT id, full_name FROM users WHERE is_active = 1').all();
   res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
 });
@@ -226,6 +226,7 @@ authRouter.post(
 
 authRouter.post(
   '/api/auth/recovery/enroll',
+  requireRole('admin'),
   requirePermission('auth:change_credentials'),
   async (req, res) => {
     try {

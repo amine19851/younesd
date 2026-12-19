@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 
@@ -13,10 +14,22 @@ const { mobileDeviceAuthLimiter } = require('../middleware/mobileDeviceThrottle'
 const {
   resolveDeviceFromRequest,
   touchDeviceLastSync,
+  findExistingOcrDraftByIdempotencyKey,
   savePendingOcrDraft,
   listPendingOcrDrafts,
   updatePendingOcrDraftStatus,
 } = require('../services/mobileDeviceService');
+
+const MAX_GHOST_IMAGE_BASE64_BYTES = 1_572_864;
+
+function hasTableColumn(dbInstance, tableName, columnName) {
+  try {
+    const cols = dbInstance.prepare(`PRAGMA table_info(${tableName})`).all();
+    return cols.some(c => c.name === columnName);
+  } catch {
+    return false;
+  }
+}
 
 let _io = null;
 const setIo = instance => {
@@ -118,6 +131,33 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
       return res.status(400).json({ success: false, error: 'No text or image provided' });
     }
 
+    const deviceId = req.mobileDevice?.device_id || req.headers['x-device-id'] || null;
+    const userId = req.user?.id ?? req.user?.uid ?? null;
+    const rawExplicitIdemKey = req.headers['x-idempotency-key'] || req.body?.idempotencyKey;
+    const explicitIdemKey =
+      typeof rawExplicitIdemKey === 'string' && rawExplicitIdemKey.trim()
+        ? rawExplicitIdemKey.trim().slice(0, 128)
+        : '';
+    const resolvedIdemKey =
+      explicitIdemKey ||
+      `auto:${crypto
+        .createHash('sha256')
+        .update(`${deviceId || ''}|${userId || ''}|${mimeType}|${text}|${imageBase64}`)
+        .digest('hex')}`;
+
+    const existingDraft = findExistingOcrDraftByIdempotencyKey(db, resolvedIdemKey, {
+      maxAgeSec: explicitIdemKey ? null : 300,
+    });
+    if (existingDraft) {
+      const emitPayload = { ...existingDraft.payload, draftId: existingDraft.id };
+      return res.json({
+        success: true,
+        draftId: existingDraft.id,
+        duplicate: true,
+        items: emitPayload,
+      });
+    }
+
     const enrichedDraft = imageBase64
       ? await ocrService.scanSupplierInvoice({
           image: imageBase64,
@@ -145,9 +185,10 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
     };
 
     const draftId = savePendingOcrDraft(db, {
-      deviceId: req.mobileDevice?.device_id || req.headers['x-device-id'] || null,
-      userId: req.user?.id ?? req.user?.uid ?? null,
+      deviceId,
+      userId,
       payload,
+      idempotencyKey: resolvedIdemKey,
     });
     const emitPayload = draftId ? { ...payload, draftId } : payload;
 
@@ -359,6 +400,35 @@ router.post('/ghost-items', mobileDeviceAuthLimiter, requireGhostItemPostAuth, (
     if (!cleanBarcode) {
       return res.status(400).json({ error: 'barcode is required' });
     }
+    const cleanImageBase64 =
+      typeof imageBase64 === 'string' && imageBase64.trim() ? imageBase64.trim() : null;
+    if (
+      cleanImageBase64 &&
+      Buffer.byteLength(cleanImageBase64, 'utf8') > MAX_GHOST_IMAGE_BASE64_BYTES
+    ) {
+      return res.status(413).json({
+        error: 'Image exceeds maximum allowed size (1.5MB)',
+        code: 'GHOST_IMAGE_TOO_LARGE',
+      });
+    }
+    const rawEventId =
+      req.headers['x-idempotency-key'] || req.body?.event_id || req.body?.eventId || '';
+    const cleanEventId =
+      typeof rawEventId === 'string' && rawEventId.trim() ? rawEventId.trim().slice(0, 128) : null;
+    const hasEventIdCol = hasTableColumn(db, 'ghost_items', 'event_id');
+    if (cleanEventId && hasEventIdCol) {
+      const existing = db
+        .prepare('SELECT id, barcode, status FROM ghost_items WHERE event_id = ? LIMIT 1')
+        .get(cleanEventId);
+      if (existing) {
+        return res.json({
+          id: existing.id,
+          barcode: existing.barcode,
+          status: existing.status,
+          duplicate: true,
+        });
+      }
+    }
     const devId = req.mobileDevice?.device_id || req.body?.device_id || null;
     const cleanPriceCents =
       typeof suggestedPriceCents === 'number' &&
@@ -372,24 +442,59 @@ router.post('/ghost-items', mobileDeviceAuthLimiter, requireGhostItemPostAuth, (
       countedQuantity >= 0
         ? Number(countedQuantity.toFixed(3))
         : null;
-    const stmt = db.prepare(
-      `INSERT INTO ghost_items (
-         barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, createdAt
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const info = stmt.run(
-      cleanBarcode,
-      imageBase64 || null,
-      devId,
-      typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null,
-      typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : null,
-      typeof suggestedName === 'string' && suggestedName.trim()
-        ? suggestedName.trim().slice(0, 160)
-        : null,
-      cleanPriceCents,
-      cleanQty,
-      createdAt || new Date().toISOString()
-    );
+    const info = hasEventIdCol
+      ? db
+          .prepare(
+            `INSERT OR IGNORE INTO ghost_items (
+               barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, createdAt, event_id
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            cleanBarcode,
+            cleanImageBase64,
+            devId,
+            typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null,
+            typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : null,
+            typeof suggestedName === 'string' && suggestedName.trim()
+              ? suggestedName.trim().slice(0, 160)
+              : null,
+            cleanPriceCents,
+            cleanQty,
+            createdAt || new Date().toISOString(),
+            cleanEventId
+          )
+      : db
+          .prepare(
+            `INSERT INTO ghost_items (
+               barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, createdAt
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            cleanBarcode,
+            cleanImageBase64,
+            devId,
+            typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null,
+            typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : null,
+            typeof suggestedName === 'string' && suggestedName.trim()
+              ? suggestedName.trim().slice(0, 160)
+              : null,
+            cleanPriceCents,
+            cleanQty,
+            createdAt || new Date().toISOString()
+          );
+    if (hasEventIdCol && cleanEventId && info.changes === 0) {
+      const existing = db
+        .prepare('SELECT id, barcode, status FROM ghost_items WHERE event_id = ? LIMIT 1')
+        .get(cleanEventId);
+      if (existing) {
+        return res.json({
+          id: existing.id,
+          barcode: existing.barcode,
+          status: existing.status,
+          duplicate: true,
+        });
+      }
+    }
     res.json({ id: info.lastInsertRowid, barcode: cleanBarcode, status: 'pending' });
   } catch (err) {
     sendInternalError(res, err, 'phoneRoutes /ghost-items');

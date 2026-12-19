@@ -219,7 +219,7 @@ const {
 const { mergeProducts, MergeError } = require('../services/productMergeService');
 
 // 1. Get all settings
-router.get('/settings', (req, res) => {
+router.get('/settings', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const role = typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name;
     const isAdminOrManager = role === 'admin' || role === 'manager';

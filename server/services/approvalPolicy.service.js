@@ -55,9 +55,9 @@ function resolveActorUserId(actor) {
  * `code = 'SELF_APPROVAL_FORBIDDEN'` when the actor is the user who created the
  * original document and is not privileged.
  *
- * A document with no recorded creator (a legacy row, or a test fixture) cannot be
- * self-approved by definition, so the reversal is allowed and the missing creator is
- * reported in the result for the caller to seal into the audit trail.
+ * A document with no recorded creator (a legacy row or unknown origin) cannot be
+ * verified as belonging to a different user, so non-privileged actors (cashiers)
+ * are rejected fail-closed and must ask a manager or admin to approve it.
  */
 function assertDistinctApprover({ actor, creatorId, action = 'reversal' } = {}) {
   const approverId = resolveActorUserId(actor);
@@ -67,7 +67,23 @@ function assertDistinctApprover({ actor, creatorId, action = 'reversal' } = {}) 
     return { allowed: true, exempt: true, approverId, creatorId: creator, action };
   }
 
-  if (approverId !== null && creator !== null && approverId === creator) {
+  if (approverId === null || creator === null) {
+    const err = new Error(
+      `Cannot verify creator of the original document for ${action}. Ask a manager or admin to approve it.`
+    );
+    err.status = 403;
+    err.statusCode = 403;
+    err.code = SELF_APPROVAL_FORBIDDEN;
+    err.details = {
+      approverId,
+      creatorId: creator,
+      action,
+      reason: 'CREATOR_UNKNOWN_SUPERVISOR_REQUIRED',
+    };
+    throw err;
+  }
+
+  if (approverId === creator) {
     const err = new Error(
       `This user created the original document and cannot approve their own ${action}. Ask another user or a manager to perform it.`
     );

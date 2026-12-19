@@ -384,9 +384,33 @@ function processGhostItemEvent(event, payload, eventCreatedAt) {
     typeof payload?.imageBase64 === 'string' && payload.imageBase64.trim()
       ? payload.imageBase64.trim()
       : null;
+  if (imageBase64 && Buffer.byteLength(imageBase64, 'utf8') > 1_572_864) {
+    throw new Error('ghost_item imageBase64 exceeds 1.5MB limit');
+  }
   const createdAtIso = new Date(eventCreatedAt * 1000).toISOString();
+  const cleanEventId =
+    typeof event.event_id === 'string' && event.event_id.trim()
+      ? event.event_id.trim().slice(0, 128)
+      : null;
 
-  if (hasColumn(db, 'ghost_items', 'suggested_name')) {
+  if (hasColumn(db, 'ghost_items', 'suggested_name') && hasColumn(db, 'ghost_items', 'event_id')) {
+    db.prepare(
+      `INSERT OR IGNORE INTO ghost_items (
+         barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, status, createdAt, event_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(
+      barcode,
+      imageBase64,
+      event.device_id,
+      sessionId,
+      notes,
+      suggestedName,
+      suggestedPriceCents,
+      countedQuantity,
+      createdAtIso,
+      cleanEventId
+    );
+  } else if (hasColumn(db, 'ghost_items', 'suggested_name')) {
     db.prepare(
       `INSERT INTO ghost_items (
          barcode, imageBase64, device_id, session_id, notes, suggested_name, suggested_price_cents, counted_quantity, status, createdAt

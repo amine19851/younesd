@@ -107,9 +107,20 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
         }
       }
 
+      const rawCreatorId = req.user?.id ?? req.user?.uid ?? null;
+      const parsedCreatorId =
+        rawCreatorId !== null && Number.isInteger(Number(rawCreatorId))
+          ? Number(rawCreatorId)
+          : null;
+      const creatorUserId =
+        parsedCreatorId !== null &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(parsedCreatorId)
+          ? parsedCreatorId
+          : null;
+
       db.prepare(
-        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents, cashier_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         resolvedOrderType,
@@ -117,8 +128,9 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
         legacyAmountWhole,
         'open',
         details,
-        JSON.stringify({ createdBy: cashier }),
-        totalCents
+        JSON.stringify({ createdBy: cashier, userId: creatorUserId }),
+        totalCents,
+        creatorUserId
       );
 
       if (idempotencyKey) {

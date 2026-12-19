@@ -143,13 +143,22 @@ describe('P1-6: no self-approval on money reversals', () => {
       }
     });
 
-    it('is inert when the creator is unknown (legacy documents)', () => {
-      const verdict = assertDistinctApprover({
-        actor: { id: 5, role: 'cashier' },
+    it('fails closed for non-privileged actors when creator is unknown, while exempting managers', () => {
+      expect(() =>
+        assertDistinctApprover({
+          actor: { id: 5, role: 'cashier' },
+          creatorId: null,
+        })
+      ).toThrow(expect.objectContaining({ code: SELF_APPROVAL_FORBIDDEN, status: 403 }));
+      expect(() => assertDistinctApprover({})).toThrow(
+        expect.objectContaining({ code: SELF_APPROVAL_FORBIDDEN, status: 403 })
+      );
+      const mgrVerdict = assertDistinctApprover({
+        actor: { id: 5, role: 'manager' },
         creatorId: null,
       });
-      expect(verdict.approverId).toBe(5);
-      expect(() => assertDistinctApprover({})).not.toThrow();
+      expect(mgrVerdict.allowed).toBe(true);
+      expect(mgrVerdict.exempt).toBe(true);
     });
   });
 

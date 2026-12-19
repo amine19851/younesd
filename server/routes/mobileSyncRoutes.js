@@ -1,5 +1,4 @@
 const express = require('express');
-const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
@@ -47,10 +46,11 @@ function flushPendingSyncEvents() {
 }
 
 function resolveMobileReadOrUserAuth(req, res) {
+  const hasTokenHeader = Boolean(req.headers['x-device-token']);
   const hasDeviceHints = Boolean(
-    req.query?.device_id || req.headers['x-device-id'] || req.headers['x-device-token']
+    req.query?.device_id || req.headers['x-device-id'] || hasTokenHeader
   );
-  if (hasDeviceHints) {
+  if (hasTokenHeader || (!req.user && hasDeviceHints)) {
     const auth = resolveDeviceFromRequest(db, req);
     if (!auth.ok) {
       res.status(auth.status).json({
@@ -347,7 +347,7 @@ router.post(
 
       const transaction = db.transaction(eventsList => {
         for (const ev of eventsList) {
-          const eventId = ev.event_id || ev.id || crypto.randomUUID();
+          const eventId = String(ev.event_id ?? ev.id).trim();
           const createdAt = ev.created_at || Math.floor(Date.now() / 1000);
           const info = insertEvent.run(
             eventId,
@@ -1270,7 +1270,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     const device_id = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
     const hasTokenHeader = Boolean(req.headers['x-device-token']);
     let verifiedDevice = false;
-    if (device_id || hasTokenHeader) {
+    if (hasTokenHeader || (!req.user && device_id)) {
       const auth = resolveDeviceFromRequest(db, req);
       if (!auth.ok) {
         return res.status(auth.status).json({

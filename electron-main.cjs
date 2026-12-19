@@ -10,6 +10,7 @@ const {
   getOrCreateDesktopJwtSecret,
   getOrCreateDesktopAuditChainKey,
 } = require('./electron-secret-helper.cjs');
+const { assertAdminIpcSession } = require('./electron-ipc-auth-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
@@ -666,9 +667,25 @@ function appendDesktopSecurityEvent(eventType, details = {}) {
   }
 }
 
+async function requireAdminIpcSession(event, channel) {
+  try {
+    return await assertAdminIpcSession(event, {
+      backendPort: BACKEND_PORT,
+      httpModule: http,
+    });
+  } catch (err) {
+    appendDesktopSecurityEvent('ipc_admin_auth_rejected', {
+      channel,
+      code: err?.code || 'IPC_ADMIN_AUTH_FAILED',
+    });
+    throw err;
+  }
+}
+
 if (ipcMain && typeof ipcMain.handle === 'function') {
   ipcMain.handle('dialog:select-backup-file', async event => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    await requireAdminIpcSession(event, 'dialog:select-backup-file');
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'اختر ملف النسخة الاحتياطية لاستعادتها',
       filters: [
@@ -687,6 +704,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
   ipcMain.handle('dialog:select-backup-directory', async event => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    await requireAdminIpcSession(event, 'dialog:select-backup-directory');
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'اختر مجلد حفظ النسخ الاحتياطية الخارجية (USB / سحابة متزامنة / NAS)',
       properties: ['openDirectory', 'createDirectory'],
@@ -697,6 +715,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
   ipcMain.handle('database:restore', async (event, backupFilePath, options = {}) => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    await requireAdminIpcSession(event, 'database:restore');
     if (!backupFilePath || typeof backupFilePath !== 'string') {
       throw new Error('مسار ملف النسخة الاحتياطية غير صالح');
     }
@@ -821,6 +840,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     if (!isTrustedIpcSender(event)) {
       throw new Error('Unauthorized IPC sender');
     }
+    await requireAdminIpcSession(event, 'system:set-network-config');
     const allowLan = Boolean(config && config.allowLan);
     const restartBackend = config?.restartBackend !== false;
     const cfgPath = path.join(app.getPath('userData'), 'network-config.json');

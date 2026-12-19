@@ -471,6 +471,16 @@ process.on('uncaughtException', e => {
 });
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 
+function resolveServerBindHost(envObj = process.env) {
+  if (envObj?.HOST && String(envObj.HOST).trim()) {
+    return String(envObj.HOST).trim();
+  }
+  if (String(envObj?.SUPERPOS_ALLOW_LAN || '') === '1') {
+    return '0.0.0.0';
+  }
+  return envObj?.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0';
+}
+
 if (process.env.NODE_ENV !== 'test') {
   // P1-5: refuse to serve money endpoints on a database whose sealed ledger
   // table is missing (production), warn everywhere else.
@@ -481,7 +491,7 @@ if (process.env.NODE_ENV !== 'test') {
   require('./services/auditLog.service').assertChainIntact(db);
   auditChainWatch = require('./services/auditLog.service').startChainIntegrityWatch(db);
 
-  const HOST = process.env.HOST || '0.0.0.0';
+  const HOST = resolveServerBindHost(process.env);
   server.listen(PORT, HOST, () => {
     console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
     backupScheduleTimer = initAutoBackupSchedule();
@@ -562,4 +572,11 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-module.exports = { app, server, db, centralErrorHandler, buildHealthPayload };
+module.exports = {
+  app,
+  server,
+  db,
+  centralErrorHandler,
+  buildHealthPayload,
+  resolveServerBindHost,
+};
