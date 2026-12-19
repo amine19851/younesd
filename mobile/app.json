@@ -19,6 +19,7 @@
     "android": {
       "package": "com.younespos.mobile",
       "versionCode": 3,
+      "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "backgroundColor": "#4F46E5",
@@ -63,6 +64,44 @@
           "backgroundColor": "#4F46E5",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "IBMPlexSansArabic",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/IBMPlexSansArabic-Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./assets/fonts/IBMPlexSansArabic-Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./assets/fonts/IBMPlexSansArabic-SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/IBMPlexSansArabic-Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/IBMPlexSansArabic-Regular.ttf",
+              "./assets/fonts/IBMPlexSansArabic-Medium.ttf",
+              "./assets/fonts/IBMPlexSansArabic-SemiBold.ttf",
+              "./assets/fonts/IBMPlexSansArabic-Bold.ttf"
+            ]
+          }
         }
       ],
       "expo-secure-store",
