@@ -15,7 +15,6 @@ import {
   QrCode,
   AlertTriangle,
   Edit3,
-  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -36,39 +35,18 @@ import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
 import type { Product } from '../../../shared/types';
 import { openPurchaseInvoiceForNegativeStock } from '../utils/negativeStockPurchaseDraft';
-
-function isStaleMobileCountError(err: unknown): err is { message?: string } {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { status?: unknown; payload?: { code?: unknown } | null };
-  return e.status === 409 && e.payload?.code === 'STALE_MOBILE_COUNT';
-}
-
-function computeProductStatus(totalStock: number, minStock?: number): string {
-  const threshold = minStock != null && minStock > 0 ? minStock : 10;
-  return totalStock <= 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
-}
-
-function formatDzdFromCents(cents: number): string {
-  const dinars = cents / 100;
-  return `${dinars.toLocaleString('en-US', { maximumFractionDigits: 2 })} دج`;
-}
-
-function generateDefaultDeviceId(): string {
-  const bytes = new Uint8Array(3);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-    return `device-expo-${hex}`;
-  }
-  return `device-expo-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
-}
-
-function formatCountdown(secondsRemaining: number): string {
-  const clamped = Math.max(0, Math.floor(secondsRemaining));
-  const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
-  const secs = String(clamped % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
-}
+import {
+  isStaleMobileCountError,
+  computeProductStatus,
+  formatDzdFromCents,
+  generateDefaultDeviceId,
+  formatCountdown,
+} from './mobileAudit/mobileAuditUtils';
+import { MobileFailedEventsTab, MobileGhostItemsTab } from './mobileAudit/MobileGhostAndFailedTabs';
+import {
+  MobileProductEditsTab,
+  MobileTransfersTab,
+} from './mobileAudit/MobileWarehouseApprovalTabs';
 
 export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [counts, setCounts] = useState<PendingMobileCount[]>([]);
@@ -1853,330 +1831,53 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       )}
 
       {activeTab === 'ghosts' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
-          {ghostItems.length === 0 ? (
-            <p className="text-center text-slate-500 text-sm py-8">
-              لا توجد أصناف مجهولة معلقة من الهاتف حالياً
-            </p>
-          ) : (
-            ghostItems.map(ghost => (
-              <div
-                key={ghost.id}
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3">
-                  {ghost.imageBase64 && (
-                    <img
-                      src={ghost.imageBase64}
-                      alt={ghost.suggested_name || ghost.barcode}
-                      className="w-14 h-14 object-cover rounded-lg border"
-                    />
-                  )}
-                  <div>
-                    <div className="font-bold text-slate-800 dark:text-slate-100">
-                      {ghost.suggested_name || 'صنف غير معروف'}
-                    </div>
-                    <div className="text-xs font-mono text-slate-500" dir="ltr">
-                      {ghost.barcode}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {ghost.device_name || ghost.device_id || 'جهاز جوال'}
-                      {ghost.counted_quantity != null ? ` • الكمية: ${ghost.counted_quantity}` : ''}
-                      {ghost.suggested_price_cents != null
-                        ? ` • السعر المقترح: ${formatDzdFromCents(ghost.suggested_price_cents)}`
-                        : ''}
-                      {ghost.notes ? ` • ملاحظة: ${ghost.notes}` : ''}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="معرف منتج للربط (ID)"
-                    value={ghostLinkTargetMap[ghost.id] || ''}
-                    onChange={e =>
-                      setGhostLinkTargetMap(prev => ({ ...prev, [ghost.id]: e.target.value }))
-                    }
-                    className="w-36 px-2.5 py-1.5 border rounded-lg text-xs dark:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleResolveGhost(ghost, 'link')}
-                    disabled={processingId === `ghost-${ghost.id}`}
-                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold"
-                  >
-                    ربط بصنف
-                  </button>
-                  <input
-                    type="text"
-                    placeholder={ghost.suggested_name || 'اسم المنتج الجديد'}
-                    value={ghostCreateNameMap[ghost.id] ?? ghost.suggested_name ?? ''}
-                    onChange={e =>
-                      setGhostCreateNameMap(prev => ({ ...prev, [ghost.id]: e.target.value }))
-                    }
-                    className="w-40 px-2.5 py-1.5 border rounded-lg text-xs dark:bg-slate-800"
-                  />
-                  <input
-                    type="number"
-                    placeholder="السعر (دج)"
-                    value={ghostCreatePriceMap[ghost.id] || ''}
-                    onChange={e =>
-                      setGhostCreatePriceMap(prev => ({ ...prev, [ghost.id]: e.target.value }))
-                    }
-                    className="w-24 px-2.5 py-1.5 border rounded-lg text-xs dark:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleResolveGhost(ghost, 'create')}
-                    disabled={processingId === `ghost-${ghost.id}`}
-                    className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold"
-                  >
-                    إنشاء منتج
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleResolveGhost(ghost, 'dismiss')}
-                    disabled={processingId === `ghost-${ghost.id}`}
-                    className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold"
-                  >
-                    تجاهل
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+        <MobileGhostItemsTab
+          ghostItems={ghostItems}
+          processingId={processingId}
+          ghostLinkTargetMap={ghostLinkTargetMap}
+          setGhostLinkTargetMap={setGhostLinkTargetMap}
+          ghostCreateNameMap={ghostCreateNameMap}
+          setGhostCreateNameMap={setGhostCreateNameMap}
+          ghostCreatePriceMap={ghostCreatePriceMap}
+          setGhostCreatePriceMap={setGhostCreatePriceMap}
+          onResolveGhost={handleResolveGhost}
+        />
       )}
 
       {activeTab === 'failed' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
-          {failedEvents.length === 0 ? (
-            <p className="text-center text-slate-500 text-sm py-8">
-              لا توجد أحداث مزامنة فاشلة حالياً
-            </p>
-          ) : (
-            failedEvents.map(ev => (
-              <div
-                key={ev.event_id}
-                className="p-4 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/30 dark:bg-rose-950/20 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div>
-                  <div className="text-xs font-mono text-slate-500" dir="ltr">
-                    {ev.event_id} • {ev.entity_id || '-'}
-                  </div>
-                  <div className="text-sm font-bold text-rose-700 dark:text-rose-400">
-                    {ev.error_message || 'SYNC_EVENT_FAILED'}
-                  </div>
-                  <div className="text-xs text-slate-500">{ev.device_name || ev.device_id}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleFailedEventAction(ev.event_id, 'retry')}
-                    disabled={processingId === ev.event_id}
-                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    إعادة المحاولة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleFailedEventAction(ev.event_id, 'dismiss')}
-                    disabled={processingId === ev.event_id}
-                    className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold"
-                  >
-                    إغلاق الحدث
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+        <MobileFailedEventsTab
+          failedEvents={failedEvents}
+          processingId={processingId}
+          onFailedEventAction={handleFailedEventAction}
+        />
       )}
 
       {activeTab === 'transfers' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
-          {pendingTransfers.length === 0 ? (
-            <p className="text-center text-slate-500 text-sm py-8">
-              لا توجد طلبات تحويل معلقة من الهاتف حالياً
-            </p>
-          ) : (
-            pendingTransfers.map(tr => {
-              const busy = processingId === `trf-${tr.id}`;
-              const fromLabel = tr.from_location === 'warehouse' ? 'المستودع' : 'المحل';
-              const toLabel = tr.to_location === 'warehouse' ? 'المستودع' : 'المحل';
-              return (
-                <div
-                  key={tr.id}
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-slate-800 dark:text-slate-100">
-                        {tr.product_name || tr.barcode || `#${tr.product_id ?? tr.id}`}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 text-xs font-bold">
-                        {fromLabel} ← {toLabel}
-                      </span>
-                      {tr.is_stale_hint && (
-                        <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-bold">
-                          تغير رصيد المصدر (عند المسح: {tr.baseline_source_stock ?? '-'} • الآن:{' '}
-                          {tr.current_source_stock ?? '-'})
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {tr.device_name || tr.device_id}
-                      {tr.barcode ? ` • [${tr.barcode}]` : ''}
-                      {tr.notes ? ` • ${tr.notes}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="any"
-                      value={transferQtyInputs[tr.id] ?? String(tr.requested_quantity)}
-                      onChange={e =>
-                        setTransferQtyInputs(prev => ({ ...prev, [tr.id]: e.target.value }))
-                      }
-                      className="w-24 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-bold bg-white dark:bg-slate-800"
-                    />
-                    {Array.isArray(tr.available_batches) && tr.available_batches.length > 0 && (
-                      <select
-                        value={transferBatchInputs[tr.id] ?? tr.batch_number ?? ''}
-                        onChange={e =>
-                          setTransferBatchInputs(prev => ({ ...prev, [tr.id]: e.target.value }))
-                        }
-                        className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs bg-white dark:bg-slate-800"
-                      >
-                        <option value="">FEFO تلقائي (الساري أولاً)</option>
-                        {tr.available_batches.map(b => (
-                          <option key={b.batchNumber} value={b.batchNumber}>
-                            {b.batchNumber} ({b.expiryDate})
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleApproveTransfer(tr)}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
-                    >
-                      اعتماد التحويل
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleRejectTransfer(tr.id)}
-                      className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
-                    >
-                      رفض
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+        <MobileTransfersTab
+          pendingTransfers={pendingTransfers}
+          processingId={processingId}
+          transferQtyInputs={transferQtyInputs}
+          setTransferQtyInputs={setTransferQtyInputs}
+          transferBatchInputs={transferBatchInputs}
+          setTransferBatchInputs={setTransferBatchInputs}
+          onApproveTransfer={handleApproveTransfer}
+          onRejectTransfer={handleRejectTransfer}
+        />
       )}
 
       {activeTab === 'product_edits' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
-          {pendingProductEdits.length === 0 ? (
-            <p className="text-center text-slate-500 text-sm py-8">
-              لا توجد طلبات تعديل سعر أو باركود معلقة حالياً
-            </p>
-          ) : (
-            pendingProductEdits.map(ed => {
-              const busy = processingId === `edit-${ed.id}`;
-              const currentSell =
-                ed.current_sell_price_cents != null
-                  ? formatDzdFromCents(ed.current_sell_price_cents)
-                  : '-';
-              const proposedSellDefault =
-                ed.proposed_sell_price_cents != null
-                  ? String(ed.proposed_sell_price_cents / 100)
-                  : '';
-              const proposedWholesaleDefault =
-                ed.proposed_wholesale_price_cents != null
-                  ? String(ed.proposed_wholesale_price_cents / 100)
-                  : '';
-              return (
-                <div
-                  key={ed.id}
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="font-bold text-slate-800 dark:text-slate-100">
-                      {ed.product_name || ed.barcode || `#${ed.product_id ?? ed.id}`}
-                    </div>
-                    <div className="text-xs text-slate-500 flex flex-wrap gap-2">
-                      <span>البيع الحالي: {currentSell}</span>
-                      {ed.current_buy_price_cents != null && (
-                        <span>• الشراء: {formatDzdFromCents(ed.current_buy_price_cents)}</span>
-                      )}
-                      {ed.proposed_additional_barcode && (
-                        <span className="font-mono text-indigo-600 dark:text-indigo-400">
-                          • باركود إضافي: {ed.proposed_additional_barcode}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="سعر البيع (دج)"
-                      value={editSellInputs[ed.id] ?? proposedSellDefault}
-                      onChange={e =>
-                        setEditSellInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
-                      }
-                      className="w-28 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
-                    />
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="سعر الجملة (دج)"
-                      value={editWholesaleInputs[ed.id] ?? proposedWholesaleDefault}
-                      onChange={e =>
-                        setEditWholesaleInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
-                      }
-                      className="w-28 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
-                    />
-                    <input
-                      type="text"
-                      placeholder="باركود بديل"
-                      value={editBarcodeInputs[ed.id] ?? (ed.proposed_additional_barcode || '')}
-                      onChange={e =>
-                        setEditBarcodeInputs(prev => ({ ...prev, [ed.id]: e.target.value }))
-                      }
-                      className="w-36 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-mono bg-white dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleApproveProductEdit(ed)}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
-                    >
-                      اعتماد التعديل
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleRejectProductEdit(ed.id)}
-                      className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
-                    >
-                      رفض
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+        <MobileProductEditsTab
+          pendingProductEdits={pendingProductEdits}
+          processingId={processingId}
+          editSellInputs={editSellInputs}
+          setEditSellInputs={setEditSellInputs}
+          editWholesaleInputs={editWholesaleInputs}
+          setEditWholesaleInputs={setEditWholesaleInputs}
+          editBarcodeInputs={editBarcodeInputs}
+          setEditBarcodeInputs={setEditBarcodeInputs}
+          onApproveProductEdit={handleApproveProductEdit}
+          onRejectProductEdit={handleRejectProductEdit}
+        />
       )}
     </div>
   );

@@ -32,6 +32,9 @@ import { BarcodeScannerModal } from '../../../shared/components/BarcodeScannerMo
 import { posSounds } from '../../../shared/utils/audioUtils';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { Modal } from '../../../shared/components/Modal';
+import { StockTransferTab } from './stockOps/StockTransferTab';
+import { StockLedgerTab, type StockLedgerRow } from './stockOps/StockLedgerTab';
+import { StockValuationTab, type StockValuationData } from './stockOps/StockValuationTab';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -65,29 +68,9 @@ type AdjustmentHistoryRow = {
   created_at: string;
 };
 
-type LedgerRow = {
-  id: string | number;
-  posting_date: string;
-  productName: string;
-  productBarcode: string;
-  location: 'shop' | 'warehouse' | string;
-  qty_change: number;
-  valuation_rate: number;
-  voucher_type: string;
-  voucher_ref?: string | null;
-};
+type LedgerRow = StockLedgerRow;
 
-type ValuationData = {
-  totalValue: number;
-  totalRetailValue?: number;
-  expectedProfit?: number;
-  marginPercent?: number;
-  totalQty: number;
-  categoryBreakdown: Record<
-    string,
-    { qty: number; value: number; retailValue?: number; profit?: number }
-  >;
-};
+type ValuationData = StockValuationData;
 
 type ParsedScrapDetails = {
   productName?: string;
@@ -1203,399 +1186,45 @@ export function StockOperations() {
 
       {/* Tab: Internal Transfer (Warehouse <-> Shop) */}
       {activeTab === 'transfer' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-3xl mx-auto space-y-6">
-          <div>
-            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-              نقل بضاعة بين المستودع والمحل (Stock Transfer)
-            </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              تحويل الكميات والدفعات السارية أولاً (FEFO) دون إنشاء أي قيد محاسبي مالي في الدفتر.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setTransferFromLoc('warehouse')}
-              className={`py-2.5 px-4 rounded-xl border text-sm font-bold transition-colors ${
-                transferFromLoc === 'warehouse'
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              من المستودع ← إلى المحل
-            </button>
-            <button
-              type="button"
-              onClick={() => setTransferFromLoc('shop')}
-              className={`py-2.5 px-4 rounded-xl border text-sm font-bold transition-colors ${
-                transferFromLoc === 'shop'
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              من المحل ← إلى المستودع
-            </button>
-          </div>
-
-          <div className="relative">
-            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-              اختيار المنتج
-            </label>
-            <div className="relative">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
-              <input
-                type="text"
-                placeholder="ابحث باسم المنتج أو الباركود للتحويل..."
-                value={transferSearch}
-                onChange={e => {
-                  setTransferSearch(e.target.value);
-                  setTransferProductId(null);
-                }}
-                className="w-full pl-4 pr-10 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100"
-              />
-            </div>
-            {transferSearch && !transferProductId && (
-              <div className="mt-2 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden max-h-56 overflow-y-auto bg-white dark:bg-slate-900 shadow-lg">
-                {filteredTransferProducts.map((p: Product) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setTransferProductId(p.id);
-                      setTransferSearch(p.name);
-                      setTransferBatchNo('');
-                      setTransferIdemKey(uuid());
-                    }}
-                    className="w-full p-3 text-right hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 last:border-0"
-                  >
-                    <span className="font-bold text-slate-800 dark:text-slate-100">{p.name}</span>
-                    <span className="text-xs font-mono text-slate-500">
-                      محل: {p.shopStock} | مستودع: {p.warehouseStock}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {selectedTransferProduct && (
-            <form onSubmit={handleTransferSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm">
-                <div>
-                  <span className="text-slate-500 block text-xs">رصيد المستودع الحالي</span>
-                  <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
-                    {selectedTransferProduct.warehouseStock}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-xs">رصيد المحل الحالي</span>
-                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                    {selectedTransferProduct.shopStock}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                    الكمية المحولة
-                  </label>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    required
-                    value={transferQty}
-                    onChange={e => setTransferQty(e.target.value)}
-                    placeholder="أدخل الكمية"
-                    className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                    رقم الدفعة (اختياري)
-                  </label>
-                  <input
-                    type="text"
-                    value={transferBatchNo}
-                    onChange={e => setTransferBatchNo(e.target.value)}
-                    placeholder="تلقائي (FEFO الساري أولاً)"
-                    className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  ملاحظة التحويل (اختياري)
-                </label>
-                <input
-                  type="text"
-                  value={transferReason}
-                  onChange={e => setTransferReason(e.target.value)}
-                  placeholder="تغذية واجهة المحل / سحب للمستودع"
-                  className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isTransferSubmitting}
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-colors disabled:opacity-60"
-              >
-                {isTransferSubmitting ? 'جاري التنفيذ...' : 'تأكيد التحويل الداخلي'}
-              </button>
-            </form>
-          )}
-        </div>
+        <StockTransferTab
+          transferFromLoc={transferFromLoc}
+          setTransferFromLoc={setTransferFromLoc}
+          transferSearch={transferSearch}
+          setTransferSearch={setTransferSearch}
+          transferProductId={transferProductId}
+          setTransferProductId={setTransferProductId}
+          filteredTransferProducts={filteredTransferProducts}
+          selectedTransferProduct={selectedTransferProduct}
+          transferQty={transferQty}
+          setTransferQty={setTransferQty}
+          transferBatchNo={transferBatchNo}
+          setTransferBatchNo={setTransferBatchNo}
+          transferReason={transferReason}
+          setTransferReason={setTransferReason}
+          setTransferIdemKey={setTransferIdemKey}
+          isTransferSubmitting={isTransferSubmitting}
+          onTransferSubmit={handleTransferSubmit}
+        />
       )}
 
       {/* Tab 3: Stock Ledger Log */}
       {activeTab === 'ledger' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-5xl mx-auto space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-                دفتر قيود المخزن (Stock Ledger)
-              </h2>
-              <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
-                سجل تفصيلي تاريخي لجميع حركات المنتجات (المبيعات، الشراء، والتسويات).
-              </p>
-            </div>
-            <button
-              onClick={fetchLedger}
-              disabled={isLedgerLoading}
-              className="p-2 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-50 transition-all"
-              title="تحديث البيانات"
-            >
-              <RefreshCw className={`w-5 h-5 ${isLedgerLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-
-          <div className="relative">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-5 h-5" />
-            <input
-              type="text"
-              placeholder="تصفية الجدول باسم المنتج أو الباركود..."
-              className="w-full pl-4 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
-              value={ledgerFilter}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLedgerFilter(e.target.value)}
-            />
-          </div>
-
-          {isLedgerLoading ? (
-            <div className="py-20 text-center text-slate-400 dark:text-slate-500">
-              جاري تحميل سجل الحركة...
-            </div>
-          ) : ledgerEntries.length > 0 ? (
-            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-              <table className="w-full text-right border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 text-xs border-b border-slate-200 dark:border-slate-700 font-bold uppercase tracking-wider">
-                    <th className="p-3">التاريخ والوقت</th>
-                    <th className="p-3">المنتج</th>
-                    <th className="p-3 text-center">الموقع</th>
-                    <th className="p-3 text-center">كمية الحركة</th>
-                    <th className="p-3 text-center">سعر التكلفة</th>
-                    <th className="p-3 text-center">نوع الحركة</th>
-                    <th className="p-3 text-center">المرجع</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                  {ledgerEntries
-                    .filter(
-                      (row: LedgerRow) =>
-                        row.productName?.includes(ledgerFilter) ||
-                        row.productBarcode?.includes(ledgerFilter) ||
-                        row.voucher_type?.includes(ledgerFilter)
-                    )
-                    .map((entry: LedgerRow) => (
-                      <tr key={entry.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="p-3 text-xs text-slate-500 dark:text-slate-400 font-mono">
-                          {new Date(entry.posting_date).toLocaleString('ar-DZ')}
-                        </td>
-                        <td className="p-3">
-                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
-                            {entry.productName}
-                          </span>
-                          <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
-                            {entry.productBarcode}
-                          </span>
-                        </td>
-                        <td className="p-3 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-xs font-bold ${
-                              entry.location === 'shop'
-                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                                : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                            }`}
-                          >
-                            {entry.location === 'shop' ? 'محل' : 'مخزن'}
-                          </span>
-                        </td>
-                        <td
-                          className={`p-3 text-center font-bold font-mono ${
-                            entry.qty_change > 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          }`}
-                        >
-                          {entry.qty_change > 0 ? `+${entry.qty_change}` : entry.qty_change}
-                        </td>
-                        <td className="p-3 text-center font-mono text-slate-700 dark:text-slate-300">
-                          {entry.valuation_rate.toLocaleString()} دج
-                        </td>
-                        <td className="p-3 text-center">
-                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            {entry.voucher_type}
-                          </span>
-                        </td>
-                        <td className="p-3 text-center font-mono text-xs text-slate-400 dark:text-slate-500">
-                          {entry.voucher_ref || '-'}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="text-center py-20 text-slate-400 dark:text-slate-500">
-              لا توجد حركات مسجلة في المخزن حالياً.
-            </div>
-          )}
-        </div>
+        <StockLedgerTab
+          ledgerEntries={ledgerEntries}
+          isLedgerLoading={isLedgerLoading}
+          ledgerFilter={ledgerFilter}
+          setLedgerFilter={setLedgerFilter}
+          onRefreshLedger={fetchLedger}
+        />
       )}
 
       {/* Tab 4: Inventory Valuation Report */}
       {activeTab === 'valuation' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-                تقرير تقييم المخزون المالي
-              </h2>
-              <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
-                تقرير فوري يوضح إجمالي حجم المخزون وقيمته المالية على مستوى الفئات والمحل.
-              </p>
-            </div>
-            <button
-              onClick={fetchValuation}
-              disabled={isValuationLoading}
-              className="p-2 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-50 transition-all"
-            >
-              <RefreshCw className={`w-5 h-5 ${isValuationLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-
-          {isValuationLoading ? (
-            <div className="py-20 text-center text-slate-400 dark:text-slate-500">
-              جاري احتساب قيم المخازن والمنتجات...
-            </div>
-          ) : valuationData ? (
-            <div className="space-y-6">
-              {/* Summary Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
-                    إجمالي كمية المخزون
-                  </span>
-                  <span className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 mt-2 block font-mono">
-                    {Number(valuationData.totalQty ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-slate-500 dark:text-slate-400">
-                      حبة
-                    </span>
-                  </span>
-                </div>
-                <div className="bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-indigo-500 dark:text-indigo-400 block">
-                    رأس المال المجمد (التكلفة)
-                  </span>
-                  <span className="text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 mt-2 block font-mono">
-                    {Number(valuationData.totalValue ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-indigo-500 dark:text-indigo-400">
-                      دج
-                    </span>
-                  </span>
-                </div>
-                <div className="bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 block">
-                    القيمة البيعية المتوقعة
-                  </span>
-                  <span className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-2 block font-mono">
-                    {Number(
-                      valuationData.totalRetailValue ?? valuationData.totalValue ?? 0
-                    ).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                      دج
-                    </span>
-                  </span>
-                </div>
-                <div className="bg-amber-50/50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/40 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 block">
-                    الربح الإجمالي المتوقع
-                  </span>
-                  <span className="text-2xl font-extrabold text-amber-700 dark:text-amber-300 mt-2 block font-mono">
-                    {Number(valuationData.expectedProfit ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-amber-600 dark:text-amber-400">دج</span>
-                  </span>
-                  {valuationData.marginPercent !== undefined && (
-                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 mt-1 block">
-                      الهامش: {valuationData.marginPercent}%
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Category breakdown */}
-              <div className="border border-slate-100 dark:border-slate-800 rounded-2xl p-6 bg-slate-50/30 dark:bg-slate-800/30">
-                <h3 className="font-bold text-slate-800 dark:text-slate-100 mb-4">
-                  توزيع قيمة المخزون حسب الفئات
-                </h3>
-                <div className="space-y-4">
-                  {(
-                    Object.entries(valuationData.categoryBreakdown || {}) as Array<
-                      [
-                        string,
-                        { qty: number; value: number; retailValue?: number; profit?: number },
-                      ]
-                    >
-                  ).map(([category, stats]) => {
-                    const totalVal = Number(valuationData.totalValue ?? 0);
-                    const statsValue = Number(stats?.value ?? 0);
-                    const statsQty = Number(stats?.qty ?? 0);
-                    const pct = totalVal > 0 ? (statsValue / totalVal) * 100 : 0;
-                    return (
-                      <div key={category} className="space-y-1.5">
-                        <div className="flex justify-between text-sm">
-                          <span className="font-bold text-slate-700 dark:text-slate-300">
-                            {category}
-                          </span>
-                          <span className="text-slate-500 dark:text-slate-400 font-mono">
-                            {statsQty} حبة | تكلفة: {statsValue.toLocaleString()} دج
-                            {stats.retailValue !== undefined &&
-                              ` | بيع: ${stats.retailValue.toLocaleString()} دج`}{' '}
-                            ({pct.toFixed(1)}%)
-                          </span>
-                        </div>
-                        <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
-                          <div
-                            className="bg-indigo-600 h-full rounded-full transition-all duration-500"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="text-center py-20 text-slate-400 dark:text-slate-500">
-              لا تتوفر بيانات حالياً. اضغط تحديث للبدء.
-            </div>
-          )}
-        </div>
+        <StockValuationTab
+          valuationData={valuationData}
+          isValuationLoading={isValuationLoading}
+          onRefreshValuation={fetchValuation}
+        />
       )}
       <BarcodeScannerModal
         isOpen={isCameraScannerOpen}

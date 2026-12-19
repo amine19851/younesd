@@ -1,12 +1,11 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle, Camera } from 'lucide-react';
+import { X, Sparkles, Plus, Trash2, Loader2, AlertTriangle, Camera } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
 import type { Product, ProductPackTier } from '../../../shared/types';
 import { ProductsAPI, AiAPI } from '../../../api/client';
-import { UnifiedCameraCapture } from '../../../shared/components/ocr/UnifiedCameraCapture';
 import { optimizeOcrImage } from '../../../shared/utils/imageOptimizer';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
@@ -17,38 +16,17 @@ import {
   getAllProductBarcodes,
   toProductMetadata,
 } from '../../../shared/utils/scaleBarcode';
+import { compressImageFile } from '../../../utils/imageCompression';
 import {
-  compressImageFile,
-  getBase64SizeInBytes,
-  formatBytesArabic,
-} from '../../../utils/imageCompression';
-
-type ProductFormData = {
-  name: string;
-  barcode: string;
-  additionalBarcodes: string[];
-  packTiers: ProductPackTier[];
-  taxRatePct: string;
-  category: string;
-  unitType: string;
-  unitsPerPack: number;
-  wholesaleBarcode: string;
-  buyPrice: number | string;
-  buyPriceCarton: number | string;
-  sellPrice: number | string;
-  creditPrice: number | string;
-  wholesalePrice: number | string;
-  semiWholesalePrice: number | string;
-  shopStock: number;
-  warehouseStock: number;
-  minStock: number;
-  expiryDate: string;
-  batchNo: string;
-  imageUrl: string;
-  isComposite: boolean;
-  components: Array<{ productId: string | number; quantity: number }>;
-  allowNegativeStock: boolean;
-};
+  FieldLabel,
+  MarginBadge,
+  PriceField,
+  type ProductFormData,
+} from './productForm/ProductFormPrimitives';
+import {
+  ProductOcrCaptureModal,
+  ProductStockAndImageSection,
+} from './productForm/ProductStockAndImageSection';
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../constants';
@@ -63,97 +41,6 @@ const UNIT_TYPES = [
   { value: 'kilo', label: 'كيلو' },
   { value: 'liter', label: 'لتر' },
 ];
-
-// ─── Margin badge ──────────────────────────────────────────────────────────────
-
-const MarginBadge = ({ buyPrice, sellPrice }: { buyPrice: number; sellPrice: number }) => {
-  if (!buyPrice || !sellPrice || buyPrice <= 0) return null;
-  const margin = ((sellPrice - buyPrice) / buyPrice) * 100;
-  const isNeg = margin < 0;
-  const color = isNeg
-    ? 'bg-red-100 text-red-600 border-red-200'
-    : margin < 10
-      ? 'bg-orange-100 text-orange-600 border-orange-200'
-      : margin < 30
-        ? 'bg-yellow-100 text-yellow-700 border-yellow-200'
-        : 'bg-emerald-100 text-emerald-700 border-emerald-200';
-
-  return (
-    <motion.span
-      key={Math.round(margin)}
-      initial={{ scale: 0.85, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
-      className={`inline-flex items-center gap-1 border text-xs font-bold px-2.5 py-1 rounded-full ${color}`}
-    >
-      {isNeg ? '▼' : '▲'} {Math.abs(margin).toFixed(1)}% هامش
-    </motion.span>
-  );
-};
-
-// ─── Shared input components ───────────────────────────────────────────────────
-
-const FieldLabel = ({
-  children,
-  required,
-  optional,
-}: {
-  children: React.ReactNode;
-  required?: boolean;
-  optional?: boolean;
-}) => (
-  <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-    {children}
-    {required && <span className="text-rose-500 mr-1">*</span>}
-    {optional && (
-      <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 mr-1">
-        (اختياري)
-      </span>
-    )}
-  </label>
-);
-
-const PriceField = ({
-  value,
-  onChange,
-  onFocus,
-  onMouseUp,
-  onBlur,
-  required,
-  className = '',
-}: {
-  value: number | string;
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  onFocus: (e: React.FocusEvent<HTMLInputElement>) => void;
-  onMouseUp: (e: React.MouseEvent<HTMLInputElement>) => void;
-  onBlur?: () => void;
-  required?: boolean;
-  className?: string;
-}) => (
-  <div className="relative">
-    <input
-      type="text"
-      inputMode="decimal"
-      required={required}
-      value={value}
-      onChange={onChange}
-      onFocus={onFocus}
-      onMouseUp={onMouseUp}
-      onBlur={onBlur}
-      className={[
-        'w-full px-4 py-2.5 pe-14 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-sm',
-        'outline-none transition-all duration-200',
-        'focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:shadow-sm',
-        'font-semibold',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    />
-    <span className="absolute end-0 top-0 bottom-0 flex items-center px-3 text-xs font-bold text-slate-400 dark:text-slate-400 border-s border-slate-200 dark:border-slate-700 rounded-e-xl bg-slate-50 dark:bg-slate-800 pointer-events-none">
-      دج
-    </span>
-  </div>
-);
 
 // ─── Main component ────────────────────────────────────────────────────────────
 
@@ -1728,250 +1615,23 @@ export function ProductForm({
                 </div>
 
                 {/* ── Section 4: المخزون ── */}
-                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
-                    <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center text-sm font-black">
-                      4
-                    </div>
-                    <h3 className="font-bold text-slate-800 dark:text-slate-100">المخزون</h3>
-                  </div>
-
-                  {/* مؤشر المخزون */}
-                  <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700">
-                    <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                      إجمالي المخزون
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <motion.span
-                        key={computedTotalStock}
-                        initial={{ scale: 0.8, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="font-bold text-lg text-slate-800 dark:text-slate-100"
-                      >
-                        {computedTotalStock.toLocaleString('en-US')}
-                      </motion.span>
-                      {stockStatusPreview === 'negative' && (
-                        <span className="px-2 py-1 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-lg">
-                          مخزون بالسالب
-                        </span>
-                      )}
-                      {stockStatusPreview === 'out' && (
-                        <span className="px-2 py-1 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg">
-                          نفد
-                        </span>
-                      )}
-                      {stockStatusPreview === 'low' && (
-                        <span className="px-2 py-1 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-bold rounded-lg">
-                          منخفض
-                        </span>
-                      )}
-                      {stockStatusPreview === 'good' && (
-                        <span className="px-2 py-1 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg">
-                          متوفر
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <FieldLabel required>مخزون المحل</FieldLabel>
-                      <input
-                        type="number"
-                        required
-                        disabled={!!productId || formData.isComposite}
-                        value={formData.shopStock}
-                        onFocus={selectNumericInputOnFocus}
-                        onMouseUp={keepNumericSelectionOnMouseUp}
-                        onChange={e =>
-                          setFormData({ ...formData, shopStock: Number(e.target.value) })
-                        }
-                        className={[
-                          'w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
-                          productId
-                            ? 'bg-slate-100 dark:bg-slate-850 text-slate-500 dark:text-slate-500 border-slate-200 dark:border-slate-700 cursor-not-allowed'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
-                        ].join(' ')}
-                        title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel optional>مخزون المخزن</FieldLabel>
-                      <input
-                        type="number"
-                        disabled={!!productId || formData.isComposite}
-                        value={formData.warehouseStock}
-                        onFocus={selectNumericInputOnFocus}
-                        onMouseUp={keepNumericSelectionOnMouseUp}
-                        onChange={e =>
-                          setFormData({ ...formData, warehouseStock: Number(e.target.value) })
-                        }
-                        className={[
-                          'w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
-                          productId
-                            ? 'bg-slate-100 dark:bg-slate-850 text-slate-500 dark:text-slate-500 border-slate-200 dark:border-slate-700 cursor-not-allowed'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
-                        ].join(' ')}
-                        title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
-                      />
-                    </div>
-                  </div>
-
-                  {productId && (
-                    <div className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-xs">
-                      <span className="text-amber-800 dark:text-amber-300 font-medium">
-                        تعديل أرصدة المخزون يتم رسمياً عبر عمليات الجرد والتسوية لضمان دقة الدفاتر.
-                      </span>
-                      {onOpenStockOperations && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenStockOperations(productId)}
-                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold rounded-lg transition-all flex items-center gap-1 shrink-0 shadow-sm"
-                        >
-                          تسوية الرصيد ↗
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  <div>
-                    <FieldLabel>حد التنبيه (أدنى مستوى)</FieldLabel>
-                    <input
-                      type="number"
-                      value={formData.minStock}
-                      onFocus={selectNumericInputOnFocus}
-                      onMouseUp={keepNumericSelectionOnMouseUp}
-                      onChange={e => setFormData({ ...formData, minStock: Number(e.target.value) })}
-                      className="w-full px-4 py-2.5 bg-amber-50/50 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-amber-800 dark:text-amber-300 text-sm"
-                    />
-                  </div>
-
-                  {/* السماح بالبيع بالسالب على مستوى المنتج */}
-                  <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-1.5">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        id="product-allow-negative-stock"
-                        type="checkbox"
-                        checked={Boolean(formData.allowNegativeStock)}
-                        onChange={e =>
-                          setFormData({ ...formData, allowNegativeStock: e.target.checked })
-                        }
-                        className="w-4 h-4 mt-0.5 text-amber-600 rounded border-slate-300 dark:border-slate-600"
-                      />
-                      <div className="flex-1">
-                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
-                          السماح بالبيع بالسالب لهذا المنتج
-                        </span>
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {negativeStockMode === 'off'
-                            ? 'ملاحظة: السياسة العامة في الإعدادات مغلقة حالياً، سيُفعّل هذا الإذن عند اختيار وضع «حسب المنتج».'
-                            : negativeStockMode === 'global'
-                              ? 'الوضع العام مفعّل حالياً لجميع الأصناف — حفظ هذا الخيار يُبقي الإذن جاهزاً لوضع «حسب المنتج».'
-                              : 'مفعّل على وضع «حسب المنتج» في إعدادات المتجر.'}
-                        </span>
-                        {negativeStockBlockFefo && formData.expiryDate && (
-                          <span className="block text-[11px] text-amber-700 dark:text-amber-300 font-bold mt-0.5">
-                            تنبيه: الأصناف ذات دفعات الصلاحية (FEFO) تبقى محمية حسب سياسة المتجر.
-                          </span>
-                        )}
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* صورة المنتج */}
-                  <div>
-                    <FieldLabel optional>صورة المنتج</FieldLabel>
-                    <div className="space-y-3">
-                      <div className="flex gap-2 items-center">
-                        <input
-                          type="text"
-                          value={formData.imageUrl}
-                          onChange={e => setFormData({ ...formData, imageUrl: e.target.value })}
-                          placeholder="رابط الصورة (URL) أو ارفع ملف..."
-                          className="flex-1 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all font-mono"
-                        />
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/*"
-                          onChange={handleImageFileChange}
-                          className="hidden"
-                          id="product-image-upload"
-                          data-testid="product-image-upload"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={isCompressingImage}
-                          className="px-3 py-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0 disabled:opacity-50"
-                          title="رفع صورة من الجهاز"
-                          aria-label="رفع صورة من الجهاز"
-                        >
-                          {isCompressingImage ? (
-                            <>
-                              <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
-                              <span>جاري الضغط...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Upload className="w-4 h-4" />
-                              <span>رفع</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {formData.imageUrl && (
-                        <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
-                          <img
-                            src={formData.imageUrl}
-                            alt="معاينة صورة المنتج"
-                            className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
-                            onError={e => {
-                              (e.target as HTMLImageElement).style.display = 'none';
-                            }}
-                          />
-                          <div className="flex-1 min-w-0">
-                            {formData.imageUrl.startsWith('data:') ? (
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                                    صورة محلية مضغوطة
-                                  </span>
-                                  {compressionStats && compressionStats.savingsPercentage > 0 && (
-                                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded">
-                                      وفر {compressionStats.savingsPercentage}%
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  الحجم المخزن:{' '}
-                                  {formatBytesArabic(getBase64SizeInBytes(formData.imageUrl))}
-                                </p>
-                              </div>
-                            ) : (
-                              <p
-                                className="text-xs text-slate-500 dark:text-slate-400 truncate"
-                                dir="ltr"
-                              >
-                                {formData.imageUrl}
-                              </p>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={handleClearImage}
-                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors shrink-0"
-                            title="حذف الصورة"
-                            aria-label="حذف الصورة"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                <ProductStockAndImageSection
+                  productId={productId}
+                  formData={formData}
+                  setFormData={setFormData}
+                  computedTotalStock={computedTotalStock}
+                  stockStatusPreview={stockStatusPreview}
+                  negativeStockMode={negativeStockMode}
+                  negativeStockBlockFefo={negativeStockBlockFefo}
+                  onOpenStockOperations={onOpenStockOperations}
+                  selectNumericInputOnFocus={selectNumericInputOnFocus}
+                  keepNumericSelectionOnMouseUp={keepNumericSelectionOnMouseUp}
+                  fileInputRef={fileInputRef}
+                  isCompressingImage={isCompressingImage}
+                  compressionStats={compressionStats}
+                  onImageFileChange={handleImageFileChange}
+                  onClearImage={handleClearImage}
+                />
               </div>
             </div>
           </form>
@@ -2010,42 +1670,11 @@ export function ProductForm({
         </motion.div>
 
         {showOcrCapture && (
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
-            dir="rtl"
-          >
-            <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-                <h3 className="font-black text-slate-800 dark:text-slate-100 text-base">
-                  {ocrCaptureMode === 'expiry'
-                    ? 'مسح تاريخ الصلاحية ورقم الدفعة (OCR)'
-                    : 'مسح عبوة المنتج بالذكاء الاصطناعي (OCR)'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowOcrCapture(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <UnifiedCameraCapture
-                onCapture={handleOcrProductCapture}
-                onCancel={() => setShowOcrCapture(false)}
-                title={
-                  ocrCaptureMode === 'expiry'
-                    ? 'تصوير تاريخ الانتهاء (EXP / DLUO)'
-                    : 'تصوير عبوة المنتج أو ملصق الباركود'
-                }
-                description={
-                  ocrCaptureMode === 'expiry'
-                    ? 'وجه الكاميرا نحو منطقة تاريخ انتهاء الصلاحية ورقم الدفعة فقط'
-                    : 'وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً'
-                }
-                acceptPdf={false}
-              />
-            </div>
-          </div>
+          <ProductOcrCaptureModal
+            ocrCaptureMode={ocrCaptureMode}
+            onCapture={handleOcrProductCapture}
+            onClose={() => setShowOcrCapture(false)}
+          />
         )}
       </div>
     </AnimatePresence>
