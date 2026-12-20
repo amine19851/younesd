@@ -1,6 +1,11 @@
 import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radii, Space } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
@@ -16,19 +21,43 @@ const TONE_ICONS: Record<ToastTone, AppIconName> = {
   danger: 'error',
 };
 
+/**
+ * Top-anchored, tap-to-dismiss ToastHost using a single persistent Animated.View
+ * (zero Reanimated entering/exiting layout unmount animations) so rapid 320ms
+ * barcode scans never trigger Fabric C++ ShadowTree races and never cover bottom action docks.
+ */
 export function ToastHost() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
   const toast = useOutboxUiStore(s => s.toast);
   const dismissToast = useOutboxUiStore(s => s.dismissToast);
 
+  const opacity = useSharedValue(0);
+  const translateY = useSharedValue(-16);
+
   useEffect(() => {
-    if (!toast) return;
+    cancelAnimation(opacity);
+    cancelAnimation(translateY);
+    if (!toast) {
+      opacity.set(0);
+      translateY.set(-16);
+      return;
+    }
+    opacity.set(0);
+    translateY.set(-12);
+    opacity.set(withTiming(1, { duration: 150 }));
+    translateY.set(withTiming(0, { duration: 160 }));
+
     const timer = setTimeout(() => {
       dismissToast(toast.id);
     }, toast.durationMs);
     return () => clearTimeout(timer);
-  }, [toast, dismissToast]);
+  }, [toast, dismissToast, opacity, translateY]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
 
   if (!toast) return null;
 
@@ -64,40 +93,41 @@ export function ToastHost() {
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.host, { bottom: Math.max(insets.bottom, 12) + 74 }]}
+      style={[styles.host, { top: Math.max(insets.top, 8) + 8 }]}
     >
-      <Animated.View
-        key={toast.id}
-        entering={FadeInDown.duration(200)}
-        exiting={FadeOutDown.duration(180)}
-        style={[
-          styles.toast,
-          {
-            flexDirection: RTL_ROW,
-            backgroundColor: c.bg,
-            borderColor: c.border,
-            shadowColor: palette.shadowColor,
-          },
-        ]}
-      >
-        <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
-        <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
-          {toast.message}
-        </AppText>
-        {toast.actionLabel && toast.onAction ? (
-          <Pressable
-            onPress={() => {
-              const fn = toast.onAction;
-              dismissToast(toast.id);
-              fn?.();
-            }}
-            style={[styles.actionBtn, { backgroundColor: c.accent }]}
-          >
-            <AppText variant="micro" tone="inverse">
-              {toast.actionLabel}
-            </AppText>
-          </Pressable>
-        ) : null}
+      <Animated.View style={[styles.toastWrap, animStyle]}>
+        <Pressable
+          accessibilityRole="alert"
+          onPress={() => dismissToast(toast.id)}
+          style={[
+            styles.toast,
+            {
+              flexDirection: RTL_ROW,
+              backgroundColor: c.bg,
+              borderColor: c.border,
+              shadowColor: palette.shadowColor,
+            },
+          ]}
+        >
+          <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
+          <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
+            {toast.message}
+          </AppText>
+          {toast.actionLabel && toast.onAction ? (
+            <Pressable
+              onPress={() => {
+                const fn = toast.onAction;
+                dismissToast(toast.id);
+                fn?.();
+              }}
+              style={[styles.actionBtn, { backgroundColor: c.accent }]}
+            >
+              <AppText variant="micro" tone="inverse">
+                {toast.actionLabel}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </Pressable>
       </Animated.View>
     </View>
   );
@@ -110,6 +140,9 @@ const styles = StyleSheet.create({
     right: Space.md,
     zIndex: 999,
     alignItems: 'center',
+  },
+  toastWrap: {
+    width: '100%',
   },
   toast: {
     width: '100%',

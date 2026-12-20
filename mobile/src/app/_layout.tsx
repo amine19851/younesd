@@ -10,6 +10,7 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { AppErrorBoundary } from '@/components/error-boundary';
 import { ToastHost } from '@/ui';
+import { preloadAndroidIconFont } from '@/ui/AppIcon';
 import { useAppPalette } from '../hooks/useAppPalette';
 import { useSettingsStore } from '../store/settingsStore';
 import { useCatalogStore } from '../store/catalogStore';
@@ -143,6 +144,7 @@ export default function TabLayout() {
     });
 
     const boot = async () => {
+      void preloadAndroidIconFont();
       const token = await useSettingsStore.getState().hydrateSecureToken();
       await Promise.all([
         useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
