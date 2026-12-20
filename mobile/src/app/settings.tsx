@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -10,12 +10,16 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Camera, CameraView } from 'expo-camera';
 import { Radii, Space } from '@/constants/typography';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
+import { discoverMovedLanServer } from '@/services/lanDiscovery';
 import {
   exchangePairingCode,
+  fetchMobileExpiringBatches,
+  fetchMobilePurchaseOrders,
   pullMobileConfig,
   verifyDeviceConnection,
 } from '@/services/syncService';
@@ -32,11 +36,15 @@ import {
   StatusBadge,
 } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { normalizeServerOriginUrl, parseMobileQrPayload } from '@/utils/pairingQr';
 import { RTL_ROW } from '@/utils/rtl';
 import { isSafeMobileTransportUrl } from '@/utils/transportSecurity';
 
 export default function SettingsScreen() {
   const palette = useAppPalette();
+  const router = useRouter();
+  const { autoScanQr } = useLocalSearchParams<{ autoScanQr?: string }>();
+  const autoScanHandledRef = useRef(false);
   const {
     serverUrl,
     apiToken,
@@ -69,6 +77,7 @@ export default function SettingsScreen() {
 
   const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [isDiscoveringLan, setIsDiscoveringLan] = useState(false);
 
   // QR Pairing Scanner Modal (keeps `cameraActive` contract checked by mobileWaveM2WarehouseAndFefo.test.ts)
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
@@ -83,7 +92,9 @@ export default function SettingsScreen() {
     apiToken?: string;
     deviceId?: string;
   }) => {
-    const finalUrl = (customSettings?.serverUrl ?? url).trim().replace(/\/+$/, '');
+    const rawUrl = (customSettings?.serverUrl ?? url).trim();
+    const normalizedOrigin = rawUrl ? normalizeServerOriginUrl(rawUrl) : '';
+    const finalUrl = (normalizedOrigin || rawUrl).replace(/\/+$/, '');
     const finalToken = (customSettings?.apiToken ?? token).trim();
     const finalDevId = (customSettings?.deviceId ?? devId).trim() || ensureUniqueDeviceId();
 
@@ -170,7 +181,7 @@ export default function SettingsScreen() {
     }
   };
 
-  const openQrScanner = async () => {
+  const openQrScanner = useCallback(async () => {
     try {
       const { status: camStatus } = await Camera.requestCameraPermissionsAsync();
       if (camStatus !== 'granted') {
@@ -185,139 +196,174 @@ export default function SettingsScreen() {
     } catch {
       showMobileToast({ message: 'تعذر فتح الكاميرا على هذا الجهاز.', tone: 'danger' });
     }
+  }, []);
+
+  useEffect(() => {
+    if (autoScanQr === '1' && !autoScanHandledRef.current) {
+      autoScanHandledRef.current = true;
+      router.setParams({ autoScanQr: undefined });
+      void openQrScanner();
+    }
+  }, [autoScanQr, openQrScanner, router]);
+
+  const handleDiscoverLanServer = async () => {
+    if (isDiscoveringLan || isTesting) return;
+    setIsDiscoveringLan(true);
+    setStatus({ text: 'جاري البحث السريع عن عنوان الحاسوب الجديد على شبكة Wi-Fi...', isError: false });
+    try {
+      const res = await discoverMovedLanServer({
+        previousServerUrl: url || serverUrl,
+        apiToken: token || apiToken,
+        deviceId: devId || deviceId,
+        ignoreCooldown: true,
+      });
+      if (res.found && res.serverUrl) {
+        setUrl(null);
+        triggerHaptic('success');
+        setStatus({
+          text: `✅ تم العثور على الحاسوب وتحديث الرابط تلقائياً إلى ${res.serverUrl}`,
+          isError: false,
+        });
+        showMobileToast({
+          message: `تم تحديث عنوان الحاسوب تلقائياً إلى ${res.serverUrl}`,
+          tone: 'success',
+        });
+        void pullMobileConfig({ serverUrl: res.serverUrl });
+      } else {
+        triggerHaptic('warning');
+        setStatus({
+          text: 'لم يُعثر على الخادم على الشبكة الفرعية — تأكد أن الحاسوب مفتوح وأن Wi-Fi (LAN) مفعّل.',
+          isError: true,
+        });
+      }
+    } finally {
+      setIsDiscoveringLan(false);
+    }
   };
 
   const handleQrScanned = async ({ data }: { data: string }) => {
     if (qrLockRef.current) return;
     qrLockRef.current = true;
     setIsQrScannerOpen(false);
-    const raw = (data || '').trim();
-    if (!raw) return;
+    const parsedQr = parseMobileQrPayload(data);
 
-    try {
-      if (raw.startsWith('{')) {
-        const parsed = JSON.parse(raw) as {
-          serverUrl?: string;
-          url?: string;
-          deviceId?: string;
-          device_id?: string;
-          token?: string;
-          apiToken?: string;
-          pairingCode?: string;
-          pairing_code?: string;
-        };
-        const resolvedUrl = (parsed.serverUrl || parsed.url || '').trim().replace(/\/+$/, '');
-        const resolvedDevId = (parsed.deviceId || parsed.device_id || '').trim();
-        const resolvedToken = (parsed.token || parsed.apiToken || '').trim();
-        const resolvedPairingCode = (parsed.pairingCode || parsed.pairing_code || '').trim();
+    if (parsedQr.kind === 'rejected') {
+      triggerHaptic('warning');
+      setStatus({ text: parsedQr.message, isError: true });
+      showMobileToast({ message: parsedQr.message, tone: 'warning', durationMs: 4200 });
+      return;
+    }
 
-        if (resolvedUrl && resolvedPairingCode) {
-          if (!isSafeMobileTransportUrl(resolvedUrl)) {
-            setStatus({
-              text: 'تم رفض رمز الاقتران: الرابط غير آمن (HTTP خارج الشبكة المحلية).',
-              isError: true,
-            });
-            return;
-          }
-          setIsTesting(true);
-          setStatus({ text: 'جاري استبدال رمز الاقتران المؤقت برمز دائم...', isError: false });
-          try {
-            const exRes = await exchangePairingCode({
-              serverUrl: resolvedUrl,
-              pairingCode: resolvedPairingCode,
-            });
-            if (!exRes.ok || !exRes.token) {
-              setStatus({ text: exRes.message, isError: true });
-              triggerHaptic('error');
-              return;
-            }
-            const saved = handleSave({
-              serverUrl: resolvedUrl,
-              deviceId: exRes.deviceId || resolvedDevId || ensureUniqueDeviceId(),
-              apiToken: exRes.token,
-            });
-            if (!saved) return;
+    if (parsedQr.kind === 'server_url_only') {
+      handleSave({ serverUrl: parsedQr.serverUrl });
+      showMobileToast({
+        message: `تم تحديث رابط الخادم إلى ${parsedQr.serverUrl}`,
+        tone: 'info',
+      });
+      return;
+    }
 
-            setStatus({ text: 'تم الاقتران! جاري سحب الكتالوج للعمل أوفلاين...', isError: false });
-            const pullRes = await useCatalogStore
-              .getState()
-              .pullCatalog(resolvedUrl, exRes.token, exRes.deviceId || '', { fullSync: true });
-            void pullMobileConfig();
-            triggerHaptic('success');
-            if (pullRes.success) {
-              setStatus({
-                text: `تم الاقتران بنجاح وتحميل ${pullRes.count} صنف للعمل بدون إنترنت.`,
-                isError: false,
-              });
-              showMobileToast({
-                message: `تم ربط الهاتف وسحب ${pullRes.count} صنف بنجاح`,
-                tone: 'success',
-              });
-            } else {
-              setStatus({
-                text: `تم الاقتران بنجاح، لكن تعذر سحب الكتالوج الآن (${pullRes.error || 'خطأ شبكة'}).`,
-                isError: true,
-              });
-            }
-          } finally {
-            setIsTesting(false);
-          }
+    if (parsedQr.kind === 'pairing_v2') {
+      setIsTesting(true);
+      setStatus({ text: 'جاري استبدال رمز الاقتران المؤقت برمز دائم...', isError: false });
+      try {
+        const exRes = await exchangePairingCode({
+          serverUrl: parsedQr.serverUrl,
+          pairingCode: parsedQr.pairingCode,
+          ...(parsedQr.deviceId ? { deviceId: parsedQr.deviceId } : {}),
+          ...(parsedQr.deviceName ? { deviceName: parsedQr.deviceName } : {}),
+        });
+        if (!exRes.ok || !exRes.token) {
+          setStatus({ text: exRes.message, isError: true });
+          triggerHaptic('error');
           return;
         }
-
-        if (!resolvedUrl || !resolvedToken || !resolvedDevId) {
-          showMobileToast({ message: 'رمز QR غير مكتمل.', tone: 'warning' });
-          return;
-        }
-
+        const finalDevId = exRes.deviceId || parsedQr.deviceId || ensureUniqueDeviceId();
         const saved = handleSave({
-          serverUrl: resolvedUrl,
-          deviceId: resolvedDevId,
-          apiToken: resolvedToken,
+          serverUrl: parsedQr.serverUrl,
+          deviceId: finalDevId,
+          apiToken: exRes.token,
         });
         if (!saved) return;
 
-        setIsTesting(true);
-        try {
-          const verifyRes = await verifyDeviceConnection({
-            serverUrl: resolvedUrl,
-            deviceId: resolvedDevId,
-            apiToken: resolvedToken,
+        setStatus({ text: 'تم الاقتران! جاري سحب الكتالوج وبيانات المستودع أوفلاين...', isError: false });
+        const [pullRes] = await Promise.all([
+          useCatalogStore
+            .getState()
+            .pullCatalog(parsedQr.serverUrl, exRes.token, finalDevId, { fullSync: true }),
+          pullMobileConfig({
+            serverUrl: parsedQr.serverUrl,
+            apiToken: exRes.token,
+            deviceId: finalDevId,
+          }),
+          fetchMobilePurchaseOrders().catch(() => null),
+          fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
+        ]);
+        triggerHaptic('success');
+        if (pullRes.success) {
+          setStatus({
+            text: `تم الاقتران بنجاح وتحميل ${pullRes.count} صنف للعمل بدون إنترنت.`,
+            isError: false,
           });
-          if (verifyRes.ok) {
-            setStatus({ text: 'تم التحقق، جاري سحب الكتالوج محلياً...', isError: false });
-            const pullRes = await useCatalogStore
-              .getState()
-              .pullCatalog(resolvedUrl, resolvedToken, resolvedDevId, { fullSync: true });
-            void pullMobileConfig();
-            triggerHaptic('success');
-            setStatus({
-              text: pullRes.success
-                ? `تم الربط بنجاح وتحميل ${pullRes.count} صنف للعمل أوفلاين.`
-                : verifyRes.message,
-              isError: false,
-            });
-            showMobileToast({ message: 'تم ربط الهاتف بالحاسوب بنجاح', tone: 'success' });
-          } else {
-            setStatus({ text: verifyRes.message, isError: true });
-            triggerHaptic('error');
-          }
-        } finally {
-          setIsTesting(false);
+          showMobileToast({
+            message: `تم ربط الهاتف وسحب ${pullRes.count} صنف بنجاح`,
+            tone: 'success',
+          });
+        } else {
+          setStatus({
+            text: `تم الاقتران بنجاح، لكن تعذر سحب الكتالوج الآن (${pullRes.error || 'خطأ شبكة'}).`,
+            isError: true,
+          });
         }
-        return;
+      } finally {
+        setIsTesting(false);
       }
+      return;
+    }
 
-      if (raw.startsWith('http://') || raw.startsWith('https://')) {
-        const cleaned = raw.replace(/\/+$/, '');
-        handleSave({ serverUrl: cleaned });
-        showMobileToast({ message: `تم تحديث رابط الخادم إلى ${cleaned}`, tone: 'info' });
-        return;
+    // pairing_legacy
+    const saved = handleSave({
+      serverUrl: parsedQr.serverUrl,
+      deviceId: parsedQr.deviceId,
+      apiToken: parsedQr.token,
+    });
+    if (!saved) return;
+
+    setIsTesting(true);
+    try {
+      const verifyRes = await verifyDeviceConnection({
+        serverUrl: parsedQr.serverUrl,
+        deviceId: parsedQr.deviceId,
+        apiToken: parsedQr.token,
+      });
+      if (verifyRes.ok) {
+        setStatus({ text: 'تم التحقق، جاري سحب الكتالوج وبيانات المستودع...', isError: false });
+        const [pullRes] = await Promise.all([
+          useCatalogStore
+            .getState()
+            .pullCatalog(parsedQr.serverUrl, parsedQr.token, parsedQr.deviceId, { fullSync: true }),
+          pullMobileConfig({
+            serverUrl: parsedQr.serverUrl,
+            apiToken: parsedQr.token,
+            deviceId: parsedQr.deviceId,
+          }),
+          fetchMobilePurchaseOrders().catch(() => null),
+          fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
+        ]);
+        triggerHaptic('success');
+        setStatus({
+          text: pullRes.success
+            ? `تم الربط بنجاح وتحميل ${pullRes.count} صنف للعمل أوفلاين.`
+            : verifyRes.message,
+          isError: false,
+        });
+        showMobileToast({ message: 'تم ربط الهاتف بالحاسوب بنجاح', tone: 'success' });
+      } else {
+        setStatus({ text: verifyRes.message, isError: true });
+        triggerHaptic('error');
       }
-
-      showMobileToast({ message: 'رمز QR غير معروف.', tone: 'warning' });
-    } catch {
-      showMobileToast({ message: 'تعذر قراءة محتوى رمز QR.', tone: 'danger' });
+    } finally {
+      setIsTesting(false);
     }
   };
 
@@ -512,6 +558,18 @@ export default function SettingsScreen() {
                 style={styles.flexOne}
               />
             </View>
+
+            {isPaired ? (
+              <AppButton
+                label="تغيير IP الراوتر؟ بحث تلقائي عن الحاسوب على Wi-Fi"
+                icon="search"
+                variant="soft"
+                compact
+                fullWidth
+                loading={isDiscoveringLan}
+                onPress={() => void handleDiscoverLanServer()}
+              />
+            ) : null}
           </AppCard>
 
           {/* Danger Zone */}

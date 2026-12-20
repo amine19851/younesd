@@ -31,6 +31,7 @@ interface SettingsState {
   serverUrl: string | null;
   apiToken: string | null;
   deviceId: string | null;
+  serverFingerprint: string | null;
   scaleConfig: MobileScaleConfig | null;
   themePreference: ThemePreference;
   hapticsEnabled: boolean;
@@ -101,6 +102,7 @@ export const useSettingsStore = create<SettingsState>()(
       serverUrl: null,
       apiToken: null,
       deviceId: null,
+      serverFingerprint: null,
       scaleConfig: null,
       themePreference: 'system',
       hapticsEnabled: true,
@@ -164,6 +166,7 @@ export const useSettingsStore = create<SettingsState>()(
           serverUrl: null,
           apiToken: null,
           deviceId: null,
+          serverFingerprint: null,
           scaleConfig: null,
           securePersistWarning: null,
           authError: null,
@@ -202,6 +205,7 @@ export const useSettingsStore = create<SettingsState>()(
       partialize: state => ({
         serverUrl: state.serverUrl,
         deviceId: state.deviceId,
+        serverFingerprint: state.serverFingerprint,
         scaleConfig: state.scaleConfig,
         themePreference: state.themePreference,
         hapticsEnabled: state.hapticsEnabled,

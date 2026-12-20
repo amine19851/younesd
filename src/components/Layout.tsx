@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { getMobileAppUrl } from '../config/mobileUrl';
-import { MobileAPI, getApiBase, apiFetch } from '../api/client';
+import { MobileAPI } from '../api/client';
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard,
@@ -22,7 +21,7 @@ import {
   HandCoins,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { QRCodeSVG } from 'qrcode.react';
+import { MobileQuickPairModal } from './MobileQuickPairModal';
 import { translations } from '../data/translations';
 import { useStore } from '../store/useStore';
 import { useServerConnection } from '../hooks/useServerConnection';
@@ -69,7 +68,6 @@ export default function Layout({
   const isPos = activeTab === 'pos';
   const t = translations[lang as 'ar' | 'fr'] || translations.ar;
   const now = new Date();
-  const mobileAppUrl = getMobileAppUrl();
 
   const currentUser = useStore(state => state.currentUser);
 
@@ -91,9 +89,6 @@ export default function Layout({
 
   const [time, setTime] = useState(now);
   const [showQRModal, setShowQRModal] = useState(false);
-  const [lanIp, setLanIp] = useState<string | null>(null);
-  const [lanPort, setLanPort] = useState<number | undefined>(undefined);
-  const [lanBoundHost, setLanBoundHost] = useState<string | null>(null);
   const [pendingOcrCount, setPendingOcrCount] = useState(0);
   const [pendingMobileReceiptsCount, setPendingMobileReceiptsCount] = useState(0);
   const [pendingMobileReviewCount, setPendingMobileReviewCount] = useState(0);
@@ -152,35 +147,6 @@ export default function Layout({
       window.removeEventListener('mobile-counts-updated', refreshMobileBadges);
     };
   }, [currentUser?.role?.name]);
-
-  useEffect(() => {
-    if (!showQRModal) return;
-    let isMounted = true;
-    apiFetch<{ ip: string; port?: number; boundHost?: string }>('/api/system/network')
-      .then(res => {
-        if (!isMounted) return;
-        if (res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
-          setLanIp(res.ip);
-        }
-        if (typeof res?.port === 'number' && res.port > 0) {
-          setLanPort(res.port);
-        }
-        if (typeof res?.boundHost === 'string') {
-          setLanBoundHost(res.boundHost);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      isMounted = false;
-    };
-  }, [showQRModal]);
-
-  const resolvedApiBase = lanIp ? `http://${lanIp}:${lanPort || 3000}` : getApiBase();
-  const apkDownloadUrl = `${resolvedApiBase.replace(/\/+$/, '')}/download-app`;
-  const isLanDisabled = lanBoundHost === '127.0.0.1';
-  // kept for compatibility if env explicitly overrides mobile app URL
-  const _envMobileUrl = lanIp ? getMobileAppUrl(lanIp, lanPort) : mobileAppUrl;
-  void _envMobileUrl;
 
   const products = useStore(state => state.products);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -590,101 +556,23 @@ export default function Layout({
         </motion.div>
       </main>
 
-      {/* ── QR CODE MODAL ─────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showQRModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[9999] bg-white/80 dark:bg-slate-950/80 backdrop-blur-xl flex items-center justify-center"
-            onClick={() => setShowQRModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.9, y: 20 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.9, y: 20 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white dark:bg-slate-900 p-8 rounded-[32px] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] border border-slate-100 dark:border-slate-800 flex flex-col items-center relative max-w-sm w-[90%]"
-            >
-              <button
-                type="button"
-                aria-label={t.close}
-                onClick={() => setShowQRModal(false)}
-                className="absolute top-4 left-4 p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-full transition-all"
-              >
-                <X size={20} />
-              </button>
-
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-500 flex items-center justify-center text-white mb-4 shadow-lg shadow-indigo-500/20">
-                <Smartphone size={28} />
-              </div>
-
-              <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2 text-center">
-                بوابة تطبيق الهاتف (YounesPOS Mobile)
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-4 text-center font-semibold leading-relaxed">
-                للاقتران الآمن بالهاتف واستخراج رمز المصادقة (Token)، افتح شاشة «مراجعة جرد الهاتف».
-                الرمز أدناه يوجّه لرابط تحميل حزمة الأندرويد (APK) عند توفرها على الخادم.
-              </p>
-
-              {isLanDisabled && (
-                <div className="mb-4 w-full p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs font-bold text-amber-900 dark:text-amber-200 text-center space-y-2">
-                  <p>
-                    الخادم مقيد حالياً على هذا الحاسوب فقط (127.0.0.1). فعّل الشبكة المحلية (LAN)
-                    أولاً ليتمكن الهاتف من الاتصال عبر Wi-Fi.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQRModal(false);
-                      setActiveTab('settings');
-                    }}
-                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold transition-colors"
-                  >
-                    فتح الإعدادات
-                  </button>
-                </div>
-              )}
-
-              <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-sm">
-                <QRCodeSVG value={apkDownloadUrl} size={180} level="H" includeMargin={false} />
-              </div>
-
-              <div className="mt-4 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-center space-y-1.5">
-                <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                  رابط خادم الـ API للربط المباشر:
-                </p>
-                <p
-                  className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-400 break-all"
-                  dir="ltr"
-                >
-                  {resolvedApiBase}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      window.sessionStorage.setItem(
-                        'superpos:pending-inventory-tab',
-                        'mobile_audit'
-                      );
-                    } catch {
-                      // ignore
-                    }
-                    setShowQRModal(false);
-                    setActiveTab('inventory');
-                    window.dispatchEvent(new CustomEvent('open-mobile-audit-tab'));
-                  }}
-                  className="mt-2 w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
-                >
-                  فتح إدارة الأجهزة ورمز الاقتران (QR)
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* ── UNIFIED QUICK-PAIR & APK DOWNLOAD MODAL ─────────────────────── */}
+      <MobileQuickPairModal
+        isOpen={showQRModal}
+        onClose={() => setShowQRModal(false)}
+        userRole={currentUser?.role?.name}
+        closeLabel={t.close}
+        onOpenSettings={() => setActiveTab('settings')}
+        onOpenMobileAudit={() => {
+          try {
+            window.sessionStorage.setItem('superpos:pending-inventory-tab', 'mobile_audit');
+          } catch {
+            // ignore
+          }
+          setActiveTab('inventory');
+          window.dispatchEvent(new CustomEvent('open-mobile-audit-tab'));
+        }}
+      />
 
       <div className="no-print">
         <SyncIndicator />

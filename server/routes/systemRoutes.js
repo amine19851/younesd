@@ -1,7 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const os = require('os');
+const net = require('net');
 const crypto = require('crypto');
+const { resolveDownloadableApkPath } = require('../utils/apkDownload');
+const { getServerFingerprint } = require('../services/mobileDeviceService');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
@@ -180,6 +183,38 @@ function collectLanIpCandidates(interfacesInput = os.networkInterfaces()) {
   return ordered;
 }
 
+function probeLocalTcpPort(host, port, timeoutMs = 350) {
+  return new Promise(resolve => {
+    if (!host || host === 'localhost' || host === '127.0.0.1' || !Number.isFinite(port)) {
+      return resolve(null);
+    }
+    let settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      const socket = net.createConnection({ host, port });
+      socket.setTimeout(timeoutMs);
+      socket.once('connect', () => {
+        socket.destroy();
+        finish(true);
+      });
+      socket.once('timeout', () => {
+        socket.destroy();
+        finish(false);
+      });
+      socket.once('error', () => {
+        socket.destroy();
+        finish(false);
+      });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 function getNetworkInfoPayload(terminalId = 'term_1') {
   let allowLan = false;
   try {
@@ -189,12 +224,22 @@ function getNetworkInfoPayload(terminalId = 'term_1') {
     /* ignore */
   }
   const candidates = collectLanIpCandidates();
+  const port = Number(process.env.PORT || 3000);
+  const boundHost = process.env.HOST || '0.0.0.0';
+  const apkAvailable = Boolean(resolveDownloadableApkPath());
+  const firewallHint =
+    process.platform === 'win32' && boundHost !== '127.0.0.1'
+      ? `إذا تعذّر اتصال الهاتف رغم تفعيل Wi-Fi، تأكد أن شبكة Windows مضبوطة كشبكة خاصة (Private) وأن جدار الحماية يسمح بالمنفذ ${port}.`
+      : null;
   return {
     ip: candidates[0] || 'localhost',
     candidates,
-    port: Number(process.env.PORT || 3000),
-    boundHost: process.env.HOST || '0.0.0.0',
+    port,
+    boundHost,
     allowLan,
+    apkAvailable,
+    serverFingerprint: getServerFingerprint(),
+    firewallHint,
     displayPairToken: computeDisplayPairToken(terminalId),
   };
 }
@@ -1056,10 +1101,22 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
   }
 });
 
-router.get('/system/network', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+router.get('/system/network', requireRole('admin', 'manager', 'cashier'), async (req, res) => {
   try {
     const terminalId = typeof req.query?.terminalId === 'string' ? req.query.terminalId : 'term_1';
-    res.json(getNetworkInfoPayload(terminalId));
+    const payload = getNetworkInfoPayload(terminalId);
+    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+    if (
+      !isTestEnv &&
+      payload.boundHost !== '127.0.0.1' &&
+      payload.ip &&
+      payload.ip !== 'localhost'
+    ) {
+      payload.lanSelfProbeOk = await probeLocalTcpPort(payload.ip, payload.port, 350);
+    } else {
+      payload.lanSelfProbeOk = payload.boundHost === '127.0.0.1' ? false : null;
+    }
+    res.json(payload);
   } catch (err) {
     sendInternalError(res, err, 'GET /system/network');
   }

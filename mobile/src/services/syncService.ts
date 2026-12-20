@@ -1,7 +1,9 @@
 import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
 import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore';
+import { showMobileToast } from '../store/outboxUiStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
+import { discoverMovedLanServer, type LanDiscoveryResult } from './lanDiscovery';
 import {
   clearMobileAuthFailure,
   handleMobileAuthHttpFailure,
@@ -51,6 +53,7 @@ export type VerifyConnectionResult = {
   verified: boolean;
   status?: number;
   deviceName?: string;
+  serverFingerprint?: string;
   authCode?: string;
   message: string;
 };
@@ -60,6 +63,7 @@ export type ExchangePairingResult = {
   deviceId?: string;
   deviceName?: string;
   token?: string;
+  serverFingerprint?: string;
   code?: string;
   message: string;
 };
@@ -68,6 +72,7 @@ export const MOBILE_PUSH_BATCH_SIZE = 500;
 
 export type PushSyncOptions = {
   ignoreBackoff?: boolean;
+  autoDiscoverLan?: boolean;
 };
 
 let activePushPromise: Promise<PushSyncResult> | null = null;
@@ -485,6 +490,21 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
       if (inFlightBatchIds.length > 0) {
         await markOutboxEventsRetry(inFlightBatchIds, errMsg).catch(() => {});
       }
+      if (options?.autoDiscoverLan) {
+        const discovery: LanDiscoveryResult = await discoverMovedLanServer({
+          previousServerUrl: serverUrl,
+          apiToken,
+          deviceId: activeDeviceId,
+        }).catch((): LanDiscoveryResult => ({ found: false, probedCount: 0 }));
+        if (discovery.found && discovery.serverUrl) {
+          showMobileToast({
+            message: `تم اكتشاف عنوان الحاسوب الجديد (${discovery.serverUrl}) تلقائياً — جاري الاستئناف`,
+            tone: 'info',
+          });
+          activePushPromise = null;
+          return pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: false });
+        }
+      }
       console.error('Sync failed:', error);
       return {
         ok: false,
@@ -564,17 +584,26 @@ export const verifyDeviceConnection = async (params?: {
     const body = (await res.json?.().catch(() => null)) as {
       verified?: boolean;
       code?: string;
+      serverFingerprint?: string;
       device?: { device_name?: string };
       error?: string;
     } | null;
 
     if (res.ok && body?.verified === true) {
       clearMobileAuthFailure();
+      const fp =
+        typeof body.serverFingerprint === 'string' && body.serverFingerprint.trim()
+          ? body.serverFingerprint.trim()
+          : undefined;
+      if (fp) {
+        useSettingsStore.getState().setSettings({ serverFingerprint: fp });
+      }
       return {
         ok: true,
         verified: true,
         status: res.status,
         deviceName: body.device?.device_name,
+        ...(fp ? { serverFingerprint: fp } : {}),
         message: body.device?.device_name
           ? `✅ نجاح: الاتصال مصادق (${body.device.device_name})`
           : '✅ نجاح: الاتصال بالخادم سليم ومصادق',
@@ -665,7 +694,10 @@ export const pullMobileConfig = async (params?: {
   }
 };
 
-export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResult> => {
+export const sendLiveBarcodeScan = async (
+  barcode: string,
+  options?: { autoDiscoverLan?: boolean }
+): Promise<LiveScanResult> => {
   const cleanBarcode = barcode.trim();
   if (!cleanBarcode) {
     return { ok: false, message: 'الباركود فارغ' };
@@ -731,6 +763,20 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
       message: `تم إرسال الباركود (${cleanBarcode}) — الصنف غير مسجل بعد`,
     };
   } catch {
+    if (options?.autoDiscoverLan) {
+      const discovery: LanDiscoveryResult = await discoverMovedLanServer({
+        previousServerUrl: serverUrl,
+        apiToken,
+        deviceId: activeDeviceId,
+      }).catch((): LanDiscoveryResult => ({ found: false, probedCount: 0 }));
+      if (discovery.found && discovery.serverUrl) {
+        showMobileToast({
+          message: `تم تحديث عنوان الحاسوب تلقائياً (${discovery.serverUrl})`,
+          tone: 'info',
+        });
+        return sendLiveBarcodeScan(cleanBarcode, { autoDiscoverLan: false });
+      }
+    }
     return {
       ok: false,
       message: 'تعذر الوصول إلى الخادم لإرسال المسح المباشر.',
@@ -865,6 +911,7 @@ export const exchangePairingCode = async (params: {
       device_id?: string;
       device_name?: string;
       token?: string;
+      serverFingerprint?: string;
       error?: string;
     } | null;
 
@@ -884,16 +931,22 @@ export const exchangePairingCode = async (params: {
     }
 
     const finalDevId = data.device_id || targetDevId;
+    const fp =
+      typeof data.serverFingerprint === 'string' && data.serverFingerprint.trim()
+        ? data.serverFingerprint.trim()
+        : undefined;
     useSettingsStore.getState().setSettings({
       serverUrl: cleanUrl,
       deviceId: finalDevId,
       apiToken: data.token,
+      ...(fp ? { serverFingerprint: fp } : {}),
     });
     return {
       ok: true,
       deviceId: finalDevId,
       deviceName: data.device_name,
       token: data.token,
+      ...(fp ? { serverFingerprint: fp } : {}),
       message: data.device_name
         ? `تم ربط الجهاز "${data.device_name}" بأمان.`
         : 'تم ربط الجهاز بالخادم بنجاح.',

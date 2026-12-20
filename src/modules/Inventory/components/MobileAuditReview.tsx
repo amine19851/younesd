@@ -380,15 +380,33 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     const handleEditsUpdated = () => {
       void fetchPendingProductEdits();
     };
+    const handleDevicePaired = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ device_id?: string; device_name?: string } | undefined>
+      ).detail;
+      void fetchDevices();
+      if (detail?.device_id) {
+        setPairedCredentials(prev => (prev && prev.device_id === detail.device_id ? null : prev));
+        notify.success(`تم ربط الهاتف "${detail.device_name || detail.device_id}" بنجاح!`);
+      }
+    };
     window.addEventListener('mobile-counts-updated', handleCountsUpdated);
     window.addEventListener('mobile-transfers-updated', handleTransfersUpdated);
     window.addEventListener('mobile-product-edits-updated', handleEditsUpdated);
+    window.addEventListener('mobile-device-paired', handleDevicePaired);
     return () => {
       window.removeEventListener('mobile-counts-updated', handleCountsUpdated);
       window.removeEventListener('mobile-transfers-updated', handleTransfersUpdated);
       window.removeEventListener('mobile-product-edits-updated', handleEditsUpdated);
+      window.removeEventListener('mobile-device-paired', handleDevicePaired);
     };
-  }, [fetchPendingCounts, fetchGhostItems, fetchPendingTransfers, fetchPendingProductEdits]);
+  }, [
+    fetchPendingCounts,
+    fetchGhostItems,
+    fetchPendingTransfers,
+    fetchPendingProductEdits,
+    fetchDevices,
+  ]);
 
   const applyApprovedProduct = async (
     count: PendingMobileCount,
