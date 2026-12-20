@@ -1,25 +1,54 @@
 import * as SplashScreen from 'expo-splash-screen';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AppIcon, AppText } from '@/ui';
 
 export function AnimatedSplashOverlay() {
   const [visible, setVisible] = useState(true);
+  const overlayOpacity = useSharedValue(1);
+  const ringScale = useSharedValue(0.88);
 
   useEffect(() => {
     void SplashScreen.hideAsync().catch(() => {});
+    ringScale.set(withTiming(1, { duration: 240 }));
+
     const timer = setTimeout(() => {
-      setVisible(false);
-    }, 420);
-    return () => clearTimeout(timer);
-  }, []);
+      overlayOpacity.set(
+        withTiming(0, { duration: 220 }, finished => {
+          if (finished) {
+            runOnJS(setVisible)(false);
+          }
+        })
+      );
+    }, 380);
+
+    return () => {
+      clearTimeout(timer);
+      cancelAnimation(overlayOpacity);
+      cancelAnimation(ringScale);
+    };
+  }, [overlayOpacity, ringScale]);
+
+  const overlayStyle = useAnimatedStyle(() => ({
+    opacity: overlayOpacity.value,
+  }));
+
+  const ringStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: ringScale.value }],
+  }));
 
   if (!visible) return null;
 
   return (
-    <Animated.View exiting={FadeOut.duration(240)} style={styles.splashOverlay}>
-      <Animated.View entering={ZoomIn.duration(260)} style={styles.outerRing}>
+    <Animated.View style={[styles.splashOverlay, overlayStyle]}>
+      <Animated.View style={[styles.outerRing, ringStyle]}>
         <View style={styles.badge}>
           <AppIcon name="scanner" size={38} color="#ffffff" />
         </View>

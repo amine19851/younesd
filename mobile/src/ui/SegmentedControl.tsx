@@ -1,13 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  View,
-  type LayoutChangeEvent,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import React from 'react';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Radii, TouchTarget } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
 import { triggerHaptic } from '../utils/haptics';
@@ -30,9 +22,9 @@ interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * RTL/LTR-safe animated segmented control: measures actual `onLayout.x` and `width`
- * of each tab instead of computing `index * width`, so the sliding pill aligns accurately
- * on both Arabic (`I18nManager.isRTL = true`) and French/English (`false`) Android devices.
+ * 100% RTL/LTR-safe segmented control: renders the active elevated pill directly inside
+ * the selected tab item (avoiding absolute `left: 0` + `translateX` inversion bugs on Arabic
+ * Android system locales where Yoga flips `left` to physical right).
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -41,41 +33,6 @@ export function SegmentedControl<T extends string>({
   style,
 }: SegmentedControlProps<T>) {
   const palette = useAppPalette();
-  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
-  const indicatorX = useSharedValue(0);
-  const indicatorW = useSharedValue(0);
-  const hasMeasured = useSharedValue(0);
-
-  const activeLayout = layouts[value];
-
-  useEffect(() => {
-    if (!activeLayout || activeLayout.width <= 0) return;
-    if (hasMeasured.get() === 0) {
-      indicatorX.set(activeLayout.x);
-      indicatorW.set(activeLayout.width);
-      hasMeasured.set(1);
-      return;
-    }
-    indicatorX.set(withSpring(activeLayout.x, { damping: 20, stiffness: 280 }));
-    indicatorW.set(withSpring(activeLayout.width, { damping: 20, stiffness: 280 }));
-  }, [activeLayout, hasMeasured, indicatorW, indicatorX]);
-
-  const pillStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: indicatorX.value }],
-    width: indicatorW.value,
-    opacity: hasMeasured.value,
-  }));
-
-  const handleTabLayout = (key: string) => (event: LayoutChangeEvent) => {
-    const { x, width } = event.nativeEvent.layout;
-    setLayouts(prev => {
-      const existing = prev[key];
-      if (existing && Math.abs(existing.x - x) < 0.5 && Math.abs(existing.width - width) < 0.5) {
-        return prev;
-      }
-      return { ...prev, [key]: { x, width } };
-    });
-  };
 
   return (
     <View
@@ -89,18 +46,6 @@ export function SegmentedControl<T extends string>({
         style,
       ]}
     >
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.pill,
-          {
-            backgroundColor: palette.surface,
-            borderColor: palette.primarySoftBorder,
-            shadowColor: palette.shadowColor,
-          },
-          pillStyle,
-        ]}
-      />
       {options.map(opt => {
         const active = opt.value === value;
         const fg = active ? palette.primary : palette.textSecondary;
@@ -109,14 +54,24 @@ export function SegmentedControl<T extends string>({
             key={opt.value}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
-            onLayout={handleTabLayout(opt.value)}
             onPress={() => {
               if (!active) {
                 triggerHaptic('selection');
                 onChange(opt.value);
               }
             }}
-            style={[styles.tab, { flexDirection: RTL_ROW }]}
+            style={[
+              styles.tab,
+              { flexDirection: RTL_ROW },
+              active && [
+                styles.tabActive,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.primarySoftBorder,
+                  shadowColor: palette.shadowColor,
+                },
+              ],
+            ]}
           >
             {opt.icon ? <AppIcon name={opt.icon} size={15} color={fg} /> : null}
             <AppText
@@ -143,23 +98,10 @@ export function SegmentedControl<T extends string>({
 
 const styles = StyleSheet.create({
   track: {
-    position: 'relative',
     padding: 4,
     borderRadius: Radii.md + 2,
     borderWidth: 1,
-    gap: 2,
-  },
-  pill: {
-    position: 'absolute',
-    top: 4,
-    bottom: 4,
-    left: 0,
-    borderRadius: Radii.md - 2,
-    borderWidth: 1,
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    gap: 4,
   },
   tab: {
     flex: 1,
@@ -169,7 +111,15 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 6,
     paddingVertical: 8,
-    zIndex: 1,
+    borderRadius: Radii.md - 2,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  tabActive: {
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   badge: {
     minWidth: 18,

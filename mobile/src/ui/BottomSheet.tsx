@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -12,6 +13,7 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -39,8 +41,10 @@ interface BottomSheetProps {
 
 /**
  * Interactive Bottom Sheet wrapped in its own GestureHandlerRootView so pan-to-dismiss
- * works reliably inside Android Modal Dialog windows, with solid high-contrast surfaces
- * and KeyboardAvoidingView + ScrollView so soft keyboards never cover action buttons.
+ * works reliably inside Android Modal Dialog windows.
+ * - Cancels prior Reanimated animations and checks `finished` before calling `runOnJS(onClose)`.
+ * - Tracks Android soft-keyboard height directly via Keyboard listeners so hardware Back dismissal
+ *   never leaves a stuck bottom gap inside translucent Modals.
  */
 export function BottomSheet({
   visible,
@@ -56,13 +60,38 @@ export function BottomSheet({
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
   const translateY = useSharedValue(60);
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
 
   useEffect(() => {
+    cancelAnimation(translateY);
     if (visible) {
       translateY.set(60);
       translateY.set(withSpring(0, { damping: 22, stiffness: 260 }));
+    } else {
+      translateY.set(60);
     }
+    return () => {
+      cancelAnimation(translateY);
+    };
   }, [visible, translateY]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !visible) {
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', e => {
+      const h = e?.endCoordinates?.height ?? 0;
+      setAndroidKeyboardHeight(h > 0 ? h : 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      setAndroidKeyboardHeight(0);
+    };
+  }, [visible]);
 
   const panGesture = Gesture.Pan()
     .onUpdate(e => {
@@ -73,8 +102,10 @@ export function BottomSheet({
     .onEnd(e => {
       if (e.translationY > 90 || e.velocityY > 650) {
         translateY.set(
-          withTiming(400, { duration: 180 }, () => {
-            runOnJS(onClose)();
+          withTiming(400, { duration: 180 }, finished => {
+            if (finished) {
+              runOnJS(onClose)();
+            }
           })
         );
       } else {
@@ -86,6 +117,11 @@ export function BottomSheet({
     transform: [{ translateY: translateY.value }],
   }));
 
+  const effectiveBottomInset =
+    Platform.OS === 'android'
+      ? Math.max(insets.bottom, Space.md) + androidKeyboardHeight
+      : Math.max(insets.bottom, Space.md);
+
   return (
     <Modal
       visible={visible}
@@ -96,7 +132,7 @@ export function BottomSheet({
     >
       <GestureHandlerRootView style={styles.root}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={[styles.backdrop, { backgroundColor: palette.overlay }]}
         >
           <Pressable style={styles.backdropTap} onPress={onClose} />
@@ -107,7 +143,7 @@ export function BottomSheet({
                 maxHeight: maxHeightPct,
                 backgroundColor: palette.surface,
                 borderColor: palette.border,
-                paddingBottom: Math.max(insets.bottom, Space.md),
+                paddingBottom: effectiveBottomInset,
               },
               sheetAnimStyle,
             ]}
