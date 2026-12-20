@@ -11,6 +11,7 @@ module.exports = function withAndroidHardening(config) {
     if (application && application.$) {
       application.$['android:allowBackup'] = 'false';
       application.$['android:supportsRtl'] = 'true';
+      application.$['android:largeHeap'] = 'true';
     }
     return modConfig;
   });

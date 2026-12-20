@@ -81,6 +81,7 @@ export default function ScannerScreen() {
   const [ghostQtyText, setGhostQtyText] = useState('1');
   const [ghostNotes, setGhostNotes] = useState('');
   const [ghostImageBase64, setGhostImageBase64] = useState<string | null>(null);
+  const [isCapturingGhost, setIsCapturingGhost] = useState(false);
 
   // Cooldowns (320ms global, 650ms same-barcode to support rapid 1 item/sec shelf counts) + Live FIFO queue
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,9 +129,11 @@ export default function ScannerScreen() {
     Boolean(promptTarget) ||
     (Boolean(ghostTarget) && !ghostCameraPreviewMode);
 
-  // True hardware power saving: unmount CameraView + Torch when paused, onboarding, or behind sheets
+  // Keep CameraView mounted while sheets open (pausing barcode processing in JS instead)
+  // so Android Camera2 & MLKit BarcodeScanner are not torn down/re-allocated on every scan.
+  // Hardware camera unmounts cleanly on tab blur, backgrounding, onboarding, or explicit pause.
   const { cameraActive } = useActiveCamera({
-    enabled: !showOnboarding && !scanPaused && (!anySheetOpen || ghostCameraPreviewMode),
+    enabled: !showOnboarding && !scanPaused,
     keepAwakeTag: 'younespos-scanner-audit',
     onDeactivate: resetTorch,
   });
@@ -601,16 +604,19 @@ export default function ScannerScreen() {
   };
 
   const captureGhostThumbnail = async () => {
+    if (isCapturingGhost) return;
+    setIsCapturingGhost(true);
     try {
       const pic = await cameraRef.current?.takePictureAsync({
         base64: false,
         quality: 0.7,
+        skipProcessing: true,
       });
       if (pic?.uri) {
         const resized = await ImageManipulator.manipulateAsync(
           pic.uri,
           [{ resize: { width: 640 } }],
-          { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+          { compress: 0.58, format: ImageManipulator.SaveFormat.JPEG, base64: true }
         );
         if (resized?.base64) {
           setGhostImageBase64(`data:image/jpeg;base64,${resized.base64}`);
@@ -625,6 +631,8 @@ export default function ScannerScreen() {
     } catch {
       showMobileToast({ message: 'تعذر التقاط الصورة بالكاميرا حالياً.', tone: 'danger' });
       setGhostCameraPreviewMode(false);
+    } finally {
+      setIsCapturingGhost(false);
     }
   };
 
@@ -751,6 +759,7 @@ export default function ScannerScreen() {
         cameraRef={cameraRef}
         hasPermission={hasPermission}
         cameraActive={cameraActive}
+        scanningActive={cameraActive && !scanPaused && !anySheetOpen && !ghostCameraPreviewMode}
         cameraZoom={cameraZoom}
         onChangeZoom={setCameraZoom}
         torchEnabled={torchEnabled}
@@ -762,6 +771,7 @@ export default function ScannerScreen() {
         onRequestPermission={() => void requestCameraPermission()}
         onOpenManual={() => setShowManualSheet(true)}
         ghostPreviewMode={ghostCameraPreviewMode}
+        isCapturingGhost={isCapturingGhost}
         onCaptureGhostPhoto={() => void captureGhostThumbnail()}
         onCancelGhostPhoto={() => setGhostCameraPreviewMode(false)}
         bottomOverlay={

@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -45,6 +45,7 @@ export default function MobileOcrScreen() {
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [mode, setMode] = useState<'camera' | 'text'>('camera');
   const [torchEnabled, setTorchEnabled] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [invoiceText, setInvoiceText] = useState('');
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
@@ -72,6 +73,14 @@ export default function MobileOcrScreen() {
     keepAwakeTag: 'younespos-ocr-invoice',
     onDeactivate: resetTorch,
   });
+
+  const effectiveCameraReady = cameraActive && cameraReady;
+  useEffect(() => {
+    if (!cameraActive) return;
+    return () => {
+      setCameraReady(false);
+    };
+  }, [cameraActive]);
 
   useFocusEffect(
     useCallback(() => {
@@ -107,8 +116,8 @@ export default function MobileOcrScreen() {
   };
 
   const compressInvoiceImage = async (uri: string): Promise<{ uri: string; base64: string }> => {
-    const manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], {
-      compress: 0.72,
+    const manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1280 } }], {
+      compress: 0.68,
       format: ImageManipulator.SaveFormat.JPEG,
       base64: true,
     });
@@ -119,14 +128,16 @@ export default function MobileOcrScreen() {
   };
 
   const handleCapturePreview = async () => {
-    if (!cameraRef.current || isProcessing) return;
+    if (!cameraRef.current || !effectiveCameraReady || isProcessing) return;
     setIsProcessing(true);
     setStageLabel('1/2 جاري التقاط وتحسين وضوح الفاتورة...');
     setLastResult(null);
     try {
+      // skipProcessing: true avoids double 48MP Bitmap decode/rotate in Android Java Heap (OOM);
+      // ImageManipulator then performs single-pass EXIF-aware downscale to 1280px.
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.85,
-        skipProcessing: false,
+        quality: 0.82,
+        skipProcessing: true,
       });
       if (!photo?.uri) {
         setLastResult({ ok: false, message: 'تعذر التقاط الصورة، حاول مرة أخرى.' });
@@ -523,6 +534,8 @@ export default function MobileOcrScreen() {
                   ref={cameraRef}
                   facing="back"
                   enableTorch={torchEnabled}
+                  onCameraReady={() => setCameraReady(true)}
+                  onMountError={() => setCameraReady(false)}
                   style={StyleSheet.absoluteFill}
                 />
               ) : null}
@@ -567,10 +580,11 @@ export default function MobileOcrScreen() {
                   style={styles.flexOne}
                 />
                 <AppButton
-                  label="التقاط الفاتورة"
+                  label={effectiveCameraReady ? 'التقاط الفاتورة' : 'جاري تهيئة الكاميرا...'}
                   icon="camera"
                   variant="primary"
                   loading={isProcessing}
+                  disabled={!effectiveCameraReady || isProcessing}
                   onPress={() => void handleCapturePreview()}
                   style={styles.flexTwo}
                 />

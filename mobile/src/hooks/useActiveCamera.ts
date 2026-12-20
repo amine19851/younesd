@@ -3,6 +3,8 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { disableScannerKeepAwake, enableScannerKeepAwake } from '../utils/keepAwake';
 
+export const DEFAULT_CAMERA_MOUNT_DELAY_MS = 220;
+
 export interface UseActiveCameraOptions {
   enabled?: boolean;
   delayMs?: number;
@@ -12,12 +14,17 @@ export interface UseActiveCameraOptions {
 
 /**
  * Coordinates Android Camera2 lifecycle across tabs and modals:
- * - starts unmounted (`false`), mounts after `delayMs` (150ms default) only when screen is focused & AppState is active
+ * - starts unmounted (`false`), mounts after `delayMs` (220ms default) only when screen is focused & AppState is active
  * - immediately unmounts (`false`) on tab blur or app background so sibling screens never hit `ERROR_CAMERA_IN_USE`
  * - manages an independent screen-scoped keep-awake tag
  */
 export function useActiveCamera(options: UseActiveCameraOptions = {}) {
-  const { enabled = true, delayMs = 150, keepAwakeTag, onDeactivate } = options;
+  const {
+    enabled = true,
+    delayMs = DEFAULT_CAMERA_MOUNT_DELAY_MS,
+    keepAwakeTag,
+    onDeactivate,
+  } = options;
   const [isScreenFocused, setIsScreenFocused] = useState(false);
   const [isAppActive, setIsAppActive] = useState<boolean>(AppState.currentState === 'active');
   const [delayReady, setDelayReady] = useState(false);
