@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Camera, CameraView } from 'expo-camera';
+import { Camera, CameraView, type BarcodeSettings } from 'expo-camera';
 import { Radii, Space } from '@/constants/typography';
 import { getOutboxStats } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
@@ -42,6 +42,10 @@ import { triggerHaptic } from '@/utils/haptics';
 import { normalizeServerOriginUrl, parseMobileQrPayload } from '@/utils/pairingQr';
 import { RTL_ROW } from '@/utils/rtl';
 import { isSafeMobileTransportUrl } from '@/utils/transportSecurity';
+
+const QR_BARCODE_SCANNER_SETTINGS: BarcodeSettings = {
+  barcodeTypes: ['qr'],
+};
 
 export default function SettingsScreen() {
   const palette = useAppPalette();
@@ -700,7 +704,7 @@ export default function SettingsScreen() {
               <CameraView
                 facing="back"
                 onBarcodeScanned={handleQrScanned}
-                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                barcodeScannerSettings={QR_BARCODE_SCANNER_SETTINGS}
                 style={StyleSheet.absoluteFill}
               />
             ) : null}

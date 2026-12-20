@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
-import { CameraView } from 'expo-camera';
+import { CameraView, type BarcodeSettings } from 'expo-camera';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -33,10 +33,16 @@ const BARCODE_TYPES = [
   'itf14',
 ] as const;
 
+// Stable object reference so Expo CameraView never triggers redundant native prop updates on re-render
+const BARCODE_SCANNER_SETTINGS: BarcodeSettings = {
+  barcodeTypes: [...BARCODE_TYPES],
+};
+
 interface ScannerViewfinderProps {
   cameraRef: React.RefObject<CameraView | null>;
   hasPermission: boolean | null;
   cameraActive: boolean;
+  scanningActive?: boolean;
   cameraZoom: number;
   onChangeZoom: (z: number) => void;
   torchEnabled: boolean;
@@ -48,6 +54,7 @@ interface ScannerViewfinderProps {
   onRequestPermission: () => void;
   onOpenManual: () => void;
   ghostPreviewMode: boolean;
+  isCapturingGhost?: boolean;
   onCaptureGhostPhoto: () => void;
   onCancelGhostPhoto: () => void;
   bottomOverlay?: React.ReactNode;
@@ -57,6 +64,7 @@ export function ScannerViewfinder({
   cameraRef,
   hasPermission,
   cameraActive,
+  scanningActive,
   cameraZoom,
   onChangeZoom,
   torchEnabled,
@@ -68,15 +76,27 @@ export function ScannerViewfinder({
   onRequestPermission,
   onOpenManual,
   ghostPreviewMode,
+  isCapturingGhost = false,
   onCaptureGhostPhoto,
   onCancelGhostPhoto,
   bottomOverlay,
 }: ScannerViewfinderProps) {
   const palette = useAppPalette();
   const laserY = useSharedValue(10);
+  const [cameraReady, setCameraReady] = useState(false);
+
+  const effectiveScanningActive = scanningActive ?? (cameraActive && !scanPaused && !ghostPreviewMode);
+  const effectiveCameraReady = cameraActive && cameraReady;
 
   useEffect(() => {
-    if (cameraActive && !scanPaused && !ghostPreviewMode) {
+    if (!cameraActive) return;
+    return () => {
+      setCameraReady(false);
+    };
+  }, [cameraActive]);
+
+  useEffect(() => {
+    if (effectiveScanningActive) {
       laserY.set(12);
       laserY.set(
         withRepeat(
@@ -88,7 +108,7 @@ export function ScannerViewfinder({
     } else {
       laserY.set(84);
     }
-  }, [cameraActive, scanPaused, ghostPreviewMode, laserY]);
+  }, [effectiveScanningActive, laserY]);
 
   const laserAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: laserY.value }],
@@ -161,10 +181,10 @@ export function ScannerViewfinder({
           facing="back"
           zoom={cameraZoom}
           enableTorch={torchEnabled}
-          onBarcodeScanned={ghostPreviewMode ? undefined : onBarcodeScanned}
-          barcodeScannerSettings={{
-            barcodeTypes: [...BARCODE_TYPES],
-          }}
+          onCameraReady={() => setCameraReady(true)}
+          onMountError={() => setCameraReady(false)}
+          onBarcodeScanned={onBarcodeScanned}
+          barcodeScannerSettings={BARCODE_SCANNER_SETTINGS}
           style={StyleSheet.absoluteFill}
         />
       ) : (
@@ -260,7 +280,7 @@ export function ScannerViewfinder({
             <View style={[styles.corner, styles.cTR, { borderColor: cornerColor }]} />
             <View style={[styles.corner, styles.cBL, { borderColor: cornerColor }]} />
             <View style={[styles.corner, styles.cBR, { borderColor: cornerColor }]} />
-            {cameraActive && !scanPaused ? (
+            {effectiveScanningActive ? (
               <Animated.View
                 style={[
                   styles.laser,
@@ -277,10 +297,12 @@ export function ScannerViewfinder({
             وجّه الكاميرا نحو عبوة المنتج بوضوح ثم اضغط التقاط
           </AppText>
           <AppButton
-            label="التقاط صورة الصنف الآن"
+            label={effectiveCameraReady ? 'التقاط صورة الصنف الآن' : 'جاري تهيئة العدسة...'}
             icon="camera"
             variant="emerald"
             fullWidth
+            loading={isCapturingGhost}
+            disabled={!effectiveCameraReady || isCapturingGhost}
             onPress={onCaptureGhostPhoto}
           />
         </View>

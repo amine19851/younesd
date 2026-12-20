@@ -1,7 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView } from 'expo-camera';
+import { CameraView, type BarcodeSettings } from 'expo-camera';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { AppButton, AppIcon, AppText, StatusBadge } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
@@ -17,6 +17,10 @@ const WAREHOUSE_BARCODE_TYPES = [
   'itf14',
   'qr',
 ] as const;
+
+const WAREHOUSE_BARCODE_SCANNER_SETTINGS: BarcodeSettings = {
+  barcodeTypes: [...WAREHOUSE_BARCODE_TYPES],
+};
 
 interface WarehouseCameraModalProps {
   visible: boolean;
@@ -74,7 +78,7 @@ export function WarehouseCameraModal({
             <CameraView
               facing="back"
               enableTorch={torchEnabled}
-              barcodeScannerSettings={{ barcodeTypes: [...WAREHOUSE_BARCODE_TYPES] }}
+              barcodeScannerSettings={WAREHOUSE_BARCODE_SCANNER_SETTINGS}
               onBarcodeScanned={({ data }) => {
                 if (data) onBarcodeScanned(data);
               }}
