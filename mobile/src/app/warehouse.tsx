@@ -25,7 +25,7 @@ import {
 } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { useNetworkStatusStore } from '@/services/networkMonitor';
 import {
   fetchMobileExpiringBatches,
   fetchMobilePurchaseOrders,
@@ -58,8 +58,7 @@ export default function WarehouseScreen() {
   const scaleConfig = useSettingsStore(s => s.scaleConfig);
   const isConfigured = useSettingsStore(s => s.isConfigured);
   const outboxRevision = useOutboxUiStore(s => s.outboxRevision);
-  const networkStatus = useNetworkStatusStore();
-  const isOnline = isEffectivelyOnline(networkStatus);
+  const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
   const currency = scaleConfig?.currency || 'DZD';
 
   const [section, setSection] = useState<WarehouseSection>('lookup');

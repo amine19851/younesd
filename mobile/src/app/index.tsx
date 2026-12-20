@@ -24,7 +24,7 @@ import {
 } from '@/components/scanner/ScannerViewfinder';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { useNetworkStatusStore } from '@/services/networkMonitor';
 import {
   exchangePairingCode,
   fetchMobileExpiringBatches,
@@ -117,8 +117,8 @@ export default function ScannerScreen() {
   const scaleConfig = useSettingsStore(s => s.scaleConfig);
   const authError = useSettingsStore(s => s.authError);
 
-  const networkStatus = useNetworkStatusStore();
-  const isOnline = isEffectivelyOnline(networkStatus);
+  const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
+  const initialPermRequestedRef = useRef(false);
 
   const isPaired = Boolean(serverUrl && apiToken);
   const showOnboarding = isSettingsHydrated && !isPaired && !skippedOnboarding;
@@ -173,7 +173,7 @@ export default function ScannerScreen() {
     };
   }, []);
 
-  // Re-check permission whenever screen regains focus (e.g. granted from system settings or QR pairing)
+  // Re-check permission whenever screen regains focus without re-running on hasPermission state transitions
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -182,7 +182,8 @@ export default function ScannerScreen() {
           if (!active) return;
           if (res.status === 'granted') {
             setHasPermission(true);
-          } else if (res.canAskAgain && hasPermission === null) {
+          } else if (res.canAskAgain && !initialPermRequestedRef.current) {
+            initialPermRequestedRef.current = true;
             const req = await Camera.requestCameraPermissionsAsync();
             if (active) setHasPermission(req.status === 'granted');
           } else {
@@ -195,7 +196,7 @@ export default function ScannerScreen() {
       return () => {
         active = false;
       };
-    }, [hasPermission])
+    }, [])
   );
 
   const requestCameraPermission = async () => {

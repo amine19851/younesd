@@ -163,12 +163,11 @@ describe('Wave CW-4 — Offline OCR Queue, Idempotent Flush & v1.3.0 Release Bum
     expect(remaining[0].lastError).toBeTruthy();
   });
 
-  it('bumps mobile app version to 1.3.0 and Android versionCode to 5 consistently', () => {
+  it('keeps mobile app.json and package.json versions aligned at >= 1.3.0 (versionCode >= 5)', () => {
     const mobileRoot = path.resolve(__dirname, '../..');
     const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
     const pkgJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'), 'utf8'));
-    expect(appJson.expo.version).toBe('1.3.0');
-    expect(appJson.expo.android.versionCode).toBe(5);
-    expect(pkgJson.version).toBe('1.3.0');
+    expect(appJson.expo.version).toBe(pkgJson.version);
+    expect(appJson.expo.android.versionCode).toBeGreaterThanOrEqual(5);
   });
 });

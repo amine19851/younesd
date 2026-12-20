@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
+import { getOutboxStats } from '@/db';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { useNetworkStatusStore } from '@/services/networkMonitor';
 import {
   fetchMobileSubmissions,
   pushUnsyncedItems,
@@ -16,7 +17,7 @@ import {
   type GhostItemRecord,
   type ScannedItem,
 } from '@/store/inventoryStore';
-import { showMobileToast } from '@/store/outboxUiStore';
+import { showMobileToast, useOutboxUiStore } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   AppButton,
@@ -70,8 +71,21 @@ export default function ReviewScreen() {
   const ensureUniqueDeviceId = useSettingsStore(s => s.ensureUniqueDeviceId);
   const isConfigured = Boolean(serverUrl && apiToken);
 
-  const networkStatus = useNetworkStatusStore();
-  const isOnline = isEffectivelyOnline(networkStatus);
+  const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
+  const outboxRevision = useOutboxUiStore(s => s.outboxRevision);
+  const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void getOutboxStats()
+      .then(stats => {
+        if (active) setPendingOutboxCount(stats?.pending ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [outboxRevision, scannedItems.length, ghostItems.length]);
 
   const findProduct = useCatalogStore(s => s.findProduct);
   const pullCatalog = useCatalogStore(s => s.pullCatalog);
@@ -254,7 +268,10 @@ export default function ReviewScreen() {
     return scannedItems;
   }, [activeFilter, scannedItems, syncedItems, unsyncedItems]);
 
-  const totalPendingToPush = unsyncedItems.length + pendingGhostItems.length;
+  const totalPendingToPush = Math.max(
+    unsyncedItems.length + pendingGhostItems.length,
+    pendingOutboxCount
+  );
 
   const handleSync = async () => {
     if (!isConfigured) {
@@ -411,7 +428,7 @@ export default function ReviewScreen() {
           : null;
 
       const officeStatus = item.isSynced
-        ? countStatusByKey.get(`${item.barcode}::${item.location}`)
+        ? countStatusByKey.get(`${item.barcode}::${item.location ?? 'shop'}`)
         : undefined;
       const syncStatusLabel = item.deadLetterReason
         ? 'معزول'

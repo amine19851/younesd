@@ -17,7 +17,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
+import { useNetworkStatusStore } from '@/services/networkMonitor';
 import {
   flushPendingOcrQueue,
   sendPhoneOcrInvoice,
@@ -64,8 +64,8 @@ export default function MobileOcrScreen() {
   const pendingDrafts = useOcrQueueStore(s => s.pendingDrafts);
   const enqueueOcrDraft = useOcrQueueStore(s => s.enqueueOcrDraft);
   const removeOcrDraft = useOcrQueueStore(s => s.removeOcrDraft);
-  const networkStatus = useNetworkStatusStore();
-  const isOnline = isEffectivelyOnline(networkStatus);
+  const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
+  const initialPermRequestedRef = useRef(false);
 
   const resetTorch = useCallback(() => setTorchEnabled(false), []);
   const { cameraActive } = useActiveCamera({
@@ -90,7 +90,8 @@ export default function MobileOcrScreen() {
           if (!active) return;
           if (res.status === 'granted') {
             setHasPermission(true);
-          } else if (res.canAskAgain && hasPermission === null) {
+          } else if (res.canAskAgain && !initialPermRequestedRef.current) {
+            initialPermRequestedRef.current = true;
             const req = await Camera.requestCameraPermissionsAsync();
             if (active) setHasPermission(req.status === 'granted');
           } else {
@@ -103,7 +104,7 @@ export default function MobileOcrScreen() {
       return () => {
         active = false;
       };
-    }, [hasPermission])
+    }, [])
   );
 
   const requestCameraPermission = async () => {
