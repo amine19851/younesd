@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
+import {
+  persist,
+  type PersistStorage,
+  type StateStorage,
+  type StorageValue,
+} from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   resolveMobileScannedBarcode,
@@ -324,6 +329,47 @@ function computeCatalogCounts(productsByBarcode: Record<string, CatalogProduct>)
   return { catalogProductCount: uniqueIds.size, catalogBarcodeCount: barcodeCount };
 }
 
+type PersistedCatalogSlice = {
+  productsByBarcode: Record<string, CatalogProduct>;
+  lastUpdated: string | null;
+  syncCursorSince: string | null;
+  lastSyncMode: 'full' | 'delta' | null;
+};
+
+/**
+ * Custom Zustand PersistStorage that short-circuits BEFORE `JSON.stringify` whenever SQLite
+ * is active, preventing multi-megabyte synchronous JS-thread freezes (ANR) on large catalogs.
+ */
+function createCatalogPersistStorage(): PersistStorage<PersistedCatalogSlice> {
+  const sharded = createShardedCatalogStorage();
+  return {
+    getItem: async (name: string): Promise<StorageValue<PersistedCatalogSlice> | null> => {
+      if (isMobileDatabaseDriverRegistered()) {
+        return null;
+      }
+      const raw = await sharded.getItem(name);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as StorageValue<PersistedCatalogSlice>;
+      } catch {
+        return null;
+      }
+    },
+    setItem: async (name: string, value: StorageValue<PersistedCatalogSlice>): Promise<void> => {
+      if (isMobileDatabaseDriverRegistered()) {
+        return;
+      }
+      await sharded.setItem(name, JSON.stringify(value));
+    },
+    removeItem: async (name: string): Promise<void> => {
+      if (isMobileDatabaseDriverRegistered()) {
+        return;
+      }
+      await sharded.removeItem(name);
+    },
+  };
+}
+
 export const useCatalogStore = create<CatalogState>()(
   persist(
     (set, get) => ({
@@ -602,7 +648,7 @@ export const useCatalogStore = create<CatalogState>()(
     }),
     {
       name: LEGACY_CATALOG_STORAGE_KEY,
-      storage: createJSONStorage(() => createShardedCatalogStorage()),
+      storage: createCatalogPersistStorage(),
       partialize: state => ({
         productsByBarcode: state.productsByBarcode,
         lastUpdated: state.lastUpdated,

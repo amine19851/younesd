@@ -69,3 +69,12 @@ export {
   type MobilePurchaseOrderCache,
   type MobileExpiringBatchCache,
 } from './warehouseRepository';
+export {
+  upsertOcrQueueItemSqlite,
+  deleteOcrQueueItemSqlite,
+  updateOcrQueueErrorSqlite,
+  clearOcrQueueSqlite,
+  loadOcrQueueFromSqlite,
+  migrateLegacyAsyncOcrQueueToSqlite,
+  type PersistedOcrQueueRow,
+} from './ocrQueueRepository';

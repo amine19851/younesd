@@ -147,6 +147,7 @@ export default function TabLayout() {
       await Promise.all([
         useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
         useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
+        useOcrQueueStore.getState().hydrateFromSqlite().catch(() => {}),
       ]);
       if (active && token && useSettingsStore.getState().serverUrl) {
         void runAutoSync('boot');

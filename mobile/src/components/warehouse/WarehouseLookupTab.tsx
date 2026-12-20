@@ -163,9 +163,9 @@ export function WarehouseLookupTab({
           <AppText variant="captionBold" tone="muted">
             نتائج البحث ({results.length})
           </AppText>
-          {results.map(prod => (
+          {results.map((prod, idx) => (
             <Pressable
-              key={prod.barcode}
+              key={String(prod.id ?? prod.barcode ?? idx)}
               onPress={() => onSelectProduct(prod)}
               style={[
                 styles.resultRow,

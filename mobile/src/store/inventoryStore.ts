@@ -637,8 +637,10 @@ export const useInventoryStore = create<InventoryState>()(
         ]);
 
         const patch: Partial<InventoryState> = {};
-        if (rows && rows.length > 0 && get().scannedItems.length === 0) {
-          patch.scannedItems = rows.map(row => ({
+        if (rows && rows.length > 0) {
+          const mapSqlRowToScannedItem = (
+            row: (typeof rows)[number]
+          ): ScannedItem => ({
             id: row.id,
             barcode: row.barcode,
             quantity: Number(row.quantity) || 0,
@@ -653,11 +655,25 @@ export const useInventoryStore = create<InventoryState>()(
             ...(row.unit_resolved === 1 ? { unitResolved: true } : {}),
             ...(row.pack_label ? { packLabel: row.pack_label } : {}),
             ...(row.note ? { note: row.note } : {}),
-          }));
+          });
+
+          const currentItems = get().scannedItems;
+          if (currentItems.length === 0) {
+            patch.scannedItems = rows.map(mapSqlRowToScannedItem);
+          } else {
+            // Merge SQLite rows by ID so scans added before hydration completes NEVER drop prior SQLite counts
+            const existingIds = new Set(currentItems.map(i => i.id));
+            const missingFromMemory = rows
+              .filter(r => !existingIds.has(r.id))
+              .map(mapSqlRowToScannedItem);
+            if (missingFromMemory.length > 0) {
+              patch.scannedItems = [...currentItems, ...missingFromMemory];
+            }
+          }
         }
 
-        if (sessionRows && sessionRows.length > 0 && get().sessions.length === 0) {
-          const hydratedSessions: AuditSessionRecord[] = sessionRows.map(s => ({
+        if (sessionRows && sessionRows.length > 0) {
+          const mapSqlSession = (s: (typeof sessionRows)[number]): AuditSessionRecord => ({
             id: s.id,
             name: s.name,
             ...(s.zone ? { zone: s.zone } : {}),
@@ -668,9 +684,26 @@ export const useInventoryStore = create<InventoryState>()(
             submittedAt: s.submitted_at,
             closedAt: s.closed_at,
             ...(s.notes ? { notes: s.notes } : {}),
-          }));
-          patch.sessions = hydratedSessions;
-          patch.activeSessionId = hydratedSessions.find(s => s.status === 'open')?.id ?? null;
+          });
+
+          const currentSessions = get().sessions;
+          if (currentSessions.length === 0) {
+            const hydratedSessions = sessionRows.map(mapSqlSession);
+            patch.sessions = hydratedSessions;
+            patch.activeSessionId = hydratedSessions.find(s => s.status === 'open')?.id ?? null;
+          } else {
+            const existingIds = new Set(currentSessions.map(s => s.id));
+            const missingSessions = sessionRows
+              .filter(s => !existingIds.has(s.id))
+              .map(mapSqlSession);
+            if (missingSessions.length > 0) {
+              const mergedSessions = [...currentSessions, ...missingSessions];
+              patch.sessions = mergedSessions;
+              if (!get().activeSessionId) {
+                patch.activeSessionId = mergedSessions.find(s => s.status === 'open')?.id ?? null;
+              }
+            }
+          }
         }
 
         if (ghostRows && ghostRows.length > 0) {

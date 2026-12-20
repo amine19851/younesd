@@ -81,9 +81,9 @@ export function ManualSearchSheet({
 
       {searchResults.length > 0 ? (
         <View style={styles.resultsList}>
-          {searchResults.map(prod => (
+          {searchResults.map((prod, idx) => (
             <Pressable
-              key={prod.barcode}
+              key={String(prod.id ?? prod.barcode ?? idx)}
               onPress={() => onPickCatalogProduct(prod)}
               style={[
                 styles.resultRow,

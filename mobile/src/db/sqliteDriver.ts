@@ -60,6 +60,9 @@ function wrapExpoDatabase(db: ExpoSqliteDatabaseLike): MobileDatabaseDriver {
     ): Promise<T> => {
       let result!: T;
       await db.withExclusiveTransactionAsync(async txn => {
+        // expo-sqlite opens a separate C++ connection per exclusive transaction,
+        // which does not inherit busy_timeout from the main connection.
+        await txn.execAsync('PRAGMA busy_timeout = 5000;');
         const txDriver = wrapExpoDatabase(txn);
         result = await task(txDriver);
       });
