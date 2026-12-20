@@ -16,6 +16,7 @@ import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeA
 import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import { emitPosScannerStatus } from '../../../../hooks/useRealtimeSync';
 import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
 import { useDisplaySettings, type GridDensity } from '../../../../shared/utils/displaySettings';
 import { enqueue } from '../../../../db/outbox';
@@ -569,6 +570,40 @@ export const ProductGrid = React.memo(
       return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scannerEnabled, products, scaleOptions, resolveAndSelectBarcode]);
+
+    // Broadcast POS live-scanner readiness & modal-blocking status to server for acknowledged mobile scans
+    React.useEffect(() => {
+      const reportStatus = () => {
+        const modalBlocking =
+          typeof document !== 'undefined' &&
+          Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'));
+        emitPosScannerStatus({ ready: scannerEnabled, modalBlocking });
+      };
+      reportStatus();
+
+      let observer: MutationObserver | null = null;
+      if (
+        scannerEnabled &&
+        typeof document !== 'undefined' &&
+        typeof MutationObserver !== 'undefined' &&
+        document.body
+      ) {
+        observer = new MutationObserver(() => {
+          reportStatus();
+        });
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['role', 'aria-modal'],
+        });
+      }
+
+      return () => {
+        observer?.disconnect();
+        emitPosScannerStatus({ ready: false, modalBlocking: false });
+      };
+    }, [scannerEnabled]);
 
     // Manage debounce locally via ref
     const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);

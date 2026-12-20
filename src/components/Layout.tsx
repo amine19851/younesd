@@ -92,6 +92,8 @@ export default function Layout({
   const [pendingOcrCount, setPendingOcrCount] = useState(0);
   const [pendingMobileReceiptsCount, setPendingMobileReceiptsCount] = useState(0);
   const [pendingMobileReviewCount, setPendingMobileReviewCount] = useState(0);
+  const [pendingMobileCountsCount, setPendingMobileCountsCount] = useState(0);
+  const [pendingMobileGhostCount, setPendingMobileGhostCount] = useState(0);
 
   useEffect(() => {
     const canSeeOcr = currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager';
@@ -131,6 +133,24 @@ export default function Layout({
         const eCount = eRes?.success && Array.isArray(eRes.edits) ? eRes.edits.length : 0;
         setPendingMobileReviewCount(tCount + eCount);
       });
+      if (typeof MobileAPI.getPendingCounts === 'function') {
+        MobileAPI.getPendingCounts()
+          .then(res => {
+            if (isMounted && res?.success && Array.isArray(res.counts)) {
+              setPendingMobileCountsCount(res.counts.length);
+            }
+          })
+          .catch(() => {});
+      }
+      if (typeof MobileAPI.getGhostItems === 'function') {
+        MobileAPI.getGhostItems('pending')
+          .then(rows => {
+            if (isMounted && Array.isArray(rows)) {
+              setPendingMobileGhostCount(rows.length);
+            }
+          })
+          .catch(() => {});
+      }
     };
     refreshMobileBadges();
     window.addEventListener('phone_scan_ocr_invoice', refreshMobileBadges);
@@ -228,6 +248,32 @@ export default function Layout({
         createdAt: bootIso,
       });
     }
+    if (pendingMobileCountsCount > 0) {
+      list.push({
+        id: 'notif-mobile-counts',
+        severity: 'info',
+        category: 'mobile_counts',
+        title: 'قراءات جرد معلقة من الهاتف',
+        message: `توجد ${pendingMobileCountsCount} قراءة جرد واردة من الهاتف بانتظار المراجعة والاعتماد.`,
+        meta: { count: pendingMobileCountsCount },
+        status: 'open',
+        dedupKey: 'mobile-counts-pending',
+        createdAt: bootIso,
+      });
+    }
+    if (pendingMobileGhostCount > 0) {
+      list.push({
+        id: 'notif-mobile-ghosts',
+        severity: 'warning',
+        category: 'mobile_ghosts',
+        title: 'أصناف غير معرّفة من الهاتف',
+        message: `رُصد ${pendingMobileGhostCount} باركود غير مسجل بالكتالوج من الهاتف بانتظار الربط أو الإنشاء.`,
+        meta: { count: pendingMobileGhostCount },
+        status: 'open',
+        dedupKey: 'mobile-ghosts-pending',
+        createdAt: bootIso,
+      });
+    }
     return list;
   }, [
     unsentCount,
@@ -235,6 +281,8 @@ export default function Layout({
     pendingOcrCount,
     pendingMobileReceiptsCount,
     pendingMobileReviewCount,
+    pendingMobileCountsCount,
+    pendingMobileGhostCount,
     bootIso,
   ]);
 
@@ -418,7 +466,10 @@ export default function Layout({
                           const isSync = notif.category === 'sync';
                           const isMobileOcr =
                             notif.category === 'mobile_ocr' || notif.category === 'mobile_receipts';
-                          const isMobileWarehouse = notif.category === 'mobile_warehouse';
+                          const isMobileWarehouse =
+                            notif.category === 'mobile_warehouse' ||
+                            notif.category === 'mobile_counts' ||
+                            notif.category === 'mobile_ghosts';
                           const count = Number(notif.meta?.count ?? 0);
                           return (
                             <div
@@ -442,6 +493,16 @@ export default function Layout({
                                     window.sessionStorage.setItem(
                                       'superpos:pending-inventory-tab',
                                       'mobile_audit'
+                                    );
+                                    const subTab =
+                                      notif.category === 'mobile_ghosts'
+                                        ? 'ghosts'
+                                        : notif.category === 'mobile_warehouse'
+                                          ? 'transfers'
+                                          : 'counts';
+                                    window.sessionStorage.setItem(
+                                      'superpos:pending-mobile-audit-subtab',
+                                      subTab
                                     );
                                   } catch {
                                     // ignore

@@ -1531,6 +1531,23 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
   }
 });
 
+// GET /api/mobile/pos-terminals — list currently open POS screens ready to receive wireless scans
+router.get('/pos-terminals', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const socketService = require('../services/socketService');
+    const terminals =
+      typeof socketService.getActivePosTerminals === 'function'
+        ? socketService.getActivePosTerminals()
+        : [];
+    return res.json({ success: true, terminals });
+  } catch (error) {
+    return sendInternalError(res, error, 'GET /mobile/pos-terminals', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
 // POST /api/mobile/live-scan — forward a live barcode scan from paired mobile device to desktop POS/Inventory via Socket.IO
 router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req, res) => {
   try {
@@ -1538,6 +1555,11 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
     if (!barcode) {
       return res.status(400).json({ success: false, error: 'device_id and barcode are required' });
     }
+    const requireActivePos = req.body?.requireActivePos === true;
+    const requestedTerminalId =
+      typeof req.body?.terminalId === 'string' && req.body.terminalId.trim()
+        ? req.body.terminalId.trim()
+        : null;
 
     const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
     const resolved = resolveScannedProductWithDb(db, barcode);
@@ -1546,6 +1568,18 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
     const packParsed = resolved?.packParsed || null;
 
     const ioModule = require('./ioShim');
+    const socketService = require('../services/socketService');
+
+    const emitTargetedOrBroadcast = eventPayload => {
+      if (requireActivePos && typeof socketService.deliverLiveScanToPos === 'function') {
+        return socketService.deliverLiveScanToPos(eventPayload, {
+          terminalId: requestedTerminalId,
+        });
+      }
+      ioModule.io.emit('phone_scan_barcode', eventPayload);
+      return { delivered: true, terminalId: requestedTerminalId };
+    };
+
     if (product) {
       try {
         product.expiryBatches =
@@ -1584,7 +1618,18 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
         ...(packParsed ? { packParsed } : {}),
       };
 
-      ioModule.io.emit('phone_scan_barcode', payload);
+      const delivery = emitTargetedOrBroadcast(payload);
+      if (!delivery.delivered) {
+        return res.status(409).json({
+          success: false,
+          delivered: false,
+          code: delivery.reason || 'POS_SCREEN_NOT_READY',
+          error:
+            delivery.reason === 'POS_MODAL_OPEN'
+              ? 'شاشة البيع منشغلة حالياً بنافذة دفع أو حوار — أغلق النافذة ثم أعد المسح.'
+              : 'شاشة البيع (POS) غير مفتوحة حالياً على الحاسوب — افتح شاشة الكاشير أولاً.',
+        });
+      }
 
       // M1-B privacy & blind-count guard: strip cost/stock/internal blobs from HTTP phone response
       const sanitizedProduct = {
@@ -1594,11 +1639,35 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
         sellPriceCents: product.sellPriceCents ?? 0,
         wholesalePriceCents: product.wholesalePriceCents ?? 0,
       };
-      return res.json({ success: true, product: sanitizedProduct, scaleParsed, packParsed });
+      return res.json({
+        success: true,
+        delivered: true,
+        ...(delivery.terminalId ? { terminalId: delivery.terminalId } : {}),
+        product: sanitizedProduct,
+        scaleParsed,
+        packParsed,
+      });
     }
 
-    ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });
-    return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
+    const notFoundDelivery = emitTargetedOrBroadcast({ barcode, notFound: true });
+    if (!notFoundDelivery.delivered) {
+      return res.status(409).json({
+        success: false,
+        delivered: false,
+        code: notFoundDelivery.reason || 'POS_SCREEN_NOT_READY',
+        error:
+          notFoundDelivery.reason === 'POS_MODAL_OPEN'
+            ? 'شاشة البيع منشغلة حالياً بنافذة دفع أو حوار — أغلق النافذة ثم أعد المسح.'
+            : 'شاشة البيع (POS) غير مفتوحة حالياً على الحاسوب — افتح شاشة الكاشير أولاً.',
+      });
+    }
+    return res.json({
+      success: false,
+      delivered: true,
+      notFound: true,
+      barcode,
+      error: 'Product not found',
+    });
   } catch (error) {
     sendInternalError(res, error, 'POST /mobile/live-scan', { includeSuccessFalse: true });
   }

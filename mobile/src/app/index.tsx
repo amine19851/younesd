@@ -251,7 +251,10 @@ export default function ScannerScreen() {
       while (liveQueueRef.current.length > 0) {
         const nextCode = liveQueueRef.current.shift();
         if (!nextCode) continue;
-        const res = await sendLiveBarcodeScan(nextCode, { autoDiscoverLan: true });
+        const res = await sendLiveBarcodeScan(nextCode, {
+          autoDiscoverLan: true,
+          requireActivePos: true,
+        });
         if (res.productName) {
           setLastScanned(prev => ({
             name: res.productName!,
