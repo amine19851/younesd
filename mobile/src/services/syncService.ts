@@ -1,4 +1,5 @@
 import { useInventoryStore, type ScannedItem } from '../store/inventoryStore';
+import { useOcrQueueStore } from '../store/ocrQueueStore';
 import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore';
 import { showMobileToast } from '../store/outboxUiStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
@@ -39,11 +40,19 @@ export type PushSyncResult = {
   error?: string;
 };
 
+export type PhoneOcrExtractedLine = {
+  name: string;
+  quantity?: number;
+  unitPrice?: number;
+};
+
 export type PhoneOcrResult = {
   ok: boolean;
   draftId?: number;
   supplierName?: string;
   productCount?: number;
+  productsPreview?: PhoneOcrExtractedLine[];
+  networkFailure?: boolean;
   authCode?: string;
   message: string;
 };
@@ -794,10 +803,14 @@ export const sendPhoneOcrInvoice = async ({
   text,
   imageBase64,
   mimeType = 'image/jpeg',
+  idempotencyKey,
+  autoDiscoverLan = false,
 }: {
   text?: string;
   imageBase64?: string;
   mimeType?: string;
+  idempotencyKey?: string;
+  autoDiscoverLan?: boolean;
 }): Promise<PhoneOcrResult> => {
   const cleanText = text?.trim() || '';
   const cleanImage = imageBase64?.trim() || '';
@@ -817,12 +830,17 @@ export const sendPhoneOcrInvoice = async ({
 
   const activeDeviceId = settings.deviceId || settings.ensureUniqueDeviceId();
   const endpoint = serverUrl.replace(/\/+$/, '') + '/api/phone/ocr';
+  const headers: Record<string, string> = {
+    ...buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
+    ...(idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {}),
+  };
+
   try {
     const response = await fetchWithTimeout(
       endpoint,
       {
         method: 'POST',
-        headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDeviceId }),
+        headers,
         body: JSON.stringify({
           ...(cleanImage ? { imageBase64: cleanImage, mimeType } : {}),
           ...(cleanText ? { text: cleanText } : {}),
@@ -838,7 +856,7 @@ export const sendPhoneOcrInvoice = async ({
       error?: string;
       items?: {
         meta?: { supplierName?: string };
-        products?: unknown[];
+        products?: Array<Record<string, unknown>>;
       };
     } | null;
 
@@ -853,6 +871,7 @@ export const sendPhoneOcrInvoice = async ({
       const authFail = handleMobileAuthHttpFailure(response.status, data);
       return {
         ok: false,
+        networkFailure: response.status >= 500 || response.status === 408 || response.status === 429,
         ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
         message: authFail.handled
           ? authFail.message
@@ -862,21 +881,121 @@ export const sendPhoneOcrInvoice = async ({
 
     clearMobileAuthFailure();
     const supplierName = data.items?.meta?.supplierName || '';
-    const productCount = Array.isArray(data.items?.products) ? data.items.products.length : 0;
+    const rawProducts = Array.isArray(data.items?.products) ? data.items.products : [];
+    const productCount = rawProducts.length;
+    const productsPreview: PhoneOcrExtractedLine[] = rawProducts.slice(0, 6).map(p => {
+      const name = String(p?.name || p?.productName || p?.title || 'صنف مستخرج').trim();
+      const rawQty = p?.quantity ?? p?.qty;
+      const rawPrice = p?.buyPrice ?? p?.unitPrice ?? p?.price;
+      const quantity = typeof rawQty === 'number' && Number.isFinite(rawQty) ? rawQty : undefined;
+      const unitPrice =
+        typeof rawPrice === 'number' && Number.isFinite(rawPrice) ? rawPrice : undefined;
+      return {
+        name: name || 'صنف مستخرج',
+        ...(quantity !== undefined ? { quantity } : {}),
+        ...(unitPrice !== undefined ? { unitPrice } : {}),
+      };
+    });
+
     const draftSuffix = data.draftId ? ` • محفوظة برقم #${data.draftId}` : '';
     return {
       ok: true,
       draftId: data.draftId,
       supplierName,
       productCount,
+      productsPreview,
       message: `تم تحليل وحفظ الفاتورة للحاسوب (${productCount} صنف${supplierName ? ` — ${supplierName}` : ''})${draftSuffix}`,
     };
   } catch (err) {
+    if (autoDiscoverLan) {
+      const discovery: LanDiscoveryResult = await discoverMovedLanServer({
+        previousServerUrl: serverUrl,
+        apiToken,
+        deviceId: activeDeviceId,
+      }).catch((): LanDiscoveryResult => ({ found: false, probedCount: 0 }));
+      if (discovery.found && discovery.serverUrl) {
+        return sendPhoneOcrInvoice({
+          text,
+          imageBase64,
+          mimeType,
+          idempotencyKey,
+          autoDiscoverLan: false,
+        });
+      }
+    }
     return {
       ok: false,
+      networkFailure: true,
       message: err instanceof Error ? err.message : 'تعذر الاتصال بالخادم أثناء تحليل الفاتورة.',
     };
   }
+};
+
+let activeOcrFlushPromise: Promise<{
+  ok: boolean;
+  sentCount: number;
+  remainingCount: number;
+  lastResult?: PhoneOcrResult;
+  error?: string;
+}> | null = null;
+
+export const flushPendingOcrQueue = async (): Promise<{
+  ok: boolean;
+  sentCount: number;
+  remainingCount: number;
+  lastResult?: PhoneOcrResult;
+  error?: string;
+}> => {
+  if (activeOcrFlushPromise) {
+    return activeOcrFlushPromise;
+  }
+
+  activeOcrFlushPromise = (async () => {
+    const queueStore = useOcrQueueStore.getState();
+    const snapshot = [...queueStore.pendingDrafts];
+    if (snapshot.length === 0) {
+      return { ok: true, sentCount: 0, remainingCount: 0 };
+    }
+
+    let sentCount = 0;
+    let lastResult: PhoneOcrResult | undefined;
+    let lastError: string | undefined;
+
+    for (const draft of snapshot) {
+      const res = await sendPhoneOcrInvoice({
+        ...(draft.mode === 'image'
+          ? { imageBase64: draft.imageBase64, mimeType: draft.mimeType || 'image/jpeg' }
+          : { text: draft.text }),
+        idempotencyKey: draft.idempotencyKey,
+        autoDiscoverLan: true,
+      });
+
+      if (res.ok) {
+        useOcrQueueStore.getState().removeOcrDraft(draft.id);
+        sentCount += 1;
+        lastResult = res;
+      } else {
+        useOcrQueueStore.getState().setOcrDraftError(draft.id, res.message);
+        lastError = res.message;
+        if (res.networkFailure || res.authCode) {
+          break;
+        }
+      }
+    }
+
+    const remainingCount = useOcrQueueStore.getState().pendingDrafts.length;
+    return {
+      ok: remainingCount === 0 || sentCount > 0,
+      sentCount,
+      remainingCount,
+      ...(lastResult ? { lastResult } : {}),
+      ...(lastError ? { error: lastError } : {}),
+    };
+  })().finally(() => {
+    activeOcrFlushPromise = null;
+  });
+
+  return activeOcrFlushPromise;
 };
 
 export const exchangePairingCode = async (params: {
