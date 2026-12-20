@@ -1531,6 +1531,113 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
   }
 });
 
+// GET /api/mobile/my-submissions — closed-loop reconciliation status for items submitted by this paired phone
+router.get('/my-submissions', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    flushPendingSyncEvents();
+    const deviceId = req.mobileDevice.device_id;
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 40;
+
+    const counts = hasTable(db, 'pending_mobile_counts')
+      ? db
+          .prepare(
+            `SELECT id, event_id, barcode, counted_quantity,
+                    ${hasColumn(db, 'pending_mobile_counts', 'location') ? "COALESCE(location, 'shop')" : "'shop'"} AS location,
+                    status, created_at,
+                    ${hasColumn(db, 'pending_mobile_counts', 'processed_at') ? 'processed_at' : 'NULL'} AS processed_at
+             FROM pending_mobile_counts
+             WHERE device_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    const ghosts = hasTable(db, 'ghost_items')
+      ? db
+          .prepare(
+            `SELECT id,
+                    ${hasColumn(db, 'ghost_items', 'event_id') ? 'event_id' : 'NULL'} AS event_id,
+                    barcode,
+                    ${hasColumn(db, 'ghost_items', 'suggested_name') ? 'suggested_name' : 'NULL'} AS suggested_name,
+                    status, createdAt,
+                    ${hasColumn(db, 'ghost_items', 'resolved_at') ? 'resolved_at' : 'NULL'} AS resolved_at
+             FROM ghost_items
+             WHERE device_id = ?
+             ORDER BY id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    const receipts = hasTable(db, 'pending_mobile_receipts')
+      ? db
+          .prepare(
+            `SELECT id, event_id, po_id, location, status, notes, resulting_document_id, created_at, processed_at, processed_by
+             FROM pending_mobile_receipts
+             WHERE device_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    const transfers = hasTable(db, 'pending_mobile_transfers')
+      ? db
+          .prepare(
+            `SELECT id, event_id, barcode, from_location, to_location, requested_quantity, status, notes, resulting_ledger_ref, created_at, processed_at, processed_by
+             FROM pending_mobile_transfers
+             WHERE device_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    const productEdits = hasTable(db, 'pending_mobile_product_edits')
+      ? db
+          .prepare(
+            `SELECT id, event_id, barcode, proposed_sell_price_cents, proposed_additional_barcode, status, notes, created_at, processed_at, processed_by
+             FROM pending_mobile_product_edits
+             WHERE device_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    const ocrDrafts = hasTable(db, 'pending_ocr_drafts')
+      ? db
+          .prepare(
+            `SELECT id, supplier_name, product_count, status, created_at, processed_at
+             FROM pending_ocr_drafts
+             WHERE device_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(deviceId, limit)
+      : [];
+
+    return res.json({
+      success: true,
+      deviceId,
+      counts,
+      ghosts,
+      receipts,
+      transfers,
+      productEdits,
+      ocrDrafts,
+    });
+  } catch (error) {
+    return sendInternalError(res, error, 'GET /mobile/my-submissions', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
 // GET /api/mobile/pos-terminals — list currently open POS screens ready to receive wireless scans
 router.get('/pos-terminals', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');

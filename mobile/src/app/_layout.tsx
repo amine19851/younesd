@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { Appearance, I18nManager, StyleSheet } from 'react-native';
+import { Appearance, AppState, I18nManager, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -76,21 +76,62 @@ function RootShell() {
 export default function TabLayout() {
   useEffect(() => {
     let active = true;
-    const stopNetworkMonitor = startMobileNetworkMonitor({
-      onReconnect: async () => {
-        if (!active) return;
-        const { serverUrl, apiToken } = useSettingsStore.getState();
-        if (!serverUrl || !apiToken) return;
-        const hasPendingCounts = useInventoryStore
-          .getState()
-          .scannedItems.some(i => !i.isSynced && !i.deadLetterReason);
+    let autoSyncInFlight = false;
+    let lastForegroundSyncAt = 0;
+    const FOREGROUND_COOLDOWN_MS = 60_000;
+
+    const runAutoSync = async (reason: 'boot' | 'reconnect' | 'foreground') => {
+      if (!active || autoSyncInFlight) return;
+      const now = Date.now();
+      if (reason === 'foreground' && now - lastForegroundSyncAt < FOREGROUND_COOLDOWN_MS) {
+        return;
+      }
+      const settings = useSettingsStore.getState();
+      const serverUrl = settings.serverUrl?.trim();
+      const apiToken = settings.apiToken?.trim();
+      if (!serverUrl || !apiToken) return;
+
+      autoSyncInFlight = true;
+      lastForegroundSyncAt = now;
+      try {
+        const inv = useInventoryStore.getState();
+        const hasPendingCounts = inv.scannedItems.some(i => !i.isSynced && !i.deadLetterReason);
+        const hasPendingGhosts = inv.ghostItems.some(g => g.status === 'pending');
         const outboxStats = await getOutboxStats().catch(() => null);
         const hasPendingOutbox = (outboxStats?.pending ?? 0) > 0;
-        if (hasPendingCounts || hasPendingOutbox) {
-          await pushUnsyncedItems({ ignoreBackoff: true });
+        if (hasPendingCounts || hasPendingGhosts || hasPendingOutbox) {
+          await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
         }
-        void pullMobileConfig();
+        if (!active) return;
+        const latestSettings = useSettingsStore.getState();
+        const freshUrl = latestSettings.serverUrl?.trim();
+        const freshToken = latestSettings.apiToken?.trim();
+        if (!freshUrl || !freshToken) return;
+        const devId = latestSettings.deviceId || latestSettings.ensureUniqueDeviceId();
+        await Promise.all([
+          pullMobileConfig({ serverUrl: freshUrl, apiToken: freshToken, deviceId: devId }).catch(
+            () => null
+          ),
+          useCatalogStore
+            .getState()
+            .pullCatalog(freshUrl, freshToken, devId, { fullSync: false })
+            .catch(() => null),
+        ]);
+      } finally {
+        autoSyncInFlight = false;
+      }
+    };
+
+    const stopNetworkMonitor = startMobileNetworkMonitor({
+      onReconnect: () => {
+        void runAutoSync('reconnect');
       },
+    });
+
+    const appStateSub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void runAutoSync('foreground');
+      }
     });
 
     const boot = async () => {
@@ -100,13 +141,14 @@ export default function TabLayout() {
         useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
       ]);
       if (active && token && useSettingsStore.getState().serverUrl) {
-        void pullMobileConfig();
+        void runAutoSync('boot');
       }
     };
     void boot();
     return () => {
       active = false;
       stopNetworkMonitor();
+      appStateSub.remove();
     };
   }, []);
 

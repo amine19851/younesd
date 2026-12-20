@@ -50,6 +50,7 @@ interface CatalogState {
   syncCursorSince: string | null;
   lastSyncMode: 'delta' | 'full' | null;
   isLoading: boolean;
+  isHydrated: boolean;
   setProducts: (list: CatalogProduct[]) => void;
   findProduct: (barcode: string) => CatalogProduct | undefined;
   resolveScannedBarcode: (
@@ -333,6 +334,7 @@ export const useCatalogStore = create<CatalogState>()(
       syncCursorSince: null,
       lastSyncMode: null,
       isLoading: false,
+      isHydrated: false,
 
       setProducts: list => {
         const nextMap = buildProductBarcodeMap(list, get().productsByBarcode);
@@ -382,24 +384,28 @@ export const useCatalogStore = create<CatalogState>()(
       },
 
       hydrateFromSqlite: async () => {
-        await migrateLegacyAsyncCatalogToSqlite({
-          legacyKey: LEGACY_CATALOG_STORAGE_KEY,
-          metaKey: CATALOG_META_STORAGE_KEY,
-          shardKeyPrefix: CATALOG_SHARD_KEY_PREFIX,
-        });
-        const stats = await getCatalogStatsSqlite();
-        if (!stats) return;
-        const loaded = await loadAllCatalogProductsSqlite();
-        if (!loaded) return;
-        const map = buildProductBarcodeMap(loaded, {});
-        set({
-          productsByBarcode: map,
-          catalogProductCount: stats.productCount,
-          catalogBarcodeCount: stats.barcodeCount,
-          syncCursorSince: stats.syncCursorSince ?? get().syncCursorSince,
-          lastUpdated: stats.lastUpdated ?? get().lastUpdated,
-          lastSyncMode: stats.lastSyncMode ?? get().lastSyncMode,
-        });
+        try {
+          await migrateLegacyAsyncCatalogToSqlite({
+            legacyKey: LEGACY_CATALOG_STORAGE_KEY,
+            metaKey: CATALOG_META_STORAGE_KEY,
+            shardKeyPrefix: CATALOG_SHARD_KEY_PREFIX,
+          });
+          const stats = await getCatalogStatsSqlite();
+          if (!stats) return;
+          const loaded = await loadAllCatalogProductsSqlite();
+          if (!loaded) return;
+          const map = buildProductBarcodeMap(loaded, {});
+          set({
+            productsByBarcode: map,
+            catalogProductCount: stats.productCount,
+            catalogBarcodeCount: stats.barcodeCount,
+            syncCursorSince: stats.syncCursorSince ?? get().syncCursorSince,
+            lastUpdated: stats.lastUpdated ?? get().lastUpdated,
+            lastSyncMode: stats.lastSyncMode ?? get().lastSyncMode,
+          });
+        } finally {
+          set({ isHydrated: true });
+        }
       },
 
       pullCatalog: async (serverUrl, apiToken, deviceId, options) => {
