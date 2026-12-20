@@ -14,7 +14,12 @@ import { useAppPalette } from '../hooks/useAppPalette';
 import { useSettingsStore } from '../store/settingsStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useInventoryStore } from '../store/inventoryStore';
-import { pullMobileConfig, pushUnsyncedItems } from '../services/syncService';
+import { useOcrQueueStore } from '../store/ocrQueueStore';
+import {
+  flushPendingOcrQueue,
+  pullMobileConfig,
+  pushUnsyncedItems,
+} from '../services/syncService';
 import { getOutboxStats } from '../db';
 import { startMobileNetworkMonitor } from '../services/networkMonitor';
 
@@ -101,6 +106,9 @@ export default function TabLayout() {
         const hasPendingOutbox = (outboxStats?.pending ?? 0) > 0;
         if (hasPendingCounts || hasPendingGhosts || hasPendingOutbox) {
           await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
+        }
+        if (active && useOcrQueueStore.getState().pendingDrafts.length > 0) {
+          await flushPendingOcrQueue().catch(() => null);
         }
         if (!active) return;
         const latestSettings = useSettingsStore.getState();

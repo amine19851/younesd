@@ -18,7 +18,12 @@ import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
-import { sendPhoneOcrInvoice } from '@/services/syncService';
+import {
+  flushPendingOcrQueue,
+  sendPhoneOcrInvoice,
+  type PhoneOcrExtractedLine,
+} from '@/services/syncService';
+import { useOcrQueueStore } from '@/store/ocrQueueStore';
 import { showMobileToast } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
@@ -45,9 +50,19 @@ export default function MobileOcrScreen() {
   const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [stageLabel, setStageLabel] = useState<string | null>(null);
-  const [lastResult, setLastResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [lastResult, setLastResult] = useState<{
+    ok: boolean;
+    message: string;
+    draftId?: number;
+    supplierName?: string;
+    productCount?: number;
+    productsPreview?: PhoneOcrExtractedLine[];
+  } | null>(null);
 
   const authError = useSettingsStore(s => s.authError);
+  const pendingDrafts = useOcrQueueStore(s => s.pendingDrafts);
+  const enqueueOcrDraft = useOcrQueueStore(s => s.enqueueOcrDraft);
+  const removeOcrDraft = useOcrQueueStore(s => s.removeOcrDraft);
   const networkStatus = useNetworkStatusStore();
   const isOnline = isEffectivelyOnline(networkStatus);
 
@@ -164,13 +179,72 @@ export default function MobileOcrScreen() {
     }
   };
 
+  const handleFlushQueuedOcr = async () => {
+    if (isProcessing || pendingDrafts.length === 0) return;
+    if (!isOnline) {
+      showMobileToast({
+        message: 'لا يوجد اتصال حالياً — ستُرسل الفواتير المعلّقة تلقائياً فور عودة Wi-Fi.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setIsProcessing(true);
+    setStageLabel(`جاري إرسال ${pendingDrafts.length} فاتورة من طابور الأوفلاين...`);
+    try {
+      const res = await flushPendingOcrQueue();
+      if (res.sentCount > 0) {
+        triggerHaptic('success');
+        if (res.lastResult) {
+          setLastResult({
+            ok: true,
+            message: res.lastResult.message,
+            draftId: res.lastResult.draftId,
+            supplierName: res.lastResult.supplierName,
+            productCount: res.lastResult.productCount,
+            productsPreview: res.lastResult.productsPreview,
+          });
+        }
+        showMobileToast({
+          message:
+            res.remainingCount === 0
+              ? `تم إرسال وتحليل ${res.sentCount} فاتورة معلّقة بنجاح`
+              : `تم إرسال ${res.sentCount} وبقي ${res.remainingCount} في الطابور`,
+          tone: 'success',
+        });
+      } else if (res.error) {
+        triggerHaptic('error');
+        showMobileToast({ message: res.error, tone: 'danger' });
+      }
+    } finally {
+      setStageLabel(null);
+      setIsProcessing(false);
+    }
+  };
+
   const handleSendCompressedImage = async () => {
     if (!compressedBase64 || isProcessing) return;
     if (!isOnline) {
-      showMobileToast({
-        message: 'أنت في وضع أوفلاين — تبقى الصورة محفوظة في المعاينة حتى عودة الواي فاي',
-        tone: 'warning',
+      const queued = enqueueOcrDraft({
+        mode: 'image',
+        imageBase64: compressedBase64,
+        mimeType: 'image/jpeg',
       });
+      if (queued.ok) {
+        triggerHaptic('success');
+        setPreviewUri(null);
+        setCompressedBase64(null);
+        setLastResult({
+          ok: true,
+          message: 'تم حفظ الفاتورة في طابور الإرسال التلقائي — ستُرفع للحاسوب فور عودة Wi-Fi.',
+        });
+        showMobileToast({
+          message: 'حُفظت الفاتورة في طابور الأوفلاين — يمكنك تصوير الفاتورة التالية الآن',
+          tone: 'info',
+        });
+      } else {
+        triggerHaptic('error');
+        showMobileToast({ message: queued.error || 'تعذر الحفظ في الطابور', tone: 'danger' });
+      }
       return;
     }
     setIsProcessing(true);
@@ -180,14 +254,44 @@ export default function MobileOcrScreen() {
       const res = await sendPhoneOcrInvoice({
         imageBase64: compressedBase64,
         mimeType: 'image/jpeg',
+        autoDiscoverLan: true,
       });
-      setLastResult({ ok: res.ok, message: res.message });
       if (res.ok) {
+        setLastResult({
+          ok: true,
+          message: res.message,
+          draftId: res.draftId,
+          supplierName: res.supplierName,
+          productCount: res.productCount,
+          productsPreview: res.productsPreview,
+        });
         triggerHaptic('success');
         showMobileToast({ message: 'تم تحليل الفاتورة وإرسالها للحاسوب بنجاح', tone: 'success' });
         setPreviewUri(null);
         setCompressedBase64(null);
+      } else if (res.networkFailure) {
+        const queued = enqueueOcrDraft({
+          mode: 'image',
+          imageBase64: compressedBase64,
+          mimeType: 'image/jpeg',
+        });
+        triggerHaptic('warning');
+        if (queued.ok) {
+          setPreviewUri(null);
+          setCompressedBase64(null);
+          setLastResult({
+            ok: false,
+            message: 'تعذر الوصول للخادم الآن — تم حفظ الفاتورة في طابور الأوفلاين لإرسالها تلقائياً.',
+          });
+          showMobileToast({
+            message: 'انقطع الاتصال — حُفظت الفاتورة تلقائياً في الطابور',
+            tone: 'warning',
+          });
+        } else {
+          setLastResult({ ok: false, message: res.message });
+        }
       } else {
+        setLastResult({ ok: false, message: res.message });
         triggerHaptic('error');
       }
     } finally {
@@ -199,20 +303,52 @@ export default function MobileOcrScreen() {
   const handleSendText = async () => {
     if (isProcessing || !invoiceText.trim()) return;
     if (!isOnline) {
-      showMobileToast({ message: 'تحليل النص يتطلب اتصالاً بشبكة المحل.', tone: 'warning' });
+      const queued = enqueueOcrDraft({ mode: 'text', text: invoiceText.trim() });
+      if (queued.ok) {
+        triggerHaptic('success');
+        setInvoiceText('');
+        setLastResult({
+          ok: true,
+          message: 'تم حفظ نص الفاتورة في طابور الأوفلاين — سيُرسل للحاسوب فور عودة Wi-Fi.',
+        });
+        showMobileToast({ message: 'حُفظ نص الفاتورة في طابور الإرسال التلقائي', tone: 'info' });
+      } else {
+        triggerHaptic('error');
+        showMobileToast({ message: queued.error || 'تعذر الحفظ في الطابور', tone: 'danger' });
+      }
       return;
     }
     setIsProcessing(true);
     setStageLabel('جاري تحليل نص الفاتورة وإرساله للحاسوب...');
     setLastResult(null);
     try {
-      const res = await sendPhoneOcrInvoice({ text: invoiceText });
-      setLastResult({ ok: res.ok, message: res.message });
+      const res = await sendPhoneOcrInvoice({ text: invoiceText, autoDiscoverLan: true });
       if (res.ok) {
+        setLastResult({
+          ok: true,
+          message: res.message,
+          draftId: res.draftId,
+          supplierName: res.supplierName,
+          productCount: res.productCount,
+          productsPreview: res.productsPreview,
+        });
         triggerHaptic('success');
         showMobileToast({ message: 'تم إرسال مسودة الفاتورة إلى الحاسوب', tone: 'success' });
         setInvoiceText('');
+      } else if (res.networkFailure) {
+        const queued = enqueueOcrDraft({ mode: 'text', text: invoiceText.trim() });
+        triggerHaptic('warning');
+        if (queued.ok) {
+          setInvoiceText('');
+          setLastResult({
+            ok: false,
+            message: 'انقطع الاتصال — تم حفظ النص في طابور الأوفلاين لإرساله تلقائياً.',
+          });
+        } else {
+          setLastResult({ ok: false, message: res.message });
+        }
       } else {
+        setLastResult({ ok: false, message: res.message });
         triggerHaptic('error');
       }
     } finally {
@@ -271,6 +407,39 @@ export default function MobileOcrScreen() {
           </AppCard>
         ) : null}
 
+        {pendingDrafts.length > 0 ? (
+          <AppCard variant="amber" style={styles.bannerCard}>
+            <View style={[styles.queueRow, { flexDirection: RTL_ROW }]}>
+              <View style={styles.flexOne}>
+                <AppText variant="captionBold" style={{ color: palette.amberSoftText }}>
+                  طابور الأوفلاين: {pendingDrafts.length} فاتورة بانتظار الإرسال
+                </AppText>
+                {pendingDrafts[0]?.lastError ? (
+                  <AppText variant="micro" tone="muted" numberOfLines={1}>
+                    آخر محاولة: {pendingDrafts[0].lastError}
+                  </AppText>
+                ) : null}
+              </View>
+              <AppButton
+                label="إرسال الآن"
+                icon="sync"
+                variant="primary"
+                compact
+                loading={isProcessing}
+                onPress={() => void handleFlushQueuedOcr()}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="حذف أقدم فاتورة من الطابور"
+                onPress={() => removeOcrDraft(pendingDrafts[0].id)}
+                style={styles.queueDiscardBtn}
+              >
+                <AppIcon name="close" size={16} color={palette.amberSoftText} />
+              </Pressable>
+            </View>
+          </AppCard>
+        ) : null}
+
         {lastResult ? (
           <AppCard variant={lastResult.ok ? 'default' : 'danger'} style={styles.bannerCard}>
             <AppText
@@ -281,6 +450,23 @@ export default function MobileOcrScreen() {
             >
               {lastResult.message}
             </AppText>
+            {lastResult.ok && lastResult.productsPreview && lastResult.productsPreview.length > 0 ? (
+              <View style={styles.previewLinesWrap}>
+                {lastResult.productsPreview.map((line, idx) => (
+                  <View key={`${line.name}-${idx}`} style={[styles.previewLineRow, { flexDirection: RTL_ROW }]}>
+                    <AppText variant="micro" numberOfLines={1} style={styles.flexOne}>
+                      • {line.name}
+                    </AppText>
+                    {line.quantity !== undefined ? (
+                      <StatusBadge label={`×${line.quantity}`} tone="primary" />
+                    ) : null}
+                    {line.unitPrice !== undefined ? (
+                      <StatusBadge label={`${line.unitPrice} دج`} tone="emerald" />
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </AppCard>
         ) : null}
       </View>
@@ -307,7 +493,7 @@ export default function MobileOcrScreen() {
                   style={styles.flexOne}
                 />
                 <AppButton
-                  label="إرسال وتحليل"
+                  label={isOnline ? 'إرسال وتحليل' : 'حفظ في الطابور'}
                   icon="check"
                   variant="primary"
                   loading={isProcessing}
@@ -411,7 +597,7 @@ export default function MobileOcrScreen() {
                 style={styles.multilineInput}
               />
               <AppButton
-                label="تحليل وإرسال للحاسوب"
+                label={isOnline ? 'تحليل وإرسال للحاسوب' : 'حفظ النص في طابور الأوفلاين'}
                 icon="check"
                 variant="primary"
                 fullWidth
@@ -451,6 +637,22 @@ const styles = StyleSheet.create({
   },
   bannerCard: {
     padding: 10,
+    gap: 6,
+  },
+  queueRow: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  queueDiscardBtn: {
+    padding: 6,
+  },
+  previewLinesWrap: {
+    marginTop: 4,
+    gap: 4,
+  },
+  previewLineRow: {
+    alignItems: 'center',
+    gap: 6,
   },
   stageRow: {
     alignItems: 'center',
