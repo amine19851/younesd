@@ -111,6 +111,7 @@ const {
   revokeMobileDevice,
   validatePushEvent,
   getMobileClientConfig,
+  getServerFingerprint,
 } = require('../services/mobileDeviceService');
 
 const MAX_PUSH_EVENTS_PER_BATCH = 500;
@@ -134,7 +135,12 @@ function requireMobileDeviceAuth(req, res, next) {
  */
 
 router.get(['/health', '/sync/health'], (req, res) => {
-  res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
+  res.json({
+    success: true,
+    message: 'SuperPOS Mobile API is running',
+    version: 1,
+    serverFingerprint: getServerFingerprint(),
+  });
 });
 
 router.get('/verify', mobileDeviceAuthLimiter, (req, res) => {
@@ -153,6 +159,7 @@ router.get('/verify', mobileDeviceAuthLimiter, (req, res) => {
     return res.json({
       success: true,
       verified: true,
+      serverFingerprint: getServerFingerprint(),
       device: auth.device,
     });
   } catch (error) {
@@ -252,7 +259,20 @@ router.post('/pair/code', requireRole('admin'), (req, res) => {
         error: result.error,
       });
     }
-    return res.json({ success: true, ...result });
+    try {
+      require('./ioShim').io.emit('mobile_device_paired', {
+        device_id: result.device_id,
+        device_name: result.device_name,
+        pairedAt: Math.floor(Date.now() / 1000),
+      });
+    } catch {
+      // non-fatal if socket not running
+    }
+    return res.json({
+      success: true,
+      serverFingerprint: getServerFingerprint(),
+      ...result,
+    });
   } catch (error) {
     return sendInternalError(res, error, 'POST /mobile/pair/code', { includeSuccessFalse: true });
   }
@@ -275,7 +295,20 @@ router.post('/pair/exchange', mobilePairExchangeLimiter, (req, res) => {
         error: result.error,
       });
     }
-    return res.json({ success: true, ...result });
+    try {
+      require('./ioShim').io.emit('mobile_device_paired', {
+        device_id: result.device_id,
+        device_name: result.device_name,
+        pairedAt: Math.floor(Date.now() / 1000),
+      });
+    } catch {
+      // non-fatal if socket not running
+    }
+    return res.json({
+      success: true,
+      serverFingerprint: getServerFingerprint(),
+      ...result,
+    });
   } catch (error) {
     return sendInternalError(res, error, 'POST /mobile/pair/exchange', {
       includeSuccessFalse: true,

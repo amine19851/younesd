@@ -43,6 +43,7 @@ const EVENT_ROOM_MAP = {
   bulk_image_progress: 'management',
   bulk_categorize_progress: 'management',
   mobile_counts_updated: 'management',
+  mobile_device_paired: 'management',
 
   // Admin-only financial ledger stream
   ledger_updated: 'admin',

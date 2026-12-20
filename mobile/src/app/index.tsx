@@ -25,13 +25,21 @@ import {
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
-import { pushUnsyncedItems, sendLiveBarcodeScan } from '@/services/syncService';
+import {
+  exchangePairingCode,
+  fetchMobileExpiringBatches,
+  fetchMobilePurchaseOrders,
+  pullMobileConfig,
+  pushUnsyncedItems,
+  sendLiveBarcodeScan,
+} from '@/services/syncService';
 import { useCatalogStore, type CatalogProduct } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
 import { showMobileToast } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { triggerHaptic } from '@/utils/haptics';
 import { formatDzdCents, parseManualQuantity } from '@/utils/money';
+import { isPairingQrString, parseMobileQrPayload } from '@/utils/pairingQr';
 
 export default function ScannerScreen() {
   const router = useRouter();
@@ -243,7 +251,7 @@ export default function ScannerScreen() {
       while (liveQueueRef.current.length > 0) {
         const nextCode = liveQueueRef.current.shift();
         if (!nextCode) continue;
-        const res = await sendLiveBarcodeScan(nextCode);
+        const res = await sendLiveBarcodeScan(nextCode, { autoDiscoverLan: true });
         if (res.productName) {
           setLastScanned(prev => ({
             name: res.productName!,
@@ -290,6 +298,55 @@ export default function ScannerScreen() {
     async (data: string) => {
       const cleanBarcode = (data || '').trim();
       if (!cleanBarcode) return;
+
+      // Universal QR recognition: scanning a Desktop pairing QR directly in the main viewfinder
+      // immediately executes secure pairing instead of recording JSON as a ghost barcode!
+      if (isPairingQrString(cleanBarcode)) {
+        const parsedQr = parseMobileQrPayload(cleanBarcode);
+        if (parsedQr.kind === 'pairing_v2') {
+          showMobileToast({ message: 'تم التعرف على رمز الاقتران — جاري ربط الهاتف...', tone: 'info' });
+          const exRes = await exchangePairingCode({
+            serverUrl: parsedQr.serverUrl,
+            pairingCode: parsedQr.pairingCode,
+            ...(parsedQr.deviceId ? { deviceId: parsedQr.deviceId } : {}),
+            ...(parsedQr.deviceName ? { deviceName: parsedQr.deviceName } : {}),
+          });
+          if (exRes.ok && exRes.token) {
+            const devId = exRes.deviceId || parsedQr.deviceId || '';
+            const [pullRes] = await Promise.all([
+              useCatalogStore
+                .getState()
+                .pullCatalog(parsedQr.serverUrl, exRes.token, devId, { fullSync: true }),
+              pullMobileConfig({
+                serverUrl: parsedQr.serverUrl,
+                apiToken: exRes.token,
+                deviceId: devId,
+              }),
+              fetchMobilePurchaseOrders().catch(() => null),
+              fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
+            ]);
+            flashReticle('success');
+            triggerHaptic('success');
+            showMobileToast({
+              message: pullRes.success
+                ? `تم ربط الهاتف بنجاح وسحب ${pullRes.count} صنف`
+                : 'تم ربط الهاتف بالحاسوب بنجاح',
+              tone: 'success',
+            });
+          } else {
+            flashReticle('error');
+            triggerHaptic('error');
+            showMobileToast({ message: exRes.message, tone: 'danger' });
+          }
+          return;
+        }
+        if (parsedQr.kind === 'rejected') {
+          flashReticle('error');
+          triggerHaptic('warning');
+          showMobileToast({ message: parsedQr.message, tone: 'warning' });
+          return;
+        }
+      }
 
       const resolved = resolveWithStoreScale(cleanBarcode);
       const catalogProd = resolved?.product;
@@ -608,7 +665,7 @@ export default function ScannerScreen() {
   const handleSyncNow = async () => {
     if (isPushing) return;
     setIsPushing(true);
-    const res = await pushUnsyncedItems({ ignoreBackoff: true });
+    const res = await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
     setIsPushing(false);
     if (res.ok) {
       triggerHaptic('success');
@@ -647,7 +704,7 @@ export default function ScannerScreen() {
     return (
       <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
         <WelcomePairingCard
-          onStartQrPairing={() => router.push('/settings')}
+          onStartQrPairing={() => router.push({ pathname: '/settings', params: { autoScanQr: '1' } })}
           onContinueOffline={() => setSkippedOnboarding(true)}
         />
       </SafeAreaView>

@@ -344,12 +344,23 @@ console.log('✅ Database Engine & Backup System Ready.');
 
 // ==========================================
 // 🚀 رابط تحميل التطبيق للأندرويد بالصيغة الصحيحة والمسمى الصحيح
+const { resolveDownloadableApkPath } = require('./utils/apkDownload');
+
+app.head('/download-app', (req, res) => {
+  const apkPath = resolveDownloadableApkPath();
+  if (!apkPath) {
+    return res.status(404).end();
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  return res.status(200).end();
+});
+
 app.get('/download-app', (req, res) => {
-  const apkPath = path.join(__dirname, '..', 'public', 'app.apk');
-  if (!fs.existsSync(apkPath)) {
+  const apkPath = resolveDownloadableApkPath();
+  if (!apkPath) {
     return res.status(404).json({
       error:
-        'حزمة تطبيق الأندرويد (APK) غير متوفرة حالياً في مجلد public/app.apk. يرجى بناء التطبيق أو تنصيب حزمة Expo.',
+        'حزمة تطبيق الأندرويد (APK) غير متوفرة حالياً على الخادم. يرجى نسخ ملف YounesPOS.apk إلى الهاتف مباشرة.',
     });
   }
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');

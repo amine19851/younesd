@@ -644,6 +644,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       scheduleSyncTrigger();
     });
 
+    socket.on('mobile_device_paired', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-device-paired', { detail: payload }));
+    });
+
     socket.on('batches_updated', (payload: unknown) => {
       window.dispatchEvent(new CustomEvent('batches-updated', { detail: payload }));
       scheduleSyncTrigger();

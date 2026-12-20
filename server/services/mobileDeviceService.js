@@ -32,6 +32,16 @@ const DEVICE_TOKEN_HMAC_KEY = crypto
   .update('superpos:mobile-device-token-v1')
   .digest('hex');
 
+const SERVER_FINGERPRINT = crypto
+  .createHmac('sha256', AUDIT_CHAIN_KEY)
+  .update('superpos:server-fingerprint-v1')
+  .digest('hex')
+  .slice(0, 16);
+
+function getServerFingerprint() {
+  return SERVER_FINGERPRINT;
+}
+
 function extractRawDeviceToken(req) {
   const headerToken = req.headers?.['x-device-token'];
   if (typeof headerToken === 'string' && headerToken.trim()) {
@@ -961,6 +971,7 @@ function updatePendingOcrDraftStatus(db, draftId, nextStatus) {
 }
 
 module.exports = {
+  getServerFingerprint,
   extractRawDeviceToken,
   hashDeviceToken,
   verifyDeviceToken,
