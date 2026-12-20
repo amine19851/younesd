@@ -52,20 +52,18 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { autoScanQr } = useLocalSearchParams<{ autoScanQr?: string }>();
   const autoScanHandledRef = useRef(false);
-  const {
-    serverUrl,
-    apiToken,
-    deviceId,
-    themePreference,
-    hapticsEnabled,
-    securePersistWarning,
-    authError,
-    ensureUniqueDeviceId,
-    setSettings,
-    setThemePreference,
-    setHapticsEnabled,
-    clearSettings,
-  } = useSettingsStore();
+  const serverUrl = useSettingsStore(s => s.serverUrl);
+  const apiToken = useSettingsStore(s => s.apiToken);
+  const deviceId = useSettingsStore(s => s.deviceId);
+  const themePreference = useSettingsStore(s => s.themePreference);
+  const hapticsEnabled = useSettingsStore(s => s.hapticsEnabled);
+  const securePersistWarning = useSettingsStore(s => s.securePersistWarning);
+  const authError = useSettingsStore(s => s.authError);
+  const ensureUniqueDeviceId = useSettingsStore(s => s.ensureUniqueDeviceId);
+  const setSettings = useSettingsStore(s => s.setSettings);
+  const setThemePreference = useSettingsStore(s => s.setThemePreference);
+  const setHapticsEnabled = useSettingsStore(s => s.setHapticsEnabled);
+  const clearSettings = useSettingsStore(s => s.clearSettings);
 
   const catalogProductCount = useCatalogStore(s => s.catalogProductCount);
 

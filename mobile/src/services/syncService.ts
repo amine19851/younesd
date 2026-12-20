@@ -243,21 +243,9 @@ async function pushOutboxBatchWithPoisonIsolation(params: {
   };
 }
 
-export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<PushSyncResult> => {
-  if (activePushPromise) {
-    rerunRequested = true;
-    if (options?.ignoreBackoff) {
-      rerunIgnoreBackoff = true;
-    }
-    if (!rerunDeferredPromise) {
-      rerunDeferredPromise = new Promise<PushSyncResult>(resolve => {
-        rerunDeferredResolve = resolve;
-      });
-    }
-    return rerunDeferredPromise;
-  }
-
-  activePushPromise = (async (): Promise<PushSyncResult> => {
+async function executeSinglePushAttempt(options?: {
+  ignoreBackoff?: boolean;
+}): Promise<PushSyncResult & { networkFailure?: boolean; attemptedUrl?: string; activeDeviceId?: string; apiToken?: string }> {
     const settings = useSettingsStore.getState();
     const serverUrl = settings.serverUrl?.trim();
     const apiToken = settings.apiToken?.trim();
@@ -499,29 +487,64 @@ export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<Push
       if (inFlightBatchIds.length > 0) {
         await markOutboxEventsRetry(inFlightBatchIds, errMsg).catch(() => {});
       }
-      if (options?.autoDiscoverLan) {
-        const discovery: LanDiscoveryResult = await discoverMovedLanServer({
-          previousServerUrl: serverUrl,
-          apiToken,
-          deviceId: activeDeviceId,
-        }).catch((): LanDiscoveryResult => ({ found: false, probedCount: 0 }));
-        if (discovery.found && discovery.serverUrl) {
-          showMobileToast({
-            message: `تم اكتشاف عنوان الحاسوب الجديد (${discovery.serverUrl}) تلقائياً — جاري الاستئناف`,
-            tone: 'info',
-          });
-          activePushPromise = null;
-          return pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: false });
-        }
-      }
       console.error('Sync failed:', error);
       return {
         ok: false,
+        networkFailure: true,
+        attemptedUrl: serverUrl,
+        activeDeviceId,
+        apiToken,
         syncedCount: totalSynced,
         ...(totalDeadLettered > 0 ? { deadLetterCount: totalDeadLettered } : {}),
         error: errMsg,
       };
     }
+}
+
+export const pushUnsyncedItems = async (options?: PushSyncOptions): Promise<PushSyncResult> => {
+  if (activePushPromise) {
+    rerunRequested = true;
+    if (options?.ignoreBackoff) {
+      rerunIgnoreBackoff = true;
+    }
+    if (!rerunDeferredPromise) {
+      rerunDeferredPromise = new Promise<PushSyncResult>(resolve => {
+        rerunDeferredResolve = resolve;
+      });
+    }
+    return rerunDeferredPromise;
+  }
+
+  activePushPromise = (async (): Promise<PushSyncResult> => {
+    const first = await executeSinglePushAttempt({ ignoreBackoff: options?.ignoreBackoff });
+    if (!first.ok && first.networkFailure && options?.autoDiscoverLan && first.attemptedUrl && first.apiToken && first.activeDeviceId) {
+      const discovery: LanDiscoveryResult = await discoverMovedLanServer({
+        previousServerUrl: first.attemptedUrl,
+        apiToken: first.apiToken,
+        deviceId: first.activeDeviceId,
+      }).catch((): LanDiscoveryResult => ({ found: false, probedCount: 0 }));
+      if (discovery.found && discovery.serverUrl) {
+        showMobileToast({
+          message: `تم اكتشاف عنوان الحاسوب الجديد (${discovery.serverUrl}) تلقائياً — جاري الاستئناف`,
+          tone: 'info',
+        });
+        const retry = await executeSinglePushAttempt({ ignoreBackoff: true });
+        return {
+          ok: retry.ok,
+          syncedCount: retry.syncedCount,
+          ...(retry.deadLetterCount ? { deadLetterCount: retry.deadLetterCount } : {}),
+          ...(retry.authCode ? { authCode: retry.authCode } : {}),
+          ...(retry.error ? { error: retry.error } : {}),
+        };
+      }
+    }
+    return {
+      ok: first.ok,
+      syncedCount: first.syncedCount,
+      ...(first.deadLetterCount ? { deadLetterCount: first.deadLetterCount } : {}),
+      ...(first.authCode ? { authCode: first.authCode } : {}),
+      ...(first.error ? { error: first.error } : {}),
+    };
   })();
 
   try {

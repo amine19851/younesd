@@ -1,5 +1,6 @@
 import { useSettingsStore } from '../store/settingsStore';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
+import { isEffectivelyOnline, useNetworkStatusStore } from '../store/networkStatusStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export interface LanSubnetInfo {
@@ -18,6 +19,7 @@ export interface LanDiscoveryResult {
 const PRIVATE_LAN_IPV4_RE =
   /^(192\.168\.\d{1,3}|10\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})\.(\d{1,3})$/;
 
+export const DEFAULT_LAN_PROBE_CONCURRENCY = 10;
 const NEGATIVE_SWEEP_COOLDOWN_MS = 30_000;
 let activeDiscoveryPromise: Promise<LanDiscoveryResult> | null = null;
 let lastFailedSweepAt = 0;
@@ -88,6 +90,12 @@ export async function discoverMovedLanServer(params?: {
     return activeDiscoveryPromise;
   }
 
+  // Never open LAN probe sockets when the phone is offline or on cellular data
+  const netState = useNetworkStatusStore.getState();
+  if (!isEffectivelyOnline(netState) || netState.connectionType === 'cellular') {
+    return { found: false, probedCount: 0 };
+  }
+
   const settings = useSettingsStore.getState();
   const previousUrl = params?.previousServerUrl ?? settings.serverUrl;
   const apiToken = (params?.apiToken ?? settings.apiToken ?? '').trim();
@@ -112,8 +120,11 @@ export async function discoverMovedLanServer(params?: {
     return { found: false, probedCount: 0 };
   }
 
-  const timeoutMs = params?.timeoutMs ?? 650;
-  const concurrency = Math.max(4, Math.min(params?.concurrency ?? 24, 40));
+  const timeoutMs = params?.timeoutMs ?? 600;
+  const concurrency = Math.max(
+    4,
+    Math.min(params?.concurrency ?? DEFAULT_LAN_PROBE_CONCURRENCY, 16)
+  );
   const octets = buildOrderedProbeOctets(subnet.currentHostOctet, params?.maxHosts ?? 253);
   const headers = buildMobileAuthHeaders({
     apiToken,
@@ -123,59 +134,83 @@ export async function discoverMovedLanServer(params?: {
 
   activeDiscoveryPromise = (async (): Promise<LanDiscoveryResult> => {
     let probedCount = 0;
+    let nextIdx = 0;
+    let winner: { serverUrl: string; serverFingerprint?: string } | null = null;
+    const sweepAbort = new AbortController();
 
-    for (let i = 0; i < octets.length; i += concurrency) {
-      const batch = octets.slice(i, i + concurrency);
-      const batchResults = await Promise.all(
-        batch.map(async octet => {
-          const candidateUrl = `http://${subnet.subnetPrefix}.${octet}:${subnet.port}`;
-          probedCount += 1;
-          try {
-            const res = await fetchWithTimeout(
-              `${candidateUrl}/api/mobile/verify`,
-              { method: 'GET', headers },
-              timeoutMs
-            );
-            if (!res.ok) return null;
-            const body = (await res.json?.().catch(() => null)) as {
-              verified?: boolean;
-              serverFingerprint?: string;
-            } | null;
-            if (body?.verified !== true) return null;
-            if (
-              expectedFingerprint &&
-              typeof body.serverFingerprint === 'string' &&
-              body.serverFingerprint.trim() &&
-              body.serverFingerprint.trim() !== expectedFingerprint
-            ) {
-              return null;
-            }
-            return {
-              serverUrl: candidateUrl,
-              serverFingerprint:
-                typeof body.serverFingerprint === 'string'
-                  ? body.serverFingerprint.trim()
-                  : expectedFingerprint || undefined,
-            };
-          } catch {
-            return null;
-          }
-        })
-      );
+    const probeOne = async (octet: number): Promise<void> => {
+      if (winner || sweepAbort.signal.aborted) return;
+      const candidateUrl = `http://${subnet.subnetPrefix}.${octet}:${subnet.port}`;
+      probedCount += 1;
 
-      const winner = batchResults.find(Boolean);
-      if (winner) {
-        useSettingsStore.getState().setSettings({
-          serverUrl: winner.serverUrl,
-          ...(winner.serverFingerprint ? { serverFingerprint: winner.serverFingerprint } : {}),
-        });
-        return {
-          found: true,
-          serverUrl: winner.serverUrl,
-          serverFingerprint: winner.serverFingerprint,
-          probedCount,
-        };
+      const probeController = new AbortController();
+      const onSweepAbort = () => probeController.abort();
+      sweepAbort.signal.addEventListener('abort', onSweepAbort, { once: true });
+      const timer = setTimeout(() => probeController.abort(), timeoutMs);
+
+      try {
+        const res = await fetchWithTimeout(
+          `${candidateUrl}/api/mobile/verify`,
+          { method: 'GET', headers, signal: probeController.signal },
+          timeoutMs
+        );
+        if (!res.ok || winner || sweepAbort.signal.aborted) return;
+        const body = (await res.json?.().catch(() => null)) as {
+          verified?: boolean;
+          serverFingerprint?: string;
+        } | null;
+        if (body?.verified !== true) return;
+        if (
+          expectedFingerprint &&
+          typeof body.serverFingerprint === 'string' &&
+          body.serverFingerprint.trim() &&
+          body.serverFingerprint.trim() !== expectedFingerprint
+        ) {
+          return;
+        }
+        if (!winner) {
+          winner = {
+            serverUrl: candidateUrl,
+            serverFingerprint:
+              typeof body.serverFingerprint === 'string'
+                ? body.serverFingerprint.trim()
+                : expectedFingerprint || undefined,
+          };
+          // Immediately cancel all remaining dead-host probes instead of waiting for timeouts
+          sweepAbort.abort();
+        }
+      } catch {
+        // unreachable or aborted
+      } finally {
+        clearTimeout(timer);
+        sweepAbort.signal.removeEventListener('abort', onSweepAbort);
       }
+    };
+
+    const workerCount = Math.min(concurrency, octets.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (!winner && !sweepAbort.signal.aborted) {
+        const idx = nextIdx;
+        if (idx >= octets.length) break;
+        nextIdx += 1;
+        await probeOne(octets[idx]!);
+      }
+    });
+
+    await Promise.all(workers);
+
+    if (winner !== null) {
+      const matched = winner as { serverUrl: string; serverFingerprint?: string };
+      useSettingsStore.getState().setSettings({
+        serverUrl: matched.serverUrl,
+        ...(matched.serverFingerprint ? { serverFingerprint: matched.serverFingerprint } : {}),
+      });
+      return {
+        found: true,
+        serverUrl: matched.serverUrl,
+        serverFingerprint: matched.serverFingerprint,
+        probedCount,
+      };
     }
 
     lastFailedSweepAt = Date.now();
