@@ -1,10 +1,15 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { isEffectivelyOnline, useNetworkStatusStore } from '@/services/networkMonitor';
-import { pushUnsyncedItems } from '@/services/syncService';
+import {
+  fetchMobileSubmissions,
+  pushUnsyncedItems,
+  type MobileSubmissionsResult,
+} from '@/services/syncService';
 import { useCatalogStore } from '@/store/catalogStore';
 import {
   useInventoryStore,
@@ -28,7 +33,19 @@ import { triggerHaptic } from '@/utils/haptics';
 import { formatDzdCents, parseManualQuantity } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 
-type ReviewTab = 'all' | 'unsynced' | 'synced' | 'ghosts';
+type ReviewTab = 'all' | 'unsynced' | 'synced' | 'ghosts' | 'office';
+
+interface OfficeTimelineItem {
+  key: string;
+  kindLabel: string;
+  title: string;
+  subtitle: string;
+  statusLabel: string;
+  statusTone: 'emerald' | 'danger' | 'amber' | 'sky' | 'neutral';
+  refLabel?: string | null;
+  notes?: string | null;
+  createdAt: number;
+}
 
 export default function ReviewScreen() {
   const palette = useAppPalette();
@@ -71,6 +88,148 @@ export default function ReviewScreen() {
   const [activeFilter, setActiveFilter] = useState<ReviewTab>('all');
   const [editingItem, setEditingItem] = useState<ScannedItem | null>(null);
   const [editingQtyText, setEditingQtyText] = useState('');
+  const [submissions, setSubmissions] = useState<MobileSubmissionsResult | null>(null);
+  const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false);
+
+  const refreshOfficeSubmissions = useCallback(async () => {
+    if (!isConfigured) return;
+    setIsLoadingSubmissions(true);
+    try {
+      const res = await fetchMobileSubmissions(40);
+      if (res.ok) {
+        setSubmissions(res);
+      }
+    } finally {
+      setIsLoadingSubmissions(false);
+    }
+  }, [isConfigured]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isConfigured || !isOnline) return;
+      let active = true;
+      void fetchMobileSubmissions(40).then(res => {
+        if (active && res.ok) {
+          setSubmissions(res);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }, [isConfigured, isOnline])
+  );
+
+  const countStatusByKey = useMemo(() => {
+    const map = new Map<string, 'pending' | 'approved' | 'rejected'>();
+    for (const row of submissions?.counts ?? []) {
+      const key = `${row.barcode}::${row.location}`;
+      if (!map.has(key)) {
+        map.set(key, row.status);
+      }
+    }
+    return map;
+  }, [submissions]);
+
+  const ghostStatusByBarcode = useMemo(() => {
+    const map = new Map<string, 'pending' | 'resolved' | 'dismissed'>();
+    for (const row of submissions?.ghosts ?? []) {
+      if (!map.has(row.barcode)) {
+        map.set(row.barcode, row.status);
+      }
+    }
+    return map;
+  }, [submissions]);
+
+  const officeTimeline = useMemo<OfficeTimelineItem[]>(() => {
+    if (!submissions) return [];
+    const items: OfficeTimelineItem[] = [];
+
+    for (const r of submissions.receipts) {
+      items.push({
+        key: `receipt-${r.id}`,
+        kindLabel: 'استلام بضاعة',
+        title: r.po_id ? `أمر شراء #${r.po_id}` : `استلام #${r.id}`,
+        subtitle: r.location === 'warehouse' ? 'المستودع' : 'المحل',
+        statusLabel:
+          r.status === 'approved'
+            ? 'معتمد ✅'
+            : r.status === 'rejected'
+              ? 'مرفوض ❌'
+              : 'بانتظار المكتب',
+        statusTone:
+          r.status === 'approved' ? 'emerald' : r.status === 'rejected' ? 'danger' : 'sky',
+        refLabel: r.resulting_document_id ? `سند #${r.resulting_document_id}` : null,
+        notes: r.notes,
+        createdAt: r.created_at || 0,
+      });
+    }
+
+    for (const t of submissions.transfers) {
+      items.push({
+        key: `transfer-${t.id}`,
+        kindLabel: 'تحويل مخزون',
+        title: `باركود ${t.barcode} (×${t.requested_quantity})`,
+        subtitle: `${t.from_location === 'warehouse' ? 'المستودع' : 'المحل'} ← ${t.to_location === 'warehouse' ? 'المستودع' : 'المحل'}`,
+        statusLabel:
+          t.status === 'approved'
+            ? 'معتمد ✅'
+            : t.status === 'rejected'
+              ? 'مرفوض ❌'
+              : 'بانتظار المكتب',
+        statusTone:
+          t.status === 'approved' ? 'emerald' : t.status === 'rejected' ? 'danger' : 'sky',
+        refLabel: t.resulting_ledger_ref ? `مرجع ${t.resulting_ledger_ref}` : null,
+        notes: t.notes,
+        createdAt: t.created_at || 0,
+      });
+    }
+
+    for (const e of submissions.productEdits) {
+      const details: string[] = [];
+      if (typeof e.proposed_sell_price_cents === 'number') {
+        details.push(`سعر مقترح: ${formatDzdCents(e.proposed_sell_price_cents, currency)}`);
+      }
+      if (e.proposed_additional_barcode) {
+        details.push(`باركود إضافي: ${e.proposed_additional_barcode}`);
+      }
+      items.push({
+        key: `edit-${e.id}`,
+        kindLabel: 'تعديل صنف',
+        title: `باركود ${e.barcode}`,
+        subtitle: details.join(' • ') || 'اقتراح تحديث بطاقة الصنف',
+        statusLabel:
+          e.status === 'approved'
+            ? 'معتمد ✅'
+            : e.status === 'rejected'
+              ? 'مرفوض ❌'
+              : 'بانتظار المكتب',
+        statusTone:
+          e.status === 'approved' ? 'emerald' : e.status === 'rejected' ? 'danger' : 'sky',
+        notes: e.notes,
+        createdAt: e.created_at || 0,
+      });
+    }
+
+    for (const o of submissions.ocrDrafts) {
+      items.push({
+        key: `ocr-${o.id}`,
+        kindLabel: 'فاتورة OCR',
+        title: o.supplier_name || `مسودة فاتورة #${o.id}`,
+        subtitle: `${o.product_count} صنف مستخرج`,
+        statusLabel:
+          o.status === 'imported'
+            ? 'تم استيرادها ✅'
+            : o.status === 'dismissed'
+              ? 'مُغلقة'
+              : 'بانتظار المكتب',
+        statusTone:
+          o.status === 'imported' ? 'emerald' : o.status === 'dismissed' ? 'neutral' : 'sky',
+        createdAt: o.created_at || 0,
+      });
+    }
+
+    return items.sort((a, b) => b.createdAt - a.createdAt);
+  }, [currency, submissions]);
 
   const unsyncedItems = useMemo(() => scannedItems.filter(i => !i.isSynced), [scannedItems]);
   const syncedItems = useMemo(() => scannedItems.filter(i => i.isSynced), [scannedItems]);
@@ -104,9 +263,10 @@ export default function ReviewScreen() {
     }
     if (isPushing) return;
     setIsPushing(true);
-    const res = await pushUnsyncedItems({ ignoreBackoff: true });
+    const res = await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
     setIsPushing(false);
     if (res.ok) {
+      void refreshOfficeSubmissions();
       triggerHaptic('success');
       showMobileToast({
         message:
@@ -144,9 +304,10 @@ export default function ReviewScreen() {
               return;
             }
             setIsPushing(true);
-            const res = await pushUnsyncedItems({ ignoreBackoff: true });
+            const res = await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
             setIsPushing(false);
             if (res.ok) {
+              void refreshOfficeSubmissions();
               triggerHaptic('success');
               showMobileToast({
                 message: `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب`,
@@ -249,6 +410,32 @@ export default function ReviewScreen() {
           ? formatDzdCents(catalogItem.sellPriceCents, currency)
           : null;
 
+      const officeStatus = item.isSynced
+        ? countStatusByKey.get(`${item.barcode}::${item.location}`)
+        : undefined;
+      const syncStatusLabel = item.deadLetterReason
+        ? 'معزول'
+        : !item.isSynced
+          ? 'معلق'
+          : officeStatus === 'approved'
+            ? 'معتمد ✅'
+            : officeStatus === 'rejected'
+              ? 'مرفوض ❌'
+              : officeStatus === 'pending'
+                ? 'بانتظار المكتب'
+                : 'متزامن';
+      const syncStatusTone = item.deadLetterReason
+        ? 'danger'
+        : !item.isSynced
+          ? 'amber'
+          : officeStatus === 'approved'
+            ? 'emerald'
+            : officeStatus === 'rejected'
+              ? 'danger'
+              : officeStatus === 'pending'
+                ? 'sky'
+                : 'emerald';
+
       return (
         <AppCard style={styles.itemCard}>
           <View style={[styles.itemTop, { flexDirection: RTL_ROW }]}>
@@ -266,14 +453,7 @@ export default function ReviewScreen() {
                 />
                 {item.packLabel ? <StatusBadge label={item.packLabel} tone="primary" /> : null}
                 {priceText ? <StatusBadge label={priceText} tone="emerald" /> : null}
-                <StatusBadge
-                  label={
-                    item.deadLetterReason ? 'معزول' : item.isSynced ? 'متزامن' : 'معلق'
-                  }
-                  tone={
-                    item.deadLetterReason ? 'danger' : item.isSynced ? 'emerald' : 'amber'
-                  }
-                />
+                <StatusBadge label={syncStatusLabel} tone={syncStatusTone} />
               </View>
             </View>
           </View>
@@ -367,6 +547,7 @@ export default function ReviewScreen() {
     },
     [
       confirmDelete,
+      countStatusByKey,
       currency,
       findProduct,
       handleDecrement,
@@ -378,41 +559,91 @@ export default function ReviewScreen() {
   );
 
   const renderGhostItem = useCallback(
-    ({ item }: { item: GhostItemRecord }) => (
+    ({ item }: { item: GhostItemRecord }) => {
+      const officeGhostStatus =
+        item.status !== 'pending' ? ghostStatusByBarcode.get(item.barcode) : undefined;
+      const ghostBadgeLabel =
+        item.status === 'pending'
+          ? 'بانتظار الرفع'
+          : officeGhostStatus === 'resolved'
+            ? 'تمت الإضافة ✅'
+            : officeGhostStatus === 'dismissed'
+              ? 'مُغلق'
+              : officeGhostStatus === 'pending'
+                ? 'بانتظار المكتب'
+                : 'مرفوع';
+      const ghostBadgeTone =
+        item.status === 'pending'
+          ? 'amber'
+          : officeGhostStatus === 'resolved'
+            ? 'emerald'
+            : officeGhostStatus === 'dismissed'
+              ? 'neutral'
+              : officeGhostStatus === 'pending'
+                ? 'sky'
+                : 'emerald';
+
+      return (
+        <AppCard style={styles.itemCard}>
+          <View style={[styles.ghostRow, { flexDirection: RTL_ROW }]}>
+            {item.imageBase64 ? (
+              <Image source={{ uri: item.imageBase64 }} style={styles.ghostThumb} />
+            ) : (
+              <View style={[styles.ghostPlaceholder, { backgroundColor: palette.amberSoftBg }]}>
+                <AppIcon name="addBox" size={22} color={palette.amber} />
+              </View>
+            )}
+            <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
+              <AppText variant="bodyBold" numberOfLines={1}>
+                {item.suggestedName || 'صنف غير مسمّى'}
+              </AppText>
+              <AppText variant="mono" tone="muted">
+                {item.barcode}
+              </AppText>
+              <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
+                <StatusBadge label={`الكمية: ${item.countedQuantity ?? 1}`} tone="primary" />
+                {typeof item.suggestedPriceCents === 'number' ? (
+                  <StatusBadge
+                    label={formatDzdCents(item.suggestedPriceCents, currency)}
+                    tone="emerald"
+                  />
+                ) : null}
+                <StatusBadge label={ghostBadgeLabel} tone={ghostBadgeTone} />
+              </View>
+            </View>
+          </View>
+        </AppCard>
+      );
+    },
+    [currency, ghostStatusByBarcode, palette.amber, palette.amberSoftBg]
+  );
+
+  const renderOfficeItem = useCallback(
+    ({ item }: { item: OfficeTimelineItem }) => (
       <AppCard style={styles.itemCard}>
-        <View style={[styles.ghostRow, { flexDirection: RTL_ROW }]}>
-          {item.imageBase64 ? (
-            <Image source={{ uri: item.imageBase64 }} style={styles.ghostThumb} />
-          ) : (
-            <View style={[styles.ghostPlaceholder, { backgroundColor: palette.amberSoftBg }]}>
-              <AppIcon name="addBox" size={22} color={palette.amber} />
-            </View>
-          )}
+        <View style={[styles.itemTop, { flexDirection: RTL_ROW }]}>
           <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
-            <AppText variant="bodyBold" numberOfLines={1}>
-              {item.suggestedName || 'صنف غير مسمّى'}
-            </AppText>
-            <AppText variant="mono" tone="muted">
-              {item.barcode}
-            </AppText>
             <View style={[styles.metaRow, { flexDirection: RTL_ROW }]}>
-              <StatusBadge label={`الكمية: ${item.countedQuantity ?? 1}`} tone="primary" />
-              {typeof item.suggestedPriceCents === 'number' ? (
-                <StatusBadge
-                  label={formatDzdCents(item.suggestedPriceCents, currency)}
-                  tone="emerald"
-                />
-              ) : null}
-              <StatusBadge
-                label={item.status === 'pending' ? 'بانتظار الرفع' : 'مرفوع'}
-                tone={item.status === 'pending' ? 'amber' : 'emerald'}
-              />
+              <StatusBadge label={item.kindLabel} tone="primary" />
+              <StatusBadge label={item.statusLabel} tone={item.statusTone} />
+              {item.refLabel ? <StatusBadge label={item.refLabel} tone="neutral" /> : null}
             </View>
+            <AppText variant="bodyBold" numberOfLines={1}>
+              {item.title}
+            </AppText>
+            <AppText variant="caption" tone="muted" numberOfLines={2}>
+              {item.subtitle}
+            </AppText>
+            {item.notes ? (
+              <AppText variant="micro" tone="muted" numberOfLines={2}>
+                ملاحظة المكتب: {item.notes}
+              </AppText>
+            ) : null}
           </View>
         </View>
       </AppCard>
     ),
-    [currency, palette.amber, palette.amberSoftBg]
+    []
   );
 
   const formattedLastUpdate = lastUpdated
@@ -518,12 +749,38 @@ export default function ReviewScreen() {
             { value: 'unsynced', label: 'معلق', badge: unsyncedItems.length },
             { value: 'synced', label: 'متزامن' },
             { value: 'ghosts', label: 'مجهول', badge: pendingGhostItems.length },
+            { value: 'office', label: 'المكتب', badge: officeTimeline.length },
           ]}
         />
       </View>
 
       {/* Main List */}
-      {activeFilter === 'ghosts' ? (
+      {activeFilter === 'office' ? (
+        <FlatList
+          data={officeTimeline}
+          keyExtractor={item => item.key}
+          renderItem={renderOfficeItem}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            <AppButton
+              label={isLoadingSubmissions ? 'جاري تحديث قرارات المكتب...' : 'تحديث قرارات المكتب الآن'}
+              icon="refresh"
+              variant="soft"
+              compact
+              fullWidth
+              loading={isLoadingSubmissions}
+              onPress={() => void refreshOfficeSubmissions()}
+            />
+          }
+          ListEmptyComponent={
+            <EmptyState
+              icon="review"
+              title="لا توجد إرسالات مكتبية بعد"
+              description="بعد إرسال استلام بضاعة أو تحويل مخزون أو تعديل سعر أو فاتورة OCR سيظهر قرار المكتب (معتمد / مرفوض) هنا مباشرة."
+            />
+          }
+        />
+      ) : activeFilter === 'ghosts' ? (
         <FlatList
           data={ghostItems}
           keyExtractor={item => item.id}

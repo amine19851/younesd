@@ -29,6 +29,7 @@ const AUTHENTICATED_GET_ALLOWLIST = [
   '/api/mobile/purchase-orders',
   '/api/mobile/batches/expiring',
   '/api/mobile/pos-terminals',
+  '/api/mobile/my-submissions',
 ];
 
 const EXPRESS5_MOUNT_PROBES = [

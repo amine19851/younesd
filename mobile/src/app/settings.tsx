@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Camera, CameraView } from 'expo-camera';
 import { Radii, Space } from '@/constants/typography';
+import { getOutboxStats } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { discoverMovedLanServer } from '@/services/lanDiscovery';
@@ -21,9 +22,11 @@ import {
   fetchMobileExpiringBatches,
   fetchMobilePurchaseOrders,
   pullMobileConfig,
+  pushUnsyncedItems,
   verifyDeviceConnection,
 } from '@/services/syncService';
 import { useCatalogStore } from '@/store/catalogStore';
+import { useInventoryStore } from '@/store/inventoryStore';
 import { showMobileToast } from '@/store/outboxUiStore';
 import { useSettingsStore, type ThemePreference } from '@/store/settingsStore';
 import {
@@ -87,6 +90,30 @@ export default function SettingsScreen() {
     keepAwakeTag: 'younespos-qr-pairing',
   });
 
+  const getPendingUnsyncedTotal = async (): Promise<number> => {
+    const inv = useInventoryStore.getState();
+    const unsyncedCounts = inv.scannedItems.filter(i => !i.isSynced && !i.deadLetterReason).length;
+    const pendingGhosts = inv.ghostItems.filter(g => g.status === 'pending').length;
+    const outboxStats = await getOutboxStats().catch(() => null);
+    return unsyncedCounts + pendingGhosts + (outboxStats?.pending ?? 0);
+  };
+
+  const commitSaveSettings = (finalUrl: string, finalToken: string, finalDevId: string, silent: boolean) => {
+    setSettings({
+      serverUrl: finalUrl || null,
+      apiToken: finalToken || null,
+      deviceId: finalDevId,
+    });
+    setUrl(null);
+    setToken(null);
+    setDevId(null);
+
+    if (!silent) {
+      triggerHaptic('success');
+      showMobileToast({ message: 'تم حفظ إعدادات الربط بأمان', tone: 'success' });
+    }
+  };
+
   const handleSave = (customSettings?: {
     serverUrl?: string;
     apiToken?: string;
@@ -115,19 +142,46 @@ export default function SettingsScreen() {
       return false;
     }
 
-    setSettings({
-      serverUrl: finalUrl || null,
-      apiToken: finalToken || null,
-      deviceId: finalDevId,
-    });
-    setUrl(null);
-    setToken(null);
-    setDevId(null);
+    const prevOrigin = (serverUrl || '').trim().replace(/\/+$/, '');
+    const isChangingServerManually =
+      !customSettings && Boolean(prevOrigin) && Boolean(finalUrl) && prevOrigin !== finalUrl;
 
-    if (!customSettings) {
-      triggerHaptic('success');
-      showMobileToast({ message: 'تم حفظ إعدادات الربط بأمان', tone: 'success' });
+    if (isChangingServerManually) {
+      void getPendingUnsyncedTotal().then(pendingTotal => {
+        if (pendingTotal > 0) {
+          Alert.alert(
+            'توجد عمليات لم تُزامن بعد',
+            `لديك ${pendingTotal} عملية معلّقة على الخادم السابق (${prevOrigin}). يُنصح بمزامنتها قبل تغيير عنوان الخادم.`,
+            [
+              { text: 'إلغاء', style: 'cancel' },
+              {
+                text: 'مزامنة الآن أولاً',
+                onPress: () => {
+                  void pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true }).then(res => {
+                    showMobileToast({
+                      message: res.ok
+                        ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح`
+                        : res.error || 'تعذرت المزامنة قبل تغيير الخادم',
+                      tone: res.ok ? 'success' : 'danger',
+                    });
+                  });
+                },
+              },
+              {
+                text: 'تغيير الخادم على أي حال',
+                style: 'destructive',
+                onPress: () => commitSaveSettings(finalUrl, finalToken, finalDevId, false),
+              },
+            ]
+          );
+        } else {
+          commitSaveSettings(finalUrl, finalToken, finalDevId, false);
+        }
+      });
+      return true;
     }
+
+    commitSaveSettings(finalUrl, finalToken, finalDevId, Boolean(customSettings));
     return true;
   };
 
@@ -367,27 +421,60 @@ export default function SettingsScreen() {
     }
   };
 
+  const executeClearSettings = () => {
+    clearSettings();
+    setUrl(null);
+    setToken(null);
+    setDevId(null);
+    setStatus(null);
+    triggerHaptic('warning');
+    showMobileToast({ message: 'تم فصل الجهاز ومسح الإعدادات', tone: 'info' });
+  };
+
   const confirmClearSettings = () => {
-    Alert.alert(
-      'مسح إعدادات الربط',
-      'سيتم فصل هذا الهاتف عن الحاسوب ومسح رمز المصادقة. هل تريد المتابعة؟',
-      [
-        { text: 'إلغاء', style: 'cancel' },
-        {
-          text: 'مسح الإعدادات',
-          style: 'destructive',
-          onPress: () => {
-            clearSettings();
-            setUrl(null);
-            setToken(null);
-            setDevId(null);
-            setStatus(null);
-            triggerHaptic('warning');
-            showMobileToast({ message: 'تم فصل الجهاز ومسح الإعدادات', tone: 'info' });
+    void getPendingUnsyncedTotal().then(pendingTotal => {
+      if (pendingTotal > 0) {
+        Alert.alert(
+          'تحذير: توجد بيانات لم تُرفع للحاسوب',
+          `لديك ${pendingTotal} عملية غير متزامنة (جرد / استلام / تحويل / أصناف مجهولة). فصل الهاتف الآن سيوقف رفعها حتى تعيد الربط.`,
+          [
+            { text: 'إلغاء', style: 'cancel' },
+            {
+              text: 'مزامنة الآن أولاً',
+              onPress: () => {
+                void pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true }).then(res => {
+                  showMobileToast({
+                    message: res.ok
+                      ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح`
+                      : res.error || 'تعذرت المزامنة حالياً',
+                    tone: res.ok ? 'success' : 'danger',
+                  });
+                });
+              },
+            },
+            {
+              text: 'فصل ومسح على أي حال',
+              style: 'destructive',
+              onPress: executeClearSettings,
+            },
+          ]
+        );
+        return;
+      }
+
+      Alert.alert(
+        'مسح إعدادات الربط',
+        'سيتم فصل هذا الهاتف عن الحاسوب ومسح رمز المصادقة. هل تريد المتابعة؟',
+        [
+          { text: 'إلغاء', style: 'cancel' },
+          {
+            text: 'مسح الإعدادات',
+            style: 'destructive',
+            onPress: executeClearSettings,
           },
-        },
-      ]
-    );
+        ]
+      );
+    });
   };
 
   const isPaired = Boolean(serverUrl && apiToken);

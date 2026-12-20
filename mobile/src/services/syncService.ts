@@ -1022,6 +1022,149 @@ export const fetchMobilePurchaseOrders = async (): Promise<{
   }
 };
 
+export interface MobileSubmissionCountRow {
+  id: number;
+  event_id: string | null;
+  barcode: string;
+  counted_quantity: number;
+  location: 'shop' | 'warehouse';
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+  processed_at: number | null;
+}
+
+export interface MobileSubmissionGhostRow {
+  id: number;
+  event_id: string | null;
+  barcode: string;
+  suggested_name: string | null;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt: string;
+  resolved_at: number | null;
+}
+
+export interface MobileSubmissionReceiptRow {
+  id: number;
+  event_id: string;
+  po_id: string | null;
+  location: 'shop' | 'warehouse';
+  status: 'pending' | 'approved' | 'rejected';
+  notes: string | null;
+  resulting_document_id: string | null;
+  created_at: number;
+  processed_at: number | null;
+  processed_by: string | null;
+}
+
+export interface MobileSubmissionTransferRow {
+  id: number;
+  event_id: string;
+  barcode: string;
+  from_location: 'shop' | 'warehouse';
+  to_location: 'shop' | 'warehouse';
+  requested_quantity: number;
+  status: 'pending' | 'approved' | 'rejected';
+  notes: string | null;
+  resulting_ledger_ref: string | null;
+  created_at: number;
+  processed_at: number | null;
+  processed_by: string | null;
+}
+
+export interface MobileSubmissionProductEditRow {
+  id: number;
+  event_id: string;
+  barcode: string;
+  proposed_sell_price_cents: number | null;
+  proposed_additional_barcode: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  notes: string | null;
+  created_at: number;
+  processed_at: number | null;
+  processed_by: string | null;
+}
+
+export interface MobileSubmissionOcrDraftRow {
+  id: number;
+  supplier_name: string | null;
+  product_count: number;
+  status: 'pending' | 'imported' | 'dismissed';
+  created_at: number;
+  processed_at: number | null;
+}
+
+export interface MobileSubmissionsResult {
+  ok: boolean;
+  counts: MobileSubmissionCountRow[];
+  ghosts: MobileSubmissionGhostRow[];
+  receipts: MobileSubmissionReceiptRow[];
+  transfers: MobileSubmissionTransferRow[];
+  productEdits: MobileSubmissionProductEditRow[];
+  ocrDrafts: MobileSubmissionOcrDraftRow[];
+  error?: string;
+}
+
+export const fetchMobileSubmissions = async (
+  limit = 40
+): Promise<MobileSubmissionsResult> => {
+  const settings = useSettingsStore.getState();
+  const baseUrl = settings.serverUrl?.trim().replace(/\/+$/, '');
+  const apiToken = settings.apiToken?.trim();
+  const activeDevId = settings.deviceId || settings.ensureUniqueDeviceId();
+  const empty: MobileSubmissionsResult = {
+    ok: false,
+    counts: [],
+    ghosts: [],
+    receipts: [],
+    transfers: [],
+    productEdits: [],
+    ocrDrafts: [],
+  };
+  if (!baseUrl || !apiToken) {
+    return { ...empty, error: 'الخادم غير مضبوط' };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/mobile/my-submissions?limit=${encodeURIComponent(String(limit))}`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken,
+          deviceId: activeDevId,
+          includeContentType: false,
+        }),
+      },
+      10_000
+    );
+    const data = (await res.json().catch(() => null)) as
+      | (Partial<MobileSubmissionsResult> & {
+          success?: boolean;
+          code?: string;
+          error?: string;
+        })
+      | null;
+    if (!res.ok || !data?.success) {
+      const authFail = handleMobileAuthHttpFailure(res.status, data);
+      return {
+        ...empty,
+        error: authFail.handled ? authFail.message : data?.error || `HTTP ${res.status}`,
+      };
+    }
+    clearMobileAuthFailure();
+    return {
+      ok: true,
+      counts: Array.isArray(data.counts) ? data.counts : [],
+      ghosts: Array.isArray(data.ghosts) ? data.ghosts : [],
+      receipts: Array.isArray(data.receipts) ? data.receipts : [],
+      transfers: Array.isArray(data.transfers) ? data.transfers : [],
+      productEdits: Array.isArray(data.productEdits) ? data.productEdits : [],
+      ocrDrafts: Array.isArray(data.ocrDrafts) ? data.ocrDrafts : [],
+    };
+  } catch {
+    return { ...empty, error: 'تعذر جلب حالة العمليات من المكتب' };
+  }
+};
+
 export const fetchMobileExpiringBatches = async (params?: {
   days?: number;
   location?: 'all' | 'shop' | 'warehouse';

@@ -86,7 +86,8 @@ function authMiddleware(req, res, next) {
     String(req.method || '').toUpperCase() === 'GET' &&
     (normalizedPath === '/mobile/purchase-orders' ||
       normalizedPath === '/mobile/batches/expiring' ||
-      normalizedPath === '/mobile/pos-terminals') &&
+      normalizedPath === '/mobile/pos-terminals' ||
+      normalizedPath === '/mobile/my-submissions') &&
     hasDeviceCredentials;
   const isMobileDeviceWrite =
     (normalizedPath === '/mobile/push' ||

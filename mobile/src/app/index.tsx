@@ -108,6 +108,7 @@ export default function ScannerScreen() {
 
   const resolveScannedBarcode = useCatalogStore(s => s.resolveScannedBarcode);
   const searchCatalog = useCatalogStore(s => s.searchCatalog);
+  const isCatalogHydrated = useCatalogStore(s => s.isHydrated);
 
   const serverUrl = useSettingsStore(s => s.serverUrl);
   const apiToken = useSettingsStore(s => s.apiToken);
@@ -449,6 +450,8 @@ export default function ScannerScreen() {
       const now = Date.now();
       const cleanBarcode = (data || '').trim();
       if (!cleanBarcode) return;
+      // Guard against false unknown-product scans before SQLite catalog finishes cold-boot hydration
+      if (!isCatalogHydrated && !isPairingQrString(cleanBarcode)) return;
 
       if (now - lastAnyTimeRef.current < 320) return;
       if (cleanBarcode === lastBarcodeRef.current && now - lastSameTimeRef.current < 650) {
@@ -460,7 +463,14 @@ export default function ScannerScreen() {
 
       void processBarcode(cleanBarcode);
     },
-    [anySheetOpen, cameraActive, ghostCameraPreviewMode, processBarcode, scanPaused]
+    [
+      anySheetOpen,
+      cameraActive,
+      ghostCameraPreviewMode,
+      isCatalogHydrated,
+      processBarcode,
+      scanPaused,
+    ]
   );
 
   const confirmPromptQty = () => {

@@ -25,9 +25,15 @@ function syncProductExpiryBatchesMirror(dbInstance, productId) {
       expiryDate: b.expiryDate,
       location: b.location,
     }));
-  dbInstance
-    .prepare('UPDATE products SET expiryBatches = ? WHERE id = ?')
-    .run(JSON.stringify(remainingBatches), productId);
+  if (hasColumn(dbInstance, 'products', 'updated_at')) {
+    dbInstance
+      .prepare("UPDATE products SET expiryBatches = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(JSON.stringify(remainingBatches), productId);
+  } else {
+    dbInstance
+      .prepare('UPDATE products SET expiryBatches = ? WHERE id = ?')
+      .run(JSON.stringify(remainingBatches), productId);
+  }
   return remainingBatches;
 }
 
