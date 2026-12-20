@@ -183,7 +183,7 @@ describe('Mobile Wave M2-B — SQLite v3, Outbox Hardening, Warehouse Ops, FEFO 
   });
 
   it('1. Safely upgrades legacy SQLite v2 DB to v3, creates M2 cache tables, and rebuilds FTS5 to index wholesale/additional/pack barcodes', async () => {
-    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBe(3);
+    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBeGreaterThanOrEqual(3);
 
     // Build an explicit v2 database where FTS5 only indexed primary barcode
     const legacySetup = createNodeSqliteTestDriver();
@@ -234,10 +234,10 @@ describe('Mobile Wave M2-B — SQLite v3, Outbox Hardening, Warehouse Ops, FEFO 
     resetMobileDatabaseInitState();
     registerMobileDatabaseDriver(legacySetup.driver);
     const finalVer = await runMobileSqliteMigrations(legacySetup.driver);
-    expect(finalVer).toBe(3);
+    expect(finalVer).toBe(MOBILE_SQLITE_SCHEMA_VERSION);
 
     const verRow = lDb.prepare('PRAGMA user_version').get() as { user_version: number };
-    expect(verRow.user_version).toBe(3);
+    expect(verRow.user_version).toBe(MOBILE_SQLITE_SCHEMA_VERSION);
 
     const newTables = lDb
       .prepare(

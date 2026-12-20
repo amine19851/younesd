@@ -209,7 +209,7 @@ export default function ScannerScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    const term = manualBarcode.trim();
+    const term = (manualBarcode || '').trim();
     if (!showManualSheet || term.length < 2) {
       return;
     }
@@ -513,7 +513,7 @@ export default function ScannerScreen() {
   };
 
   const handleManualSubmit = async () => {
-    const clean = manualBarcode.trim();
+    const clean = (manualBarcode || '').trim();
     if (!clean) {
       showMobileToast({ message: 'يرجى إدخال رقم الباركود أو اختيار صنف.', tone: 'warning' });
       return;
@@ -802,7 +802,7 @@ export default function ScannerScreen() {
         searchResults={manualSearchResults}
         currency={scaleConfig?.currency || 'DZD'}
         onPickCatalogProduct={prod => {
-          setManualBarcode(prod.barcode);
+          setManualBarcode(prod.barcode || '');
           setManualSearchResults([]);
         }}
         onSubmit={() => void handleManualSubmit()}

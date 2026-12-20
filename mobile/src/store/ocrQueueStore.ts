@@ -1,8 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  clearOcrQueueSqlite,
+  deleteOcrQueueItemSqlite,
+  loadOcrQueueFromSqlite,
+  migrateLegacyAsyncOcrQueueToSqlite,
+  updateOcrQueueErrorSqlite,
+  upsertOcrQueueItemSqlite,
+} from '../db';
 
 export const MAX_OCR_QUEUE_ITEMS = 10;
+export const OCR_QUEUE_STORAGE_KEY = 'younespos-ocr-queue-storage';
 
 export interface PendingOcrQueueItem {
   id: string;
@@ -27,6 +36,7 @@ interface OcrQueueState {
   removeOcrDraft: (id: string) => void;
   setOcrDraftError: (id: string, error: string | null) => void;
   clearOcrQueue: () => void;
+  hydrateFromSqlite: () => Promise<void>;
 }
 
 function generateOcrId(prefix: string): string {
@@ -58,27 +68,80 @@ export const useOcrQueueStore = create<OcrQueueState>()(
           lastError: null,
         };
         set({ pendingDrafts: [...current, item] });
+        void upsertOcrQueueItemSqlite(item).catch(() => false);
         return { ok: true, item };
       },
 
-      removeOcrDraft: id =>
+      removeOcrDraft: id => {
         set(state => ({
           pendingDrafts: state.pendingDrafts.filter(d => d.id !== id),
-        })),
+        }));
+        void deleteOcrQueueItemSqlite(id).catch(() => false);
+      },
 
-      setOcrDraftError: (id, error) =>
+      setOcrDraftError: (id, error) => {
         set(state => ({
           pendingDrafts: state.pendingDrafts.map(d =>
             d.id === id ? { ...d, lastError: error } : d
           ),
-        })),
+        }));
+        void updateOcrQueueErrorSqlite(id, error).catch(() => false);
+      },
 
-      clearOcrQueue: () => set({ pendingDrafts: [] }),
+      clearOcrQueue: () => {
+        set({ pendingDrafts: [] });
+        void clearOcrQueueSqlite().catch(() => false);
+      },
+
+      hydrateFromSqlite: async () => {
+        await migrateLegacyAsyncOcrQueueToSqlite(OCR_QUEUE_STORAGE_KEY).catch(() => 0);
+        const rows = await loadOcrQueueFromSqlite().catch(() => null);
+        if (!rows || rows.length === 0) return;
+
+        const current = get().pendingDrafts;
+        const sqlById = new Map(rows.map(r => [r.id, r]));
+        const seen = new Set<string>();
+        const merged: PendingOcrQueueItem[] = current.map(existing => {
+          seen.add(existing.id);
+          const sqlRow = sqlById.get(existing.id);
+          if (!sqlRow) return existing;
+          return {
+            ...existing,
+            ...(sqlRow.image_base64 && !existing.imageBase64
+              ? { imageBase64: sqlRow.image_base64 }
+              : {}),
+            ...(sqlRow.mime_type && !existing.mimeType ? { mimeType: sqlRow.mime_type } : {}),
+            ...(sqlRow.invoice_text && !existing.text ? { text: sqlRow.invoice_text } : {}),
+          };
+        });
+
+        for (const r of rows) {
+          if (seen.has(r.id)) continue;
+          merged.push({
+            id: r.id,
+            idempotencyKey: r.idempotency_key,
+            mode: r.mode === 'text' ? 'text' : 'image',
+            ...(r.image_base64 ? { imageBase64: r.image_base64 } : {}),
+            ...(r.mime_type ? { mimeType: r.mime_type } : {}),
+            ...(r.invoice_text ? { text: r.invoice_text } : {}),
+            createdAt: Number(r.created_at) || Date.now(),
+            lastError: r.last_error ?? null,
+          });
+        }
+
+        set({ pendingDrafts: merged });
+      },
     }),
     {
-      name: 'younespos-ocr-queue-storage',
+      name: OCR_QUEUE_STORAGE_KEY,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: state => ({ pendingDrafts: state.pendingDrafts }),
+      // NEVER persist multi-MB imageBase64 inside AsyncStorage (Android 2MB CursorWindow / 6MB RKStorage limit).
+      // Full image drafts live safely in SQLite `ocr_queue_local`; only tiny text drafts remain as fallback.
+      partialize: state => ({
+        pendingDrafts: state.pendingDrafts
+          .filter(d => d.mode === 'text')
+          .map(({ imageBase64: _stripped, ...rest }) => rest),
+      }),
     }
   )
 );

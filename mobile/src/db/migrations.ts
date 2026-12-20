@@ -1,6 +1,6 @@
 import { getMobileDatabaseDriver, type MobileDatabaseDriver } from './sqliteDriver';
 
-export const MOBILE_SQLITE_SCHEMA_VERSION = 3;
+export const MOBILE_SQLITE_SCHEMA_VERSION = 4;
 
 const MIGRATION_V1_SQL = `
   CREATE TABLE IF NOT EXISTS catalog_products (
@@ -260,6 +260,27 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
         FROM catalog_products p;
       `);
 
+      await tx.execAsync('PRAGMA user_version = 3;');
+    });
+  }
+
+  if (currentVersion < 4) {
+    await driver.withExclusiveTransactionAsync(async tx => {
+      await tx.execAsync(`
+        CREATE TABLE IF NOT EXISTS ocr_queue_local (
+          id TEXT PRIMARY KEY NOT NULL,
+          idempotency_key TEXT UNIQUE NOT NULL,
+          mode TEXT NOT NULL CHECK (mode IN ('image', 'text')),
+          image_base64 TEXT,
+          mime_type TEXT,
+          invoice_text TEXT,
+          created_at INTEGER NOT NULL,
+          last_error TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ocr_queue_created
+          ON ocr_queue_local(created_at ASC);
+      `);
       await tx.execAsync(`PRAGMA user_version = ${MOBILE_SQLITE_SCHEMA_VERSION};`);
     });
   }
@@ -308,6 +329,9 @@ function withSerializedDriverTx(driver: MobileDatabaseDriver): MobileDatabaseDri
   return wrapped;
 }
 
+let migrationPromise: Promise<void> | null = null;
+let migratingDriver: MobileDatabaseDriver | null = null;
+
 export async function ensureMobileDatabaseReady(): Promise<MobileDatabaseDriver | null> {
   const driver = await getMobileDatabaseDriver();
   if (!driver) return null;
@@ -315,11 +339,26 @@ export async function ensureMobileDatabaseReady(): Promise<MobileDatabaseDriver 
   if (initializedDriver === driver) {
     return serialized;
   }
-  await runMobileSqliteMigrations(driver);
-  initializedDriver = driver;
+  if (!migrationPromise || migratingDriver !== driver) {
+    migratingDriver = driver;
+    migrationPromise = runMobileSqliteMigrations(serialized)
+      .then(() => {
+        initializedDriver = driver;
+      })
+      .catch(err => {
+        if (migratingDriver === driver) {
+          migrationPromise = null;
+          migratingDriver = null;
+        }
+        throw err;
+      });
+  }
+  await migrationPromise;
   return serialized;
 }
 
 export function resetMobileDatabaseInitState(): void {
   initializedDriver = null;
+  migrationPromise = null;
+  migratingDriver = null;
 }

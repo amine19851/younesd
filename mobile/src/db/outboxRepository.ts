@@ -160,6 +160,17 @@ export async function markOutboxEventsSynced(eventIds: string[]): Promise<boolea
         [nowMs, id]
       );
     }
+    // Bound synced outbox history to the newest 500 rows so mobile SQLite never grows unboundedly
+    await tx.runAsync(
+      `DELETE FROM sync_outbox
+        WHERE status = 'synced'
+          AND event_id NOT IN (
+            SELECT event_id FROM sync_outbox
+             WHERE status = 'synced'
+             ORDER BY updated_at DESC, event_id DESC
+             LIMIT 500
+          )`
+    );
   });
   bumpOutboxRevision();
   return true;
