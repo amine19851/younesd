@@ -1,6 +1,6 @@
 import { logger } from '../shared/utils/logger';
 import { useEffect } from 'react';
-import { io } from 'socket.io-client';
+import { io, type Socket } from 'socket.io-client';
 import { useStore, type AppState } from '../store/useStore';
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../shared/types';
 import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types/treasury';
@@ -56,6 +56,26 @@ type HasId = { id: string | number };
 type SyncCursor = { since?: string; lastId?: string | number };
 
 const MAX_SYNC_PAGES = 50;
+
+export interface PosScannerStatusPayload {
+  terminalId?: string;
+  ready: boolean;
+  modalBlocking?: boolean;
+}
+
+let activeRealtimeSocket: Socket | null = null;
+let latestPosScannerStatus: PosScannerStatusPayload = { ready: false, modalBlocking: false };
+
+export function emitPosScannerStatus(status: PosScannerStatusPayload): void {
+  latestPosScannerStatus = {
+    terminalId: status.terminalId,
+    ready: Boolean(status.ready),
+    modalBlocking: Boolean(status.modalBlocking),
+  };
+  if (activeRealtimeSocket && activeRealtimeSocket.connected) {
+    activeRealtimeSocket.emit('pos:scanner_status', latestPosScannerStatus);
+  }
+}
 
 async function safeOptionalRequest<T>(promise: Promise<T>): Promise<T | null> {
   try {
@@ -272,9 +292,13 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       reconnectionDelayMax: 10000,
       auth: { token: getApiToken() },
     });
+    activeRealtimeSocket = socket;
 
     socket.on('connect', async () => {
       logger.debug('⚡ متصل بمحرك المزامنة اللحظية (Delta Sync Active)');
+      if (latestPosScannerStatus.ready) {
+        socket.emit('pos:scanner_status', latestPosScannerStatus);
+      }
 
       try {
         const token = getApiToken();
@@ -786,6 +810,9 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     return () => {
       if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+      if (activeRealtimeSocket === socket) {
+        activeRealtimeSocket = null;
+      }
       socket.disconnect();
     };
   }, [

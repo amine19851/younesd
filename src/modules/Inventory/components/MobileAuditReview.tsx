@@ -62,7 +62,24 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [editBarcodeInputs, setEditBarcodeInputs] = useState<Record<number, string>>({});
   const [activeTab, setActiveTab] = useState<
     'counts' | 'transfers' | 'product_edits' | 'ghosts' | 'failed'
-  >('counts');
+  >(() => {
+    try {
+      const pendingSub = window.sessionStorage.getItem('superpos:pending-mobile-audit-subtab');
+      if (
+        pendingSub === 'counts' ||
+        pendingSub === 'transfers' ||
+        pendingSub === 'product_edits' ||
+        pendingSub === 'ghosts' ||
+        pendingSub === 'failed'
+      ) {
+        window.sessionStorage.removeItem('superpos:pending-mobile-audit-subtab');
+        return pendingSub;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'counts';
+  });
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<number | string | null>(null);
   const [search, setSearch] = useState('');

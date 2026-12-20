@@ -8,7 +8,9 @@ export type NotificationCategory =
   | 'system'
   | 'mobile_ocr'
   | 'mobile_receipts'
-  | 'mobile_warehouse';
+  | 'mobile_warehouse'
+  | 'mobile_counts'
+  | 'mobile_ghosts';
 
 export type NotificationStatus = 'open' | 'acknowledged' | 'resolved';
 

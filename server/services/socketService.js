@@ -29,6 +29,7 @@ const EVENT_ROOM_MAP = {
   invoice_cancelled: 'pos',
   settings_updated: 'pos',
   shifts_updated: 'pos',
+  batches_updated: 'pos',
 
   // Management events (admin, manager — NEVER cashier or customer_display)
   documents_updated: 'management',
@@ -43,11 +44,14 @@ const EVENT_ROOM_MAP = {
   bulk_image_progress: 'management',
   bulk_categorize_progress: 'management',
   mobile_counts_updated: 'management',
+  mobile_po_receipts_updated: 'management',
+  mobile_transfers_updated: 'management',
   mobile_device_paired: 'management',
 
-  // Admin-only financial ledger stream
+  // Admin-only financial ledger & price-approval stream
   ledger_updated: 'admin',
   ledger_delta: 'admin',
+  mobile_product_edits_updated: 'admin',
 
   // Dedicated customer-facing display screen
   'customer_display:update': 'customer_display',
@@ -55,6 +59,78 @@ const EVENT_ROOM_MAP = {
 
 const DEFAULT_TERMINAL_ID = 'term_1';
 const customerDisplayStates = new Map();
+const activePosTerminals = new Map();
+
+function setPosTerminalStatus(socketId, info = {}) {
+  if (!socketId) return;
+  if (info.ready === false) {
+    activePosTerminals.delete(socketId);
+    return;
+  }
+  activePosTerminals.set(socketId, {
+    socketId,
+    terminalId: normalizeTerminalId(info.terminalId),
+    username: typeof info.username === 'string' ? info.username : '',
+    ready: Boolean(info.ready),
+    modalBlocking: Boolean(info.modalBlocking),
+    updatedAt: Date.now(),
+  });
+}
+
+function getActivePosTerminals() {
+  return Array.from(activePosTerminals.values())
+    .sort((a, b) => {
+      const aAvail = a.ready && !a.modalBlocking ? 1 : 0;
+      const bAvail = b.ready && !b.modalBlocking ? 1 : 0;
+      if (aAvail !== bAvail) return bAvail - aAvail;
+      return b.updatedAt - a.updatedAt;
+    })
+    .map(({ terminalId, username, ready, modalBlocking, updatedAt }) => ({
+      terminalId,
+      username,
+      ready,
+      modalBlocking,
+      updatedAt,
+    }));
+}
+
+function deliverLiveScanToPos(payload, { terminalId = null } = {}) {
+  const wantedTid = terminalId ? normalizeTerminalId(terminalId) : null;
+  const entries = Array.from(activePosTerminals.values())
+    .filter(t => (!wantedTid ? true : t.terminalId === wantedTid))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const readyTarget = entries.find(t => t.ready && !t.modalBlocking);
+  if (readyTarget) {
+    if (io) {
+      io.to(readyTarget.socketId).emit('phone_scan_barcode', payload);
+    }
+    return {
+      delivered: true,
+      terminalId: readyTarget.terminalId,
+      socketId: readyTarget.socketId,
+    };
+  }
+
+  const blockedTarget = entries.find(t => t.ready && t.modalBlocking);
+  if (blockedTarget) {
+    return {
+      delivered: false,
+      reason: 'POS_MODAL_OPEN',
+      terminalId: blockedTarget.terminalId,
+    };
+  }
+
+  return {
+    delivered: false,
+    reason: 'POS_SCREEN_NOT_READY',
+    terminalId: wantedTid,
+  };
+}
+
+function clearPosTerminalsForTests() {
+  activePosTerminals.clear();
+}
 
 function computeDisplayPairToken(terminalId = DEFAULT_TERMINAL_ID) {
   const tid = normalizeTerminalId(terminalId);
@@ -284,6 +360,23 @@ function initRealtime(server) {
       }
     });
 
+    socket.on('pos:scanner_status', data => {
+      const actorRole = resolveRoleName(socket.user);
+      if (!socket.user || !['admin', 'manager', 'cashier'].includes(actorRole)) {
+        return;
+      }
+      setPosTerminalStatus(socket.id, {
+        terminalId: data?.terminalId,
+        username: socket.user?.username || '',
+        ready: Boolean(data?.ready),
+        modalBlocking: Boolean(data?.modalBlocking),
+      });
+    });
+
+    socket.on('disconnect', () => {
+      activePosTerminals.delete(socket.id);
+    });
+
     socket.on('customer_display:update', data => {
       // Security guard: unauthenticated customer_display screens are strictly read-only
       const actorRole = resolveRoleName(socket.user);
@@ -456,4 +549,8 @@ module.exports = {
   getLatestCustomerDisplayState,
   computeDisplayPairToken,
   isValidDisplayPairToken,
+  setPosTerminalStatus,
+  getActivePosTerminals,
+  deliverLiveScanToPos,
+  clearPosTerminalsForTests,
 };

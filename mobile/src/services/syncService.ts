@@ -696,7 +696,7 @@ export const pullMobileConfig = async (params?: {
 
 export const sendLiveBarcodeScan = async (
   barcode: string,
-  options?: { autoDiscoverLan?: boolean }
+  options?: { autoDiscoverLan?: boolean; requireActivePos?: boolean; terminalId?: string }
 ): Promise<LiveScanResult> => {
   const cleanBarcode = barcode.trim();
   if (!cleanBarcode) {
@@ -724,6 +724,8 @@ export const sendLiveBarcodeScan = async (
         body: JSON.stringify({
           device_id: activeDeviceId,
           barcode: cleanBarcode,
+          ...(options?.requireActivePos ? { requireActivePos: true } : {}),
+          ...(options?.terminalId ? { terminalId: options.terminalId } : {}),
         }),
       },
       10_000
@@ -774,7 +776,11 @@ export const sendLiveBarcodeScan = async (
           message: `تم تحديث عنوان الحاسوب تلقائياً (${discovery.serverUrl})`,
           tone: 'info',
         });
-        return sendLiveBarcodeScan(cleanBarcode, { autoDiscoverLan: false });
+        return sendLiveBarcodeScan(cleanBarcode, {
+          autoDiscoverLan: false,
+          ...(options?.requireActivePos ? { requireActivePos: true } : {}),
+          ...(options?.terminalId ? { terminalId: options.terminalId } : {}),
+        });
       }
     }
     return {
