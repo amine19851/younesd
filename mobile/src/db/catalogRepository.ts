@@ -1,26 +1,49 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MobileCatalogProductLike, MobilePackTier } from '../utils/scaleBarcode';
 import { ensureMobileDatabaseReady } from './migrations';
-import type { MobileDatabaseDriver } from './sqliteDriver';
+import type { MobileDatabaseDriver, SqlBindValue } from './sqliteDriver';
 
 export interface CatalogSqliteStats {
   productCount: number;
   barcodeCount: number;
   syncCursorSince: string | null;
+  syncCursorLastId: number | null;
   lastUpdated: string | null;
   lastSyncMode: 'delta' | 'full' | null;
 }
 
 export interface CatalogMetaPatch {
   syncCursorSince?: string | null;
+  syncCursorLastId?: number | null;
   lastUpdated?: string | null;
   lastSyncMode?: 'delta' | 'full' | null;
 }
 
+export interface CatalogSyncCheckpoint {
+  generation: number;
+  since: string;
+  lastId: number;
+  syncedCount: number;
+  totalCount: number | null;
+  startedAt: string;
+}
+
 const META_KEY_CURSOR = 'catalog_sync_cursor_since';
+const META_KEY_CURSOR_LAST_ID = 'catalog_sync_cursor_last_id';
 const META_KEY_UPDATED = 'catalog_last_updated';
 const META_KEY_MODE = 'catalog_last_sync_mode';
 const META_KEY_LEGACY_MIGRATED = 'catalog_legacy_async_migrated_v1';
+const META_KEY_CHECKPOINT = 'catalog_full_sync_checkpoint_v1';
+
+/**
+ * Batch sizes tuned so every multi-row SQL statement stays strictly below SQLite's
+ * classic 999 bind-parameter floor (50 * 17 = 850, 100 * 6 = 600, 100 * 5 = 500)
+ * while reducing expo-sqlite JSI NativeStatement allocations by >99%.
+ */
+export const PRODUCT_UPSERT_BATCH_SIZE = 50;
+export const BARCODE_INSERT_BATCH_SIZE = 100;
+export const FTS_INSERT_BATCH_SIZE = 100;
+export const DELETE_ID_BATCH_SIZE = 200;
 
 function extractPluCode(barcode: string | null | undefined): string | null {
   if (!barcode) return null;
@@ -146,57 +169,199 @@ function parseRawProduct(rawJson: string): MobileCatalogProductLike | null {
   }
 }
 
+async function rebuildFtsInsideTx(tx: MobileDatabaseDriver): Promise<void> {
+  await tx.execAsync(`
+    DELETE FROM catalog_products_fts;
+    INSERT INTO catalog_products_fts (rowid, product_id, name, category, barcode)
+    SELECT
+      p.rowid,
+      p.id,
+      COALESCE(p.name, ''),
+      COALESCE(p.category, ''),
+      TRIM(
+        COALESCE(p.barcode, '') || ' ' ||
+        COALESCE((
+          SELECT GROUP_CONCAT(b.barcode, ' ')
+          FROM catalog_barcodes b
+          WHERE b.product_id = p.id AND b.kind != 'plu'
+        ), '')
+      )
+    FROM catalog_products p;
+  `);
+}
+
+interface WriteProductsTxOptions {
+  syncGeneration?: number;
+  skipFts?: boolean;
+  replaceAll?: boolean;
+}
+
+interface NormalizedCatalogRow {
+  productId: string;
+  primaryBarcode: string;
+  wholesaleBarcode: string | null;
+  unitsPerPack: number;
+  name: string;
+  category: string | null;
+  sellPriceCents: number;
+  wholesalePriceCents: number;
+  unitType: string | null;
+  minStock: number | null;
+  shopStock: number | null;
+  warehouseStock: number | null;
+  nearestExpiry: string | null;
+  activeBatchCount: number;
+  updatedAt: string | null;
+  rawJson: string;
+  syncGeneration: number;
+  barcodeRows: ReturnType<typeof collectProductBarcodeRows>;
+  ftsBarcodes: string;
+}
+
+function normalizeCatalogRow(
+  product: MobileCatalogProductLike,
+  syncGeneration: number
+): NormalizedCatalogRow | null {
+  if (!product || product.id === undefined || product.id === null) return null;
+  const productId = String(product.id);
+  const primaryBarcode = typeof product.barcode === 'string' ? product.barcode.trim() : '';
+  const wholesaleBarcode =
+    typeof product.wholesaleBarcode === 'string' ? product.wholesaleBarcode.trim() : null;
+  const unitsPerPack =
+    typeof product.unitsPerPack === 'number' &&
+    Number.isFinite(product.unitsPerPack) &&
+    product.unitsPerPack > 0
+      ? product.unitsPerPack
+      : 1;
+  const sellPriceCents =
+    typeof product.sellPriceCents === 'number' && Number.isFinite(product.sellPriceCents)
+      ? Math.round(product.sellPriceCents)
+      : 0;
+  const wholesalePriceCents =
+    typeof product.wholesalePriceCents === 'number' && Number.isFinite(product.wholesalePriceCents)
+      ? Math.round(product.wholesalePriceCents)
+      : 0;
+  const extra = product as MobileCatalogProductLike & {
+    unitType?: string;
+    minStock?: number;
+    shopStock?: number;
+    warehouseStock?: number;
+    expirySummary?: { nearestExpiry?: string | null; activeBatchCount?: number };
+  };
+  const minStock =
+    typeof extra.minStock === 'number' && Number.isFinite(extra.minStock) ? extra.minStock : null;
+  const nearestExpiry =
+    typeof extra.expirySummary?.nearestExpiry === 'string' &&
+    extra.expirySummary.nearestExpiry.trim()
+      ? extra.expirySummary.nearestExpiry.trim()
+      : null;
+  const activeBatchCount =
+    typeof extra.expirySummary?.activeBatchCount === 'number' &&
+    Number.isFinite(extra.expirySummary.activeBatchCount)
+      ? Math.max(0, Math.round(extra.expirySummary.activeBatchCount))
+      : 0;
+
+  const barcodeRows = collectProductBarcodeRows(product);
+  const ftsBarcodes = barcodeRows
+    .filter(r => r.kind !== 'plu')
+    .map(r => r.barcode)
+    .join(' ')
+    .trim();
+
+  return {
+    productId,
+    primaryBarcode,
+    wholesaleBarcode: wholesaleBarcode || null,
+    unitsPerPack,
+    name: String(product.name || ''),
+    category: typeof product.category === 'string' ? product.category : null,
+    sellPriceCents,
+    wholesalePriceCents,
+    unitType: typeof extra.unitType === 'string' ? extra.unitType : null,
+    minStock,
+    shopStock:
+      typeof extra.shopStock === 'number' && Number.isFinite(extra.shopStock)
+        ? extra.shopStock
+        : null,
+    warehouseStock:
+      typeof extra.warehouseStock === 'number' && Number.isFinite(extra.warehouseStock)
+        ? extra.warehouseStock
+        : null,
+    nearestExpiry,
+    activeBatchCount,
+    updatedAt: typeof product.updated_at === 'string' ? product.updated_at : null,
+    rawJson: JSON.stringify(product),
+    syncGeneration,
+    barcodeRows,
+    ftsBarcodes: ftsBarcodes || primaryBarcode,
+  };
+}
+
+/**
+ * Multi-row batched writer that executes inside an open SQLite transaction:
+ * - Cuts `runAsync` / `NativeStatement` calls by >99% (50 products per INSERT, 100 barcodes per INSERT).
+ * - Uses indexed FTS5 `rowid` lookups (`WHERE rowid IN (...)`) instead of O(N²) full FTS5 table scans.
+ * - Supports `skipFts: true` during multi-page full sync so FTS5 is rebuilt once at completion.
+ */
 async function writeProductsInsideTx(
   tx: MobileDatabaseDriver,
-  products: MobileCatalogProductLike[]
+  products: MobileCatalogProductLike[],
+  options?: WriteProductsTxOptions
 ): Promise<void> {
+  const syncGeneration =
+    typeof options?.syncGeneration === 'number' && Number.isFinite(options.syncGeneration)
+      ? Math.max(0, Math.floor(options.syncGeneration))
+      : 0;
+  const skipFts = options?.skipFts === true;
+  const replaceAll = options?.replaceAll === true;
+
+  // Deduplicate by productId within the incoming page (latest occurrence wins)
+  // so multi-row `INSERT ... ON CONFLICT(id)` never collides with itself.
+  const deduped = new Map<string, NormalizedCatalogRow>();
   for (const product of products) {
-    if (!product || product.id === undefined || product.id === null) continue;
-    const productId = String(product.id);
-    const primaryBarcode = typeof product.barcode === 'string' ? product.barcode.trim() : '';
-    const wholesaleBarcode =
-      typeof product.wholesaleBarcode === 'string' ? product.wholesaleBarcode.trim() : null;
-    const unitsPerPack =
-      typeof product.unitsPerPack === 'number' &&
-      Number.isFinite(product.unitsPerPack) &&
-      product.unitsPerPack > 0
-        ? product.unitsPerPack
-        : 1;
-    const sellPriceCents =
-      typeof product.sellPriceCents === 'number' && Number.isFinite(product.sellPriceCents)
-        ? Math.round(product.sellPriceCents)
-        : 0;
-    const wholesalePriceCents =
-      typeof product.wholesalePriceCents === 'number' &&
-      Number.isFinite(product.wholesalePriceCents)
-        ? Math.round(product.wholesalePriceCents)
-        : 0;
-    const extra = product as MobileCatalogProductLike & {
-      unitType?: string;
-      minStock?: number;
-      shopStock?: number;
-      warehouseStock?: number;
-      expirySummary?: { nearestExpiry?: string | null; activeBatchCount?: number };
-    };
-    const minStock =
-      typeof extra.minStock === 'number' && Number.isFinite(extra.minStock) ? extra.minStock : null;
-    const nearestExpiry =
-      typeof extra.expirySummary?.nearestExpiry === 'string' && extra.expirySummary.nearestExpiry.trim()
-        ? extra.expirySummary.nearestExpiry.trim()
-        : null;
-    const activeBatchCount =
-      typeof extra.expirySummary?.activeBatchCount === 'number' &&
-      Number.isFinite(extra.expirySummary.activeBatchCount)
-        ? Math.max(0, Math.round(extra.expirySummary.activeBatchCount))
-        : 0;
+    const norm = normalizeCatalogRow(product, syncGeneration);
+    if (norm) deduped.set(norm.productId, norm);
+  }
+  const normalizedList = Array.from(deduped.values());
+  if (normalizedList.length === 0) return;
+
+  for (let start = 0; start < normalizedList.length; start += PRODUCT_UPSERT_BATCH_SIZE) {
+    const batch = normalizedList.slice(start, start + PRODUCT_UPSERT_BATCH_SIZE);
+    const productPlaceholders: string[] = [];
+    const productParams: SqlBindValue[] = [];
+    const batchIds: string[] = [];
+
+    for (const row of batch) {
+      batchIds.push(row.productId);
+      productPlaceholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      productParams.push(
+        row.productId,
+        row.primaryBarcode || null,
+        row.wholesaleBarcode,
+        row.unitsPerPack,
+        row.name,
+        row.category,
+        row.sellPriceCents,
+        row.wholesalePriceCents,
+        row.unitType,
+        row.minStock,
+        row.shopStock,
+        row.warehouseStock,
+        row.nearestExpiry,
+        row.activeBatchCount,
+        row.updatedAt,
+        row.rawJson,
+        row.syncGeneration
+      );
+    }
 
     await tx.runAsync(
       `INSERT INTO catalog_products (
          id, barcode, wholesale_barcode, units_per_pack, name, category,
          sell_price_cents, wholesale_price_cents, unit_type, min_stock,
          shop_stock, warehouse_stock, nearest_expiry, active_batch_count,
-         updated_at, raw_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         updated_at, raw_json, sync_generation
+       ) VALUES ${productPlaceholders.join(', ')}
        ON CONFLICT(id) DO UPDATE SET
          barcode = excluded.barcode,
          wholesale_barcode = excluded.wholesale_barcode,
@@ -212,64 +377,115 @@ async function writeProductsInsideTx(
          nearest_expiry = excluded.nearest_expiry,
          active_batch_count = excluded.active_batch_count,
          updated_at = excluded.updated_at,
-         raw_json = excluded.raw_json`,
-      [
-        productId,
-        primaryBarcode || null,
-        wholesaleBarcode || null,
-        unitsPerPack,
-        String(product.name || ''),
-        typeof product.category === 'string' ? product.category : null,
-        sellPriceCents,
-        wholesalePriceCents,
-        typeof extra.unitType === 'string' ? extra.unitType : null,
-        minStock,
-        typeof extra.shopStock === 'number' && Number.isFinite(extra.shopStock)
-          ? extra.shopStock
-          : null,
-        typeof extra.warehouseStock === 'number' && Number.isFinite(extra.warehouseStock)
-          ? extra.warehouseStock
-          : null,
-        nearestExpiry,
-        activeBatchCount,
-        typeof product.updated_at === 'string' ? product.updated_at : null,
-        JSON.stringify(product),
-      ]
+         raw_json = excluded.raw_json,
+         sync_generation = excluded.sync_generation`,
+      productParams
     );
 
-    await tx.runAsync('DELETE FROM catalog_barcodes WHERE product_id = ?', [productId]);
-    const barcodeRows = collectProductBarcodeRows(product);
-    for (const row of barcodeRows) {
+    const idInPlaceholders = batchIds.map(() => '?').join(', ');
+    if (!replaceAll) {
       await tx.runAsync(
-        `INSERT OR REPLACE INTO catalog_barcodes
-           (barcode, product_id, kind, label, units, unit_price_cents)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [row.barcode, productId, row.kind, row.label, row.units, row.unitPriceCents]
+        `DELETE FROM catalog_barcodes WHERE product_id IN (${idInPlaceholders})`,
+        batchIds
       );
     }
 
-    const ftsBarcodes = barcodeRows
-      .filter(r => r.kind !== 'plu')
-      .map(r => r.barcode)
-      .join(' ')
-      .trim();
+    // Collect barcodes across the batch; primary barcodes take priority over secondary collisions
+    const batchBarcodeMap = new Map<
+      string,
+      {
+        barcode: string;
+        productId: string;
+        kind: string;
+        label: string | null;
+        units: number;
+        unitPriceCents: number | null;
+      }
+    >();
+    for (const row of batch) {
+      for (const bc of row.barcodeRows) {
+        const existing = batchBarcodeMap.get(bc.barcode);
+        if (!existing || (bc.kind === 'primary' && existing.kind !== 'primary')) {
+          batchBarcodeMap.set(bc.barcode, {
+            barcode: bc.barcode,
+            productId: row.productId,
+            kind: bc.kind,
+            label: bc.label,
+            units: bc.units,
+            unitPriceCents: bc.unitPriceCents,
+          });
+        }
+      }
+    }
 
-    await tx.runAsync('DELETE FROM catalog_products_fts WHERE product_id = ?', [productId]);
-    await tx.runAsync(
-      'INSERT INTO catalog_products_fts (product_id, name, category, barcode) VALUES (?, ?, ?, ?)',
-      [
-        productId,
-        String(product.name || ''),
-        typeof product.category === 'string' ? product.category : '',
-        ftsBarcodes || primaryBarcode,
-      ]
-    );
+    const barcodeEntries = Array.from(batchBarcodeMap.values());
+    for (let bStart = 0; bStart < barcodeEntries.length; bStart += BARCODE_INSERT_BATCH_SIZE) {
+      const bChunk = barcodeEntries.slice(bStart, bStart + BARCODE_INSERT_BATCH_SIZE);
+      const bPlaceholders: string[] = [];
+      const bParams: SqlBindValue[] = [];
+      for (const bc of bChunk) {
+        bPlaceholders.push('(?, ?, ?, ?, ?, ?)');
+        bParams.push(
+          bc.barcode,
+          bc.productId,
+          bc.kind,
+          bc.label,
+          bc.units,
+          bc.unitPriceCents
+        );
+      }
+      await tx.runAsync(
+        `INSERT OR REPLACE INTO catalog_barcodes
+           (barcode, product_id, kind, label, units, unit_price_cents)
+         VALUES ${bPlaceholders.join(', ')}`,
+        bParams
+      );
+    }
+
+    if (!skipFts) {
+      // Resolve SQLite integer `rowid`s via primary key index (O(log N)) so FTS5 deletes use rowid B-tree!
+      const rowidRows = await tx.getAllAsync<{ id: string; rowid: number }>(
+        `SELECT id, rowid FROM catalog_products WHERE id IN (${idInPlaceholders})`,
+        batchIds
+      );
+      const rowidById = new Map(rowidRows.map(r => [String(r.id), Number(r.rowid)]));
+      const rowids = Array.from(rowidById.values()).filter(n => Number.isFinite(n));
+
+      if (!replaceAll && rowids.length > 0) {
+        const rowidPh = rowids.map(() => '?').join(', ');
+        await tx.runAsync(
+          `DELETE FROM catalog_products_fts WHERE rowid IN (${rowidPh})`,
+          rowids
+        );
+      }
+
+      const ftsEntries = batch
+        .map(row => ({ row, rowid: rowidById.get(row.productId) }))
+        .filter((entry): entry is { row: NormalizedCatalogRow; rowid: number } =>
+          typeof entry.rowid === 'number' && Number.isFinite(entry.rowid)
+        );
+
+      for (let fStart = 0; fStart < ftsEntries.length; fStart += FTS_INSERT_BATCH_SIZE) {
+        const fChunk = ftsEntries.slice(fStart, fStart + FTS_INSERT_BATCH_SIZE);
+        const fPlaceholders: string[] = [];
+        const fParams: SqlBindValue[] = [];
+        for (const { row, rowid } of fChunk) {
+          fPlaceholders.push('(?, ?, ?, ?, ?)');
+          fParams.push(rowid, row.productId, row.name, row.category ?? '', row.ftsBarcodes);
+        }
+        await tx.runAsync(
+          `INSERT INTO catalog_products_fts (rowid, product_id, name, category, barcode)
+           VALUES ${fPlaceholders.join(', ')}`,
+          fParams
+        );
+      }
+    }
   }
 }
 
 export async function upsertCatalogProductsSqlite(
   products: MobileCatalogProductLike[],
-  options?: { replaceAll?: boolean }
+  options?: { replaceAll?: boolean; syncGeneration?: number; skipFts?: boolean }
 ): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
@@ -281,9 +497,136 @@ export async function upsertCatalogProductsSqlite(
       await tx.runAsync('DELETE FROM catalog_products');
     }
     if (products.length > 0) {
-      await writeProductsInsideTx(tx, products);
+      await writeProductsInsideTx(tx, products, {
+        syncGeneration: options?.syncGeneration,
+        skipFts: options?.skipFts,
+        replaceAll: options?.replaceAll,
+      });
     }
   });
+  return true;
+}
+
+/**
+ * Atomically finalizes a generation-based non-destructive Full Sync:
+ * 1) Sweeps stale rows from older generations (`sync_generation < syncGeneration`).
+ * 2) Rebuilds `catalog_products_fts` once in pure C++ SQL with aligned `rowid`s.
+ * 3) Commits `sync_meta` cursor/timestamp/mode and clears any resumable checkpoint.
+ * 4) Runs `PRAGMA wal_checkpoint(PASSIVE)` to keep WAL size compact.
+ */
+export async function finalizeCatalogFullSyncSqlite(params: {
+  syncGeneration: number;
+  syncCursorSince: string | null;
+  syncCursorLastId?: number | null;
+  lastUpdated: string;
+}): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+
+  const gen = Math.max(1, Math.floor(params.syncGeneration));
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync('DELETE FROM catalog_products WHERE sync_generation < ?', [gen]);
+    await tx.runAsync(
+      'DELETE FROM catalog_barcodes WHERE product_id NOT IN (SELECT id FROM catalog_products)'
+    );
+    await rebuildFtsInsideTx(tx);
+
+    const upsertMeta = async (key: string, value: string | null | undefined) => {
+      if (value === undefined) return;
+      if (value === null) {
+        await tx.runAsync('DELETE FROM sync_meta WHERE key = ?', [key]);
+      } else {
+        await tx.runAsync(
+          'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          [key, value]
+        );
+      }
+    };
+
+    await upsertMeta(META_KEY_CURSOR, params.syncCursorSince);
+    await upsertMeta(
+      META_KEY_CURSOR_LAST_ID,
+      typeof params.syncCursorLastId === 'number' && Number.isFinite(params.syncCursorLastId)
+        ? String(Math.floor(params.syncCursorLastId))
+        : null
+    );
+    await upsertMeta(META_KEY_UPDATED, params.lastUpdated);
+    await upsertMeta(META_KEY_MODE, 'full');
+    await tx.runAsync('DELETE FROM sync_meta WHERE key = ?', [META_KEY_CHECKPOINT]);
+  });
+
+  try {
+    await driver.execAsync('PRAGMA wal_checkpoint(PASSIVE);');
+  } catch {
+    // non-fatal on drivers that don't support WAL checkpoint (e.g. :memory: tests)
+  }
+  return true;
+}
+
+export async function rebuildCatalogFtsSqlite(): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.withExclusiveTransactionAsync(async tx => {
+    await rebuildFtsInsideTx(tx);
+  });
+  return true;
+}
+
+export async function getCatalogSyncCheckpointSqlite(): Promise<CatalogSyncCheckpoint | null> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  const row = await driver.getFirstAsync<{ value: string | null }>(
+    'SELECT value FROM sync_meta WHERE key = ?',
+    [META_KEY_CHECKPOINT]
+  );
+  if (!row?.value) return null;
+  try {
+    const parsed = JSON.parse(row.value) as Partial<CatalogSyncCheckpoint>;
+    if (
+      typeof parsed.generation === 'number' &&
+      Number.isFinite(parsed.generation) &&
+      parsed.generation > 0 &&
+      typeof parsed.since === 'string' &&
+      typeof parsed.lastId === 'number' &&
+      Number.isFinite(parsed.lastId)
+    ) {
+      return {
+        generation: Math.floor(parsed.generation),
+        since: parsed.since,
+        lastId: Math.floor(parsed.lastId),
+        syncedCount:
+          typeof parsed.syncedCount === 'number' && Number.isFinite(parsed.syncedCount)
+            ? Math.max(0, Math.floor(parsed.syncedCount))
+            : 0,
+        totalCount:
+          typeof parsed.totalCount === 'number' && Number.isFinite(parsed.totalCount)
+            ? Math.max(0, Math.floor(parsed.totalCount))
+            : null,
+        startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : new Date().toISOString(),
+      };
+    }
+  } catch {
+    // ignore corrupt checkpoint JSON
+  }
+  return null;
+}
+
+export async function saveCatalogSyncCheckpointSqlite(
+  checkpoint: CatalogSyncCheckpoint
+): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync(
+    'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [META_KEY_CHECKPOINT, JSON.stringify(checkpoint)]
+  );
+  return true;
+}
+
+export async function clearCatalogSyncCheckpointSqlite(): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync('DELETE FROM sync_meta WHERE key = ?', [META_KEY_CHECKPOINT]);
   return true;
 }
 
@@ -293,30 +636,46 @@ export async function deleteCatalogProductsSqlite(
 ): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
-  const ids = Array.from(deletedIds).filter(Boolean);
+  const idSet = new Set(Array.from(deletedIds).filter(Boolean));
   const barcodes = Array.from(deletedBarcodes)
     .map(b => b.trim())
     .filter(Boolean);
-  if (ids.length === 0 && barcodes.length === 0) return true;
+  if (idSet.size === 0 && barcodes.length === 0) return true;
 
   await driver.withExclusiveTransactionAsync(async tx => {
-    for (const id of ids) {
-      await tx.runAsync('DELETE FROM catalog_products_fts WHERE product_id = ?', [id]);
-      await tx.runAsync('DELETE FROM catalog_barcodes WHERE product_id = ?', [id]);
-      await tx.runAsync('DELETE FROM catalog_products WHERE id = ?', [id]);
-    }
-    for (const bc of barcodes) {
-      const hit = await tx.getFirstAsync<{ product_id: string }>(
-        'SELECT product_id FROM catalog_barcodes WHERE barcode = ?',
-        [bc]
+    for (let start = 0; start < barcodes.length; start += DELETE_ID_BATCH_SIZE) {
+      const chunk = barcodes.slice(start, start + DELETE_ID_BATCH_SIZE);
+      const ph = chunk.map(() => '?').join(', ');
+      const hits = await tx.getAllAsync<{ product_id: string }>(
+        `SELECT DISTINCT product_id FROM catalog_barcodes WHERE barcode IN (${ph})`,
+        chunk
       );
-      if (hit?.product_id) {
-        await tx.runAsync('DELETE FROM catalog_products_fts WHERE product_id = ?', [
-          hit.product_id,
-        ]);
-        await tx.runAsync('DELETE FROM catalog_barcodes WHERE product_id = ?', [hit.product_id]);
-        await tx.runAsync('DELETE FROM catalog_products WHERE id = ?', [hit.product_id]);
+      for (const h of hits) {
+        if (h?.product_id) idSet.add(String(h.product_id));
       }
+    }
+
+    const allIds = Array.from(idSet);
+    for (let start = 0; start < allIds.length; start += DELETE_ID_BATCH_SIZE) {
+      const chunk = allIds.slice(start, start + DELETE_ID_BATCH_SIZE);
+      const ph = chunk.map(() => '?').join(', ');
+
+      // Resolve integer rowids first for O(log N) indexed FTS5 deletes!
+      const rowidRows = await tx.getAllAsync<{ rowid: number }>(
+        `SELECT rowid FROM catalog_products WHERE id IN (${ph})`,
+        chunk
+      );
+      const rowids = rowidRows.map(r => Number(r.rowid)).filter(n => Number.isFinite(n));
+      if (rowids.length > 0) {
+        const rowidPh = rowids.map(() => '?').join(', ');
+        await tx.runAsync(
+          `DELETE FROM catalog_products_fts WHERE rowid IN (${rowidPh})`,
+          rowids
+        );
+      }
+
+      await tx.runAsync(`DELETE FROM catalog_barcodes WHERE product_id IN (${ph})`, chunk);
+      await tx.runAsync(`DELETE FROM catalog_products WHERE id IN (${ph})`, chunk);
     }
   });
   return true;
@@ -339,6 +698,12 @@ export async function setCatalogMetaSqlite(patch: CatalogMetaPatch): Promise<boo
       }
     };
     await upsertMeta(META_KEY_CURSOR, patch.syncCursorSince);
+    if (patch.syncCursorLastId !== undefined) {
+      await upsertMeta(
+        META_KEY_CURSOR_LAST_ID,
+        patch.syncCursorLastId === null ? null : String(Math.floor(patch.syncCursorLastId))
+      );
+    }
     await upsertMeta(META_KEY_UPDATED, patch.lastUpdated);
     await upsertMeta(META_KEY_MODE, patch.lastSyncMode);
   });
@@ -356,16 +721,19 @@ export async function getCatalogStatsSqlite(): Promise<CatalogSqliteStats | null
     "SELECT COUNT(*) AS cnt FROM catalog_barcodes WHERE kind != 'plu'"
   );
   const metaRows = await driver.getAllAsync<{ key: string; value: string | null }>(
-    'SELECT key, value FROM sync_meta WHERE key IN (?, ?, ?)',
-    [META_KEY_CURSOR, META_KEY_UPDATED, META_KEY_MODE]
+    'SELECT key, value FROM sync_meta WHERE key IN (?, ?, ?, ?)',
+    [META_KEY_CURSOR, META_KEY_CURSOR_LAST_ID, META_KEY_UPDATED, META_KEY_MODE]
   );
   const metaMap = new Map(metaRows.map(r => [r.key, r.value]));
   const rawMode = metaMap.get(META_KEY_MODE);
+  const rawLastId = metaMap.get(META_KEY_CURSOR_LAST_ID);
+  const parsedLastId = rawLastId !== undefined && rawLastId !== null ? Number(rawLastId) : NaN;
 
   return {
     productCount: Number(prodRow?.cnt ?? 0),
     barcodeCount: Number(bcRow?.cnt ?? 0),
     syncCursorSince: metaMap.get(META_KEY_CURSOR) ?? null,
+    syncCursorLastId: Number.isFinite(parsedLastId) ? Math.floor(parsedLastId) : null,
     lastUpdated: metaMap.get(META_KEY_UPDATED) ?? null,
     lastSyncMode: rawMode === 'delta' || rawMode === 'full' ? rawMode : null,
   };
@@ -483,7 +851,29 @@ export async function searchCatalogProductsSqlite(
     .filter((p): p is MobileCatalogProductLike => p !== null);
 }
 
-export async function loadAllCatalogProductsSqlite(): Promise<MobileCatalogProductLike[] | null> {
+export async function loadCatalogProductsSliceSqlite(
+  limit: number,
+  offset = 0
+): Promise<MobileCatalogProductLike[] | null> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return null;
+  const safeLimit = Math.max(1, Math.floor(limit));
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const rows = await driver.getAllAsync<{ raw_json: string }>(
+    'SELECT raw_json FROM catalog_products ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?',
+    [safeLimit, safeOffset]
+  );
+  return rows
+    .map(r => parseRawProduct(r.raw_json))
+    .filter((p): p is MobileCatalogProductLike => p !== null);
+}
+
+export async function loadAllCatalogProductsSqlite(
+  maxRows?: number
+): Promise<MobileCatalogProductLike[] | null> {
+  if (typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0) {
+    return loadCatalogProductsSliceSqlite(maxRows, 0);
+  }
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return null;
   const rows = await driver.getAllAsync<{ raw_json: string }>(
@@ -576,7 +966,8 @@ export async function migrateLegacyAsyncCatalogToSqlite(keys: {
   const products = Array.from(uniqueMap.values());
   await driver.withExclusiveTransactionAsync(async tx => {
     if (products.length > 0) {
-      await writeProductsInsideTx(tx, products);
+      await writeProductsInsideTx(tx, products, { skipFts: true });
+      await rebuildFtsInsideTx(tx);
     }
     if (syncCursorSince !== null) {
       await tx.runAsync(

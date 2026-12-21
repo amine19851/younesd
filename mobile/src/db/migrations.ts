@@ -1,6 +1,6 @@
 import { getMobileDatabaseDriver, type MobileDatabaseDriver } from './sqliteDriver';
 
-export const MOBILE_SQLITE_SCHEMA_VERSION = 4;
+export const MOBILE_SQLITE_SCHEMA_VERSION = 5;
 
 const MIGRATION_V1_SQL = `
   CREATE TABLE IF NOT EXISTS catalog_products (
@@ -281,6 +281,42 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
         CREATE INDEX IF NOT EXISTS idx_ocr_queue_created
           ON ocr_queue_local(created_at ASC);
       `);
+      await tx.execAsync('PRAGMA user_version = 4;');
+    });
+  }
+
+  if (currentVersion < 5) {
+    await driver.withExclusiveTransactionAsync(async tx => {
+      const catCols = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(catalog_products);');
+      const catColNames = new Set(catCols.map(c => c.name));
+      if (!catColNames.has('sync_generation')) {
+        await tx.execAsync(
+          'ALTER TABLE catalog_products ADD COLUMN sync_generation INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
+
+      await tx.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_catalog_products_sync_gen
+          ON catalog_products(sync_generation);
+
+        DELETE FROM catalog_products_fts;
+        INSERT INTO catalog_products_fts (rowid, product_id, name, category, barcode)
+        SELECT
+          p.rowid,
+          p.id,
+          COALESCE(p.name, ''),
+          COALESCE(p.category, ''),
+          TRIM(
+            COALESCE(p.barcode, '') || ' ' ||
+            COALESCE((
+              SELECT GROUP_CONCAT(b.barcode, ' ')
+              FROM catalog_barcodes b
+              WHERE b.product_id = p.id AND b.kind != 'plu'
+            ), '')
+          )
+        FROM catalog_products p;
+      `);
+
       await tx.execAsync(`PRAGMA user_version = ${MOBILE_SQLITE_SCHEMA_VERSION};`);
     });
   }
@@ -314,11 +350,11 @@ function withSerializedDriverTx(driver: MobileDatabaseDriver): MobileDatabaseDri
     getFirstAsync: <T = Record<string, unknown>>(
       sql: string,
       params?: Parameters<MobileDatabaseDriver['getFirstAsync']>[1]
-    ) => driver.getFirstAsync<T>(sql, params),
+    ) => enqueueOp(() => driver.getFirstAsync<T>(sql, params)),
     getAllAsync: <T = Record<string, unknown>>(
       sql: string,
       params?: Parameters<MobileDatabaseDriver['getAllAsync']>[1]
-    ) => driver.getAllAsync<T>(sql, params),
+    ) => enqueueOp(() => driver.getAllAsync<T>(sql, params)),
     closeAsync: () => enqueueOp(() => driver.closeAsync()),
     withExclusiveTransactionAsync: <T>(
       task: (tx: MobileDatabaseDriver) => Promise<T>
