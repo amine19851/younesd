@@ -59,8 +59,6 @@ export function ToastHost() {
     transform: [{ translateY: translateY.value }],
   }));
 
-  if (!toast) return null;
-
   const toneColors: Record<ToastTone, { bg: string; border: string; fg: string; accent: string }> = {
     info: {
       bg: palette.surfaceElevated,
@@ -88,46 +86,52 @@ export function ToastHost() {
     },
   };
 
-  const c = toneColors[toast.tone];
+  const activeTone: ToastTone = toast?.tone ?? 'info';
+  const c = toneColors[activeTone];
 
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents={toast ? 'box-none' : 'none'}
       style={[styles.host, { top: Math.max(insets.top, 8) + 8 }]}
     >
-      <Animated.View style={[styles.toastWrap, animStyle]}>
-        <Pressable
-          accessibilityRole="alert"
-          onPress={() => dismissToast(toast.id)}
-          style={[
-            styles.toast,
-            {
-              flexDirection: RTL_ROW,
-              backgroundColor: c.bg,
-              borderColor: c.border,
-              shadowColor: palette.shadowColor,
-            },
-          ]}
-        >
-          <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
-          <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
-            {toast.message}
-          </AppText>
-          {toast.actionLabel && toast.onAction ? (
-            <Pressable
-              onPress={() => {
-                const fn = toast.onAction;
-                dismissToast(toast.id);
-                fn?.();
-              }}
-              style={[styles.actionBtn, { backgroundColor: c.accent }]}
-            >
-              <AppText variant="micro" tone="inverse">
-                {toast.actionLabel}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </Pressable>
+      <Animated.View
+        pointerEvents={toast ? 'auto' : 'none'}
+        style={[styles.toastWrap, animStyle]}
+      >
+        {toast ? (
+          <Pressable
+            accessibilityRole="alert"
+            onPress={() => dismissToast(toast.id)}
+            style={[
+              styles.toast,
+              {
+                flexDirection: RTL_ROW,
+                backgroundColor: c.bg,
+                borderColor: c.border,
+                shadowColor: palette.shadowColor,
+              },
+            ]}
+          >
+            <AppIcon name={TONE_ICONS[activeTone]} size={19} color={c.accent} />
+            <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
+              {toast.message}
+            </AppText>
+            {toast.actionLabel && toast.onAction ? (
+              <Pressable
+                onPress={() => {
+                  const fn = toast.onAction;
+                  dismissToast(toast.id);
+                  fn?.();
+                }}
+                style={[styles.actionBtn, { backgroundColor: c.accent }]}
+              >
+                <AppText variant="micro" tone="inverse">
+                  {toast.actionLabel}
+                </AppText>
+              </Pressable>
+            ) : null}
+          </Pressable>
+        ) : null}
       </Animated.View>
     </View>
   );

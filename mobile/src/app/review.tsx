@@ -19,6 +19,7 @@ import {
 } from '@/store/inventoryStore';
 import { showMobileToast, useOutboxUiStore } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { CatalogSyncProgressBanner } from '@/components/CatalogSyncProgressBanner';
 import {
   AppButton,
   AppCard,
@@ -135,11 +136,13 @@ export default function ReviewScreen() {
     useCallback(() => {
       if (!isConfigured || !isOnline) return;
       let active = true;
-      void fetchMobileSubmissions(40).then(res => {
-        if (active && res.ok) {
-          setSubmissions(res);
-        }
-      });
+      void fetchMobileSubmissions(40)
+        .then(res => {
+          if (active && res.ok) {
+            setSubmissions(res);
+          }
+        })
+        .catch(() => {});
       return () => {
         active = false;
       };
@@ -922,6 +925,11 @@ export default function ReviewScreen() {
         />
       )}
 
+      {/* Live Resumable Catalog Sync Progress Banner */}
+      <View style={styles.bannerPad}>
+        <CatalogSyncProgressBanner />
+      </View>
+
       {/* Sticky Bottom Action Dock */}
       <View
         style={[
@@ -1128,6 +1136,10 @@ const styles = StyleSheet.create({
     paddingVertical: Space.sm,
     borderTopWidth: 1,
     gap: 6,
+  },
+  bannerPad: {
+    paddingHorizontal: Space.md,
+    paddingTop: 6,
   },
   dockRow: {
     gap: 8,

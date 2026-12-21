@@ -599,6 +599,7 @@ export const useCatalogStore = create<CatalogState>()(
 
         const abortController = new AbortController();
         activeCatalogAbortController = abortController;
+        activeCatalogPullMode = requestedFull ? 'full' : 'delta';
 
         const runPull = async (): Promise<PullCatalogResult> => {
           const currentMap = get().productsByBarcode;

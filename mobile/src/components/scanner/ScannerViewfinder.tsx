@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { CameraView, type BarcodeSettings } from 'expo-camera';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -106,8 +107,12 @@ export function ScannerViewfinder({
         )
       );
     } else {
+      cancelAnimation(laserY);
       laserY.set(84);
     }
+    return () => {
+      cancelAnimation(laserY);
+    };
   }, [effectiveScanningActive, laserY]);
 
   const laserAnimStyle = useAnimatedStyle(() => ({
