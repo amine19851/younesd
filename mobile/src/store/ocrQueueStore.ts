@@ -9,6 +9,11 @@ import {
   updateOcrQueueErrorSqlite,
   upsertOcrQueueItemSqlite,
 } from '../db';
+import {
+  deleteOffloadedMediaFile,
+  isExternalMediaFileRef,
+  offloadBase64ToMediaFile,
+} from '../utils/mediaFileStore';
 
 export const MAX_OCR_QUEUE_ITEMS = 10;
 export const OCR_QUEUE_STORAGE_KEY = 'younespos-ocr-queue-storage';
@@ -69,10 +74,26 @@ export const useOcrQueueStore = create<OcrQueueState>()(
         };
         set({ pendingDrafts: [...current, item] });
         void upsertOcrQueueItemSqlite(item).catch(() => false);
+        if (item.imageBase64 && !isExternalMediaFileRef(item.imageBase64)) {
+          void offloadBase64ToMediaFile(item.imageBase64, item.id).then(fileRef => {
+            if (fileRef && fileRef !== item.imageBase64) {
+              set(state => ({
+                pendingDrafts: state.pendingDrafts.map(d =>
+                  d.id === item.id ? { ...d, imageBase64: fileRef } : d
+                ),
+              }));
+              void upsertOcrQueueItemSqlite({ ...item, imageBase64: fileRef }).catch(() => false);
+            }
+          });
+        }
         return { ok: true, item };
       },
 
       removeOcrDraft: id => {
+        const target = get().pendingDrafts.find(d => d.id === id);
+        if (target?.imageBase64) {
+          void deleteOffloadedMediaFile(target.imageBase64);
+        }
         set(state => ({
           pendingDrafts: state.pendingDrafts.filter(d => d.id !== id),
         }));
@@ -89,6 +110,11 @@ export const useOcrQueueStore = create<OcrQueueState>()(
       },
 
       clearOcrQueue: () => {
+        for (const d of get().pendingDrafts) {
+          if (d.imageBase64) {
+            void deleteOffloadedMediaFile(d.imageBase64);
+          }
+        }
         set({ pendingDrafts: [] });
         void clearOcrQueueSqlite().catch(() => false);
       },

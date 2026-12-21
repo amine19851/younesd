@@ -1,56 +1,53 @@
 import * as SplashScreen from 'expo-splash-screen';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { Animated as RNAnimated, StyleSheet, View } from 'react-native';
 import { AppText, BrandMark } from '@/ui';
+
+function cancelAnimation(val: RNAnimated.Value) {
+  val.stopAnimation();
+}
 
 export function AnimatedSplashOverlay() {
   const [visible, setVisible] = useState(true);
-  const overlayOpacity = useSharedValue(1);
-  const emblemScale = useSharedValue(0.92);
+  const [overlayOpacity] = useState(() => new RNAnimated.Value(1));
+  const [emblemScale] = useState(() => new RNAnimated.Value(0.92));
 
   useEffect(() => {
+    let mounted = true;
     void SplashScreen.hideAsync().catch(() => {});
-    emblemScale.set(withTiming(1, { duration: 240 }));
+    RNAnimated.timing(emblemScale, {
+      toValue: 1,
+      duration: 240,
+      useNativeDriver: true,
+    }).start();
 
     const timer = setTimeout(() => {
-      overlayOpacity.set(
-        withTiming(0, { duration: 220 }, finished => {
-          if (finished) {
-            runOnJS(setVisible)(false);
-          }
-        })
-      );
+      RNAnimated.timing(overlayOpacity, {
+        toValue: 0,
+        duration: 220,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          if (mounted) setVisible(false);
+        }
+      });
     }, 380);
 
     return () => {
+      mounted = false;
       clearTimeout(timer);
       cancelAnimation(overlayOpacity);
       cancelAnimation(emblemScale);
     };
   }, [overlayOpacity, emblemScale]);
 
-  const overlayStyle = useAnimatedStyle(() => ({
-    opacity: overlayOpacity.value,
-  }));
-
-  const emblemStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: emblemScale.value }],
-  }));
-
   if (!visible) return null;
 
   return (
-    <Animated.View style={[styles.splashOverlay, overlayStyle]}>
-      <Animated.View style={[styles.outerRing, emblemStyle]}>
+    <RNAnimated.View style={[styles.splashOverlay, { opacity: overlayOpacity }]}>
+      <RNAnimated.View style={[styles.outerRing, { transform: [{ scale: emblemScale }] }]}>
         <BrandMark size={88} elevated />
-      </Animated.View>
+      </RNAnimated.View>
       <AppText variant="display" tone="inverse" align="center">
         YounesPOS
       </AppText>
@@ -60,7 +57,7 @@ export function AnimatedSplashOverlay() {
           منظومة الجرد والمستودع الذكية
         </AppText>
       </View>
-    </Animated.View>
+    </RNAnimated.View>
   );
 }
 

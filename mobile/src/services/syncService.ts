@@ -3,6 +3,7 @@ import { useOcrQueueStore } from '../store/ocrQueueStore';
 import { useSettingsStore, type MobileScaleConfig } from '../store/settingsStore';
 import { showMobileToast } from '../store/outboxUiStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { resolveMediaPayloadBase64 } from '../utils/mediaFileStore';
 import { buildMobileAuthHeaders } from './mobileAuthHeaders';
 import { discoverMovedLanServer, type LanDiscoveryResult } from './lanDiscovery';
 import {
@@ -426,6 +427,7 @@ async function executeSinglePushAttempt(options?: {
         const syncedImageGhostIds: string[] = [];
         for (const ghost of pendingImageGhosts) {
           try {
+            const resolvedGhostImg = await resolveMediaPayloadBase64(ghost.imageBase64);
             const gRes = await fetchWithTimeout(
               ghostEndpoint,
               {
@@ -442,7 +444,7 @@ async function executeSinglePushAttempt(options?: {
                   suggestedName: ghost.suggestedName ?? null,
                   suggestedPriceCents: ghost.suggestedPriceCents ?? null,
                   countedQuantity: ghost.countedQuantity ?? null,
-                  imageBase64: ghost.imageBase64,
+                  imageBase64: resolvedGhostImg ?? ghost.imageBase64,
                   notes: ghost.notes ?? null,
                 }),
               },
@@ -985,9 +987,14 @@ export const flushPendingOcrQueue = async (): Promise<{
     let lastError: string | undefined;
 
     for (const draft of snapshot) {
+      const resolvedDraftImage =
+        draft.mode === 'image' ? await resolveMediaPayloadBase64(draft.imageBase64) : null;
       const res = await sendPhoneOcrInvoice({
         ...(draft.mode === 'image'
-          ? { imageBase64: draft.imageBase64, mimeType: draft.mimeType || 'image/jpeg' }
+          ? {
+              imageBase64: resolvedDraftImage ?? draft.imageBase64,
+              mimeType: draft.mimeType || 'image/jpeg',
+            }
           : { text: draft.text }),
         idempotencyKey: draft.idempotencyKey,
         autoDiscoverLan: true,

@@ -1,11 +1,5 @@
-import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import React, { useEffect, useState } from 'react';
+import { Animated as RNAnimated, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radii, Space } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
@@ -21,10 +15,13 @@ const TONE_ICONS: Record<ToastTone, AppIconName> = {
   danger: 'error',
 };
 
+function cancelAnimation(val: RNAnimated.Value) {
+  val.stopAnimation();
+}
+
 /**
- * Top-anchored, tap-to-dismiss ToastHost using a single persistent Animated.View
- * (zero Reanimated entering/exiting layout unmount animations) so rapid 320ms
- * barcode scans never trigger Fabric C++ ShadowTree races and never cover bottom action docks.
+ * Top-anchored, tap-to-dismiss ToastHost using a permanently mounted RN Animated.View
+ * (zero Fabric unmount churn and zero Reanimated/Worklets ShadowTree races during 320ms scan bursts).
  */
 export function ToastHost() {
   const palette = useAppPalette();
@@ -32,34 +29,41 @@ export function ToastHost() {
   const toast = useOutboxUiStore(s => s.toast);
   const dismissToast = useOutboxUiStore(s => s.dismissToast);
 
-  const opacity = useSharedValue(0);
-  const translateY = useSharedValue(-16);
+  const [opacity] = useState(() => new RNAnimated.Value(0));
+  const [translateY] = useState(() => new RNAnimated.Value(-16));
 
   useEffect(() => {
     cancelAnimation(opacity);
     cancelAnimation(translateY);
     if (!toast) {
-      opacity.set(0);
-      translateY.set(-16);
+      opacity.setValue(0);
+      translateY.setValue(-16);
       return;
     }
-    opacity.set(0);
-    translateY.set(-12);
-    opacity.set(withTiming(1, { duration: 150 }));
-    translateY.set(withTiming(0, { duration: 160 }));
+    opacity.setValue(0);
+    translateY.setValue(-12);
+    RNAnimated.parallel([
+      RNAnimated.timing(opacity, {
+        toValue: 1,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(translateY, {
+        toValue: 0,
+        duration: 160,
+        useNativeDriver: true,
+      }),
+    ]).start();
 
     const timer = setTimeout(() => {
       dismissToast(toast.id);
     }, toast.durationMs);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimation(opacity);
+      cancelAnimation(translateY);
+    };
   }, [toast, dismissToast, opacity, translateY]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: translateY.value }],
-  }));
-
-  if (!toast) return null;
 
   const toneColors: Record<ToastTone, { bg: string; border: string; fg: string; accent: string }> = {
     info: {
@@ -88,47 +92,59 @@ export function ToastHost() {
     },
   };
 
-  const c = toneColors[toast.tone];
+  const activeTone: ToastTone = toast?.tone ?? 'info';
+  const c = toneColors[activeTone];
 
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents={toast ? 'box-none' : 'none'}
       style={[styles.host, { top: Math.max(insets.top, 8) + 8 }]}
     >
-      <Animated.View style={[styles.toastWrap, animStyle]}>
-        <Pressable
-          accessibilityRole="alert"
-          onPress={() => dismissToast(toast.id)}
-          style={[
-            styles.toast,
-            {
-              flexDirection: RTL_ROW,
-              backgroundColor: c.bg,
-              borderColor: c.border,
-              shadowColor: palette.shadowColor,
-            },
-          ]}
-        >
-          <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
-          <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
-            {toast.message}
-          </AppText>
-          {toast.actionLabel && toast.onAction ? (
-            <Pressable
-              onPress={() => {
-                const fn = toast.onAction;
-                dismissToast(toast.id);
-                fn?.();
-              }}
-              style={[styles.actionBtn, { backgroundColor: c.accent }]}
-            >
-              <AppText variant="micro" tone="inverse">
-                {toast.actionLabel}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </Pressable>
-      </Animated.View>
+      <RNAnimated.View
+        pointerEvents={toast ? 'auto' : 'none'}
+        style={[
+          styles.toastWrap,
+          {
+            opacity,
+            transform: [{ translateY }],
+          },
+        ]}
+      >
+        {toast ? (
+          <Pressable
+            accessibilityRole="alert"
+            onPress={() => dismissToast(toast.id)}
+            style={[
+              styles.toast,
+              {
+                flexDirection: RTL_ROW,
+                backgroundColor: c.bg,
+                borderColor: c.border,
+                shadowColor: palette.shadowColor,
+              },
+            ]}
+          >
+            <AppIcon name={TONE_ICONS[toast.tone]} size={19} color={c.accent} />
+            <AppText variant="captionBold" style={[styles.msg, { color: c.fg }]} numberOfLines={2}>
+              {toast.message}
+            </AppText>
+            {toast.actionLabel && toast.onAction ? (
+              <Pressable
+                onPress={() => {
+                  const fn = toast.onAction;
+                  dismissToast(toast.id);
+                  fn?.();
+                }}
+                style={[styles.actionBtn, { backgroundColor: c.accent }]}
+              >
+                <AppText variant="micro" tone="inverse">
+                  {toast.actionLabel}
+                </AppText>
+              </Pressable>
+            ) : null}
+          </Pressable>
+        ) : null}
+      </RNAnimated.View>
     </View>
   );
 }

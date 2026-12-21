@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { recordCrashBlackboxEvent } from '../services/crashBlackbox';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -20,6 +21,11 @@ export class AppErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: unknown) {
+    recordCrashBlackboxEvent({
+      level: 'fatal',
+      source: 'AppErrorBoundary',
+      error,
+    });
     console.error('[AppErrorBoundary]', error);
   }
 

@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Animated as RNAnimated,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -11,15 +13,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, {
-  cancelAnimation,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radii, Space, TouchTarget } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
@@ -40,12 +33,16 @@ interface BottomSheetProps {
 }
 
 /**
- * Interactive Bottom Sheet wrapped in its own GestureHandlerRootView so pan-to-dismiss
- * works reliably inside Android Modal Dialog windows.
- * - Cancels prior Reanimated animations and checks `finished` before calling `runOnJS(onClose)`.
- * - Tracks Android soft-keyboard height directly via Keyboard listeners so hardware Back dismissal
- *   never leaves a stuck bottom gap inside translucent Modals.
+ * Crash-proof Interactive Bottom Sheet built on React Native's native-driver Animated + PanResponder:
+ * - Zero nested modal root gesture containers (eliminates Fabric C++ view-hierarchy crashes).
+ * - Zero worklet thread callback hops across native UI runtimes.
+ * - Cancels prior animations (`cancelAnimation(translateY)` helper via `.stopAnimation()`) and checks `finished` before invoking `onClose`.
+ * - Tracks Android soft-keyboard height directly via Keyboard listeners so hardware Back dismissal never leaves a stuck bottom gap.
  */
+function cancelAnimation(val: RNAnimated.Value) {
+  val.stopAnimation();
+}
+
 export function BottomSheet({
   visible,
   onClose,
@@ -59,16 +56,22 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
-  const translateY = useSharedValue(60);
+  const [translateY] = useState(() => new RNAnimated.Value(60));
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
 
   useEffect(() => {
     cancelAnimation(translateY);
     if (visible) {
-      translateY.set(60);
-      translateY.set(withSpring(0, { damping: 22, stiffness: 260 }));
+      translateY.setValue(60);
+      RNAnimated.spring(translateY, {
+        toValue: 0,
+        damping: 22,
+        stiffness: 260,
+        mass: 0.9,
+        useNativeDriver: true,
+      }).start();
     } else {
-      translateY.set(60);
+      translateY.setValue(60);
     }
     return () => {
       cancelAnimation(translateY);
@@ -93,29 +96,49 @@ export function BottomSheet({
     };
   }, [visible]);
 
-  const panGesture = Gesture.Pan()
-    .onUpdate(e => {
-      if (e.translationY > 0) {
-        translateY.set(e.translationY);
-      }
-    })
-    .onEnd(e => {
-      if (e.translationY > 90 || e.velocityY > 650) {
-        translateY.set(
-          withTiming(400, { duration: 180 }, finished => {
-            if (finished) {
-              runOnJS(onClose)();
-            }
-          })
-        );
-      } else {
-        translateY.set(withSpring(0, { damping: 20, stiffness: 280 }));
-      }
-    });
-
-  const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
-  }));
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gestureState) =>
+          gestureState.dy > 6 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
+        onPanResponderMove: (_, gestureState) => {
+          if (gestureState.dy > 0) {
+            translateY.setValue(gestureState.dy);
+          }
+        },
+        onPanResponderRelease: (_, gestureState) => {
+          if (gestureState.dy > 90 || gestureState.vy > 0.85) {
+            RNAnimated.timing(translateY, {
+              toValue: 420,
+              duration: 180,
+              useNativeDriver: true,
+            }).start(({ finished }) => {
+              if (finished) {
+                onClose();
+              }
+            });
+          } else {
+            RNAnimated.spring(translateY, {
+              toValue: 0,
+              damping: 20,
+              stiffness: 280,
+              mass: 0.9,
+              useNativeDriver: true,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          RNAnimated.spring(translateY, {
+            toValue: 0,
+            damping: 20,
+            stiffness: 280,
+            mass: 0.9,
+            useNativeDriver: true,
+          }).start();
+        },
+      }),
+    [onClose, translateY]
+  );
 
   const effectiveBottomInset =
     Platform.OS === 'android'
@@ -130,13 +153,13 @@ export function BottomSheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <GestureHandlerRootView style={styles.root}>
+      <View style={styles.root}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={[styles.backdrop, { backgroundColor: palette.overlay }]}
         >
           <Pressable style={styles.backdropTap} onPress={onClose} />
-          <Animated.View
+          <RNAnimated.View
             style={[
               styles.sheet,
               {
@@ -144,35 +167,33 @@ export function BottomSheet({
                 backgroundColor: palette.surface,
                 borderColor: palette.border,
                 paddingBottom: effectiveBottomInset,
+                transform: [{ translateY }],
               },
-              sheetAnimStyle,
             ]}
           >
-            <GestureDetector gesture={panGesture}>
-              <View style={styles.dragArea}>
-                <View style={[styles.handle, { backgroundColor: palette.borderStrong }]} />
-                <View style={[styles.headerRow, { flexDirection: RTL_ROW }]}>
-                  <View style={styles.titleCol}>
-                    <AppText variant="section" numberOfLines={1}>
-                      {title}
+            <View style={styles.dragArea} {...panResponder.panHandlers}>
+              <View style={[styles.handle, { backgroundColor: palette.borderStrong }]} />
+              <View style={[styles.headerRow, { flexDirection: RTL_ROW }]}>
+                <View style={styles.titleCol}>
+                  <AppText variant="section" numberOfLines={1}>
+                    {title}
+                  </AppText>
+                  {subtitle ? (
+                    <AppText variant="caption" tone="muted" numberOfLines={2}>
+                      {subtitle}
                     </AppText>
-                    {subtitle ? (
-                      <AppText variant="caption" tone="muted" numberOfLines={2}>
-                        {subtitle}
-                      </AppText>
-                    ) : null}
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إغلاق"
-                    onPress={onClose}
-                    style={[styles.closeBtn, { backgroundColor: palette.surfaceMuted }]}
-                  >
-                    <AppIcon name="close" size={18} color={palette.textSecondary} />
-                  </Pressable>
+                  ) : null}
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="إغلاق"
+                  onPress={onClose}
+                  style={[styles.closeBtn, { backgroundColor: palette.surfaceMuted }]}
+                >
+                  <AppIcon name="close" size={18} color={palette.textSecondary} />
+                </Pressable>
               </View>
-            </GestureDetector>
+            </View>
 
             {scrollable ? (
               <ScrollView
@@ -189,9 +210,9 @@ export function BottomSheet({
             {footer ? (
               <View style={[styles.footer, { borderTopColor: palette.border }]}>{footer}</View>
             ) : null}
-          </Animated.View>
+          </RNAnimated.View>
         </KeyboardAvoidingView>
-      </GestureHandlerRootView>
+      </View>
     </Modal>
   );
 }

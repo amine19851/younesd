@@ -146,74 +146,75 @@ function parseRawProduct(rawJson: string): MobileCatalogProductLike | null {
   }
 }
 
+const CATALOG_UPSERT_CHUNK_SIZE = 50;
+
 async function writeProductsInsideTx(
   tx: MobileDatabaseDriver,
   products: MobileCatalogProductLike[]
 ): Promise<void> {
-  for (const product of products) {
-    if (!product || product.id === undefined || product.id === null) continue;
-    const productId = String(product.id);
-    const primaryBarcode = typeof product.barcode === 'string' ? product.barcode.trim() : '';
-    const wholesaleBarcode =
-      typeof product.wholesaleBarcode === 'string' ? product.wholesaleBarcode.trim() : null;
-    const unitsPerPack =
-      typeof product.unitsPerPack === 'number' &&
-      Number.isFinite(product.unitsPerPack) &&
-      product.unitsPerPack > 0
-        ? product.unitsPerPack
-        : 1;
-    const sellPriceCents =
-      typeof product.sellPriceCents === 'number' && Number.isFinite(product.sellPriceCents)
-        ? Math.round(product.sellPriceCents)
-        : 0;
-    const wholesalePriceCents =
-      typeof product.wholesalePriceCents === 'number' &&
-      Number.isFinite(product.wholesalePriceCents)
-        ? Math.round(product.wholesalePriceCents)
-        : 0;
-    const extra = product as MobileCatalogProductLike & {
-      unitType?: string;
-      minStock?: number;
-      shopStock?: number;
-      warehouseStock?: number;
-      expirySummary?: { nearestExpiry?: string | null; activeBatchCount?: number };
-    };
-    const minStock =
-      typeof extra.minStock === 'number' && Number.isFinite(extra.minStock) ? extra.minStock : null;
-    const nearestExpiry =
-      typeof extra.expirySummary?.nearestExpiry === 'string' && extra.expirySummary.nearestExpiry.trim()
-        ? extra.expirySummary.nearestExpiry.trim()
-        : null;
-    const activeBatchCount =
-      typeof extra.expirySummary?.activeBatchCount === 'number' &&
-      Number.isFinite(extra.expirySummary.activeBatchCount)
-        ? Math.max(0, Math.round(extra.expirySummary.activeBatchCount))
-        : 0;
+  const validProducts = products.filter(p => p && p.id !== undefined && p.id !== null);
+  for (let offset = 0; offset < validProducts.length; offset += CATALOG_UPSERT_CHUNK_SIZE) {
+    const chunk = validProducts.slice(offset, offset + CATALOG_UPSERT_CHUNK_SIZE);
 
-    await tx.runAsync(
-      `INSERT INTO catalog_products (
-         id, barcode, wholesale_barcode, units_per_pack, name, category,
-         sell_price_cents, wholesale_price_cents, unit_type, min_stock,
-         shop_stock, warehouse_stock, nearest_expiry, active_batch_count,
-         updated_at, raw_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         barcode = excluded.barcode,
-         wholesale_barcode = excluded.wholesale_barcode,
-         units_per_pack = excluded.units_per_pack,
-         name = excluded.name,
-         category = excluded.category,
-         sell_price_cents = excluded.sell_price_cents,
-         wholesale_price_cents = excluded.wholesale_price_cents,
-         unit_type = excluded.unit_type,
-         min_stock = excluded.min_stock,
-         shop_stock = excluded.shop_stock,
-         warehouse_stock = excluded.warehouse_stock,
-         nearest_expiry = excluded.nearest_expiry,
-         active_batch_count = excluded.active_batch_count,
-         updated_at = excluded.updated_at,
-         raw_json = excluded.raw_json`,
-      [
+    const productValuesSql: string[] = [];
+    const productParams: Array<string | number | null> = [];
+    const chunkIds: string[] = [];
+    const allBarcodeRows: Array<{
+      barcode: string;
+      productId: string;
+      kind: string;
+      label: string | null;
+      units: number;
+      unitPriceCents: number | null;
+    }> = [];
+    const ftsValuesSql: string[] = [];
+    const ftsParams: Array<string | number | null> = [];
+
+    for (const product of chunk) {
+      const productId = String(product.id);
+      chunkIds.push(productId);
+      const primaryBarcode = typeof product.barcode === 'string' ? product.barcode.trim() : '';
+      const wholesaleBarcode =
+        typeof product.wholesaleBarcode === 'string' ? product.wholesaleBarcode.trim() : null;
+      const unitsPerPack =
+        typeof product.unitsPerPack === 'number' &&
+        Number.isFinite(product.unitsPerPack) &&
+        product.unitsPerPack > 0
+          ? product.unitsPerPack
+          : 1;
+      const sellPriceCents =
+        typeof product.sellPriceCents === 'number' && Number.isFinite(product.sellPriceCents)
+          ? Math.round(product.sellPriceCents)
+          : 0;
+      const wholesalePriceCents =
+        typeof product.wholesalePriceCents === 'number' &&
+        Number.isFinite(product.wholesalePriceCents)
+          ? Math.round(product.wholesalePriceCents)
+          : 0;
+      const extra = product as MobileCatalogProductLike & {
+        unitType?: string;
+        minStock?: number;
+        shopStock?: number;
+        warehouseStock?: number;
+        expirySummary?: { nearestExpiry?: string | null; activeBatchCount?: number };
+      };
+      const minStock =
+        typeof extra.minStock === 'number' && Number.isFinite(extra.minStock)
+          ? extra.minStock
+          : null;
+      const nearestExpiry =
+        typeof extra.expirySummary?.nearestExpiry === 'string' &&
+        extra.expirySummary.nearestExpiry.trim()
+          ? extra.expirySummary.nearestExpiry.trim()
+          : null;
+      const activeBatchCount =
+        typeof extra.expirySummary?.activeBatchCount === 'number' &&
+        Number.isFinite(extra.expirySummary.activeBatchCount)
+          ? Math.max(0, Math.round(extra.expirySummary.activeBatchCount))
+          : 0;
+
+      productValuesSql.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      productParams.push(
         productId,
         primaryBarcode || null,
         wholesaleBarcode || null,
@@ -233,36 +234,92 @@ async function writeProductsInsideTx(
         nearestExpiry,
         activeBatchCount,
         typeof product.updated_at === 'string' ? product.updated_at : null,
-        JSON.stringify(product),
-      ]
-    );
-
-    await tx.runAsync('DELETE FROM catalog_barcodes WHERE product_id = ?', [productId]);
-    const barcodeRows = collectProductBarcodeRows(product);
-    for (const row of barcodeRows) {
-      await tx.runAsync(
-        `INSERT OR REPLACE INTO catalog_barcodes
-           (barcode, product_id, kind, label, units, unit_price_cents)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [row.barcode, productId, row.kind, row.label, row.units, row.unitPriceCents]
+        JSON.stringify(product)
       );
-    }
 
-    const ftsBarcodes = barcodeRows
-      .filter(r => r.kind !== 'plu')
-      .map(r => r.barcode)
-      .join(' ')
-      .trim();
+      const barcodeRows = collectProductBarcodeRows(product);
+      for (const row of barcodeRows) {
+        allBarcodeRows.push({
+          barcode: row.barcode,
+          productId,
+          kind: row.kind,
+          label: row.label,
+          units: row.units,
+          unitPriceCents: row.unitPriceCents,
+        });
+      }
 
-    await tx.runAsync('DELETE FROM catalog_products_fts WHERE product_id = ?', [productId]);
-    await tx.runAsync(
-      'INSERT INTO catalog_products_fts (product_id, name, category, barcode) VALUES (?, ?, ?, ?)',
-      [
+      const ftsBarcodes = barcodeRows
+        .filter(r => r.kind !== 'plu')
+        .map(r => r.barcode)
+        .join(' ')
+        .trim();
+
+      ftsValuesSql.push('(?, ?, ?, ?)');
+      ftsParams.push(
         productId,
         String(product.name || ''),
         typeof product.category === 'string' ? product.category : '',
-        ftsBarcodes || primaryBarcode,
-      ]
+        ftsBarcodes || primaryBarcode
+      );
+    }
+
+    await tx.runAsync(
+      `INSERT INTO catalog_products (
+         id, barcode, wholesale_barcode, units_per_pack, name, category,
+         sell_price_cents, wholesale_price_cents, unit_type, min_stock,
+         shop_stock, warehouse_stock, nearest_expiry, active_batch_count,
+         updated_at, raw_json
+       ) VALUES ${productValuesSql.join(', ')}
+       ON CONFLICT(id) DO UPDATE SET
+         barcode = excluded.barcode,
+         wholesale_barcode = excluded.wholesale_barcode,
+         units_per_pack = excluded.units_per_pack,
+         name = excluded.name,
+         category = excluded.category,
+         sell_price_cents = excluded.sell_price_cents,
+         wholesale_price_cents = excluded.wholesale_price_cents,
+         unit_type = excluded.unit_type,
+         min_stock = excluded.min_stock,
+         shop_stock = excluded.shop_stock,
+         warehouse_stock = excluded.warehouse_stock,
+         nearest_expiry = excluded.nearest_expiry,
+         active_batch_count = excluded.active_batch_count,
+         updated_at = excluded.updated_at,
+         raw_json = excluded.raw_json`,
+      productParams
+    );
+
+    const idPlaceholders = chunkIds.map(() => '?').join(', ');
+    await tx.runAsync(
+      `DELETE FROM catalog_barcodes WHERE product_id IN (${idPlaceholders})`,
+      chunkIds
+    );
+
+    // Batch barcode inserts (<= 120 rows per statement to stay well under SQLite 999 host-parameter ceiling)
+    const BARCODE_BATCH = 120;
+    for (let bOffset = 0; bOffset < allBarcodeRows.length; bOffset += BARCODE_BATCH) {
+      const bSlice = allBarcodeRows.slice(bOffset, bOffset + BARCODE_BATCH);
+      const bPlaceholders = bSlice.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+      const bParams: Array<string | number | null> = [];
+      for (const r of bSlice) {
+        bParams.push(r.barcode, r.productId, r.kind, r.label, r.units, r.unitPriceCents);
+      }
+      await tx.runAsync(
+        `INSERT OR REPLACE INTO catalog_barcodes
+           (barcode, product_id, kind, label, units, unit_price_cents)
+         VALUES ${bPlaceholders}`,
+        bParams
+      );
+    }
+
+    await tx.runAsync(
+      `DELETE FROM catalog_products_fts WHERE product_id IN (${idPlaceholders})`,
+      chunkIds
+    );
+    await tx.runAsync(
+      `INSERT INTO catalog_products_fts (product_id, name, category, barcode) VALUES ${ftsValuesSql.join(', ')}`,
+      ftsParams
     );
   }
 }

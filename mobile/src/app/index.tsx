@@ -18,6 +18,7 @@ import {
   type PromptTargetState,
 } from '@/components/scanner/ScannerModals';
 import { ScannerTopHeader } from '@/components/scanner/ScannerTopHeader';
+import { HardwareScannerWedge } from '@/components/scanner/HardwareScannerWedge';
 import {
   ScannerViewfinder,
   type ReticleFlash,
@@ -54,6 +55,12 @@ export default function ScannerScreen() {
   const [scanMode, setScanMode] = useState<'audit' | 'live'>('audit');
   const [freeLocation, setFreeLocation] = useState<'shop' | 'warehouse'>('shop');
   const [scanPaused, setScanPaused] = useState(false);
+  const [idleStandby, setIdleStandby] = useState(false);
+  const [lastActivityTick, setLastActivityTick] = useState(0);
+  const wakeFromIdleStandby = useCallback(() => {
+    setIdleStandby(false);
+    setLastActivityTick(t => t + 1);
+  }, []);
   const [cameraZoom, setCameraZoom] = useState<number>(0);
   const [reticleFlash, setReticleFlash] = useState<ReticleFlash>('idle');
   const [skippedOnboarding, setSkippedOnboarding] = useState(false);
@@ -135,12 +142,29 @@ export default function ScannerScreen() {
 
   // Keep CameraView mounted while sheets open (pausing barcode processing in JS instead)
   // so Android Camera2 & MLKit BarcodeScanner are not torn down/re-allocated on every scan.
-  // Hardware camera unmounts cleanly on tab blur, backgrounding, onboarding, or explicit pause.
-  const { cameraActive } = useActiveCamera({
-    enabled: !showOnboarding && !scanPaused,
+  // Hardware camera unmounts cleanly on tab blur, backgrounding, onboarding, explicit pause, or 60s thermal standby.
+  const { cameraActive, isScreenFocused } = useActiveCamera({
+    enabled: !showOnboarding && !scanPaused && !idleStandby,
     keepAwakeTag: 'younespos-scanner-audit',
     onDeactivate: resetTorch,
   });
+
+  useEffect(() => {
+    if (showOnboarding || scanPaused || idleStandby || anySheetOpen || ghostCameraPreviewMode) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setIdleStandby(true);
+    }, 60_000);
+    return () => clearTimeout(timer);
+  }, [
+    showOnboarding,
+    scanPaused,
+    idleStandby,
+    anySheetOpen,
+    ghostCameraPreviewMode,
+    lastActivityTick,
+  ]);
 
   const activeSession = useMemo(
     () => (activeSessionId ? (sessions.find(s => s.id === activeSessionId) ?? null) : null),
@@ -468,6 +492,7 @@ export default function ScannerScreen() {
       lastAnyTimeRef.current = now;
       lastBarcodeRef.current = cleanBarcode;
       lastSameTimeRef.current = now;
+      setLastActivityTick(t => t + 1);
 
       void processBarcode(cleanBarcode);
     },
@@ -609,14 +634,21 @@ export default function ScannerScreen() {
   };
 
   const captureGhostThumbnail = async () => {
-    if (isCapturingGhost) return;
+    if (isCapturingGhost || !cameraRef.current) return;
     setIsCapturingGhost(true);
     try {
-      const pic = await cameraRef.current?.takePictureAsync({
-        base64: false,
-        quality: 0.7,
-        skipProcessing: true,
-      });
+      // Short frame settle guard so Camera2 preview AF/AE stabilizes before JPEG capture
+      await new Promise(resolve => setTimeout(resolve, 110));
+      const pic = await Promise.race([
+        cameraRef.current.takePictureAsync({
+          base64: false,
+          quality: 0.7,
+          skipProcessing: true,
+        }),
+        new Promise<undefined>((_, reject) =>
+          setTimeout(() => reject(new Error('CAMERA_CAPTURE_TIMEOUT')), 8_000)
+        ),
+      ]);
       if (pic?.uri) {
         const resized = await ImageManipulator.manipulateAsync(
           pic.uri,
@@ -790,21 +822,46 @@ export default function ScannerScreen() {
         onRefreshPosTerminals={() => void refreshLivePosTerminals()}
       />
 
+      <HardwareScannerWedge
+        enabled={isScreenFocused && !showOnboarding && !anySheetOpen && !ghostCameraPreviewMode}
+        onScan={code => {
+          setLastActivityTick(t => t + 1);
+          void processBarcode(code);
+        }}
+      />
+
       <ScannerViewfinder
         cameraRef={cameraRef}
         hasPermission={hasPermission}
         cameraActive={cameraActive}
-        scanningActive={cameraActive && !scanPaused && !anySheetOpen && !ghostCameraPreviewMode}
+        scanningActive={
+          cameraActive && !scanPaused && !idleStandby && !anySheetOpen && !ghostCameraPreviewMode
+        }
+        idleStandby={idleStandby}
+        onWakeFromStandby={wakeFromIdleStandby}
         cameraZoom={cameraZoom}
-        onChangeZoom={setCameraZoom}
+        onChangeZoom={z => {
+          wakeFromIdleStandby();
+          setCameraZoom(z);
+        }}
         torchEnabled={torchEnabled}
-        onToggleTorch={() => setTorchEnabled(prev => !prev)}
+        onToggleTorch={() => {
+          wakeFromIdleStandby();
+          setTorchEnabled(prev => !prev);
+        }}
         scanPaused={scanPaused}
-        onTogglePause={() => setScanPaused(prev => !prev)}
+        onTogglePause={() => {
+          setIdleStandby(false);
+          setLastActivityTick(t => t + 1);
+          setScanPaused(prev => !prev);
+        }}
         reticleFlash={reticleFlash}
         onBarcodeScanned={handleBarCodeScanned}
         onRequestPermission={() => void requestCameraPermission()}
-        onOpenManual={() => setShowManualSheet(true)}
+        onOpenManual={() => {
+          wakeFromIdleStandby();
+          setShowManualSheet(true);
+        }}
         ghostPreviewMode={ghostCameraPreviewMode}
         isCapturingGhost={isCapturingGhost}
         onCaptureGhostPhoto={() => void captureGhostThumbnail()}

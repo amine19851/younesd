@@ -6,7 +6,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Radii, TouchTarget } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
 import { triggerHaptic, type HapticKind } from '../utils/haptics';
@@ -30,8 +29,10 @@ interface AppButtonProps {
   accessibilityLabel?: string;
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
+/**
+ * High-frequency industrial button using pure native Pressable feedback instead of
+ * allocating per-button Reanimated worklets / shared values inside lists and modals.
+ */
 export function AppButton({
   label,
   onPress,
@@ -46,12 +47,6 @@ export function AppButton({
   accessibilityLabel,
 }: AppButtonProps) {
   const palette = useAppPalette();
-  const scale = useSharedValue(1);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
   const isDisabled = disabled || loading;
 
   const visualMap: Record<
@@ -73,24 +68,16 @@ export function AppButton({
   const colors = visualMap[variant];
 
   return (
-    <AnimatedPressable
+    <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || label}
       disabled={isDisabled}
-      onPressIn={() => {
-        if (!isDisabled) {
-          scale.set(withSpring(0.97, { damping: 18, stiffness: 320 }));
-        }
-      }}
-      onPressOut={() => {
-        scale.set(withSpring(1, { damping: 18, stiffness: 320 }));
-      }}
       onPress={() => {
         if (isDisabled) return;
         if (haptic !== false) triggerHaptic(haptic);
         onPress();
       }}
-      style={[
+      style={({ pressed }) => [
         styles.base,
         {
           flexDirection: RTL_ROW,
@@ -98,10 +85,10 @@ export function AppButton({
           paddingHorizontal: compact ? 12 : 16,
           backgroundColor: colors.bg,
           borderColor: colors.border,
-          opacity: isDisabled ? 0.55 : 1,
+          opacity: isDisabled ? 0.55 : pressed ? 0.88 : 1,
+          transform: [{ scale: !isDisabled && pressed ? 0.98 : 1 }],
         },
         fullWidth && styles.fullWidth,
-        animatedStyle,
         style,
       ]}
     >
@@ -120,7 +107,7 @@ export function AppButton({
           </AppText>
         </>
       )}
-    </AnimatedPressable>
+    </Pressable>
   );
 }
 

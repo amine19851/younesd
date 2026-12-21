@@ -23,8 +23,13 @@ import {
   pushUnsyncedItems,
 } from '../services/syncService';
 import { getOutboxStats } from '../db';
+import {
+  hydrateCrashBlackbox,
+  installGlobalCrashShield,
+} from '../services/crashBlackbox';
 import { startMobileNetworkMonitor } from '../services/networkMonitor';
 
+installGlobalCrashShield();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // Allow native RTL layouts; individual screens use explicit RTL_ROW/RTL_ALIGN rules to avoid double-flipping.
@@ -152,6 +157,7 @@ export default function TabLayout() {
       void preloadAndroidIconFont();
       const token = await useSettingsStore.getState().hydrateSecureToken();
       await Promise.all([
+        hydrateCrashBlackbox().catch(() => []),
         useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
         useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
         useOcrQueueStore.getState().hydrateFromSqlite().catch(() => {}),

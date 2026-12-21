@@ -5,12 +5,13 @@ import {
   Modal,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { Camera, CameraView, type BarcodeSettings } from 'expo-camera';
 import { Radii, Space } from '@/constants/typography';
@@ -18,6 +19,11 @@ import { getOutboxStats } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { discoverMovedLanServer } from '@/services/lanDiscovery';
+import {
+  clearCrashBlackbox,
+  getCrashBlackboxEntries,
+  type CrashBlackboxEntry,
+} from '@/services/crashBlackbox';
 import {
   exchangePairingCode,
   fetchMobileExpiringBatches,
@@ -93,6 +99,45 @@ export default function SettingsScreen() {
   const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
   const [isDiscoveringLan, setIsDiscoveringLan] = useState(false);
+  const [blackboxLogs, setBlackboxLogs] = useState<CrashBlackboxEntry[]>(() =>
+    getCrashBlackboxEntries()
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      setBlackboxLogs(getCrashBlackboxEntries());
+    }, [])
+  );
+
+  const handleShareDiagnostics = async () => {
+    const report = {
+      app: 'YounesPOS Mobile',
+      version: appVersion,
+      buildCode: appBuildCode,
+      platform: Platform.OS,
+      deviceId: deviceId || null,
+      catalogProductCount,
+      unsyncedCountsTotal,
+      pendingOcrTotal,
+      generatedAt: new Date().toISOString(),
+      crashBlackbox: blackboxLogs,
+    };
+    try {
+      await Share.share({
+        title: `YounesPOS Diagnostics v${appVersion}`,
+        message: JSON.stringify(report, null, 2),
+      });
+    } catch {
+      showMobileToast({ message: 'تعذر فتح نافذة مشاركة التقرير.', tone: 'warning' });
+    }
+  };
+
+  const handleClearBlackbox = async () => {
+    await clearCrashBlackbox();
+    setBlackboxLogs([]);
+    triggerHaptic('selection');
+    showMobileToast({ message: 'تم مسح سجل الأعطال المحلي', tone: 'info' });
+  };
 
   // QR Pairing Scanner Modal (keeps `cameraActive` contract checked by mobileWaveM2WarehouseAndFefo.test.ts)
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
@@ -714,6 +759,40 @@ export default function SettingsScreen() {
                 Server Fingerprint: {serverFingerprint}
               </AppText>
             ) : null}
+
+            <View style={[styles.switchRow, { flexDirection: RTL_ROW }]}>
+              <AppText variant="captionBold">
+                الصندوق الأسود للتشخيص ({blackboxLogs.length})
+              </AppText>
+              <StatusBadge
+                label={blackboxLogs.length === 0 ? 'سليم 100%' : `${blackboxLogs.length} سجل`}
+                tone={blackboxLogs.length === 0 ? 'emerald' : 'amber'}
+              />
+            </View>
+            {blackboxLogs[0] ? (
+              <AppText variant="mono" tone="muted" numberOfLines={2}>
+                [{blackboxLogs[0].source}] {blackboxLogs[0].message}
+              </AppText>
+            ) : null}
+            <View style={[styles.btnRow, { flexDirection: RTL_ROW }]}>
+              <AppButton
+                label="مشاركة تقرير التشخيص"
+                icon="info"
+                variant="secondary"
+                compact
+                onPress={() => void handleShareDiagnostics()}
+                style={styles.flexOne}
+              />
+              {blackboxLogs.length > 0 ? (
+                <AppButton
+                  label="مسح السجل"
+                  icon="delete"
+                  variant="ghost"
+                  compact
+                  onPress={() => void handleClearBlackbox()}
+                />
+              ) : null}
+            </View>
           </AppCard>
 
           {/* Danger Zone */}

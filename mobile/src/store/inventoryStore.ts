@@ -1,6 +1,17 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import {
+  persist,
+  createJSONStorage,
+  type PersistStorage,
+  type StorageValue,
+} from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isMobileDatabaseDriverRegistered } from '../db/sqliteDriver';
+import {
+  deleteOffloadedMediaFile,
+  isExternalMediaFileRef,
+  offloadBase64ToMediaFile,
+} from '../utils/mediaFileStore';
 import {
   deleteInventoryCountSqlite,
   deletePendingOutboxEvents,
@@ -464,6 +475,19 @@ export const useInventoryStore = create<InventoryState>()(
         mirrorSingleGhostToSqlite(record);
         enqueueGhostItemToOutbox(record);
         set({ ghostItems: nextGhosts });
+
+        if (record.imageBase64 && !isExternalMediaFileRef(record.imageBase64)) {
+          void offloadBase64ToMediaFile(record.imageBase64, record.id).then(fileRef => {
+            if (fileRef && fileRef !== record.imageBase64) {
+              set(state => ({
+                ghostItems: state.ghostItems.map(g =>
+                  g.id === record.id && g.status === 'pending' ? { ...g, imageBase64: fileRef } : g
+                ),
+              }));
+              mirrorSingleGhostToSqlite({ ...record, imageBase64: fileRef });
+            }
+          });
+        }
         return record;
       },
 
@@ -472,6 +496,9 @@ export const useInventoryStore = create<InventoryState>()(
           const idSet = new Set(ids);
           const nextGhosts = state.ghostItems.map(g => {
             if (!idSet.has(g.id)) return g;
+            if (g.imageBase64) {
+              void deleteOffloadedMediaFile(g.imageBase64);
+            }
             const { imageBase64: _cleared, ...rest } = g;
             return { ...rest, status: 'synced' as const };
           });
@@ -770,7 +797,49 @@ export const useInventoryStore = create<InventoryState>()(
     }),
     {
       name: 'pos-inventory-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: ((): PersistStorage<{
+        scannedItems: ScannedItem[];
+        sessions: AuditSessionRecord[];
+        activeSessionId: string | null;
+        scanInputMode: ScanInputMode;
+        ghostItems: Omit<GhostItemRecord, 'imageBase64'>[];
+      }> => {
+        const fallback = createJSONStorage<{
+          scannedItems: ScannedItem[];
+          sessions: AuditSessionRecord[];
+          activeSessionId: string | null;
+          scanInputMode: ScanInputMode;
+          ghostItems: Omit<GhostItemRecord, 'imageBase64'>[];
+        }>(() => AsyncStorage)!;
+        return {
+          getItem: async name => fallback.getItem(name),
+          setItem: async (name, value: StorageValue<{
+            scannedItems: ScannedItem[];
+            sessions: AuditSessionRecord[];
+            activeSessionId: string | null;
+            scanInputMode: ScanInputMode;
+            ghostItems: Omit<GhostItemRecord, 'imageBase64'>[];
+          }>) => {
+            // When SQLite is active, scannedItems/sessions/ghostItems are already persisted row-by-row in SQLite.
+            // Skip synchronous JSON.stringify of large scannedItems arrays on every 320ms barcode scan!
+            if (isMobileDatabaseDriverRegistered()) {
+              const slimValue = {
+                ...value,
+                state: {
+                  ...value.state,
+                  scannedItems: [],
+                  sessions: [],
+                  ghostItems: [],
+                },
+              };
+              await fallback.setItem(name, slimValue);
+              return;
+            }
+            await fallback.setItem(name, value);
+          },
+          removeItem: async name => fallback.removeItem(name),
+        };
+      })(),
       partialize: state => ({
         scannedItems: state.scannedItems,
         sessions: state.sessions,

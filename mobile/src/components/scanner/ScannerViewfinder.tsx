@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated as RNAnimated,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { CameraView, type BarcodeSettings } from 'expo-camera';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { AppButton, AppIcon, AppText } from '@/ui';
@@ -43,12 +42,14 @@ interface ScannerViewfinderProps {
   hasPermission: boolean | null;
   cameraActive: boolean;
   scanningActive?: boolean;
+  idleStandby?: boolean;
   cameraZoom: number;
   onChangeZoom: (z: number) => void;
   torchEnabled: boolean;
   onToggleTorch: () => void;
   scanPaused: boolean;
   onTogglePause: () => void;
+  onWakeFromStandby?: () => void;
   reticleFlash: ReticleFlash;
   onBarcodeScanned?: (event: { type: string; data: string }) => void;
   onRequestPermission: () => void;
@@ -65,12 +66,14 @@ export function ScannerViewfinder({
   hasPermission,
   cameraActive,
   scanningActive,
+  idleStandby = false,
   cameraZoom,
   onChangeZoom,
   torchEnabled,
   onToggleTorch,
   scanPaused,
   onTogglePause,
+  onWakeFromStandby,
   reticleFlash,
   onBarcodeScanned,
   onRequestPermission,
@@ -82,10 +85,11 @@ export function ScannerViewfinder({
   bottomOverlay,
 }: ScannerViewfinderProps) {
   const palette = useAppPalette();
-  const laserY = useSharedValue(10);
+  const [laserY] = useState(() => new RNAnimated.Value(12));
   const [cameraReady, setCameraReady] = useState(false);
 
-  const effectiveScanningActive = scanningActive ?? (cameraActive && !scanPaused && !ghostPreviewMode);
+  const effectiveScanningActive =
+    scanningActive ?? (cameraActive && !scanPaused && !idleStandby && !ghostPreviewMode);
   const effectiveCameraReady = cameraActive && cameraReady;
 
   useEffect(() => {
@@ -96,23 +100,32 @@ export function ScannerViewfinder({
   }, [cameraActive]);
 
   useEffect(() => {
-    if (effectiveScanningActive) {
-      laserY.set(12);
-      laserY.set(
-        withRepeat(
-          withSequence(withTiming(154, { duration: 1350 }), withTiming(12, { duration: 1350 })),
-          -1,
-          false
-        )
-      );
-    } else {
-      laserY.set(84);
+    laserY.stopAnimation();
+    if (!effectiveScanningActive) {
+      laserY.setValue(84);
+      return;
     }
+    laserY.setValue(12);
+    const loop = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.timing(laserY, {
+          toValue: 154,
+          duration: 1350,
+          useNativeDriver: true,
+        }),
+        RNAnimated.timing(laserY, {
+          toValue: 12,
+          duration: 1350,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      laserY.stopAnimation();
+    };
   }, [effectiveScanningActive, laserY]);
-
-  const laserAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: laserY.value }],
-  }));
 
   const cornerColor =
     reticleFlash === 'success'
@@ -121,7 +134,7 @@ export function ScannerViewfinder({
         ? '#f59e0b'
         : reticleFlash === 'error'
           ? '#ef4444'
-          : scanPaused
+          : scanPaused || idleStandby
             ? '#94a3b8'
             : '#818cf8';
 
@@ -188,15 +201,29 @@ export function ScannerViewfinder({
           style={StyleSheet.absoluteFill}
         />
       ) : (
-        <View style={[StyleSheet.absoluteFill, styles.pausedPlaceholder]}>
-          <AppIcon name="pause" size={36} color="#94a3b8" />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="استئناف تشغيل الكاميرا"
+          onPress={() => {
+            triggerHaptic('selection');
+            if (idleStandby && onWakeFromStandby) {
+              onWakeFromStandby();
+            } else if (scanPaused) {
+              onTogglePause();
+            }
+          }}
+          style={[StyleSheet.absoluteFill, styles.pausedPlaceholder]}
+        >
+          <AppIcon name={idleStandby ? 'camera' : 'pause'} size={36} color="#94a3b8" />
           <AppText variant="section" align="center" style={{ color: '#e2e8f0' }}>
-            الكاميرا في وضع التوفير المؤقت
+            {idleStandby ? 'وضع السكون الذكي لحماية البطارية والمعالج' : 'الكاميرا في وضع التوفير المؤقت'}
           </AppText>
           <AppText variant="caption" align="center" style={{ color: '#94a3b8' }}>
-            اضغط «استئناف» لتشغيل العدسة والمسح فوراً
+            {idleStandby
+              ? 'المس الشاشة في أي مكان لتشغيل العدسة والمسح فوراً'
+              : 'اضغط «استئناف» لتشغيل العدسة والمسح فوراً'}
           </AppText>
-        </View>
+        </Pressable>
       )}
 
       {/* Top Floating Controls */}
@@ -223,17 +250,21 @@ export function ScannerViewfinder({
             <Pressable
               onPress={() => {
                 triggerHaptic('selection');
-                onTogglePause();
+                if (idleStandby && onWakeFromStandby) {
+                  onWakeFromStandby();
+                } else {
+                  onTogglePause();
+                }
               }}
               style={[
                 styles.overlayPill,
                 { flexDirection: RTL_ROW },
-                scanPaused && styles.pillWarning,
+                (scanPaused || idleStandby) && styles.pillWarning,
               ]}
             >
-              <AppIcon name={scanPaused ? 'play' : 'pause'} size={17} color="#ffffff" />
+              <AppIcon name={scanPaused || idleStandby ? 'play' : 'pause'} size={17} color="#ffffff" />
               <AppText variant="captionBold" tone="inverse">
-                {scanPaused ? 'استئناف' : 'إيقاف مؤقت'}
+                {scanPaused || idleStandby ? 'استئناف' : 'إيقاف مؤقت'}
               </AppText>
             </Pressable>
           ) : (
@@ -272,7 +303,7 @@ export function ScannerViewfinder({
         ) : null}
       </View>
 
-      {/* Center Reticle (L-Corners + Reanimated Laser) */}
+      {/* Center Reticle (L-Corners + Native-Driver Animated Laser) */}
       {!ghostPreviewMode ? (
         <View pointerEvents="none" style={styles.reticleCenter}>
           <View style={[styles.reticleFrame, { backgroundColor: reticleBg }]}>
@@ -281,11 +312,13 @@ export function ScannerViewfinder({
             <View style={[styles.corner, styles.cBL, { borderColor: cornerColor }]} />
             <View style={[styles.corner, styles.cBR, { borderColor: cornerColor }]} />
             {effectiveScanningActive ? (
-              <Animated.View
+              <RNAnimated.View
                 style={[
                   styles.laser,
-                  { backgroundColor: cornerColor },
-                  laserAnimStyle,
+                  {
+                    backgroundColor: cornerColor,
+                    transform: [{ translateY: laserY }],
+                  },
                 ]}
               />
             ) : null}
@@ -349,6 +382,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    paddingHorizontal: Space.lg,
     paddingBottom: 120,
   },
   topOverlay: {

@@ -314,11 +314,11 @@ function withSerializedDriverTx(driver: MobileDatabaseDriver): MobileDatabaseDri
     getFirstAsync: <T = Record<string, unknown>>(
       sql: string,
       params?: Parameters<MobileDatabaseDriver['getFirstAsync']>[1]
-    ) => driver.getFirstAsync<T>(sql, params),
+    ) => enqueueOp(() => driver.getFirstAsync<T>(sql, params)),
     getAllAsync: <T = Record<string, unknown>>(
       sql: string,
       params?: Parameters<MobileDatabaseDriver['getAllAsync']>[1]
-    ) => driver.getAllAsync<T>(sql, params),
+    ) => enqueueOp(() => driver.getAllAsync<T>(sql, params)),
     closeAsync: () => enqueueOp(() => driver.closeAsync()),
     withExclusiveTransactionAsync: <T>(
       task: (tx: MobileDatabaseDriver) => Promise<T>

@@ -1,12 +1,5 @@
-import React, { useEffect } from 'react';
-import { type StyleProp, type ViewStyle } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import React, { useEffect, useState } from 'react';
+import { Animated as RNAnimated, type StyleProp, type ViewStyle } from 'react-native';
 import { Radii } from '../constants/typography';
 import { useAppPalette } from '../hooks/useAppPalette';
 
@@ -24,32 +17,40 @@ export function SkeletonBlock({
   style,
 }: SkeletonBlockProps) {
   const palette = useAppPalette();
-  const opacity = useSharedValue(0.45);
+  const [opacity] = useState(() => new RNAnimated.Value(0.45));
 
   useEffect(() => {
-    opacity.set(
-      withRepeat(
-        withSequence(withTiming(0.85, { duration: 650 }), withTiming(0.45, { duration: 650 })),
-        -1,
-        false
-      )
+    const loop = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.timing(opacity, {
+          toValue: 0.85,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+        RNAnimated.timing(opacity, {
+          toValue: 0.45,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+      ])
     );
+    loop.start();
+    return () => {
+      loop.stop();
+      opacity.stopAnimation();
+    };
   }, [opacity]);
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-  }));
-
   return (
-    <Animated.View
+    <RNAnimated.View
       style={[
         {
           height,
           width,
           borderRadius: radius,
           backgroundColor: palette.skeleton,
+          opacity,
         },
-        animStyle,
         style,
       ]}
     />
