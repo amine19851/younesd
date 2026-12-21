@@ -1,14 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
-  ShoppingCart,
-  User,
-  AlertCircle,
-  Loader2,
-  KeyRound,
-  ShieldAlert,
-  ArrowRight,
-} from 'lucide-react';
+import { User, AlertCircle, Loader2, KeyRound, ShieldAlert, ArrowRight } from 'lucide-react';
+import { BrandMark } from './BrandMark';
 import { useStore } from '../store/useStore';
 import { AuthAPI } from '../api/client';
 import { getErrorStatus } from '../shared/utils/offlineMutation';
@@ -424,11 +417,7 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
         {/* Left Side: Brand & User Selection (if multiple) */}
         <div className="w-full md:w-1/2 p-8 border-l border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col">
           <div className="flex items-center gap-4 mb-8">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-400 p-0.5 shadow-lg">
-              <div className="w-full h-full bg-white dark:bg-slate-900 rounded-[14px] flex items-center justify-center">
-                <ShoppingCart className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-              </div>
-            </div>
+            <BrandMark className="w-12 h-12 shrink-0 rounded-2xl shadow-lg shadow-indigo-500/25" />
             <div>
               <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
                 YOUNES POS

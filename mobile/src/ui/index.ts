@@ -1,4 +1,5 @@
 export { AppIcon, type AppIconName } from './AppIcon';
+export { BrandMark } from './BrandMark';
 export { AppText, type TextTone } from './AppText';
 export { AppButton, type AppButtonVariant } from './AppButton';
 export { AppCard, type AppCardVariant } from './AppCard';

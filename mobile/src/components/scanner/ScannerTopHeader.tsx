@@ -4,7 +4,7 @@ import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import type { MobileAuthErrorState } from '@/services/mobileAuthGuard';
 import type { AuditSessionRecord, ScanInputMode } from '@/store/inventoryStore';
-import { AppButton, AppIcon, AppText, SegmentedControl, StatusBadge } from '@/ui';
+import { AppButton, AppIcon, AppText, BrandMark, SegmentedControl, StatusBadge } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
 import { RTL_ROW } from '@/utils/rtl';
 
@@ -50,9 +50,10 @@ export function ScannerTopHeader({
         { backgroundColor: palette.surface, borderBottomColor: palette.border },
       ]}
     >
-      {/* Row 1: Title + Online Pill + Quick Sync */}
+      {/* Row 1: Brand + Title + Online Pill + Quick Sync */}
       <View style={[styles.topRow, { flexDirection: RTL_ROW }]}>
         <View style={[styles.brandRow, { flexDirection: RTL_ROW }]}>
+          <BrandMark size={28} />
           <AppText variant="section" numberOfLines={1}>
             الماسح الذكي
           </AppText>

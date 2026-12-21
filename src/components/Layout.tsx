@@ -11,7 +11,6 @@ import {
   Settings,
   Bell,
   LogOut,
-  Zap,
   Smartphone,
   X,
   Menu,
@@ -21,6 +20,7 @@ import {
   HandCoins,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { BrandMark } from './BrandMark';
 import { MobileQuickPairModal } from './MobileQuickPairModal';
 import { translations } from '../data/translations';
 import { useStore } from '../store/useStore';
@@ -340,9 +340,7 @@ export default function Layout({
             </button>
             {/* Logo */}
             <div className="flex items-center gap-2.5 shrink-0">
-              <div className="w-9 h-9 xl:w-10 xl:h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
-                <Zap size={18} className="text-white fill-white" />
-              </div>
+              <BrandMark className="w-9 h-9 xl:w-10 xl:h-10 shrink-0 rounded-xl shadow-md shadow-indigo-500/25" />
               <div className="flex flex-col">
                 <span className="text-sm xl:text-[15px] font-black text-slate-800 dark:text-slate-100 leading-none">
                   يونس POS
@@ -659,9 +657,7 @@ export default function Layout({
             >
               <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
-                    <Zap size={20} className="text-white fill-white" />
-                  </div>
+                  <BrandMark className="w-10 h-10 shrink-0 rounded-xl shadow-md shadow-indigo-500/25" />
                   <div className="flex flex-col">
                     <span className="text-[15px] font-black text-slate-800 dark:text-slate-100 leading-none">
                       يونس POS

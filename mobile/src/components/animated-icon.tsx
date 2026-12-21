@@ -8,16 +8,16 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { AppIcon, AppText } from '@/ui';
+import { AppText, BrandMark } from '@/ui';
 
 export function AnimatedSplashOverlay() {
   const [visible, setVisible] = useState(true);
   const overlayOpacity = useSharedValue(1);
-  const ringScale = useSharedValue(0.88);
+  const emblemScale = useSharedValue(0.92);
 
   useEffect(() => {
     void SplashScreen.hideAsync().catch(() => {});
-    ringScale.set(withTiming(1, { duration: 240 }));
+    emblemScale.set(withTiming(1, { duration: 240 }));
 
     const timer = setTimeout(() => {
       overlayOpacity.set(
@@ -32,33 +32,34 @@ export function AnimatedSplashOverlay() {
     return () => {
       clearTimeout(timer);
       cancelAnimation(overlayOpacity);
-      cancelAnimation(ringScale);
+      cancelAnimation(emblemScale);
     };
-  }, [overlayOpacity, ringScale]);
+  }, [overlayOpacity, emblemScale]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: overlayOpacity.value,
   }));
 
-  const ringStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: ringScale.value }],
+  const emblemStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: emblemScale.value }],
   }));
 
   if (!visible) return null;
 
   return (
     <Animated.View style={[styles.splashOverlay, overlayStyle]}>
-      <Animated.View style={[styles.outerRing, ringStyle]}>
-        <View style={styles.badge}>
-          <AppIcon name="scanner" size={38} color="#ffffff" />
-        </View>
+      <Animated.View style={[styles.outerRing, emblemStyle]}>
+        <BrandMark size={88} elevated />
       </Animated.View>
       <AppText variant="display" tone="inverse" align="center">
         YounesPOS
       </AppText>
-      <AppText variant="captionBold" align="center" style={styles.sub}>
-        منظومة الجرد والمستودع الذكية
-      </AppText>
+      <View style={styles.subPill}>
+        <View style={styles.emeraldDot} />
+        <AppText variant="captionBold" align="center" style={styles.sub}>
+          منظومة الجرد والمستودع الذكية
+        </AppText>
+      </View>
     </Animated.View>
   );
 }
@@ -66,34 +67,40 @@ export function AnimatedSplashOverlay() {
 const styles = StyleSheet.create({
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#0F172A',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,
-    gap: 10,
+    gap: 12,
   },
   outerRing: {
-    width: 96,
-    height: 96,
-    borderRadius: 28,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.28)',
+    padding: 10,
+    borderRadius: 30,
+    backgroundColor: 'rgba(79, 70, 229, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(165, 180, 252, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
-  badge: {
-    width: 72,
-    height: 72,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.4)',
+  subPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.28)',
+  },
+  emeraldDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
   },
   sub: {
-    color: '#e0e7ff',
+    color: '#A7F3D0',
   },
 });
