@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Radii, Space } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { AppButton, AppCard, AppIcon, AppText } from '@/ui';
+import { AppButton, AppCard, AppText, BrandMark } from '@/ui';
 import { RTL_ROW } from '@/utils/rtl';
 
 interface WelcomePairingCardProps {
@@ -27,11 +27,11 @@ export function WelcomePairingCard({
       <AppCard variant="elevated" style={styles.card}>
         <View
           style={[
-            styles.logoBox,
+            styles.logoHalo,
             { backgroundColor: palette.primarySoftBg, borderColor: palette.primarySoftBorder },
           ]}
         >
-          <AppIcon name="qr" size={34} color={palette.primary} />
+          <BrandMark size={68} elevated />
         </View>
 
         <AppText variant="title" align="center">
@@ -88,10 +88,9 @@ const styles = StyleSheet.create({
     gap: Space.md,
     alignItems: 'center',
   },
-  logoBox: {
-    width: 68,
-    height: 68,
-    borderRadius: Radii.xl,
+  logoHalo: {
+    padding: 8,
+    borderRadius: Radii.xl + 6,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

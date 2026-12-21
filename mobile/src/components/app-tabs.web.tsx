@@ -11,6 +11,7 @@ import { Pressable, View, StyleSheet } from 'react-native';
 
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
+import { BrandMark } from '@/ui';
 
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 
@@ -60,9 +61,12 @@ export function CustomTabList(props: TabListProps) {
   return (
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>
-        <ThemedText type="smallBold" style={styles.brandText}>
-          يونس POS v1.1.1
-        </ThemedText>
+        <View style={styles.brandWrap}>
+          <BrandMark size={24} />
+          <ThemedText type="smallBold" style={styles.brandText}>
+            YounesPOS Mobile
+          </ThemedText>
+        </View>
 
         {props.children}
       </ThemedView>
@@ -89,8 +93,14 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     maxWidth: MaxContentWidth,
   },
-  brandText: {
+  brandWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     marginRight: 'auto',
+  },
+  brandText: {
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.7,
