@@ -221,7 +221,7 @@ export function buildTransferOutboxEvent(input: {
   if (!Number.isFinite(qty) || qty <= 0) {
     throw new Error('كمية التحويل يجب أن تكون موجبة');
   }
-  const cleanBc = input.barcode.trim();
+  const cleanBc = String(input.barcode ?? '').trim();
   if (!cleanBc) {
     throw new Error('باركود الصنف مطلوب للتحويل');
   }
@@ -252,7 +252,7 @@ export function buildProductEditOutboxEvent(input: {
   proposedAdditionalBarcode?: string | null;
   notes?: string | null;
 }): OutboxEnqueueInput {
-  const cleanBc = input.barcode.trim();
+  const cleanBc = String(input.barcode ?? '').trim();
   if (!cleanBc) {
     throw new Error('باركود الصنف مطلوب لطلب التعديل');
   }

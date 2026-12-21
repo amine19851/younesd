@@ -78,7 +78,9 @@ export function resolveMobileScannedBarcode(
       ? direct.packTiers.find(t => t.barcode?.trim() === clean && Number(t.units) > 0)
       : undefined;
     if (packTier) {
-      const units = Math.round(Number(packTier.units));
+      const rawUnits = Number(packTier.units);
+      const units =
+        Number.isFinite(rawUnits) && rawUnits > 0 ? Number(rawUnits.toFixed(3)) : 1;
       const tierTotalCents =
         Number.isFinite(Number(packTier.unitPriceCents)) && Number(packTier.unitPriceCents) > 0
           ? Math.round(Number(packTier.unitPriceCents))
@@ -130,18 +132,31 @@ export function resolveMobileScannedBarcode(
   if (!Number.isFinite(numValue) || numValue <= 0) return null;
 
   const stripped = String(parseInt(itemCode, 10));
-  const candidates = Object.values(productsByBarcode);
-  const matchedProd =
+  let matchedProd: MobileCatalogProductLike | undefined =
     productsByBarcode[itemCode] ||
     productsByBarcode[stripped] ||
-    candidates.find(p => {
-      const bc = (p.barcode || '').trim();
-      return (
-        bc === itemCode ||
-        bc === stripped ||
-        (bc.length === 13 && /^\d{13}$/.test(bc) && bc.slice(2, 7) === itemCode)
-      );
-    });
+    productsByBarcode[`PLU:${itemCode}`];
+
+  // Fallback linear scan only for compact in-memory maps (<= 2000 keys) so large catalogs
+  // never allocate giant Object.values() arrays on the camera scan hot path.
+  if (!matchedProd) {
+    const keys = Object.keys(productsByBarcode);
+    if (keys.length <= 2000) {
+      for (let i = 0; i < keys.length; i++) {
+        const p = productsByBarcode[keys[i]!];
+        if (!p) continue;
+        const bc = (p.barcode || '').trim();
+        if (
+          bc === itemCode ||
+          bc === stripped ||
+          (bc.length === 13 && /^\d{13}$/.test(bc) && bc.slice(2, 7) === itemCode)
+        ) {
+          matchedProd = p;
+          break;
+        }
+      }
+    }
+  }
 
   if (!matchedProd) return null;
 
