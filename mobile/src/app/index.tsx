@@ -218,9 +218,11 @@ export default function ScannerScreen() {
     if (!showManualSheet || term.length < 2) {
       return;
     }
-    void searchCatalog(term, 10).then(rows => {
-      if (!cancelled) setManualSearchResults(rows);
-    });
+    void searchCatalog(term, 10)
+      .then(rows => {
+        if (!cancelled) setManualSearchResults(rows);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -316,39 +318,53 @@ export default function ScannerScreen() {
       if (isPairingQrString(cleanBarcode)) {
         const parsedQr = parseMobileQrPayload(cleanBarcode);
         if (parsedQr.kind === 'pairing_v2') {
-          showMobileToast({ message: 'تم التعرف على رمز الاقتران — جاري ربط الهاتف...', tone: 'info' });
-          const exRes = await exchangePairingCode({
-            serverUrl: parsedQr.serverUrl,
-            pairingCode: parsedQr.pairingCode,
-            ...(parsedQr.deviceId ? { deviceId: parsedQr.deviceId } : {}),
-            ...(parsedQr.deviceName ? { deviceName: parsedQr.deviceName } : {}),
-          });
-          if (exRes.ok && exRes.token) {
-            const devId = exRes.deviceId || parsedQr.deviceId || '';
-            const [pullRes] = await Promise.all([
-              useCatalogStore
-                .getState()
-                .pullCatalog(parsedQr.serverUrl, exRes.token, devId, { fullSync: true }),
-              pullMobileConfig({
+          setScanPaused(true);
+          try {
+            showMobileToast({
+              message: 'تم التعرف على رمز الاقتران — جاري ربط الهاتف...',
+              tone: 'info',
+            });
+            const exRes = await exchangePairingCode({
+              serverUrl: parsedQr.serverUrl,
+              pairingCode: parsedQr.pairingCode,
+              ...(parsedQr.deviceId ? { deviceId: parsedQr.deviceId } : {}),
+              ...(parsedQr.deviceName ? { deviceName: parsedQr.deviceName } : {}),
+            });
+            if (exRes.ok && exRes.token) {
+              const devId = exRes.deviceId || parsedQr.deviceId || '';
+              // Sequential config -> catalog -> warehouse sync avoids 4-way memory/SQLite spikes
+              await pullMobileConfig({
                 serverUrl: parsedQr.serverUrl,
                 apiToken: exRes.token,
                 deviceId: devId,
-              }),
-              fetchMobilePurchaseOrders().catch(() => null),
-              fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
-            ]);
-            flashReticle('success');
-            triggerHaptic('success');
-            showMobileToast({
-              message: pullRes.success
-                ? `تم ربط الهاتف بنجاح وسحب ${pullRes.count} صنف`
-                : 'تم ربط الهاتف بالحاسوب بنجاح',
-              tone: 'success',
-            });
-          } else {
+              }).catch(() => null);
+              const pullRes = await useCatalogStore
+                .getState()
+                .pullCatalog(parsedQr.serverUrl, exRes.token, devId, { fullSync: true });
+              await fetchMobilePurchaseOrders().catch(() => null);
+              await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
+              flashReticle('success');
+              triggerHaptic('success');
+              showMobileToast({
+                message: pullRes.success
+                  ? `تم ربط الهاتف بنجاح وسحب ${pullRes.count} صنف`
+                  : 'تم ربط الهاتف بالحاسوب بنجاح',
+                tone: 'success',
+              });
+            } else {
+              flashReticle('error');
+              triggerHaptic('error');
+              showMobileToast({ message: exRes.message, tone: 'danger' });
+            }
+          } catch (err) {
             flashReticle('error');
             triggerHaptic('error');
-            showMobileToast({ message: exRes.message, tone: 'danger' });
+            showMobileToast({
+              message: err instanceof Error ? err.message : 'حدث خطأ أثناء الاقتران وسحب الكتالوج',
+              tone: 'danger',
+            });
+          } finally {
+            setScanPaused(false);
           }
           return;
         }
@@ -360,7 +376,19 @@ export default function ScannerScreen() {
         }
       }
 
-      const resolved = resolveWithStoreScale(cleanBarcode);
+      const resolved =
+        resolveWithStoreScale(cleanBarcode) ??
+        (await useCatalogStore.getState().resolveScannedBarcodeAsync(
+          cleanBarcode,
+          scaleConfig
+            ? {
+                weightPrefixes: scaleConfig.weightPrefixes,
+                pricePrefixes: scaleConfig.pricePrefixes,
+                validateChecksum: scaleConfig.validateChecksum,
+                priceDivisor: scaleConfig.priceDivisor,
+              }
+            : undefined
+        ));
       const catalogProd = resolved?.product;
       const canonicalBarcode = catalogProd?.barcode || cleanBarcode;
       const prodName = catalogProd?.name || 'صنف غير مسجل بالكتالوج';
@@ -446,7 +474,7 @@ export default function ScannerScreen() {
       flashReticle,
       getExpectedStock,
       resolveWithStoreScale,
-      scaleConfig?.currency,
+      scaleConfig,
       scanInputMode,
       scanMode,
     ]
@@ -469,11 +497,14 @@ export default function ScannerScreen() {
       lastBarcodeRef.current = cleanBarcode;
       lastSameTimeRef.current = now;
 
-      void processBarcode(cleanBarcode);
+      void processBarcode(cleanBarcode).catch(() => {
+        flashReticle('error');
+      });
     },
     [
       anySheetOpen,
       cameraActive,
+      flashReticle,
       ghostCameraPreviewMode,
       isCatalogHydrated,
       processBarcode,
@@ -728,11 +759,13 @@ export default function ScannerScreen() {
   useEffect(() => {
     if (scanMode !== 'live') return;
     let active = true;
-    void fetchActivePosTerminals().then(res => {
-      if (active) {
-        setLivePosTerminals(res.ok ? res.terminals : []);
-      }
-    });
+    void fetchActivePosTerminals()
+      .then(res => {
+        if (active) {
+          setLivePosTerminals(res.ok ? res.terminals : []);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };

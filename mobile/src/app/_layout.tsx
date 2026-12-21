@@ -122,15 +122,19 @@ export default function TabLayout() {
         const freshToken = latestSettings.apiToken?.trim();
         if (!freshUrl || !freshToken) return;
         const devId = latestSettings.deviceId || latestSettings.ensureUniqueDeviceId();
-        await Promise.all([
-          pullMobileConfig({ serverUrl: freshUrl, apiToken: freshToken, deviceId: devId }).catch(
-            () => null
-          ),
-          useCatalogStore
-            .getState()
-            .pullCatalog(freshUrl, freshToken, devId, { fullSync: false })
-            .catch(() => null),
-        ]);
+        // Config MUST land before pullCatalog so allowExpectedStock / allowStockLookup flags apply on page 0
+        await pullMobileConfig({
+          serverUrl: freshUrl,
+          apiToken: freshToken,
+          deviceId: devId,
+        }).catch(() => null);
+        if (!active) return;
+        await useCatalogStore
+          .getState()
+          .pullCatalog(freshUrl, freshToken, devId, { fullSync: false })
+          .catch(() => null);
+      } catch {
+        // Auto-sync errors are non-fatal; data stays safely persisted locally
       } finally {
         autoSyncInFlight = false;
       }
@@ -149,15 +153,22 @@ export default function TabLayout() {
     });
 
     const boot = async () => {
-      void preloadAndroidIconFont();
-      const token = await useSettingsStore.getState().hydrateSecureToken();
-      await Promise.all([
-        useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
-        useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
-        useOcrQueueStore.getState().hydrateFromSqlite().catch(() => {}),
-      ]);
-      if (active && token && useSettingsStore.getState().serverUrl) {
-        void runAutoSync('boot');
+      try {
+        void preloadAndroidIconFont();
+        const token = await useSettingsStore
+          .getState()
+          .hydrateSecureToken()
+          .catch(() => null);
+        await Promise.all([
+          useCatalogStore.getState().hydrateFromSqlite().catch(() => {}),
+          useInventoryStore.getState().hydrateFromSqlite().catch(() => {}),
+          useOcrQueueStore.getState().hydrateFromSqlite().catch(() => {}),
+        ]);
+        if (active && token && useSettingsStore.getState().serverUrl) {
+          void runAutoSync('boot');
+        }
+      } catch {
+        // Cold-boot hydration errors must never produce an unhandled promise rejection
       }
     };
     void boot();

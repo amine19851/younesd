@@ -222,7 +222,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
 
       expect(res).toEqual({ success: true, count: 1 });
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://192.168.1.5:3000/api/mobile/pull?limit=2000',
+        'http://192.168.1.5:3000/api/mobile/pull?limit=500',
         expect.objectContaining({
           method: 'GET',
           headers: expect.objectContaining({

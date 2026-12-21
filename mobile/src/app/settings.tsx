@@ -302,6 +302,12 @@ export default function SettingsScreen() {
           isError: true,
         });
       }
+    } catch {
+      triggerHaptic('error');
+      setStatus({
+        text: 'تعذر البحث على الشبكة المحلية — تأكد من اتصال Wi-Fi.',
+        isError: true,
+      });
     } finally {
       setIsDiscoveringLan(false);
     }
@@ -352,19 +358,18 @@ export default function SettingsScreen() {
         });
         if (!saved) return;
 
-        setStatus({ text: 'تم الاقتران! جاري سحب الكتالوج وبيانات المستودع أوفلاين...', isError: false });
-        const [pullRes] = await Promise.all([
-          useCatalogStore
-            .getState()
-            .pullCatalog(parsedQr.serverUrl, exRes.token, finalDevId, { fullSync: true }),
-          pullMobileConfig({
-            serverUrl: parsedQr.serverUrl,
-            apiToken: exRes.token,
-            deviceId: finalDevId,
-          }),
-          fetchMobilePurchaseOrders().catch(() => null),
-          fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
-        ]);
+        setStatus({ text: 'تم الاقتران! جاري سحب الإعدادات والكتالوج أوفلاين...', isError: false });
+        // Sequential sync avoids 4-way SQLite write contention and ensures scaleConfig lands before page 0
+        await pullMobileConfig({
+          serverUrl: parsedQr.serverUrl,
+          apiToken: exRes.token,
+          deviceId: finalDevId,
+        }).catch(() => null);
+        const pullRes = await useCatalogStore
+          .getState()
+          .pullCatalog(parsedQr.serverUrl, exRes.token, finalDevId, { fullSync: true });
+        await fetchMobilePurchaseOrders().catch(() => null);
+        await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
         triggerHaptic('success');
         if (pullRes.success) {
           setStatus({
@@ -381,6 +386,12 @@ export default function SettingsScreen() {
             isError: true,
           });
         }
+      } catch (err) {
+        triggerHaptic('error');
+        setStatus({
+          text: err instanceof Error ? err.message : 'حدث خطأ أثناء الاقتران وسحب الكتالوج.',
+          isError: true,
+        });
       } finally {
         setIsTesting(false);
       }
@@ -403,19 +414,17 @@ export default function SettingsScreen() {
         apiToken: parsedQr.token,
       });
       if (verifyRes.ok) {
-        setStatus({ text: 'تم التحقق، جاري سحب الكتالوج وبيانات المستودع...', isError: false });
-        const [pullRes] = await Promise.all([
-          useCatalogStore
-            .getState()
-            .pullCatalog(parsedQr.serverUrl, parsedQr.token, parsedQr.deviceId, { fullSync: true }),
-          pullMobileConfig({
-            serverUrl: parsedQr.serverUrl,
-            apiToken: parsedQr.token,
-            deviceId: parsedQr.deviceId,
-          }),
-          fetchMobilePurchaseOrders().catch(() => null),
-          fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null),
-        ]);
+        setStatus({ text: 'تم التحقق، جاري سحب الإعدادات والكتالوج...', isError: false });
+        await pullMobileConfig({
+          serverUrl: parsedQr.serverUrl,
+          apiToken: parsedQr.token,
+          deviceId: parsedQr.deviceId,
+        }).catch(() => null);
+        const pullRes = await useCatalogStore
+          .getState()
+          .pullCatalog(parsedQr.serverUrl, parsedQr.token, parsedQr.deviceId, { fullSync: true });
+        await fetchMobilePurchaseOrders().catch(() => null);
+        await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
         triggerHaptic('success');
         setStatus({
           text: pullRes.success
@@ -428,6 +437,12 @@ export default function SettingsScreen() {
         setStatus({ text: verifyRes.message, isError: true });
         triggerHaptic('error');
       }
+    } catch (err) {
+      triggerHaptic('error');
+      setStatus({
+        text: err instanceof Error ? err.message : 'حدث خطأ أثناء التحقق وسحب الكتالوج.',
+        isError: true,
+      });
     } finally {
       setIsTesting(false);
     }

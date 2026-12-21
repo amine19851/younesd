@@ -20,14 +20,21 @@ import {
 } from '../services/mobileAuthGuard';
 import { useSettingsStore } from './settingsStore';
 import {
+  clearCatalogSyncCheckpointSqlite,
   deleteCatalogProductsSqlite,
+  finalizeCatalogFullSyncSqlite,
+  findProductByBarcodeSqlite,
+  findProductByPluSqlite,
   getCatalogStatsSqlite,
+  getCatalogSyncCheckpointSqlite,
   isMobileDatabaseDriverRegistered,
-  loadAllCatalogProductsSqlite,
+  loadCatalogProductsSliceSqlite,
   migrateLegacyAsyncCatalogToSqlite,
+  saveCatalogSyncCheckpointSqlite,
   searchCatalogProductsSqlite,
   setCatalogMetaSqlite,
   upsertCatalogProductsSqlite,
+  type CatalogSyncCheckpoint,
 } from '../db';
 
 export type CatalogProduct = MobileCatalogProductLike;
@@ -37,14 +44,35 @@ export const CATALOG_META_STORAGE_KEY = 'superpos_mobile_catalog_v2_meta';
 export const CATALOG_SHARD_KEY_PREFIX = 'superpos_mobile_catalog_v2_chunk_';
 export const CATALOG_SHARD_COUNT = 32;
 
+/** Smaller 500-item pages cut peak JSON & Hermes heap spikes by 4x on budget Android devices. */
+export const CATALOG_PULL_PAGE_LIMIT = 500;
+/** Keep up to 5,000 newest products in hot RAM for O(1) camera scans; larger catalogs use indexed SQLite (<1ms). */
+export const CATALOG_IN_MEMORY_CAP = 5000;
+/** Maximum checkpoint age before starting a fresh full-sync generation (6 hours). */
+const MAX_CHECKPOINT_AGE_MS = 6 * 60 * 60 * 1000;
+
 export interface PullCatalogOptions {
   fullSync?: boolean;
+  restartFromZero?: boolean;
 }
 
 export interface PullCatalogResult {
   success: boolean;
   count: number;
+  cancelled?: boolean;
+  resumed?: boolean;
   error?: string;
+}
+
+export interface CatalogSyncProgress {
+  phase: 'idle' | 'fetching' | 'finalizing' | 'paused' | 'done' | 'error';
+  mode: 'full' | 'delta';
+  syncedItems: number;
+  totalItems: number | null;
+  percent: number | null;
+  itemsPerSec: number;
+  canCancel: boolean;
+  resumedFromCheckpoint: boolean;
 }
 
 interface CatalogState {
@@ -53,18 +81,27 @@ interface CatalogState {
   catalogBarcodeCount: number;
   lastUpdated: string | null;
   syncCursorSince: string | null;
+  syncCursorLastId: number | null;
   lastSyncMode: 'delta' | 'full' | null;
   isLoading: boolean;
   isHydrated: boolean;
+  hasResumableCheckpoint: boolean;
+  syncProgress: CatalogSyncProgress | null;
   setProducts: (list: CatalogProduct[]) => void;
   findProduct: (barcode: string) => CatalogProduct | undefined;
+  findProductAsync: (barcode: string) => Promise<CatalogProduct | undefined>;
   resolveScannedBarcode: (
     barcode: string,
     options?: MobileScaleOptions
   ) => MobileResolvedBarcode | null;
+  resolveScannedBarcodeAsync: (
+    barcode: string,
+    options?: MobileScaleOptions
+  ) => Promise<MobileResolvedBarcode | null>;
   searchProducts: (query: string, limit?: number) => Promise<CatalogProduct[]>;
   searchCatalog: (query: string, limit?: number) => Promise<CatalogProduct[]>;
   hydrateFromSqlite: () => Promise<void>;
+  cancelCatalogSync: () => void;
   pullCatalog: (
     serverUrl: string,
     apiToken: string,
@@ -91,6 +128,15 @@ interface CatalogShardMetadata {
   shardCount: number;
   activeShards: number[];
   shardHashes: Record<string, string>;
+}
+
+// Single-flight concurrency control for pullCatalog (prevents overlapping boot/pairing/manual pulls)
+let activeCatalogPullPromise: Promise<PullCatalogResult> | null = null;
+let activeCatalogPullMode: 'full' | 'delta' | null = null;
+let activeCatalogAbortController: AbortController | null = null;
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, 0));
 }
 
 function hashStringFnv1a(value: string): string {
@@ -287,10 +333,16 @@ function buildProductBarcodeMap(
     }
   }
   for (const p of list) {
-    if (p.barcode) {
-      map[p.barcode.trim()] = p;
+    if (typeof p.barcode === 'string' && p.barcode.trim()) {
+      const clean = p.barcode.trim();
+      map[clean] = p;
+      const digits = clean.replace(/\D/g, '');
+      if (digits.length >= 1 && digits.length <= 5) {
+        const pluKey = `PLU:${digits.padStart(5, '0')}`;
+        if (!map[pluKey]) map[pluKey] = p;
+      }
     }
-    if (p.wholesaleBarcode) {
+    if (typeof p.wholesaleBarcode === 'string' && p.wholesaleBarcode.trim()) {
       const wb = p.wholesaleBarcode.trim();
       if (wb && !map[wb]) {
         map[wb] = p;
@@ -322,11 +374,20 @@ function computeCatalogCounts(productsByBarcode: Record<string, CatalogProduct>)
 } {
   const uniqueIds = new Set<string>();
   let barcodeCount = 0;
-  for (const prod of Object.values(productsByBarcode)) {
-    barcodeCount += 1;
+  for (const [key, prod] of Object.entries(productsByBarcode)) {
+    if (!key.startsWith('PLU:')) {
+      barcodeCount += 1;
+    }
     if (prod && prod.id !== undefined) uniqueIds.add(String(prod.id));
   }
   return { catalogProductCount: uniqueIds.size, catalogBarcodeCount: barcodeCount };
+}
+
+function isFreshCheckpoint(cp: CatalogSyncCheckpoint | null): cp is CatalogSyncCheckpoint {
+  if (!cp) return false;
+  const startedMs = Date.parse(cp.startedAt);
+  if (!Number.isFinite(startedMs)) return false;
+  return Date.now() - startedMs <= MAX_CHECKPOINT_AGE_MS;
 }
 
 type PersistedCatalogSlice = {
@@ -338,7 +399,8 @@ type PersistedCatalogSlice = {
 
 /**
  * Custom Zustand PersistStorage that short-circuits BEFORE `JSON.stringify` whenever SQLite
- * is active, preventing multi-megabyte synchronous JS-thread freezes (ANR) on large catalogs.
+ * is active, and wraps fallback AsyncStorage operations in try/catch so Zustand v5's unawaited
+ * `setItem` can never throw an unhandled promise rejection.
  */
 function createCatalogPersistStorage(): PersistStorage<PersistedCatalogSlice> {
   const sharded = createShardedCatalogStorage();
@@ -347,9 +409,9 @@ function createCatalogPersistStorage(): PersistStorage<PersistedCatalogSlice> {
       if (isMobileDatabaseDriverRegistered()) {
         return null;
       }
-      const raw = await sharded.getItem(name);
-      if (!raw) return null;
       try {
+        const raw = await sharded.getItem(name);
+        if (!raw) return null;
         return JSON.parse(raw) as StorageValue<PersistedCatalogSlice>;
       } catch {
         return null;
@@ -359,13 +421,21 @@ function createCatalogPersistStorage(): PersistStorage<PersistedCatalogSlice> {
       if (isMobileDatabaseDriverRegistered()) {
         return;
       }
-      await sharded.setItem(name, JSON.stringify(value));
+      try {
+        await sharded.setItem(name, JSON.stringify(value));
+      } catch {
+        // Never allow AsyncStorage quota / CursorWindow failure to crash the app
+      }
     },
     removeItem: async (name: string): Promise<void> => {
       if (isMobileDatabaseDriverRegistered()) {
         return;
       }
-      await sharded.removeItem(name);
+      try {
+        await sharded.removeItem(name);
+      } catch {
+        // ignore cleanup error
+      }
     },
   };
 }
@@ -378,9 +448,12 @@ export const useCatalogStore = create<CatalogState>()(
       catalogBarcodeCount: 0,
       lastUpdated: null,
       syncCursorSince: null,
+      syncCursorLastId: null,
       lastSyncMode: null,
       isLoading: false,
       isHydrated: false,
+      hasResumableCheckpoint: false,
+      syncProgress: null,
 
       setProducts: list => {
         const nextMap = buildProductBarcodeMap(list, get().productsByBarcode);
@@ -400,8 +473,49 @@ export const useCatalogStore = create<CatalogState>()(
         return get().productsByBarcode[barcode.trim()];
       },
 
+      findProductAsync: async barcode => {
+        const clean = (barcode || '').trim();
+        if (!clean) return undefined;
+        const hit = get().productsByBarcode[clean];
+        if (hit) return hit;
+        const sqlHit = await findProductByBarcodeSqlite(clean).catch(() => null);
+        if (sqlHit) {
+          // Warm hot cache for subsequent scans
+          const current = get().productsByBarcode;
+          if (Object.keys(current).length < CATALOG_IN_MEMORY_CAP * 2) {
+            set({ productsByBarcode: buildProductBarcodeMap([sqlHit], current) });
+          }
+          return sqlHit;
+        }
+        return undefined;
+      },
+
       resolveScannedBarcode: (barcode, options) => {
         return resolveMobileScannedBarcode(barcode, get().productsByBarcode, options);
+      },
+
+      resolveScannedBarcodeAsync: async (barcode, options) => {
+        const clean = (barcode || '').trim();
+        if (!clean) return null;
+        const syncHit = resolveMobileScannedBarcode(clean, get().productsByBarcode, options);
+        if (syncHit) return syncHit;
+
+        // Indexed SQLite fallback (<1ms) for mega-catalogs (>5,000 products) beyond hot RAM cache
+        const directSql = await findProductByBarcodeSqlite(clean).catch(() => null);
+        if (directSql) {
+          const singleMap = buildProductBarcodeMap([directSql], {});
+          return resolveMobileScannedBarcode(clean, singleMap, options);
+        }
+
+        if (/^\d{13}$/.test(clean)) {
+          const itemCode = clean.slice(2, 7);
+          const pluSql = await findProductByPluSqlite(itemCode).catch(() => null);
+          if (pluSql) {
+            const singleMap = buildProductBarcodeMap([pluSql], {});
+            return resolveMobileScannedBarcode(clean, singleMap, options);
+          }
+        }
+        return null;
       },
 
       searchProducts: async (query, limit = 30) => {
@@ -436,9 +550,14 @@ export const useCatalogStore = create<CatalogState>()(
             metaKey: CATALOG_META_STORAGE_KEY,
             shardKeyPrefix: CATALOG_SHARD_KEY_PREFIX,
           });
-          const stats = await getCatalogStatsSqlite();
+          const [stats, checkpoint] = await Promise.all([
+            getCatalogStatsSqlite(),
+            getCatalogSyncCheckpointSqlite().catch(() => null),
+          ]);
           if (!stats) return;
-          const loaded = await loadAllCatalogProductsSqlite();
+
+          // Load bounded hot slice into RAM (<= 5,000 products) so cold-boot never OOMs on mega-catalogs
+          const loaded = await loadCatalogProductsSliceSqlite(CATALOG_IN_MEMORY_CAP, 0);
           if (!loaded) return;
           const map = buildProductBarcodeMap(loaded, {});
           set({
@@ -446,11 +565,19 @@ export const useCatalogStore = create<CatalogState>()(
             catalogProductCount: stats.productCount,
             catalogBarcodeCount: stats.barcodeCount,
             syncCursorSince: stats.syncCursorSince ?? get().syncCursorSince,
+            syncCursorLastId: stats.syncCursorLastId ?? get().syncCursorLastId,
             lastUpdated: stats.lastUpdated ?? get().lastUpdated,
             lastSyncMode: stats.lastSyncMode ?? get().lastSyncMode,
+            hasResumableCheckpoint: isFreshCheckpoint(checkpoint),
           });
         } finally {
           set({ isHydrated: true });
+        }
+      },
+
+      cancelCatalogSync: () => {
+        if (activeCatalogAbortController) {
+          activeCatalogAbortController.abort();
         }
       },
 
@@ -459,191 +586,470 @@ export const useCatalogStore = create<CatalogState>()(
           return { success: false, count: 0, error: 'الخادم أو رمز المصادقة غير مضبوط' };
         }
 
-        const currentMap = get().productsByBarcode;
-        const existingCursorSince = get().syncCursorSince;
-        const forceFull = options?.fullSync === true;
-        const isDelta =
-          !forceFull &&
-          typeof existingCursorSince === 'string' &&
-          existingCursorSince.trim() !== '' &&
-          Object.keys(currentMap).length > 0;
+        const requestedFull = options?.fullSync === true;
 
-        set({ isLoading: true });
-        try {
-          const baseUrl = serverUrl.replace(/\/+$/, '');
-          const authHeaders = buildMobileAuthHeaders({ apiToken, deviceId });
-          const allProducts: CatalogProduct[] = [];
-          const allDeletedIds = new Set<string>();
-          const allDeletedBarcodes = new Set<string>();
-          let nextSince = isDelta ? existingCursorSince.trim() : '';
-          let nextLastId: string | number | undefined = undefined;
-          let latestServerTime = '';
-          let maxReturnedSince = '';
-          const MAX_PAGES = 100;
+        // Single-flight mutex: never allow two overlapping pullCatalog loops
+        if (activeCatalogPullPromise) {
+          if (!requestedFull || activeCatalogPullMode === 'full') {
+            return activeCatalogPullPromise;
+          }
+          // Wait for an active delta sync to finish before running an explicit full sync
+          await activeCatalogPullPromise.catch(() => null);
+        }
 
-          for (let page = 0; page < MAX_PAGES; page++) {
-            const params = new URLSearchParams({ limit: '2000' });
-            const scaleCfg = useSettingsStore.getState().scaleConfig;
-            if (scaleCfg?.allowExpectedStock) {
-              params.set('include_stock', '1');
-            }
-            if (scaleCfg?.allowStockLookup) {
-              params.set('include_lookup_stock', '1');
-            }
-            if (page === 0) {
-              if (isDelta && nextSince) {
-                params.set('since', nextSince);
+        const abortController = new AbortController();
+        activeCatalogAbortController = abortController;
+
+        const runPull = async (): Promise<PullCatalogResult> => {
+          const currentMap = get().productsByBarcode;
+          const existingCursorSince = get().syncCursorSince;
+          const existingCursorLastId = get().syncCursorLastId;
+          const sqliteAvailable = isMobileDatabaseDriverRegistered();
+          const existingSqliteStats = sqliteAvailable
+            ? await getCatalogStatsSqlite().catch(() => null)
+            : null;
+          const hasLocalCatalog =
+            (existingSqliteStats?.productCount ?? 0) > 0 || Object.keys(currentMap).length > 0;
+          const savedCheckpoint = sqliteAvailable
+            ? await getCatalogSyncCheckpointSqlite().catch(() => null)
+            : null;
+          const resumableCheckpoint =
+            !options?.restartFromZero && isFreshCheckpoint(savedCheckpoint)
+              ? savedCheckpoint
+              : null;
+
+          const forceFull = requestedFull || Boolean(resumableCheckpoint);
+          const isDelta =
+            !forceFull &&
+            typeof existingCursorSince === 'string' &&
+            existingCursorSince.trim() !== '' &&
+            hasLocalCatalog;
+
+          activeCatalogPullMode = isDelta ? 'delta' : 'full';
+          const startedAtMs = Date.now();
+          const generation = resumableCheckpoint ? resumableCheckpoint.generation : startedAtMs;
+
+          let nextSince = isDelta
+            ? existingCursorSince
+            : resumableCheckpoint
+              ? resumableCheckpoint.since
+              : '';
+          let nextLastId: string | number | undefined = isDelta
+            ? existingCursorLastId && existingCursorLastId > 0
+              ? existingCursorLastId
+              : undefined
+            : resumableCheckpoint && resumableCheckpoint.lastId > 0
+              ? resumableCheckpoint.lastId
+              : undefined;
+          let syncedCount = resumableCheckpoint ? resumableCheckpoint.syncedCount : 0;
+          let totalCount: number | null = resumableCheckpoint?.totalCount ?? null;
+
+          const updateProgress = (
+            phase: CatalogSyncProgress['phase'],
+            itemsSoFar: number,
+            total: number | null
+          ) => {
+            const elapsedSec = Math.max(0.25, (Date.now() - startedAtMs) / 1000);
+            const deltaItems = Math.max(
+              0,
+              itemsSoFar - (resumableCheckpoint?.syncedCount ?? 0)
+            );
+            const percent =
+              total && total > 0 ? Math.min(100, Math.round((itemsSoFar / total) * 100)) : null;
+            set({
+              syncProgress: {
+                phase,
+                mode: isDelta ? 'delta' : 'full',
+                syncedItems: itemsSoFar,
+                totalItems: total,
+                percent,
+                itemsPerSec: Math.round(deltaItems / elapsedSec),
+                canCancel: phase === 'fetching',
+                resumedFromCheckpoint: Boolean(resumableCheckpoint),
+              },
+            });
+          };
+
+          set({ isLoading: true });
+          updateProgress('fetching', syncedCount, totalCount);
+
+          try {
+            const baseUrl = serverUrl.replace(/\/+$/, '');
+            const authHeaders = buildMobileAuthHeaders({ apiToken, deviceId });
+            // Only accumulate in RAM when SQLite is unavailable (web/legacy unit test fallback)
+            const memoryFallbackProducts: CatalogProduct[] = [];
+            const deltaProductsForHotCache: CatalogProduct[] = [];
+            const allDeletedIds = new Set<string>();
+            const allDeletedBarcodes = new Set<string>();
+            let latestServerTime = '';
+            let maxReturnedSince = resumableCheckpoint?.since ?? '';
+            let maxReturnedLastId: number | null = resumableCheckpoint?.lastId ?? null;
+            let pagesWritten = 0;
+            const MAX_PAGES = 400; // supports up to 200,000 products at 500/page
+
+            for (let page = 0; page < MAX_PAGES; page++) {
+              if (abortController.signal.aborted) {
+                set({
+                  isLoading: false,
+                  hasResumableCheckpoint: !isDelta && sqliteAvailable && pagesWritten > 0,
+                });
+                updateProgress('paused', syncedCount, totalCount);
+                return {
+                  success: false,
+                  count: syncedCount,
+                  cancelled: true,
+                  error: 'تم إيقاف المزامنة مؤقتاً — يمكنك الاستئناف من نفس النقطة.',
+                };
               }
-            } else {
-              if (nextSince) params.set('since', nextSince);
-              if (nextLastId !== undefined && nextLastId !== null && nextLastId !== 0) {
-                params.set('last_id', String(nextLastId));
+
+              const params = new URLSearchParams({ limit: String(CATALOG_PULL_PAGE_LIMIT) });
+              const scaleCfg = useSettingsStore.getState().scaleConfig;
+              if (scaleCfg?.allowExpectedStock) {
+                params.set('include_stock', '1');
               }
-            }
-            const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
-            const res = await fetchWithTimeout(endpoint, { method: 'GET', headers: authHeaders }, 20_000);
+              if (scaleCfg?.allowStockLookup) {
+                params.set('include_lookup_stock', '1');
+              }
+              if (page === 0) {
+                if (nextSince) {
+                  params.set('since', nextSince);
+                }
+                if (nextLastId !== undefined && nextLastId !== null && Number(nextLastId) > 0) {
+                  params.set('last_id', String(nextLastId));
+                }
+              } else {
+                if (nextSince) params.set('since', nextSince);
+                if (nextLastId !== undefined && nextLastId !== null && nextLastId !== 0) {
+                  params.set('last_id', String(nextLastId));
+                }
+              }
 
-            if (!res.ok) {
-              const errBody = (await res.json?.().catch(() => null)) as {
-                code?: string;
-                error?: string;
-              } | null;
-              const authFail = handleMobileAuthHttpFailure(res.status, errBody);
-              set({ isLoading: false });
-              return {
-                success: false,
-                count: 0,
-                error: authFail.handled
-                  ? authFail.message
-                  : `فشل السحب من الخادم (HTTP ${res.status})`,
-              };
-            }
-            clearMobileAuthFailure();
+              const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
+              const res = await fetchWithTimeout(
+                endpoint,
+                { method: 'GET', headers: authHeaders, signal: abortController.signal },
+                20_000
+              );
 
-            const body = (await res.json().catch(() => null)) as {
-              serverTime?: string;
-              hasMore?: boolean;
-              nextCursor?: { since?: string; lastId?: string | number };
-              products?: CatalogProduct[];
-              deletedIds?: Array<string | number>;
-              deletedBarcodes?: string[];
-              data?: {
+              if (!res.ok) {
+                const errBody = (await res.json?.().catch(() => null)) as {
+                  code?: string;
+                  error?: string;
+                } | null;
+                const authFail = handleMobileAuthHttpFailure(res.status, errBody);
+                set({
+                  isLoading: false,
+                  hasResumableCheckpoint: !isDelta && sqliteAvailable && pagesWritten > 0,
+                });
+                updateProgress('error', syncedCount, totalCount);
+                return {
+                  success: false,
+                  count: syncedCount,
+                  error: authFail.handled
+                    ? authFail.message
+                    : `فشل السحب من الخادم (HTTP ${res.status})`,
+                };
+              }
+              clearMobileAuthFailure();
+
+              const body = (await res.json().catch(() => null)) as {
+                serverTime?: string;
+                totalCount?: number;
+                hasMore?: boolean;
+                nextCursor?: { since?: string; lastId?: string | number };
                 products?: CatalogProduct[];
                 deletedIds?: Array<string | number>;
                 deletedBarcodes?: string[];
-              };
-            } | null;
+                data?: {
+                  products?: CatalogProduct[];
+                  deletedIds?: Array<string | number>;
+                  deletedBarcodes?: string[];
+                };
+              } | null;
 
-            if (typeof body?.serverTime === 'string' && body.serverTime.trim()) {
-              latestServerTime = body.serverTime.trim();
-            }
+              if (typeof body?.serverTime === 'string' && body.serverTime.trim()) {
+                latestServerTime = body.serverTime.trim();
+              }
+              if (
+                typeof body?.totalCount === 'number' &&
+                Number.isFinite(body.totalCount) &&
+                body.totalCount >= 0 &&
+                totalCount === null
+              ) {
+                totalCount = Math.floor(body.totalCount);
+              }
 
-            const pageProducts = Array.isArray(body?.data?.products)
-              ? body.data.products
-              : Array.isArray(body?.products)
-                ? body.products
-                : [];
-            allProducts.push(...pageProducts);
-            // Stream each page directly into SQLite (replaceAll on first page of full sync)
-            await upsertCatalogProductsSqlite(pageProducts, {
-              replaceAll: !isDelta && page === 0,
-            }).catch(() => false);
+              const pageProducts = Array.isArray(body?.data?.products)
+                ? body.data.products
+                : Array.isArray(body?.products)
+                  ? body.products
+                  : [];
 
-            for (const p of pageProducts) {
-              if (typeof p.updated_at === 'string' && p.updated_at.trim()) {
-                const candidate = p.updated_at.trim();
-                if (!maxReturnedSince || candidate > maxReturnedSince) {
-                  maxReturnedSince = candidate;
+              if (sqliteAvailable) {
+                // Non-destructive streaming into SQLite:
+                // - Full sync stamps `syncGeneration` and skips FTS5 until finalization (O(N) 1-shot rebuild)
+                // - Delta sync writes batched rows + indexed rowid FTS5 updates immediately
+                // - NEVER swallow SQLite write failures silently!
+                const wrote = await upsertCatalogProductsSqlite(pageProducts, {
+                  replaceAll: false,
+                  ...(isDelta ? {} : { syncGeneration: generation, skipFts: true }),
+                });
+                if (!wrote) {
+                  throw new Error('تعذر حفظ دفعة الكتالوج في قاعدة البيانات المحلية SQLite');
+                }
+                if (isDelta && pageProducts.length > 0 && deltaProductsForHotCache.length < CATALOG_IN_MEMORY_CAP) {
+                  deltaProductsForHotCache.push(...pageProducts);
+                }
+              } else {
+                memoryFallbackProducts.push(...pageProducts);
+              }
+
+              syncedCount += pageProducts.length;
+              pagesWritten += 1;
+
+              for (const p of pageProducts) {
+                if (typeof p.updated_at === 'string' && p.updated_at !== '') {
+                  const candidate = p.updated_at;
+                  if (!maxReturnedSince || candidate > maxReturnedSince) {
+                    maxReturnedSince = candidate;
+                    const parsedId = Number(p.id);
+                    maxReturnedLastId = Number.isFinite(parsedId) ? Math.floor(parsedId) : null;
+                  } else if (candidate === maxReturnedSince) {
+                    const parsedId = Number(p.id);
+                    if (
+                      Number.isFinite(parsedId) &&
+                      (maxReturnedLastId === null || parsedId > maxReturnedLastId)
+                    ) {
+                      maxReturnedLastId = Math.floor(parsedId);
+                    }
+                  }
                 }
               }
+
+              const pageDeletedIds = Array.isArray(body?.data?.deletedIds)
+                ? body.data.deletedIds
+                : Array.isArray(body?.deletedIds)
+                  ? body.deletedIds
+                  : [];
+              pageDeletedIds.forEach(id => allDeletedIds.add(String(id)));
+
+              const pageDeletedBarcodes = Array.isArray(body?.data?.deletedBarcodes)
+                ? body.data.deletedBarcodes
+                : Array.isArray(body?.deletedBarcodes)
+                  ? body.deletedBarcodes
+                  : [];
+              pageDeletedBarcodes.forEach(bc => {
+                if (typeof bc === 'string' && bc.trim()) allDeletedBarcodes.add(bc.trim());
+              });
+
+              const cursor = body?.nextCursor;
+              // Preserve raw cursor.since (never .trim()!) to avoid infinite page-1 loops on trailing spaces
+              const cursorSince = typeof cursor?.since === 'string' ? cursor.since : '';
+              const cursorLastIdNum = Number(cursor?.lastId ?? 0);
+              if (cursorSince && (!maxReturnedSince || cursorSince > maxReturnedSince)) {
+                maxReturnedSince = cursorSince;
+                maxReturnedLastId =
+                  Number.isFinite(cursorLastIdNum) && cursorLastIdNum > 0
+                    ? Math.floor(cursorLastIdNum)
+                    : null;
+              } else if (
+                cursorSince &&
+                cursorSince === maxReturnedSince &&
+                Number.isFinite(cursorLastIdNum) &&
+                cursorLastIdNum > 0
+              ) {
+                maxReturnedLastId = Math.max(maxReturnedLastId ?? 0, Math.floor(cursorLastIdNum));
+              }
+
+              const hasMorePages =
+                body?.hasMore === true &&
+                Boolean(cursor) &&
+                !(
+                  cursorSince === nextSince &&
+                  String(cursor?.lastId ?? '') === String(nextLastId ?? '')
+                );
+
+              // Persist resumable checkpoint after every full-sync page when more pages remain
+              if (!isDelta && sqliteAvailable && hasMorePages) {
+                await saveCatalogSyncCheckpointSqlite({
+                  generation,
+                  since: cursorSince,
+                  lastId:
+                    Number.isFinite(cursorLastIdNum) && cursorLastIdNum > 0
+                      ? Math.floor(cursorLastIdNum)
+                      : 0,
+                  syncedCount,
+                  totalCount,
+                  startedAt: resumableCheckpoint?.startedAt ?? new Date(startedAtMs).toISOString(),
+                }).catch(() => {});
+              }
+
+              updateProgress('fetching', syncedCount, totalCount);
+
+              if (!hasMorePages) {
+                break;
+              }
+              nextSince = cursorSince;
+              nextLastId = cursor?.lastId;
+
+              // Yield between pages so Hermes GC & 60fps UI frames stay responsive
+              await yieldToEventLoop();
             }
 
-            const pageDeletedIds = Array.isArray(body?.data?.deletedIds)
-              ? body.data.deletedIds
-              : Array.isArray(body?.deletedIds)
-                ? body.deletedIds
-                : [];
-            pageDeletedIds.forEach(id => allDeletedIds.add(String(id)));
+            updateProgress('finalizing', syncedCount, totalCount ?? syncedCount);
 
-            const pageDeletedBarcodes = Array.isArray(body?.data?.deletedBarcodes)
-              ? body.data.deletedBarcodes
-              : Array.isArray(body?.deletedBarcodes)
-                ? body.deletedBarcodes
-                : [];
-            pageDeletedBarcodes.forEach(bc => {
-              if (typeof bc === 'string' && bc.trim()) allDeletedBarcodes.add(bc.trim());
+            const onlyDeletionsReturned =
+              syncedCount === 0 && (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0);
+            const nextSyncCursorSince =
+              (onlyDeletionsReturned && latestServerTime ? latestServerTime : '') ||
+              maxReturnedSince ||
+              (isDelta ? existingCursorSince || latestServerTime : latestServerTime) ||
+              null;
+            const nextSyncCursorLastId =
+              onlyDeletionsReturned ? null : maxReturnedLastId;
+            const nowIso = new Date().toISOString();
+
+            if (sqliteAvailable) {
+              if (!isDelta) {
+                // Atomic generation sweep + 1-shot C++ FTS5 rebuild + WAL checkpoint + clear checkpoint
+                await finalizeCatalogFullSyncSqlite({
+                  syncGeneration: generation,
+                  syncCursorSince: nextSyncCursorSince,
+                  syncCursorLastId: nextSyncCursorLastId,
+                  lastUpdated: nowIso,
+                });
+                const [stats, hotSlice] = await Promise.all([
+                  getCatalogStatsSqlite(),
+                  loadCatalogProductsSliceSqlite(CATALOG_IN_MEMORY_CAP, 0),
+                ]);
+                const nextMap = buildProductBarcodeMap(hotSlice ?? [], {});
+                set({
+                  productsByBarcode: nextMap,
+                  catalogProductCount: stats?.productCount ?? syncedCount,
+                  catalogBarcodeCount: stats?.barcodeCount ?? computeCatalogCounts(nextMap).catalogBarcodeCount,
+                  lastUpdated: nowIso,
+                  syncCursorSince: nextSyncCursorSince,
+                  syncCursorLastId: nextSyncCursorLastId,
+                  lastSyncMode: 'full',
+                  hasResumableCheckpoint: false,
+                  isLoading: false,
+                });
+              } else {
+                if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+                  await deleteCatalogProductsSqlite(allDeletedIds, allDeletedBarcodes);
+                }
+                await setCatalogMetaSqlite({
+                  syncCursorSince: nextSyncCursorSince,
+                  syncCursorLastId: nextSyncCursorLastId,
+                  lastUpdated: nowIso,
+                  lastSyncMode: 'delta',
+                });
+                await clearCatalogSyncCheckpointSqlite().catch(() => {});
+
+                const hasChanges =
+                  deltaProductsForHotCache.length > 0 ||
+                  allDeletedIds.size > 0 ||
+                  allDeletedBarcodes.size > 0;
+                let nextMap = currentMap;
+                if (hasChanges) {
+                  nextMap = buildProductBarcodeMap(deltaProductsForHotCache, currentMap);
+                  if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+                    for (const [bc, prod] of Object.entries(nextMap)) {
+                      if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                        delete nextMap[bc];
+                      }
+                    }
+                  }
+                }
+                const stats = await getCatalogStatsSqlite();
+                const fallbackCounts = computeCatalogCounts(nextMap);
+                set({
+                  productsByBarcode: nextMap,
+                  catalogProductCount: stats?.productCount ?? fallbackCounts.catalogProductCount,
+                  catalogBarcodeCount: stats?.barcodeCount ?? fallbackCounts.catalogBarcodeCount,
+                  lastUpdated: nowIso,
+                  syncCursorSince: nextSyncCursorSince,
+                  syncCursorLastId: nextSyncCursorLastId,
+                  lastSyncMode: 'delta',
+                  hasResumableCheckpoint: false,
+                  isLoading: false,
+                });
+              }
+            } else {
+              // Legacy web / non-SQLite test fallback
+              const hasChanges =
+                memoryFallbackProducts.length > 0 ||
+                allDeletedIds.size > 0 ||
+                allDeletedBarcodes.size > 0;
+              let nextMap: Record<string, CatalogProduct>;
+              if (isDelta && !hasChanges) {
+                nextMap = currentMap;
+              } else {
+                nextMap = buildProductBarcodeMap(
+                  memoryFallbackProducts,
+                  isDelta ? currentMap : {}
+                );
+                if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+                  for (const [bc, prod] of Object.entries(nextMap)) {
+                    if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                      delete nextMap[bc];
+                    }
+                  }
+                }
+              }
+              const counts = computeCatalogCounts(nextMap);
+              set({
+                productsByBarcode: nextMap,
+                ...counts,
+                lastUpdated: nowIso,
+                syncCursorSince: nextSyncCursorSince,
+                syncCursorLastId: nextSyncCursorLastId,
+                lastSyncMode: isDelta ? 'delta' : 'full',
+                hasResumableCheckpoint: false,
+                isLoading: false,
+              });
+            }
+
+            updateProgress('done', syncedCount, totalCount ?? syncedCount);
+            return {
+              success: true,
+              count: syncedCount,
+              ...(resumableCheckpoint ? { resumed: true } : {}),
+            };
+          } catch (err: unknown) {
+            const isCancelled =
+              abortController.signal.aborted ||
+              (err instanceof Error && err.name === 'AbortError');
+            const latestCheckpoint = isMobileDatabaseDriverRegistered()
+              ? await getCatalogSyncCheckpointSqlite().catch(() => null)
+              : null;
+            set({
+              isLoading: false,
+              hasResumableCheckpoint: isFreshCheckpoint(latestCheckpoint),
             });
-
-            const cursor = body?.nextCursor;
-            const cursorSince = typeof cursor?.since === 'string' ? cursor.since.trim() : '';
-            if (cursorSince && (!maxReturnedSince || cursorSince > maxReturnedSince)) {
-              maxReturnedSince = cursorSince;
-            }
-            if (
-              body?.hasMore !== true ||
-              !cursor ||
-              (cursorSince === nextSince &&
-                String(cursor.lastId ?? '') === String(nextLastId ?? ''))
-            ) {
-              break;
-            }
-            nextSince = cursorSince;
-            nextLastId = cursor.lastId;
+            updateProgress(isCancelled ? 'paused' : 'error', syncedCount, totalCount);
+            const msg = isCancelled
+              ? 'تم إيقاف المزامنة مؤقتاً — يمكنك الاستئناف من نفس النقطة.'
+              : err instanceof Error
+                ? err.message
+                : 'تعذر الاتصال بالخادم';
+            return {
+              success: false,
+              count: syncedCount,
+              ...(isCancelled ? { cancelled: true } : {}),
+              error: msg,
+            };
           }
+        };
 
-          // Delta sync merges changes onto cached map and prunes deleted entries;
-          // full sync rebuilds from scratch so stale products without deletedIds markers vanish.
-          const hasChanges =
-            allProducts.length > 0 || allDeletedIds.size > 0 || allDeletedBarcodes.size > 0;
-          let nextMap: Record<string, CatalogProduct>;
-          if (isDelta && !hasChanges) {
-            nextMap = currentMap;
-          } else {
-            nextMap = buildProductBarcodeMap(allProducts, isDelta ? currentMap : {});
-            if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
-              for (const [bc, prod] of Object.entries(nextMap)) {
-                if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
-                  delete nextMap[bc];
-                }
-              }
-            }
+        activeCatalogPullPromise = runPull().finally(() => {
+          activeCatalogPullPromise = null;
+          activeCatalogPullMode = null;
+          if (activeCatalogAbortController === abortController) {
+            activeCatalogAbortController = null;
           }
-
-          const onlyDeletionsReturned =
-            allProducts.length === 0 &&
-            (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0);
-          const nextSyncCursorSince =
-            (onlyDeletionsReturned && latestServerTime ? latestServerTime : '') ||
-            maxReturnedSince ||
-            (isDelta ? existingCursorSince?.trim() || latestServerTime : latestServerTime) ||
-            null;
-
-          if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
-            await deleteCatalogProductsSqlite(allDeletedIds, allDeletedBarcodes).catch(() => false);
-          }
-
-          const nowIso = new Date().toISOString();
-          await setCatalogMetaSqlite({
-            syncCursorSince: nextSyncCursorSince,
-            lastUpdated: nowIso,
-            lastSyncMode: isDelta ? 'delta' : 'full',
-          }).catch(() => false);
-
-          const counts = computeCatalogCounts(nextMap);
-          set({
-            productsByBarcode: nextMap,
-            ...counts,
-            lastUpdated: nowIso,
-            syncCursorSince: nextSyncCursorSince,
-            lastSyncMode: isDelta ? 'delta' : 'full',
-            isLoading: false,
-          });
-          return { success: true, count: allProducts.length };
-        } catch (err: unknown) {
-          set({ isLoading: false });
-          const msg = err instanceof Error ? err.message : 'تعذر الاتصال بالخادم';
-          return { success: false, count: 0, error: msg };
-        }
+        });
+        return activeCatalogPullPromise;
       },
     }),
     {

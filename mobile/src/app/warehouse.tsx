@@ -52,7 +52,6 @@ type WarehouseSection = 'lookup' | 'receiving' | 'transfer' | 'expiry';
 
 export default function WarehouseScreen() {
   const palette = useAppPalette();
-  const productsByBarcode = useCatalogStore(s => s.productsByBarcode);
   const searchProducts = useCatalogStore(s => s.searchProducts);
   const recordGhostItem = useInventoryStore(s => s.recordGhostItem);
   const scaleConfig = useSettingsStore(s => s.scaleConfig);
@@ -166,9 +165,11 @@ export default function WarehouseScreen() {
     if (!trimmed) {
       return;
     }
-    void searchProducts(trimmed, 25).then(rows => {
-      if (active) setLookupResults(rows);
-    });
+    void searchProducts(trimmed, 25)
+      .then(rows => {
+        if (active) setLookupResults(rows);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -228,7 +229,7 @@ export default function WarehouseScreen() {
   const handleLookupCode = (rawCode: string) => {
     const res = resolveWarehouseScanToBaseUnits(
       rawCode,
-      productsByBarcode,
+      useCatalogStore.getState().productsByBarcode,
       scaleConfig ?? undefined,
       { allowPriceScale: true }
     );
@@ -312,7 +313,7 @@ export default function WarehouseScreen() {
   const handleAddReceivingCode = (rawCode: string, explicitQtyOverride?: number): boolean => {
     const res = resolveWarehouseScanToBaseUnits(
       rawCode,
-      productsByBarcode,
+      useCatalogStore.getState().productsByBarcode,
       scaleConfig ?? undefined,
       { allowPriceScale: false }
     );
@@ -446,7 +447,7 @@ export default function WarehouseScreen() {
   const handlePickTransferCode = (rawCode: string, explicitPackUnits?: number) => {
     const res = resolveWarehouseScanToBaseUnits(
       rawCode,
-      productsByBarcode,
+      useCatalogStore.getState().productsByBarcode,
       scaleConfig ?? undefined,
       { allowPriceScale: false }
     );
@@ -462,7 +463,8 @@ export default function WarehouseScreen() {
   };
 
   const handleSubmitTransfer = async () => {
-    const targetProduct = trfProduct || productsByBarcode[trfBarcodeInput.trim()];
+    const targetProduct =
+      trfProduct || useCatalogStore.getState().productsByBarcode[trfBarcodeInput.trim()];
     const cleanBc = (targetProduct?.barcode || trfBarcodeInput).trim();
     const qty = parseManualQuantity(trfQtyInput, 0);
     if (!cleanBc || !qty || qty <= 0) {

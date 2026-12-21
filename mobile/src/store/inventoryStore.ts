@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isMobileDatabaseDriverRegistered } from '../db/sqliteDriver';
 import {
   deleteInventoryCountSqlite,
   deletePendingOutboxEvents,
@@ -770,17 +771,46 @@ export const useInventoryStore = create<InventoryState>()(
     }),
     {
       name: 'pos-inventory-storage',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: state => ({
-        scannedItems: state.scannedItems,
-        sessions: state.sessions,
-        activeSessionId: state.activeSessionId,
-        scanInputMode: state.scanInputMode,
-        ghostItems: (state.ghostItems ?? []).map(g => {
-          const { imageBase64: _strippedImg, ...rest } = g;
-          return rest;
-        }),
-      }),
+      storage: createJSONStorage(() => ({
+        getItem: async (name: string) => {
+          try {
+            return await AsyncStorage.getItem(name);
+          } catch {
+            return null;
+          }
+        },
+        setItem: async (name: string, value: string) => {
+          try {
+            await AsyncStorage.setItem(name, value);
+          } catch {
+            // Protect against Android 2MB CursorWindow / quota crashes; SQLite is authoritative
+          }
+        },
+        removeItem: async (name: string) => {
+          try {
+            await AsyncStorage.removeItem(name);
+          } catch {
+            // ignore
+          }
+        },
+      })),
+      partialize: state => {
+        const sqliteActive = isMobileDatabaseDriverRegistered();
+        return {
+          // When SQLite is active, only mirror a compact safety tail (<= 150 unsynced items)
+          // in AsyncStorage so giant shifts (3,000+ scans) never exceed Android's 2MB CursorWindow.
+          scannedItems: sqliteActive
+            ? (state.scannedItems ?? []).filter(i => !i.isSynced).slice(-150)
+            : state.scannedItems,
+          sessions: sqliteActive ? (state.sessions ?? []).slice(0, 20) : state.sessions,
+          activeSessionId: state.activeSessionId,
+          scanInputMode: state.scanInputMode,
+          ghostItems: (state.ghostItems ?? []).slice(0, 100).map(g => {
+            const { imageBase64: _strippedImg, ...rest } = g;
+            return rest;
+          }),
+        };
+      },
     }
   )
 );
