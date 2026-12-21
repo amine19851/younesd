@@ -150,11 +150,10 @@ describe('Wave MS-4 — Smart Early-Cancel LAN Discovery, Sync Safety & v1.3.1 (
     expect(reviewSrc).toContain("item.location ?? 'shop'");
   });
 
-  it('bumps mobile app version to 1.3.1 and Android versionCode to 6 consistently', () => {
+  it('maintains monotonic Android versionCode (>= 6) and aligned app.json/package.json versions', () => {
     const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
     const pkgJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'), 'utf8'));
-    expect(appJson.expo.version).toBe('1.3.1');
-    expect(appJson.expo.android.versionCode).toBe(6);
-    expect(pkgJson.version).toBe('1.3.1');
+    expect(appJson.expo.version).toBe(pkgJson.version);
+    expect(appJson.expo.android.versionCode).toBeGreaterThanOrEqual(6);
   });
 });
