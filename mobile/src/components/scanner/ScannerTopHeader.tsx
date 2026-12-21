@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import type { MobileAuthErrorState } from '@/services/mobileAuthGuard';
+import type { ActivePosTerminalInfo } from '@/services/syncService';
 import type { AuditSessionRecord, ScanInputMode } from '@/store/inventoryStore';
 import { AppButton, AppIcon, AppText, BrandMark, SegmentedControl, StatusBadge } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
@@ -23,6 +24,9 @@ interface ScannerTopHeaderProps {
   onOpenSessionSheet: () => void;
   onSyncNow: () => void;
   onOpenSettings: () => void;
+  livePosTerminals?: ActivePosTerminalInfo[];
+  isCheckingPosTerminals?: boolean;
+  onRefreshPosTerminals?: () => void;
 }
 
 export function ScannerTopHeader({
@@ -40,8 +44,13 @@ export function ScannerTopHeader({
   onOpenSessionSheet,
   onSyncNow,
   onOpenSettings,
+  livePosTerminals = [],
+  isCheckingPosTerminals = false,
+  onRefreshPosTerminals,
 }: ScannerTopHeaderProps) {
   const palette = useAppPalette();
+  const readyTerminal = livePosTerminals.find(t => t.ready && !t.modalBlocking);
+  const blockedTerminal = livePosTerminals.find(t => t.ready && t.modalBlocking);
 
   return (
     <View
@@ -215,7 +224,75 @@ export function ScannerTopHeader({
             </AppText>
           </Pressable>
         </View>
-      ) : null}
+      ) : (
+        <Pressable
+          onPress={() => {
+            triggerHaptic('selection');
+            onRefreshPosTerminals?.();
+          }}
+          style={[
+            styles.posLiveBar,
+            {
+              flexDirection: RTL_ROW,
+              backgroundColor: readyTerminal
+                ? palette.emeraldSoftBg
+                : blockedTerminal || !isOnline
+                  ? palette.amberSoftBg
+                  : palette.dangerSoftBg,
+              borderColor: readyTerminal
+                ? palette.emeraldSoftBorder
+                : blockedTerminal || !isOnline
+                  ? palette.amberSoftBorder
+                  : palette.dangerSoftBorder,
+            },
+          ]}
+        >
+          <AppIcon
+            name={readyTerminal ? 'check' : 'warning'}
+            size={16}
+            color={
+              readyTerminal
+                ? palette.emerald
+                : blockedTerminal || !isOnline
+                  ? palette.amber
+                  : palette.danger
+            }
+          />
+          <AppText
+            variant="captionBold"
+            style={{
+              flex: 1,
+              color: readyTerminal
+                ? palette.emeraldSoftText
+                : blockedTerminal || !isOnline
+                  ? palette.amberSoftText
+                  : palette.dangerSoftText,
+            }}
+            numberOfLines={1}
+          >
+            {isCheckingPosTerminals
+              ? 'جاري فحص جاهزية شاشة الكاشير على الحاسوب...'
+              : !isOnline
+                ? 'وضع الكاشير الفوري يتطلب اتصال Wi-Fi بالمحل'
+                : readyTerminal
+                  ? `شاشة الكاشير جاهزة (${readyTerminal.username || readyTerminal.terminalId})`
+                  : blockedTerminal
+                    ? 'شاشة البيع منشغلة بنافذة دفع — أغلقها لاستقبال المسح'
+                    : 'افتح شاشة البيع (POS) على الحاسوب أولاً'}
+          </AppText>
+          <AppIcon
+            name="refresh"
+            size={15}
+            color={
+              readyTerminal
+                ? palette.emeraldSoftText
+                : blockedTerminal || !isOnline
+                  ? palette.amberSoftText
+                  : palette.dangerSoftText
+            }
+          />
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -268,5 +345,14 @@ const styles = StyleSheet.create({
   },
   sessionChip: {
     flex: 1,
+  },
+  posLiveBar: {
+    minHeight: 38,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 8,
   },
 });

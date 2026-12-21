@@ -27,11 +27,13 @@ import { useAppPalette } from '@/hooks/useAppPalette';
 import { useNetworkStatusStore } from '@/services/networkMonitor';
 import {
   exchangePairingCode,
+  fetchActivePosTerminals,
   fetchMobileExpiringBatches,
   fetchMobilePurchaseOrders,
   pullMobileConfig,
   pushUnsyncedItems,
   sendLiveBarcodeScan,
+  type ActivePosTerminalInfo,
 } from '@/services/syncService';
 import { useCatalogStore, type CatalogProduct } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
@@ -57,6 +59,8 @@ export default function ScannerScreen() {
   const [skippedOnboarding, setSkippedOnboarding] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
   const [lastScanned, setLastScanned] = useState<LastScannedHudState | null>(null);
+  const [livePosTerminals, setLivePosTerminals] = useState<ActivePosTerminalInfo[]>([]);
+  const [isCheckingPosTerminals, setIsCheckingPosTerminals] = useState(false);
 
   // Bottom sheets state
   const [showManualSheet, setShowManualSheet] = useState(false);
@@ -707,6 +711,33 @@ export default function ScannerScreen() {
     }
   };
 
+  const refreshLivePosTerminals = useCallback(async () => {
+    if (!isPaired || !isOnline) {
+      setLivePosTerminals([]);
+      return;
+    }
+    setIsCheckingPosTerminals(true);
+    try {
+      const res = await fetchActivePosTerminals();
+      setLivePosTerminals(res.ok ? res.terminals : []);
+    } finally {
+      setIsCheckingPosTerminals(false);
+    }
+  }, [isOnline, isPaired]);
+
+  useEffect(() => {
+    if (scanMode !== 'live') return;
+    let active = true;
+    void fetchActivePosTerminals().then(res => {
+      if (active) {
+        setLivePosTerminals(res.ok ? res.terminals : []);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [scanMode, isOnline, isPaired]);
+
   const handleChangeScanMode = (nextMode: 'audit' | 'live') => {
     if (nextMode === 'live' && !isOnline) {
       Alert.alert(
@@ -754,6 +785,9 @@ export default function ScannerScreen() {
         onOpenSessionSheet={() => setShowSessionSheet(true)}
         onSyncNow={() => void handleSyncNow()}
         onOpenSettings={() => router.push('/settings')}
+        livePosTerminals={livePosTerminals}
+        isCheckingPosTerminals={isCheckingPosTerminals}
+        onRefreshPosTerminals={() => void refreshLivePosTerminals()}
       />
 
       <ScannerViewfinder

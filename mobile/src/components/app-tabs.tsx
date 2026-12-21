@@ -6,6 +6,7 @@ import { FONT_FAMILY_ARABIC, Radii } from '@/constants/typography';
 import { getWarehouseOutboxPendingCount } from '@/db';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import { useInventoryStore } from '@/store/inventoryStore';
+import { useOcrQueueStore } from '@/store/ocrQueueStore';
 import { useOutboxUiStore } from '@/store/outboxUiStore';
 import { AppIcon, AppText, type AppIconName } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
@@ -53,6 +54,8 @@ export default function AppTabs() {
 
   // Warehouse badge: strictly warehouse-domain outbox events (receiving / transfer / product_edit)
   const [warehousePendingCount, setWarehousePendingCount] = useState(0);
+  // OCR tab badge: pending offline supplier invoices waiting to auto-flush
+  const ocrPendingCount = useOcrQueueStore(s => s.pendingDrafts.length);
 
   useEffect(() => {
     let active = true;
@@ -160,6 +163,8 @@ export default function AppTabs() {
               focused={focused}
               color={focused ? palette.primary : palette.textMuted}
               pillBg={palette.tabPillBg}
+              badgeCount={ocrPendingCount}
+              badgeBg={palette.amber}
             />
           ),
         }}

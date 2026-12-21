@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { Appearance, AppState, I18nManager, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -44,6 +45,10 @@ function RootShell() {
       // ignore on platforms without programmatic Appearance control
     }
   }, [themePreference]);
+
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(palette.bg).catch(() => {});
+  }, [palette.bg]);
 
   const navTheme = palette.isDark
     ? {

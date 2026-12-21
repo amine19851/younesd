@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import Constants from 'expo-constants';
 import { Camera, CameraView, type BarcodeSettings } from 'expo-camera';
 import { Radii, Space } from '@/constants/typography';
 import { getOutboxStats } from '@/db';
@@ -27,6 +28,7 @@ import {
 } from '@/services/syncService';
 import { useCatalogStore } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
+import { useOcrQueueStore } from '@/store/ocrQueueStore';
 import { showMobileToast } from '@/store/outboxUiStore';
 import { useSettingsStore, type ThemePreference } from '@/store/settingsStore';
 import {
@@ -35,6 +37,7 @@ import {
   AppIcon,
   AppInput,
   AppText,
+  BrandMark,
   SegmentedControl,
   StatusBadge,
 } from '@/ui';
@@ -55,6 +58,7 @@ export default function SettingsScreen() {
   const serverUrl = useSettingsStore(s => s.serverUrl);
   const apiToken = useSettingsStore(s => s.apiToken);
   const deviceId = useSettingsStore(s => s.deviceId);
+  const serverFingerprint = useSettingsStore(s => s.serverFingerprint);
   const themePreference = useSettingsStore(s => s.themePreference);
   const hapticsEnabled = useSettingsStore(s => s.hapticsEnabled);
   const securePersistWarning = useSettingsStore(s => s.securePersistWarning);
@@ -66,6 +70,12 @@ export default function SettingsScreen() {
   const clearSettings = useSettingsStore(s => s.clearSettings);
 
   const catalogProductCount = useCatalogStore(s => s.catalogProductCount);
+  const unsyncedCountsTotal = useInventoryStore(
+    s => s.scannedItems.filter(i => !i.isSynced && !i.deadLetterReason).length
+  );
+  const pendingOcrTotal = useOcrQueueStore(s => s.pendingDrafts.length);
+  const appVersion = Constants.expoConfig?.version ?? '1.3.2';
+  const appBuildCode = Constants.expoConfig?.android?.versionCode ?? 7;
 
   useEffect(() => {
     if (!deviceId) {
@@ -484,7 +494,7 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: palette.bg }]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flexOne}
       >
         <ScrollView
@@ -661,6 +671,51 @@ export default function SettingsScreen() {
             ) : null}
           </AppCard>
 
+          {/* About & Diagnostics Card */}
+          <AppCard style={styles.sectionCard}>
+            <View style={[styles.healthHeader, { flexDirection: RTL_ROW }]}>
+              <BrandMark size={44} elevated />
+              <View style={styles.flexOne}>
+                <AppText variant="section">YounesPOS Mobile</AppText>
+                <AppText variant="caption" tone="muted">
+                  الإصدار v{appVersion} (Build {appBuildCode}) • SQLite Offline Engine
+                </AppText>
+              </View>
+              <StatusBadge label={`v${appVersion}`} tone="primary" />
+            </View>
+            <View style={[styles.diagGrid, { flexDirection: RTL_ROW }]}>
+              <View style={[styles.diagBox, { backgroundColor: palette.surfaceMuted }]}>
+                <AppText variant="bodyBold" tabularNums align="center">
+                  {catalogProductCount}
+                </AppText>
+                <AppText variant="micro" tone="muted" align="center">
+                  الكتالوج
+                </AppText>
+              </View>
+              <View style={[styles.diagBox, { backgroundColor: palette.surfaceMuted }]}>
+                <AppText variant="bodyBold" tabularNums align="center">
+                  {unsyncedCountsTotal}
+                </AppText>
+                <AppText variant="micro" tone="muted" align="center">
+                  جرد معلق
+                </AppText>
+              </View>
+              <View style={[styles.diagBox, { backgroundColor: palette.surfaceMuted }]}>
+                <AppText variant="bodyBold" tabularNums align="center">
+                  {pendingOcrTotal}
+                </AppText>
+                <AppText variant="micro" tone="muted" align="center">
+                  فواتير OCR
+                </AppText>
+              </View>
+            </View>
+            {serverFingerprint ? (
+              <AppText variant="mono" tone="muted" numberOfLines={1}>
+                Server Fingerprint: {serverFingerprint}
+              </AppText>
+            ) : null}
+          </AppCard>
+
           {/* Danger Zone */}
           <AppCard variant="muted" style={styles.sectionCard}>
             <AppText variant="captionBold" tone="danger">
@@ -753,6 +808,17 @@ const styles = StyleSheet.create({
   },
   btnRow: {
     gap: Space.sm,
+  },
+  diagGrid: {
+    gap: 8,
+  },
+  diagBox: {
+    flex: 1,
+    borderRadius: Radii.md,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   qrModal: {
     flex: 1,
