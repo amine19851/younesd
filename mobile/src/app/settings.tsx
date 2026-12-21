@@ -5,6 +5,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   View,
@@ -17,6 +18,13 @@ import { Radii, Space } from '@/constants/typography';
 import { getOutboxStats } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
+import { CatalogSyncProgressBanner } from '@/components/CatalogSyncProgressBanner';
+import {
+  clearDiagnosticEntries,
+  formatDiagnosticReport,
+  loadDiagnosticEntries,
+  type DiagnosticLogEntry,
+} from '@/services/diagnosticLogger';
 import { discoverMovedLanServer } from '@/services/lanDiscovery';
 import {
   exchangePairingCode,
@@ -74,8 +82,22 @@ export default function SettingsScreen() {
     s => s.scannedItems.filter(i => !i.isSynced && !i.deadLetterReason).length
   );
   const pendingOcrTotal = useOcrQueueStore(s => s.pendingDrafts.length);
-  const appVersion = Constants.expoConfig?.version ?? '1.3.2';
-  const appBuildCode = Constants.expoConfig?.android?.versionCode ?? 7;
+  const appVersion = Constants.expoConfig?.version ?? '1.3.3';
+  const appBuildCode = Constants.expoConfig?.android?.versionCode ?? 8;
+  const [diagEntries, setDiagEntries] = useState<DiagnosticLogEntry[]>([]);
+  const [showDiagLogs, setShowDiagLogs] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void loadDiagnosticEntries()
+      .then(entries => {
+        if (active) setDiagEntries(entries);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!deviceId) {
@@ -686,6 +708,9 @@ export default function SettingsScreen() {
             ) : null}
           </AppCard>
 
+          {/* Live Catalog Sync Progress Banner */}
+          <CatalogSyncProgressBanner />
+
           {/* About & Diagnostics Card */}
           <AppCard style={styles.sectionCard}>
             <View style={[styles.healthHeader, { flexDirection: RTL_ROW }]}>
@@ -728,6 +753,83 @@ export default function SettingsScreen() {
               <AppText variant="mono" tone="muted" numberOfLines={1}>
                 Server Fingerprint: {serverFingerprint}
               </AppText>
+            ) : null}
+
+            {/* Local Crash & Diagnostics Blackbox */}
+            <View style={[styles.btnRow, { flexDirection: RTL_ROW }]}>
+              <AppButton
+                label={
+                  diagEntries.length > 0
+                    ? `سجل التشخيص (${diagEntries.length})`
+                    : 'سجل التشخيص (سليم)'
+                }
+                icon={diagEntries.length > 0 ? 'warning' : 'shield'}
+                variant="soft"
+                compact
+                style={styles.flexOne}
+                onPress={() => {
+                  void loadDiagnosticEntries()
+                    .then(entries => {
+                      setDiagEntries(entries);
+                      setShowDiagLogs(prev => !prev);
+                    })
+                    .catch(() => {});
+                }}
+              />
+              <AppButton
+                label="مشاركة التقرير"
+                icon="sync"
+                variant="secondary"
+                compact
+                onPress={() => {
+                  const report = formatDiagnosticReport({
+                    appVersion,
+                    buildCode: appBuildCode,
+                    catalogCount: catalogProductCount,
+                    serverFingerprint,
+                  });
+                  void Share.share({
+                    title: 'YounesPOS Mobile Diagnostics',
+                    message: report,
+                  }).catch(() => {});
+                }}
+              />
+            </View>
+            {showDiagLogs ? (
+              <View style={[styles.diagLogBox, { backgroundColor: palette.surfaceMuted }]}>
+                {diagEntries.length === 0 ? (
+                  <AppText variant="caption" tone="muted">
+                    لا توجد أخطاء مسجلة — التطبيق يعمل باستقرار تام.
+                  </AppText>
+                ) : (
+                  <>
+                    {diagEntries.slice(0, 8).map(entry => (
+                      <View key={entry.id} style={styles.diagLogItem}>
+                        <AppText variant="micro" tone={entry.level === 'fatal' || entry.level === 'error' ? 'danger' : 'muted'}>
+                          [{entry.level.toUpperCase()}] {entry.source} • {entry.at.slice(11, 19)}
+                        </AppText>
+                        <AppText variant="caption" numberOfLines={2}>
+                          {entry.message}
+                        </AppText>
+                      </View>
+                    ))}
+                    <AppButton
+                      label="مسح سجل التشخيص"
+                      icon="delete"
+                      variant="ghost"
+                      compact
+                      onPress={() => {
+                        void clearDiagnosticEntries()
+                          .then(() => {
+                            setDiagEntries([]);
+                            showMobileToast({ message: 'تم مسح سجل التشخيص المحلي', tone: 'info' });
+                          })
+                          .catch(() => {});
+                      }}
+                    />
+                  </>
+                )}
+              </View>
             ) : null}
           </AppCard>
 
@@ -834,6 +936,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  diagLogBox: {
+    borderRadius: Radii.md,
+    padding: 10,
+    gap: 8,
+  },
+  diagLogItem: {
+    gap: 2,
   },
   qrModal: {
     flex: 1,

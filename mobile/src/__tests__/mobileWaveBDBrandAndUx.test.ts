@@ -252,11 +252,10 @@ describe('Wave BD-1..BD-4 — Unified YounesPOS Brand Identity, Mobile UX Polish
     }
   });
 
-  it('[BD-4] bumps mobile release metadata consistently to v1.3.2 (Android versionCode 7)', () => {
+  it('[BD-4] maintains monotonic mobile release metadata (>= v1.3.2 / Android versionCode >= 7)', () => {
     const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
     const pkgJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'), 'utf8'));
-    expect(appJson.expo.version).toBe('1.3.2');
-    expect(pkgJson.version).toBe('1.3.2');
-    expect(appJson.expo.android.versionCode).toBe(7);
+    expect(appJson.expo.version).toBe(pkgJson.version);
+    expect(appJson.expo.android.versionCode).toBeGreaterThanOrEqual(7);
   });
 });

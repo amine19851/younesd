@@ -24,6 +24,8 @@ import {
 } from '../services/syncService';
 import { getOutboxStats } from '../db';
 import { startMobileNetworkMonitor } from '../services/networkMonitor';
+import { installGlobalCrashShield } from '../services/globalCrashShield';
+import Constants from 'expo-constants';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -140,6 +142,11 @@ export default function TabLayout() {
       }
     };
 
+    const uninstallCrashShield = installGlobalCrashShield({
+      version: Constants.expoConfig?.version ?? '1.3.3',
+      buildCode: Constants.expoConfig?.android?.versionCode ?? 8,
+    });
+
     const stopNetworkMonitor = startMobileNetworkMonitor({
       onReconnect: () => {
         void runAutoSync('reconnect');
@@ -174,6 +181,7 @@ export default function TabLayout() {
     void boot();
     return () => {
       active = false;
+      uninstallCrashShield();
       stopNetworkMonitor();
       appStateSub.remove();
     };

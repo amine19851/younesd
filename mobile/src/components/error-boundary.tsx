@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { recordDiagnosticEvent } from '@/services/diagnosticLogger';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -21,6 +22,12 @@ export class AppErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown) {
     console.error('[AppErrorBoundary]', error);
+    recordDiagnosticEvent({
+      level: 'error',
+      source: 'react-error-boundary',
+      message: error instanceof Error ? error.message : String(error ?? 'Render error'),
+      stack: error instanceof Error ? error.stack : undefined,
+    });
   }
 
   handleReset = () => {
