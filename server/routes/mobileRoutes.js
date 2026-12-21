@@ -5,48 +5,54 @@ const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const {
+  resolveDeviceFromRequest,
+  touchDeviceLastSync,
+} = require('../services/mobileDeviceService');
 const socketService = require('../services/socketService');
 const { appendFromActor } = require('../services/auditLog.service');
 
 const router = express.Router();
 
-// defense-in-depth: explicit auth guard even though /api is globally protected
-router.use(requireAuth);
-
 // GET /api/mobile/tables/active — dine-in orders currently open
-router.get('/tables/active', requireRole('admin', 'manager', 'cashier'), (req, res) => {
-  try {
-    const rows = db
-      .prepare(
-        "SELECT id, date, status, details, amountCents FROM documents WHERE type = 'dine_in_order' AND status IN ('open','active') ORDER BY date DESC LIMIT 100"
-      )
-      .all();
-    const tables = rows.map(r => ({
-      id: r.id,
-      date: r.date,
-      status: r.status,
-      amountCents: r.amountCents ?? 0,
-      details: (() => {
-        try {
-          return JSON.parse(r.details || '{}');
-        } catch {
-          return {};
-        }
-      })(),
-    }));
-    res.json(tables);
-  } catch (err) {
-    console.error('[mobileRoutes] tables/active failed:', err?.message);
-    res.status(500).json({ error: 'Failed to fetch active tables' });
+router.get(
+  '/tables/active',
+  requireAuth,
+  requireRole('admin', 'manager', 'cashier'),
+  (req, res) => {
+    try {
+      const rows = db
+        .prepare(
+          "SELECT id, date, status, details, amountCents FROM documents WHERE type = 'dine_in_order' AND status IN ('open','active') ORDER BY date DESC LIMIT 100"
+        )
+        .all();
+      const tables = rows.map(r => ({
+        id: r.id,
+        date: r.date,
+        status: r.status,
+        amountCents: r.amountCents ?? 0,
+        details: (() => {
+          try {
+            return JSON.parse(r.details || '{}');
+          } catch {
+            return {};
+          }
+        })(),
+      }));
+      res.json(tables);
+    } catch (err) {
+      console.error('[mobileRoutes] tables/active failed:', err?.message);
+      res.status(500).json({ error: 'Failed to fetch active tables' });
+    }
   }
-});
+);
 
 // POST /api/mobile/orders — create a new quick order (dine-in or takeaway)
 // STRICT Zero-Trust: the client-sent total is NEVER trusted. Prices are
 // resolved server-side from products.sellPriceCents for every line item.
 // Idempotency: pass `x-idempotency-key` (or `idempotency-key`) header to
 // safely retry without creating duplicate orders.
-router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+router.post('/orders', requireAuth, requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { tableId, items, orderType } = req.body || {};
     const idempotencyKey = req.get('x-idempotency-key') || req.get('idempotency-key');
@@ -188,9 +194,29 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
   }
 });
 
-// GET /api/mobile/inventory/:barcode — fast stock/price lookup for scanning
-router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+// GET /api/mobile/inventory/:barcode — fast stock/price lookup for scanning (paired mobile device OR desktop user)
+router.get('/inventory/:barcode', (req, res) => {
   try {
+    const hasDeviceToken = Boolean(req.headers['x-device-token'] || req.headers['x-device-id']);
+    if (hasDeviceToken && !req.user) {
+      const auth = resolveDeviceFromRequest(db, req);
+      if (!auth.ok) {
+        return res.status(auth.status).json({
+          success: false,
+          code: auth.code,
+          error: auth.error,
+        });
+      }
+      touchDeviceLastSync(db, auth.device.device_id, undefined, req.ip || null);
+    } else if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    } else {
+      const roleName =
+        typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || '';
+      if (!['admin', 'manager', 'cashier'].includes(roleName)) {
+        return res.status(403).json({ error: 'Insufficient permission' });
+      }
+    }
     const rawBarcode = req.params.barcode;
     const barcode = typeof rawBarcode === 'string' ? rawBarcode.trim() : '';
     let product = db
