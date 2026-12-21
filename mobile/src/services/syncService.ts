@@ -1307,6 +1307,62 @@ export const fetchMobileSubmissions = async (
   }
 };
 
+export interface ActivePosTerminalInfo {
+  terminalId: string;
+  username?: string;
+  ready: boolean;
+  modalBlocking: boolean;
+}
+
+export const fetchActivePosTerminals = async (): Promise<{
+  ok: boolean;
+  terminals: ActivePosTerminalInfo[];
+  error?: string;
+}> => {
+  const settings = useSettingsStore.getState();
+  const baseUrl = settings.serverUrl?.trim().replace(/\/+$/, '');
+  const apiToken = settings.apiToken?.trim();
+  const activeDevId = settings.deviceId || settings.ensureUniqueDeviceId();
+  if (!baseUrl || !apiToken) {
+    return { ok: false, terminals: [], error: 'الخادم غير مضبوط' };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/mobile/pos-terminals`,
+      {
+        method: 'GET',
+        headers: buildMobileAuthHeaders({
+          apiToken,
+          deviceId: activeDevId,
+          includeContentType: false,
+        }),
+      },
+      5_000
+    );
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      code?: string;
+      error?: string;
+      terminals?: ActivePosTerminalInfo[];
+    } | null;
+    if (!res.ok || !data?.success) {
+      const authFail = handleMobileAuthHttpFailure(res.status, data);
+      return {
+        ok: false,
+        terminals: [],
+        error: authFail.handled ? authFail.message : data?.error || `HTTP ${res.status}`,
+      };
+    }
+    clearMobileAuthFailure();
+    return {
+      ok: true,
+      terminals: Array.isArray(data.terminals) ? data.terminals : [],
+    };
+  } catch {
+    return { ok: false, terminals: [], error: 'تعذر فحص حالة شاشة الكاشير على الحاسوب' };
+  }
+};
+
 export const fetchMobileExpiringBatches = async (params?: {
   days?: number;
   location?: 'all' | 'shop' | 'warehouse';

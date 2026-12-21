@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -60,7 +61,7 @@ export function WarehouseTransferTab({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.flexOne}
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -286,6 +287,14 @@ export function WarehouseExpiryTab({
         data={filteredBatches}
         keyExtractor={item => `${item.id}-${item.batchNumber ?? ''}`}
         contentContainerStyle={styles.listContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoading}
+            onRefresh={onRefresh}
+            tintColor={palette.primary}
+            colors={[palette.primary]}
+          />
+        }
         renderItem={({ item }) => {
           const urgency = classifyExpiryUrgency(item.expiryDate, todayYmd);
           const tone =

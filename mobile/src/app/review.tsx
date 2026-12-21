@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
@@ -27,7 +27,6 @@ import {
   AppText,
   BottomSheet,
   EmptyState,
-  SegmentedControl,
   StatusBadge,
 } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
@@ -104,6 +103,7 @@ export default function ReviewScreen() {
   const [editingQtyText, setEditingQtyText] = useState('');
   const [submissions, setSubmissions] = useState<MobileSubmissionsResult | null>(null);
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false);
+  const [isRefreshingPull, setIsRefreshingPull] = useState(false);
 
   const refreshOfficeSubmissions = useCallback(async () => {
     if (!isConfigured) return;
@@ -117,6 +117,19 @@ export default function ReviewScreen() {
       setIsLoadingSubmissions(false);
     }
   }, [isConfigured]);
+
+  const handlePullRefresh = useCallback(async () => {
+    if (!isConfigured || !isOnline) {
+      showMobileToast({ message: 'لا يوجد اتصال بالخادم حالياً للتحديث.', tone: 'warning' });
+      return;
+    }
+    setIsRefreshingPull(true);
+    try {
+      await refreshOfficeSubmissions();
+    } finally {
+      setIsRefreshingPull(false);
+    }
+  }, [isConfigured, isOnline, refreshOfficeSubmissions]);
 
   useFocusEffect(
     useCallback(() => {
@@ -758,17 +771,72 @@ export default function ReviewScreen() {
           </AppCard>
         ) : null}
 
-        <SegmentedControl
-          value={activeFilter}
-          onChange={setActiveFilter}
-          options={[
-            { value: 'all', label: 'الكل' },
-            { value: 'unsynced', label: 'معلق', badge: unsyncedItems.length },
-            { value: 'synced', label: 'متزامن' },
-            { value: 'ghosts', label: 'مجهول', badge: pendingGhostItems.length },
-            { value: 'office', label: 'المكتب', badge: officeTimeline.length },
-          ]}
-        />
+        {/* Horizontally scrollable RTL Filter Chips — never clips Arabic labels or badges on 360dp phones */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.filterChipsRow, { flexDirection: RTL_ROW }]}
+        >
+          {(
+            [
+              { value: 'all', label: 'الكل', badge: scannedItems.length },
+              { value: 'unsynced', label: 'معلق', badge: unsyncedItems.length },
+              { value: 'synced', label: 'متزامن', badge: syncedItems.length },
+              { value: 'ghosts', label: 'مجهول', badge: pendingGhostItems.length },
+              { value: 'office', label: 'قرارات المكتب', badge: officeTimeline.length },
+            ] as Array<{ value: ReviewTab; label: string; badge: number }>
+          ).map(opt => {
+            const active = activeFilter === opt.value;
+            return (
+              <Pressable
+                key={opt.value}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (!active) {
+                    triggerHaptic('selection');
+                    setActiveFilter(opt.value);
+                  }
+                }}
+                style={[
+                  styles.filterChip,
+                  {
+                    flexDirection: RTL_ROW,
+                    backgroundColor: active ? palette.primary : palette.surfaceMuted,
+                    borderColor: active ? palette.primary : palette.border,
+                  },
+                ]}
+              >
+                <AppText
+                  variant={active ? 'captionBold' : 'caption'}
+                  style={{ color: active ? '#ffffff' : palette.textSecondary }}
+                >
+                  {opt.label}
+                </AppText>
+                {opt.badge > 0 ? (
+                  <View
+                    style={[
+                      styles.filterChipBadge,
+                      {
+                        backgroundColor: active
+                          ? 'rgba(255,255,255,0.22)'
+                          : palette.primarySoftBg,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="micro"
+                      tabularNums
+                      style={{ color: active ? '#ffffff' : palette.primarySoftText }}
+                    >
+                      {opt.badge > 99 ? '99+' : opt.badge}
+                    </AppText>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
       {/* Main List */}
@@ -778,6 +846,14 @@ export default function ReviewScreen() {
           keyExtractor={item => item.key}
           renderItem={renderOfficeItem}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshingPull || isLoadingSubmissions}
+              onRefresh={() => void handlePullRefresh()}
+              tintColor={palette.primary}
+              colors={[palette.primary]}
+            />
+          }
           ListHeaderComponent={
             <AppButton
               label={isLoadingSubmissions ? 'جاري تحديث قرارات المكتب...' : 'تحديث قرارات المكتب الآن'}
@@ -803,6 +879,14 @@ export default function ReviewScreen() {
           keyExtractor={item => item.id}
           renderItem={renderGhostItem}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshingPull}
+              onRefresh={() => void handlePullRefresh()}
+              tintColor={palette.primary}
+              colors={[palette.primary]}
+            />
+          }
           ListEmptyComponent={
             <EmptyState
               icon="addBox"
@@ -817,6 +901,14 @@ export default function ReviewScreen() {
           keyExtractor={item => item.id}
           renderItem={renderScannedItem}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshingPull}
+              onRefresh={() => void handlePullRefresh()}
+              tintColor={palette.primary}
+              colors={[palette.primary]}
+            />
+          }
           initialNumToRender={12}
           maxToRenderPerBatch={10}
           windowSize={7}
@@ -1040,5 +1132,27 @@ const styles = StyleSheet.create({
   dockRow: {
     gap: 8,
     alignItems: 'center',
+  },
+  filterChipsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  filterChip: {
+    minHeight: 38,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  filterChipBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

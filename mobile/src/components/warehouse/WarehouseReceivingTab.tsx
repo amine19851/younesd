@@ -1,5 +1,5 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { FefoDatePicker } from '@/components/FefoDatePicker';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import type { MobilePurchaseOrderCache } from '@/db';
@@ -65,10 +65,21 @@ export function WarehouseReceivingTab({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.flexOne}
     >
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoadingPos}
+            onRefresh={onRefreshPos}
+            tintColor={palette.primary}
+            colors={[palette.primary]}
+          />
+        }
+      >
         {/* PO Selection Card */}
         <AppCard style={styles.cardGap}>
           <View style={[styles.rowBetween, { flexDirection: RTL_ROW }]}>
