@@ -42,12 +42,15 @@ export async function savePoCacheSqlite(pos: MobilePurchaseOrderCache[]): Promis
   const nowSec = Math.floor(Date.now() / 1000);
   await driver.withExclusiveTransactionAsync(async tx => {
     await tx.runAsync('DELETE FROM po_cache');
-    for (const po of pos) {
-      await tx.runAsync(
-        `INSERT INTO po_cache (
-           id, order_number, supplier_id, supplier_name, status, expected_delivery, items_json, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
+    const BATCH = 50;
+    for (let start = 0; start < pos.length; start += BATCH) {
+      const chunk = pos.slice(start, start + BATCH);
+      const ph: string[] = [];
+      const params: Array<string | number | null> = [];
+      for (const po of chunk) {
+        if (!po || po.id === undefined || po.id === null) continue;
+        ph.push('(?, ?, ?, ?, ?, ?, ?, ?)');
+        params.push(
           String(po.id),
           po.orderNumber || String(po.id),
           po.supplierId ?? null,
@@ -55,9 +58,17 @@ export async function savePoCacheSqlite(pos: MobilePurchaseOrderCache[]): Promis
           po.status || '',
           po.expectedDelivery ?? null,
           JSON.stringify(Array.isArray(po.items) ? po.items : []),
-          nowSec,
-        ]
-      );
+          nowSec
+        );
+      }
+      if (ph.length > 0) {
+        await tx.runAsync(
+          `INSERT OR REPLACE INTO po_cache (
+             id, order_number, supplier_id, supplier_name, status, expected_delivery, items_json, updated_at
+           ) VALUES ${ph.join(', ')}`,
+          params
+        );
+      }
     }
   });
   return true;
@@ -104,26 +115,41 @@ export async function saveExpiringBatchesCacheSqlite(
   const nowSec = Math.floor(Date.now() / 1000);
   await driver.withExclusiveTransactionAsync(async tx => {
     await tx.runAsync('DELETE FROM expiring_batches_cache');
-    for (const b of batches) {
-      await tx.runAsync(
-        `INSERT INTO expiring_batches_cache (
-           id, product_id, product_name, barcode, unit_type, sell_price_cents,
-           batch_number, expiry_date, quantity_cents, location, cached_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
+    const BATCH = 50;
+    for (let start = 0; start < batches.length; start += BATCH) {
+      const chunk = batches.slice(start, start + BATCH);
+      const ph: string[] = [];
+      const params: Array<string | number | null> = [];
+      for (const b of chunk) {
+        if (!b || b.id === undefined || b.id === null || !b.expiryDate) continue;
+        const rawSell = Number(b.sellPriceCents ?? 0);
+        const safeSell = Number.isFinite(rawSell) ? Math.round(rawSell) : 0;
+        const rawQty = Number(b.quantityCents ?? 0);
+        const safeQty = Number.isFinite(rawQty) ? Math.round(rawQty) : 0;
+        ph.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        params.push(
           String(b.id),
-          String(b.productId),
+          String(b.productId ?? ''),
           b.productName ?? null,
           b.barcode ?? null,
           b.unitType ?? null,
-          Math.round(Number(b.sellPriceCents || 0)),
+          safeSell,
           b.batchNumber ?? null,
-          b.expiryDate,
-          Math.round(Number(b.quantityCents || 0)),
+          String(b.expiryDate),
+          safeQty,
           b.location === 'warehouse' ? 'warehouse' : 'shop',
-          nowSec,
-        ]
-      );
+          nowSec
+        );
+      }
+      if (ph.length > 0) {
+        await tx.runAsync(
+          `INSERT OR REPLACE INTO expiring_batches_cache (
+             id, product_id, product_name, barcode, unit_type, sell_price_cents,
+             batch_number, expiry_date, quantity_cents, location, cached_at
+           ) VALUES ${ph.join(', ')}`,
+          params
+        );
+      }
     }
   });
   return true;

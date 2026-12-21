@@ -14,17 +14,27 @@ export {
   resetMobileDatabaseInitState,
 } from './migrations';
 export {
+  PRODUCT_UPSERT_BATCH_SIZE,
+  BARCODE_INSERT_BATCH_SIZE,
+  FTS_INSERT_BATCH_SIZE,
   upsertCatalogProductsSqlite,
+  finalizeCatalogFullSyncSqlite,
+  rebuildCatalogFtsSqlite,
+  getCatalogSyncCheckpointSqlite,
+  saveCatalogSyncCheckpointSqlite,
+  clearCatalogSyncCheckpointSqlite,
   deleteCatalogProductsSqlite,
   setCatalogMetaSqlite,
   getCatalogStatsSqlite,
   findProductByBarcodeSqlite,
   findProductByPluSqlite,
   searchCatalogProductsSqlite,
+  loadCatalogProductsSliceSqlite,
   loadAllCatalogProductsSqlite,
   migrateLegacyAsyncCatalogToSqlite,
   type CatalogSqliteStats,
   type CatalogMetaPatch,
+  type CatalogSyncCheckpoint,
 } from './catalogRepository';
 export {
   computeOutboxBackoffMs,

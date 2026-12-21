@@ -130,8 +130,8 @@ describe('Wave MS-2 — Single-Flight SQLite v4, OCR Queue SQLite Migration & Da
     }
   });
 
-  it('serializes concurrent cold-boot ensureMobileDatabaseReady() calls into a single v4 migration', async () => {
-    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBe(4);
+  it('serializes concurrent cold-boot ensureMobileDatabaseReady() calls into a single v4+ migration', async () => {
+    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBeGreaterThanOrEqual(4);
 
     // Fire 5 concurrent cold-boot init requests (simulating AppTabs + catalog + inventory + ocr + netinfo)
     const drivers = await Promise.all([
@@ -144,7 +144,7 @@ describe('Wave MS-2 — Single-Flight SQLite v4, OCR Queue SQLite Migration & Da
 
     expect(drivers.every(d => d !== null)).toBe(true);
     const verRow = rawDb.prepare('PRAGMA user_version').get() as { user_version: number };
-    expect(verRow.user_version).toBe(4);
+    expect(verRow.user_version).toBe(MOBILE_SQLITE_SCHEMA_VERSION);
 
     const ocrTable = rawDb
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ocr_queue_local'`)

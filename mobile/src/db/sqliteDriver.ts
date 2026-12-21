@@ -35,6 +35,17 @@ interface ExpoSqliteDatabaseLike {
   closeAsync(): Promise<void>;
 }
 
+/**
+ * Wraps a single `expo-sqlite` NativeDatabase connection.
+ *
+ * CRITICAL ANDROID STABILITY DESIGN (Wave CS-1):
+ * `expo-sqlite`'s built-in `db.withExclusiveTransactionAsync()` spawns a brand-new
+ * C++ `sqlite3*` connection (`useNewConnection: true`) on every call, which causes
+ * cross-connection `SQLITE_BUSY` races and extra JNI `NativeDatabase` allocations.
+ * Instead, because `migrations.ts` (`withSerializedDriverTx`) serializes ALL reads,
+ * writes, and transactions through a single FIFO queue, we execute `BEGIN IMMEDIATE`
+ * / `COMMIT` / `ROLLBACK` directly on this single persistent connection.
+ */
 function wrapExpoDatabase(db: ExpoSqliteDatabaseLike): MobileDatabaseDriver {
   const driver: MobileDatabaseDriver = {
     execAsync: async sql => {
@@ -58,15 +69,19 @@ function wrapExpoDatabase(db: ExpoSqliteDatabaseLike): MobileDatabaseDriver {
     withExclusiveTransactionAsync: async <T>(
       task: (tx: MobileDatabaseDriver) => Promise<T>
     ): Promise<T> => {
-      let result!: T;
-      await db.withExclusiveTransactionAsync(async txn => {
-        // expo-sqlite opens a separate C++ connection per exclusive transaction,
-        // which does not inherit busy_timeout from the main connection.
-        await txn.execAsync('PRAGMA busy_timeout = 5000;');
-        const txDriver = wrapExpoDatabase(txn);
-        result = await task(txDriver);
-      });
-      return result;
+      await db.execAsync('BEGIN IMMEDIATE;');
+      try {
+        const result = await task(driver);
+        await db.execAsync('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          await db.execAsync('ROLLBACK;');
+        } catch {
+          // ignore if SQLite already performed an automatic rollback
+        }
+        throw err;
+      }
     },
     closeAsync: async () => {
       await db.closeAsync();
@@ -102,7 +117,14 @@ async function openNativeExpoDriver(): Promise<MobileDatabaseDriver | null> {
     const nativeDb = await expoSqlite.openDatabaseAsync(MOBILE_DB_FILENAME);
     const wrapped = wrapExpoDatabase(nativeDb);
     await wrapped.execAsync(
-      'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;'
+      [
+        'PRAGMA journal_mode = WAL;',
+        'PRAGMA synchronous = NORMAL;',
+        'PRAGMA temp_store = MEMORY;',
+        'PRAGMA cache_size = -8000;',
+        'PRAGMA foreign_keys = ON;',
+        'PRAGMA busy_timeout = 8000;',
+      ].join(' ')
     );
     return wrapped;
   } catch {
