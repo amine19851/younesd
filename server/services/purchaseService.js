@@ -885,7 +885,7 @@ function recordPurchaseReceipt({ body, idempotencyKey, actor, ip = null }) {
 /**
  * Lists purchase orders filtered optionally by status and supplierId.
  */
-function listPurchaseOrders({ limit, status, supplierId } = {}) {
+function listPurchaseOrders({ limit, status, supplierId, excludeStatuses } = {}) {
   const resolvedLimit = Math.min(Number(limit) || 500, 2000);
   const resolvedStatus = (status || '').toString().trim();
   const resolvedSupplierId = (supplierId || '').toString().trim();
@@ -894,6 +894,20 @@ function listPurchaseOrders({ limit, status, supplierId } = {}) {
   if (resolvedStatus) {
     clauses.push('status = ?');
     params.push(resolvedStatus);
+  }
+  if (Array.isArray(excludeStatuses) && excludeStatuses.length > 0) {
+    const cleanExcluded = excludeStatuses
+      .map(s =>
+        String(s || '')
+          .trim()
+          .toLowerCase()
+      )
+      .filter(Boolean);
+    if (cleanExcluded.length > 0) {
+      const ph = cleanExcluded.map(() => '?').join(', ');
+      clauses.push(`LOWER(TRIM(COALESCE(status, ''))) NOT IN (${ph})`);
+      params.push(...cleanExcluded);
+    }
   }
   if (resolvedSupplierId) {
     clauses.push('supplierId = ?');

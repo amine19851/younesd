@@ -419,7 +419,8 @@
       "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
       "server/migrations/0055_mobile_security_and_sessions.sql",
       "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
-      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql"
+      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
+      "server/migrations/0058_mobile_catalog_sync_hardening.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -437,8 +438,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
-    "migratedSchemaFilesCount": 58,
+    "latestMigrationFile": "server/migrations/0058_mobile_catalog_sync_hardening.sql",
+    "migratedSchemaFilesCount": 59,
     "routeFilesCount": 29
   },
   "agentWriteChannel": {
@@ -740,7 +741,8 @@
       "server/migrations/0054_mobile_ocr_drafts_and_ghost_items.sql",
       "server/migrations/0055_mobile_security_and_sessions.sql",
       "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
-      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql"
+      "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
+      "server/migrations/0058_mobile_catalog_sync_hardening.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -755,9 +757,9 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
-    "migratedSchemaFilesCount": 58,
-    "freshSchemaExpectedUserVersion": 58,
+    "latestMigrationFile": "server/migrations/0058_mobile_catalog_sync_hardening.sql",
+    "migratedSchemaFilesCount": 59,
+    "freshSchemaExpectedUserVersion": 59,
     "liveDatabaseUserVersion": null
   },
   "dirtyLocalRepository": {

@@ -1007,25 +1007,37 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
 // M2 Warehouse, PO Receiving, Transfers & Product Edit Routes
 // ============================================================
 
+const CLOSED_PO_STATUSES = [
+  'مستلم',
+  'received',
+  'ملغي',
+  'cancelled',
+  'canceled',
+  'closed',
+  'archived',
+];
+
+function stripControlChars(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/[\u0000-\u001F\u007F\u200B\uFEFF]/g, '')
+    .trim();
+}
+
 router.get('/purchase-orders', mobileDeviceAuthLimiter, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const authCtx = resolveMobileReadOrUserAuth(req, res);
     if (!authCtx) return;
 
-    const allPos = purchaseService.listPurchaseOrders({ limit: 500 });
-    const closedStatuses = new Set([
-      'مستلم',
-      'received',
-      'ملغي',
-      'cancelled',
-      'canceled',
-      'closed',
-      'archived',
-    ]);
+    const openPos = purchaseService.listPurchaseOrders({
+      limit: 200,
+      excludeStatuses: CLOSED_PO_STATUSES,
+    });
+    const closedStatuses = new Set(CLOSED_PO_STATUSES);
     const hideCosts = authCtx.mode === 'device';
 
-    const purchaseOrders = allPos
+    const purchaseOrders = openPos
       .filter(po => {
         const st = String(po.status || '')
           .trim()
@@ -1093,8 +1105,13 @@ router.get('/batches/expiring', mobileDeviceAuthLimiter, (req, res) => {
     cutoffDateObj.setUTCDate(cutoffDateObj.getUTCDate() + days);
     const cutoff = cutoffDateObj.toISOString().slice(0, 10);
 
+    const rawLimit = Number(req.query.limit);
+    const batchLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 1000) : 500;
+
     const locationClause = locationFilter === 'all' ? '' : "AND COALESCE(pb.location, 'shop') = ?";
-    const params = locationFilter === 'all' ? [cutoff] : [cutoff, locationFilter];
+    const params =
+      locationFilter === 'all' ? [cutoff, batchLimit] : [cutoff, locationFilter, batchLimit];
 
     const batches = hasTable(db, 'product_batches')
       ? db
@@ -1106,11 +1123,13 @@ router.get('/batches/expiring', mobileDeviceAuthLimiter, (req, res) => {
              FROM product_batches pb
              JOIN products p ON p.id = pb.productId
              WHERE pb.expiryDate <= ?
+               AND pb.expiryDate GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
                AND pb.quantityCents > 0
                ${locationClause}
                AND (p.status IS NULL OR (p.status != 'deleted' AND p.status != 'archived'))
                AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
-             ORDER BY pb.expiryDate ASC`
+             ORDER BY pb.expiryDate ASC
+             LIMIT ?`
           )
           .all(...params)
       : [];
@@ -1373,8 +1392,15 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     const rawLimit = Number(req.query.limit);
     const limit =
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
+    const fetchLimit = limit + 1;
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
     const activeProdFilter = "(status IS NULL OR status NOT IN ('deleted', 'archived'))";
+    const totalCount =
+      !hasSinceParam && lastId === 0
+        ? Number(
+            db.prepare(`SELECT COUNT(*) AS c FROM products WHERE ${activeProdFilter}`).get()?.c || 0
+          )
+        : undefined;
     const mobileConfig = getMobileClientConfig(db);
     const includeExpectedStock =
       mobileConfig.allowExpectedStock === true &&
@@ -1384,9 +1410,9 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       (req.query.include_lookup_stock === '1' || req.query.include_lookup_stock === 'true');
     const exposeStockInPull = includeExpectedStock || includeLookupStock;
 
-    let rawProducts;
+    let fetchedRows;
     if (hasSinceParam) {
-      rawProducts =
+      fetchedRows =
         lastId > 0
           ? db
               .prepare(
@@ -1397,7 +1423,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
-              .all(since, lastId, limit)
+              .all(since, lastId, fetchLimit)
           : db
               .prepare(
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
@@ -1407,23 +1433,20 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
-              .all(since, limit);
+              .all(since, fetchLimit);
     } else {
-      rawProducts =
+      fetchedRows =
         lastId > 0
           ? db
               .prepare(
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
-                   AND (
-                     COALESCE(updated_at, '') > ''
-                     OR (COALESCE(updated_at, '') = '' AND id > ?)
-                   )
+                   AND (COALESCE(updated_at, ''), id) > ('', ?)
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
-              .all(lastId, limit)
+              .all(lastId, fetchLimit)
           : db
               .prepare(
                 `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
@@ -1432,8 +1455,11 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
-              .all(limit);
+              .all(fetchLimit);
     }
+
+    const hasMore = fetchedRows.length > limit;
+    const rawProducts = hasMore ? fetchedRows.slice(0, limit) : fetchedRows;
 
     const expirySummaryByProductId = new Map();
     if (rawProducts.length > 0 && hasTable(db, 'product_batches')) {
@@ -1464,15 +1490,37 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     let deletedIds = [];
     let deletedBarcodes = [];
     if (hasSinceParam && lastId === 0) {
+      const delIdSet = new Set();
+      const delBcSet = new Set();
       const delRows = db
         .prepare(
           `SELECT id, barcode FROM products
            WHERE status IN ('deleted', 'archived')
-             AND updated_at > ?`
+             AND updated_at > ?
+           LIMIT 2000`
         )
         .all(since);
-      deletedIds = delRows.map(r => r.id);
-      deletedBarcodes = delRows.map(r => r.barcode).filter(Boolean);
+      for (const r of delRows) {
+        if (r.id !== undefined && r.id !== null) delIdSet.add(r.id);
+        const cleanBc = stripControlChars(r.barcode);
+        if (cleanBc) delBcSet.add(cleanBc);
+      }
+      if (hasTable(db, 'product_sync_tombstones')) {
+        const tombRows = db
+          .prepare(
+            `SELECT product_id, barcode FROM product_sync_tombstones
+             WHERE deleted_at > ?
+             LIMIT 2000`
+          )
+          .all(since);
+        for (const t of tombRows) {
+          if (t.product_id !== undefined && t.product_id !== null) delIdSet.add(t.product_id);
+          const cleanBc = stripControlChars(t.barcode);
+          if (cleanBc) delBcSet.add(cleanBc);
+        }
+      }
+      deletedIds = Array.from(delIdSet);
+      deletedBarcodes = Array.from(delBcSet);
     }
 
     const products = rawProducts.map(p => {
@@ -1483,20 +1531,52 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
           p.metadata && typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
         if (Array.isArray(meta.additionalBarcodes)) {
           additionalBarcodes = meta.additionalBarcodes
-            .map(b => (typeof b === 'string' ? b.trim() : ''))
+            .map(b =>
+              typeof b === 'string' || (typeof b === 'number' && Number.isFinite(b))
+                ? stripControlChars(b)
+                : ''
+            )
             .filter(Boolean);
         }
         if (Array.isArray(meta.packTiers)) {
-          packTiers = meta.packTiers.filter(
-            t => t && typeof t.barcode === 'string' && t.barcode.trim() && Number(t.units) > 0
-          );
+          packTiers = meta.packTiers
+            .map(t => {
+              if (!t || typeof t !== 'object') return null;
+              const bc = stripControlChars(t.barcode);
+              const u = Number(t.units);
+              if (!bc || !Number.isFinite(u) || u <= 0) return null;
+              return {
+                ...t,
+                barcode: bc,
+                units: Number(u.toFixed(3)),
+              };
+            })
+            .filter(Boolean);
         }
       } catch {
         /* ignore malformed metadata */
       }
       const { metadata: _ignoredMeta, shopStock, warehouseStock, ...rest } = p;
+      const safeBarcode = stripControlChars(p.barcode);
+      const safeWholesaleBarcode = stripControlChars(p.wholesaleBarcode);
+      const safeSellPriceCents = Number.isSafeInteger(Number(p.sellPriceCents))
+        ? Number(p.sellPriceCents)
+        : 0;
+      const safeWholesalePriceCents = Number.isSafeInteger(Number(p.wholesalePriceCents))
+        ? Number(p.wholesalePriceCents)
+        : 0;
+      const safeUnitsPerPack =
+        Number.isFinite(Number(p.unitsPerPack)) && Number(p.unitsPerPack) > 0
+          ? Number(p.unitsPerPack)
+          : 1;
       return {
         ...rest,
+        name: stripControlChars(p.name),
+        barcode: safeBarcode,
+        wholesaleBarcode: safeWholesaleBarcode || null,
+        unitsPerPack: safeUnitsPerPack,
+        sellPriceCents: safeSellPriceCents,
+        wholesalePriceCents: safeWholesalePriceCents,
         minStock: p.minStock ?? 5,
         unitType: p.unitType || 'piece',
         expirySummary: expirySummaryByProductId.get(p.id) || {
@@ -1510,12 +1590,12 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     });
 
     const lastItem = products[products.length - 1];
-    const hasMore = products.length === limit;
 
     res.json({
       success: true,
       timestamp: Math.floor(Date.now() / 1000),
       serverTime,
+      ...(totalCount !== undefined ? { totalCount } : {}),
       count: products.length,
       hasMore,
       nextCursor: {
