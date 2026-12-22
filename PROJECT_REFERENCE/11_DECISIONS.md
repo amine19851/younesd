@@ -1335,3 +1335,63 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 4. **Operational Policies & Security:**
    - Keep `warehouseEnabled` gated behind explicit setting `enableWarehouse` (default `false`) and stock lookup gated behind `mobileAllowStockLookup` (separate from blind-count `mobileAllowExpectedStock`).
    - Enforce cross-product barcode uniqueness across `barcode`, `wholesaleBarcode`, `additionalBarcodes`, and `packTiers` (`409 BARCODE_CONFLICT`), omit `buyPrice`/`buyPriceCents` from `phone_scan_barcode` Socket.IO broadcasts while keeping `shopStock` & `sellPriceCents` for POS operation, and redact supplier cost fields on `GET /api/mobile/purchase-orders` for device-only auth.
+
+---
+
+## ADR-POST-M2-THROUGH-CS4-01 — Governance Consolidation of Waves R1–R5, UI-0–UI-4, CW-1–CW-4, MS-1–MS-4, BD-1–BD-4, CS-1–CS-4, Archived PR #438, and Baseline Gate Repair (PR #443)
+
+- **Date:** `2026-12-22`
+- **Status:** `Accepted (Owner-approved waves merged to main @ 7f0e346)`
+- **Scope:** `PROJECT_REFERENCE/STATE.json`, `PROJECT_REFERENCE/11_DECISIONS.md`, `PROJECT_REFERENCE/BLUEPRINT.md`, `server/routes/mobileSyncRoutes.js` (`PR #443`).
+
+### Context (measured `[REMOTE@7f0e346]` & `[LOCAL-RAW@521154d]`)
+
+1. Between `2026-12-17` and `2026-12-21`, `main` advanced through `PR #416..#442` (`bb2f7fa`) delivering:
+   - Deep audit remediation & monolith decomposition (`R1`–`R5`, `PR #416..#420`, migration `0057_ghost_items_event_id_and_audit_trigger.sql`).
+   - Mobile UI/UX redesign (`UI-0`–`UI-4`, `PR #421..#425`, `v1.2.0 / vc4`), closed-loop LAN pairing & offline OCR (`CW-1`–`CW-4`, `PR #426..#429`, `v1.3.0 / vc5`), Camera2/Fabric/SQLite stability (`MS-1`–`MS-4`, `PR #430..#433`, `v1.3.1 / vc6`), unified YounesPOS brand assets (`BD-1`–`BD-4`, `PR #434..#437`, `v1.3.2 / vc7`), and catalog-sync crash hardening (`CS-1`–`CS-4`, `PR #439..#442`, migration `0058_mobile_catalog_sync_hardening.sql`, release `v1.3.3-catalog-sync-hardened` / `vc8`).
+2. `PR #438` (`fix/wave-mstab1-fabric-worklets-and-native-purge @ 767d649b`) was closed unmerged on `2026-12-22T08:26:45Z` while preserving its remote branch per `AGENTS.md` Hard Rule 11 as an optional deferred reference for a future `v1.3.4 / vc9` wave after shop field evaluation of `v1.3.3 (vc8)`.
+3. Running the full local gate `npm run verify:ci` on `main @ bb2f7fa` caught a pre-existing ESLint `no-control-regex` violation in `server/routes/mobileSyncRoutes.js:1023`. It was repaired in isolated `PR #443` (`fix/baseline-ci-gate-green`, merged `7f0e346`), restoring a clean `verify:ci` exit `0` baseline (`436` test files / `2,861` tests, `16` mobile files / `100` tests, `200` isolated server files / `1,360` tests, `TSC_ERRORS=0`, `9/9` Playwright E2E).
+
+### Decision
+
+1. **Synchronize Machine & Blueprint Truth:** Update `PROJECT_REFERENCE/STATE.json` and `PROJECT_REFERENCE/BLUEPRINT.md` strictly from measured raw outputs at `main @ 7f0e346` (`PR #443`, `59` migration files through `0058`).
+2. **Mandatory Local Full Gate While GitHub Actions Is Paused (`CI-BILLING-PAUSED-01`):** While GitHub Actions runners are unavailable due to account billing, every PR MUST pass local `npm run verify:ci` (exit `0`, raw output attached) before owner merge sign-off, and every release MUST pass `npm run verify:ci:full`.
+3. **Freeze `mobile/` During Shop Field Testing:** No edits under `mobile/` until field test results and Diagnostic Blackbox logs for `YounesPOS v1.3.3 (vc8)` are received from the shop.
+
+---
+
+## ADR-POS-CART-FOCUS-01 — Cart-First Focus Architecture, Dual-Layer Barcode CR+LF & AZERTY Guards, Configurable Enter Checkout Modes, and Electron F5 Conflict Removal
+
+- **Date:** `2026-12-22`
+- **Status:** `Accepted (Owner approved pos_cart_first_focus_and_governance_plan.md)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (recorded prior to implementing Waves 2–3 and updating existing focus/checkout test expectations).
+- **Scope:** `src/hooks/useBarcodeScanner.ts`, `src/modules/Sales/POS/index.tsx`, `src/modules/Sales/POS/components/CartPanel.tsx`, `src/modules/Sales/POS/components/ProductGrid.tsx`, `src/modules/Sales/POS/components/CheckoutModal.tsx`, `src/modules/Sales/POS/hooks/usePOSKeyboardShortcuts.ts`, `src/modules/Settings/parseSettings.ts`, `server/services/settingsAllowlist.js`, `src/modules/Settings/pages/DisplaySettings.tsx`, `electron-main.cjs`, and associated unit/E2E tests.
+
+### Context (measured on `main @ 7f0e346`)
+
+1. **Focus Trap Breaking Keyboard-Only Cashier Flow:** `ProductGrid.tsx` aggressively claims focus onto `#pos-product-search` via `autoFocus` (`L1125`), modal-close effect (`L448-L459`), post-sale `resetSignal` (`L634-L645`), `onMouseDown preventDefault` (`L151, L1146, L1195, L1232`), and `Esc` refocus (`L738`). Because `usePOSKeyboardShortcuts.ts` (`BUG-POS-KEYBOARD`, `L80-L84, L209-L261`) blocks `Enter`, `ArrowUp`/`ArrowDown`, `Delete`/`Backspace`, and `Escape` whenever `targetInput === true`, cashiers cannot navigate the cart or confirm sales via keyboard without clicking the cart panel with a mouse.
+2. **Scanner `CR+LF` Double-Enter & Algerian `AZERTY` `613...` Risks Under Cart-First Focus:**
+   - `useBarcodeScanner.ts` (`L29-L43`) swallows only the first `Enter` when `buffer.length >= 3`; a scanner emitting `CR+LF` sends a second `Enter` with an empty buffer that bubbles to `usePOSKeyboardShortcuts` and would trigger accidental checkout when focus is in the cart.
+   - On Algerian `AZERTY` keyboards, top-row digit `6` emits `e.key === '-'` with `e.code === 'Digit6'`; `usePOSKeyboardShortcuts.ts:284` interprets bare `'-'` as quantity decrement when outside an input, threatening to decrement/delete the previous cart line during any `613...` barcode scan.
+3. **CheckoutModal Disabled on Open & Electron `F5` Hijack:**
+   - `CheckoutModal.tsx:226` initializes `cashReceived = 0` on open, triggering `isCashShort = true` (`L356`) which disables confirmation and blocks `Enter` (`L485-L496`) and ignores `F4`.
+   - `electron-main.cjs:530-542` intercepts `F5` for `reloadIgnoringCache()`, colliding with POS customer selection (`F5`).
+
+### Decision (Binding 3-Wave Sequence)
+
+1. **Wave 1 (`docs/gov-sync-and-adr-pos-focus`):** Record this ADR and sync `STATE.json` and `BLUEPRINT.md` from measured `main @ 7f0e346`.
+2. **Wave 2 (`feat/pos-cart-first-focus-and-scanner-guard`):**
+   - Adopt **`Cart-First Focus`**: attach `cartPanelRef` with `tabIndex={-1}` and a subtle visual active-focus indicator on `#cart-panel`; focus `#cart-panel` on POS mount, after `resetSignal`, on modal close, and after adding/cancelling from search. Remove `autoFocus` and modal-close focus theft from `ProductGrid.tsx`.
+   - Preserve global capture-phase scanning in `useBarcodeScanner.ts` and add a **dual-layer `CR+LF` guard**: (`a`) swallow trailing empty-buffer `Enter` within `150ms` of a completed scan in capture phase, and (`b`) enforce a `450ms` post-scan checkout cooldown (`lastBarcodeScanAtRef`) in `usePOSKeyboardShortcuts.ts` across USB, camera, and mobile scans.
+   - Protect Algerian `AZERTY` `613...` scans by ignoring `e.code === 'Digit6'` in the `-` quantity shortcut handler.
+   - Provide explicit quick-search shortcuts (`/` / `NumpadDivide` / `Ctrl+F`) to focus `#pos-product-search`, returning focus to `#cart-panel` on `Esc` or single-item selection. Reject blind auto-type-to-search to prevent scanner/AZERTY collisions.
+   - Update `wave3PosPerfOffline.test.tsx` (focus restoration target moves from `#pos-product-search` to `#cart-panel`) while keeping `BUG-POS-KEYBOARD` intact when focus is explicitly inside an input.
+3. **Wave 3 (`feat/pos-enter-checkout-mode-and-modal-ux`):**
+   - Introduce zero-migration setting `posEnterCheckoutMode: 'two_step' | 'instant'` (default `'two_step'`, exposed in `parseSettings.ts`, `settingsAllowlist.js` `PUBLIC_SETTING_KEYS`, and `DisplaySettings.tsx`).
+   - Pre-fill `CheckoutModal` cash input with exact `effectiveTotal` and auto-select its text on open in cash mode, enabling immediate `Enter` or `F4` confirmation (`two_step`: `Enter` -> `Enter`, or `Enter` -> type banknote -> `Enter`) and immediate `F1` cash prefill/select.
+   - Guard function keys with `!e.altKey && !e.ctrlKey && !e.metaKey` (preventing `Alt+F4` interception), clarify online vs offline post-sale toast messaging, remove `F5` reload interception from `electron-main.cjs` (retaining `Ctrl+R`), and update/add unit + E2E keyboard checkout tests covering both `'two_step'` and `'instant'` modes.
+
+### Consequences
+
+- Zero changes to financial ledger math, integer-cents invariants, idempotency keys, stock guards, or SQLite schema migrations.
+- Existing `wave3PosPerfOffline.test.tsx` and `posCheckoutUnificationWave13b.test.tsx` assertions are explicitly updated to reflect `Cart-First Focus` and dual `posEnterCheckoutMode` contracts without deleting or skipping any test.

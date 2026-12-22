@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19T17:28:52.786Z",
+  "updatedAt": "2026-12-22T19:34:24.175Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,34 +21,106 @@
     "repoPrivate": true,
     "repoOwnerType": "Organization",
     "defaultBranch": "main",
-    "mainSha": "58c6c49d8272bd0f3708854ff81248759e973a68",
-    "mainShaMeasuredAt": "2026-12-10T08:05:22Z",
+    "mainSha": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
+    "mainShaMeasuredAt": "2026-12-22T19:02:17Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "localMainMeasuredAt": "2026-12-03T00:17:16+01:00",
-    "mainSyncNote": "remote.mainSha reflects live GitHub snapshot after PR #387 merge (2026-12-10, 58c6c49d) and Desktop Release Build #48501464912; remote.localMainSha stays pinned at 50ba5eaa7c4fac8622136967a39a740830225d26 per DOC-01.",
+    "currentLocalMainSha": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
+    "localMainMeasuredAt": "2026-12-22T19:02:17Z",
+    "mainSyncNote": "Synced on home machine after PR #443 squash-merge (2026-12-22, 7f0e3462) on top of v1.3.3-catalog-sync-hardened (PR #442, bb2f7fa).",
     "mainProtected": false,
     "mainProtectedMeasuredAt": "2026-08-20T10:19:00Z",
     "mainProtectedNote": "Server-side protection and rulesets are unavailable for a private repository on the current plan. The authenticated collaborator was measured with admin: true, so this is a plan limit, not a permissions problem. Compensated in-repo by PRO-GUARD-01.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-10T17:20:00+01:00",
-    "remoteBranchCount": 1,
-    "branchListMeasuredAt": "2026-12-10T17:20:00+01:00",
+    "openPullRequestsMeasuredAt": "2026-12-22T19:02:17Z",
+    "remoteBranchCount": 2,
+    "branchListMeasuredAt": "2026-12-22T19:02:17Z",
     "lastMerge": {
-      "pr": 387,
-      "mergeCommit": "58c6c49d8272bd0f3708854ff81248759e973a68",
-      "base": "d5077cb0c38f4b4f55a9891071e900d3ab1cd416",
-      "head": "a2f7cf88d7049a1a236725c1296b47f97a596d40",
-      "mergedAt": "2026-12-10T08:05:22Z",
-      "mergedBy": "phonebip17-hash",
-      "title": "Perf/scale UI and mobile sync",
-      "runId": 48491325123,
-      "desktopCiConclusion": "success",
-      "serverCiConclusion": "success",
-      "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-10T07:08:56Z",
+      "pr": 443,
+      "mergeCommit": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
+      "base": "bb2f7fabad6de48eaf402d269d5e6d9a0bd6af59",
+      "head": "521154d",
+      "mergedAt": "2026-12-22T19:00:02Z",
+      "mergedBy": "amine19851",
+      "title": "fix(server): eliminate no-control-regex lint error in mobileSyncRoutes (PR-0)",
+      "localGateConclusion": "success",
+      "localServerCheckConclusion": "success",
+      "checksCompletedAt": "2026-12-22T18:46:12Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 442,
+        "mergeCommit": "bb2f7fabad6de48eaf402d269d5e6d9a0bd6af59",
+        "mergedAt": "2026-12-21T17:43:57Z",
+        "title": "feat(mobile): wave CS-4 global crash shield, diagnostic blackbox, resumable progress banner & v1.3.3 (vc8)",
+        "tag": "v1.3.3-catalog-sync-hardened"
+      },
+      {
+        "pr": 441,
+        "mergeCommit": "7329631212336f43b965e3074ced086f09a857e9",
+        "mergedAt": "2026-12-21T17:04:16Z",
+        "title": "feat(server): wave CS-3 migration 0058 tombstones, indexed pull, LIMIT+1 totalCount & device inventory lookup"
+      },
+      {
+        "pr": 440,
+        "mergeCommit": "d5e64a663aa79c188396b6881644abe1c91be647",
+        "mergedAt": "2026-12-21T16:27:45Z",
+        "title": "feat(mobile): wave CS-2 low-memory SQLite-first catalog, single-flight pull, resumable checkpoints & sequential pairing"
+      },
+      {
+        "pr": 439,
+        "mergeCommit": "2c02b0923020f1a2a3c70043ae766083cf5eae05",
+        "mergedAt": "2026-12-21T16:21:54Z",
+        "title": "fix(mobile): wave CS-1 JNI thread-safety, single-connection SQLite v5, multi-row batching & FTS5 O(log N)"
+      },
+      {
+        "pr": 437,
+        "mergeCommit": "6fa534f2785a806e06cc0f5a0dd08461d8227d3d",
+        "mergedAt": "2026-12-21T01:35:07Z",
+        "title": "test(mobile): wave BD-4 brand & UX regression suite and bump release to v1.3.2 (vc7)",
+        "tag": "v1.3.2-brand-unified"
+      },
+      {
+        "pr": 433,
+        "mergeCommit": "c8c6317b38c8a9904a4413f72f7a13516a2614cf",
+        "mergedAt": "2026-12-20T16:22:43Z",
+        "title": "fix(wave-ms4): early-abort LAN discovery, sync lock & atomic selector polish + v1.3.1 (vc6)",
+        "tag": "v1.3.1-mobile-stability"
+      },
+      {
+        "pr": 429,
+        "mergeCommit": "9a22f0692867b481b3f18d122efa8245cb1b517b",
+        "mergedAt": "2026-12-20T01:48:37Z",
+        "title": "feat(wave-cw4): offline OCR queue with idempotent auto-flush, extracted preview & v1.3.0 (vc5)",
+        "tag": "v1.3.0-cw"
+      },
+      {
+        "pr": 425,
+        "mergeCommit": "b14ee3c096bb6ea44d4dfb61beea08e193fb9439",
+        "mergedAt": "2026-12-19T21:56:24Z",
+        "title": "feat(mobile-ui4): polish warehouse, review, ocr, settings & bump v1.2.0 (vc4)"
+      },
+      {
+        "pr": 420,
+        "mergeCommit": "889ea73eca8aa9e3400aa8fd259d2f870c9c161a",
+        "mergedAt": "2026-12-19T18:18:51Z",
+        "title": "refactor(audit-r5): decompose MobileAuditReview, StockOperations, ProductForm & POS monoliths"
+      },
+      {
+        "pr": 387,
+        "mergeCommit": "58c6c49d8272bd0f3708854ff81248759e973a68",
+        "base": "d5077cb0c38f4b4f55a9891071e900d3ab1cd416",
+        "head": "a2f7cf88d7049a1a236725c1296b47f97a596d40",
+        "mergedAt": "2026-12-10T08:05:22Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "Perf/scale UI and mobile sync",
+        "runId": 48491325123,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mobileCiConclusion": "success",
+        "checksCompletedAt": "2026-12-10T07:08:56Z",
+        "mergeConditionRespected": true
+      },
       {
         "pr": 386,
         "mergeCommit": "d5077cb0c38f4b4f55a9891071e900d3ab1cd416",
@@ -279,6 +351,14 @@
     ],
     "closedUnmerged": [
       {
+        "pr": 438,
+        "branch": "fix/wave-mstab1-fabric-worklets-and-native-purge",
+        "head": "767d649bce45f936e72855777159d567abfe13f5",
+        "closedAt": "2026-12-22T08:26:45Z",
+        "branchDeleted": false,
+        "note": "Closed by owner from shop; branch archived for optional selective extraction in future v1.3.4/vc9 wave after v1.3.3 (vc8) field testing."
+      },
+      {
         "pr": 92,
         "branch": "chore/gate-bootstrap-01",
         "head": "b836a0dd695da8be725ec61d9394656f47e8e8e6",
@@ -305,7 +385,8 @@
     ],
     "mergedButUndeletedBranches": [],
     "remoteBranches": {
-      "main": "58c6c49d8272bd0f3708854ff81248759e973a68"
+      "main": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
+      "fix/wave-mstab1-fabric-worklets-and-native-purge": "767d649bce45f936e72855777159d567abfe13f5"
     },
     "stateSyncPr": {
       "id": "PRO-RESET-01-R7",
@@ -321,8 +402,8 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-19T17:28:52.786Z",
-    "measuredFrom": "[LOCAL-RAW@3adec22]",
+    "measuredAt": "2026-12-22T19:34:24.175Z",
+    "measuredFrom": "[LOCAL-RAW@7f0e346]",
     "routesDir": "server/routes/",
     "routeFiles": [
       "server/routes/aiImageRoutes.js",
@@ -514,23 +595,27 @@
     "testFiles": 411,
     "tests": 2676,
     "testsSkipped": 0,
+    "mobileTestFiles": 16,
+    "mobileTests": 100,
+    "serverIsolatedTestFiles": 200,
+    "serverIsolatedTests": 1360,
     "coverageLines": 77.92,
     "coverageStatements": 76.81,
     "coverageFunctions": 72.06,
     "coverageBranches": 66.62,
     "coverageTolerance": 0.85,
-    "durationMs": 982400,
+    "durationMs": 1472000,
     "machine": "home",
-    "timestamp": "2026-12-19T17:28:52.786Z",
-    "coverageMeasuredAtSha": "fix/wave7-ledger-sync-hardening",
-    "coverageNote": "Baseline fields reflect quality-baseline.json (PR #386); latest PR #387 gate & CI run 48491325123 (head a2f7cf88 -> main 58c6c49d) measured 399 test files, 2566 tests, lines=77.32%, stmts=76.24%, funcs=71.65%, branches=65.89%, 27 mobile tests, 169/1118 server tests, 8 e2e passed, TSC=0.",
+    "timestamp": "2026-12-22T19:34:24.175Z",
+    "coverageMeasuredAtSha": "521154d (squash-merged as 7f0e346)",
+    "coverageNote": "Measured [LOCAL-RAW] via full npm run verify:ci on home (Node v24.16.0 / npm 11.13.0) on PR #443 (identical tree to main@7f0e346): 436 root test files / 2861 tests, 16 mobile test files / 100 tests, 200 isolated server test files / 1360 tests (npm --prefix server run check), 9 Playwright E2E passed (1.9m), TSC_ERRORS=0, coverage within quality-baseline.json tolerances.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-19T17:28:52.786Z",
+    "lastMeasuredAt": "2026-12-22T19:34:24.175Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "d7d75a7",
-    "note": "PR #387 (Scale P0, merged main@58c6c49d) passed CI run 48491325123 and post-merge run 48501347413; Desktop Release Build run 48501464912 built SuperPOS-Windows-Installer (166,448,155 bytes) with green smoke-packaged-desktop check.",
-    "e2eTestsPassed": 8,
-    "e2eDurationSeconds": 90,
+    "lastMeasuredSha": "7f0e346",
+    "note": "PR #443 (merged main@7f0e346) restored green local npm run verify:ci baseline after PR #442 (v1.3.3-catalog-sync-hardened). While GitHub Actions is paused for billing (CI-BILLING-PAUSED-01), local npm run verify:ci is the mandatory pre-merge gate.",
+    "e2eTestsPassed": 9,
+    "e2eDurationSeconds": 114,
     "ciBrowsers": "chromium only (npx playwright install --with-deps chromium)"
   },
   "rules": {
@@ -647,6 +732,13 @@
       "detail": "server/services/importService.js does not persist products.metadata (additionalBarcodes) for multi-barcode catalogs; mobileCountService.js lacks deleted filter, caps metadata LIKE at LIMIT 20, and omits packTiers.",
       "status": "FIXED_ON_MAIN",
       "evidence": "PR #386 merged into main@d5077cb0: persists additionalBarcodes in importService.js, hardens mobileCountService.js barcode lookup, and wires inline cleanup + multi-barcode import controls in ImportCenterSettings.tsx."
+    },
+    {
+      "id": "CI-BILLING-PAUSED-01",
+      "detail": "GitHub Actions workflows are paused due to account billing limit; remote PR check runs do not execute.",
+      "status": "MITIGATING",
+      "mitigation": "Mandatory full local gate execution (npm run verify:ci, and npm run verify:ci:full for releases) on the home build machine with raw outputs reported prior to owner merge approval.",
+      "measuredAt": "2026-12-22T19:02:17Z"
     },
     {
       "id": "SCALE-UI-MOBILE-01",
@@ -783,43 +875,49 @@
     ]
   },
   "remoteSnapshot": {
-    "measuredAt": "2026-12-10T17:20:00Z",
-    "measuredFrom": "github-mcp-main",
-    "mainSha": "58c6c49d8272bd0f3708854ff81248759e973a68",
+    "measuredAt": "2026-12-22T19:02:17Z",
+    "measuredFrom": "gh-cli-and-git-local-raw",
+    "mainSha": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 1,
-    "lastMergedPr": 387
+    "remoteBranchCount": 2,
+    "lastMergedPr": 443
   },
   "handoffLog": {
-    "sessionDate": "2026-09-09T13:55:00+01:00",
-    "location": "shop",
-    "targetLocation": "home",
-    "activeBranch": "shop/blueprint-and-handoff",
-    "baseMainCommit": "1551473",
+    "sessionDate": "2026-12-22T19:05:00Z",
+    "location": "home",
+    "targetLocation": "shop",
+    "activeBranch": "docs/gov-sync-and-adr-pos-focus",
+    "baseMainCommit": "7f0e346",
     "gateStatus": {
-      "testFiles": 120,
-      "tests": 655,
+      "testFiles": 436,
+      "tests": 2861,
+      "mobileTestFiles": 16,
+      "mobileTests": 100,
+      "serverIsolatedTestFiles": 200,
+      "serverIsolatedTests": 1360,
+      "e2eTestsPassed": 9,
       "allPassed": true,
       "tscErrors": 0,
-      "dbUserVersion": 12,
-      "dbIntegrity": "ok",
+      "migratedSchemaFilesCount": 59,
+      "latestMigration": "0058_mobile_catalog_sync_hardening.sql",
       "formatCheck": "clean",
       "lintCheck": "clean"
     },
-    "completedInShop": [
-      "Merged PR #113 (Settings refactoring into tabs/ and Retool_Vectors sync)",
-      "Synchronized shop local main with origin/main at commit 1551473 (PRs #114-#117)",
-      "Verified all 655 tests pass cleanly across 120 files (0 errors, full ratchet pass)",
-      "Drafted and saved Master Audit & Blueprint v1.0 in PROJECT_REFERENCE/BLUEPRINT.md"
+    "completedRecent": [
+      "Merged PR #439-#442 (Catalog Sync Crash Hardening CS-1..CS-4, migration 0058, release v1.3.3-catalog-sync-hardened / vc8)",
+      "Closed PR #438 unmerged with branch origin/fix/wave-mstab1-fabric-worklets-and-native-purge preserved for optional v1.3.4/vc9 extraction",
+      "Merged PR #443 (fix/baseline-ci-gate-green) restoring green local npm run verify:ci on main@7f0e346"
     ],
-    "nextStepsForHome": [
-      "1. git fetch origin && git checkout main && git pull origin main",
-      "2. Review PROJECT_REFERENCE/BLUEPRINT.md for the 3-phase master roadmap",
-      "3. Start Phase 1 items (Hardware ESC/POS direct receipt verification, Settings UI modern tabs, or Z-report shift closing)"
+    "nextSteps": [
+      "1. Land Wave 1 governance sync & ADR-POS-CART-FOCUS-01 (this branch)",
+      "2. Implement Wave 2 (feat/pos-cart-first-focus-and-scanner-guard) with full local verify:ci",
+      "3. Implement Wave 3 (feat/pos-enter-checkout-mode-and-modal-ux + Electron F5 fix) with full local verify:ci:full",
+      "4. Keep mobile/ frozen until shop field test results & blackbox logs for v1.3.3 (vc8) arrive"
     ],
-    "warningsForHome": [
-      "Database schema is at user_version 12. Do NOT create new migrations (0013+) without explicit sync.",
+    "warnings": [
+      "GitHub Actions is paused for billing (CI-BILLING-PAUSED-01): run local npm run verify:ci before every merge.",
+      "Schema is at 59 migration files through 0058; never alter previously applied migrations.",
       "All financial code must strictly preserve integer cents invariant."
     ]
   }
