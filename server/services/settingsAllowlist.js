@@ -15,6 +15,7 @@ const PUBLIC_SETTING_KEYS = new Set([
   'creditMarkupPct', // Needed to calculate markup for credit sales in cartLogic
   'defaultMinStock', // Explicitly added
   'barcodeSound', // Explicitly added
+  'posEnterCheckoutMode', // POS Enter key checkout workflow ('two_step' | 'instant')
   'lockDate',
   'allowNegativeStock',
   'negativeStockMode',

@@ -270,6 +270,23 @@ describe('parseSettings - Strict Typecasting & Round Trips', () => {
         negativeStockBlockFefo: false,
         requirePinForNegativeStock: true,
       });
+
+      expect(DEFAULT_SETTINGS.posEnterCheckoutMode).toBe('two_step');
+      expect(parseSettings({ posEnterCheckoutMode: 'instant' }).posEnterCheckoutMode).toBe(
+        'instant'
+      );
+      expect(parseSettings({ posEnterCheckoutMode: 'two_step' }).posEnterCheckoutMode).toBe(
+        'two_step'
+      );
+      expect(parseSettings({ posEnterCheckoutMode: 'invalid' }).posEnterCheckoutMode).toBe(
+        'two_step'
+      );
+      expect(sanitizeSettingsForServer({ posEnterCheckoutMode: 'instant' })).toEqual({
+        posEnterCheckoutMode: 'instant',
+      });
+      expect(sanitizeSettingsForServer({ posEnterCheckoutMode: 'unknown' })).toEqual({
+        posEnterCheckoutMode: 'two_step',
+      });
     });
   });
 });

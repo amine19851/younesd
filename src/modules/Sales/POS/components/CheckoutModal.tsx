@@ -187,6 +187,7 @@ export const CheckoutModal = ({
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
   const [supervisorPin, setSupervisorPin] = useState('');
   const [allowOverCreditLimit, setAllowOverCreditLimit] = useState(false);
+  const cashInputRef = useRef<HTMLInputElement | null>(null);
 
   const matchedCustomers = useMemo(() => {
     const q = customerSearchQuery.trim().toLowerCase();
@@ -214,33 +215,23 @@ export const CheckoutModal = ({
   const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
   const wasOpenRef = useRef(false);
-  useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      // Reset modal-only state cleanly on open transition without wiping supervisor PIN when cash/method changes
-      setAddChangeToCredit(false);
-      setRedeemPointsInput(0);
-      setSupervisorPin('');
-      setAllowOverCreditLimit(false);
-      onClearSupervisorPinError?.();
-      if (total === 0) setPaymentMethod?.('cash');
-      if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
-    } else if (!isOpen && wasOpenRef.current) {
-      setCashReceived?.(0);
-      setCardReceived?.(0);
-      setSupervisorPin('');
-      onClearSupervisorPinError?.();
+
+  const selectCashInputText = useCallback(() => {
+    const focusAndSelect = () => {
+      const el = cashInputRef.current;
+      if (!el) return;
+      try {
+        el.focus();
+        el.select?.();
+      } catch {
+        // ignore selection errors on number inputs in non-standard environments
+      }
+    };
+    focusAndSelect();
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(focusAndSelect);
     }
-    wasOpenRef.current = isOpen;
-  }, [
-    isOpen,
-    total,
-    paymentMethod,
-    cash,
-    setPaymentMethod,
-    setCashReceived,
-    setCardReceived,
-    onClearSupervisorPinError,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (isOpen && paymentMethod !== 'split' && (cardReceived || 0) !== 0) {
@@ -295,6 +286,39 @@ export const CheckoutModal = ({
   });
 
   const effectiveTotal = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      // Reset modal-only state cleanly on open transition without wiping supervisor PIN when cash/method changes
+      setAddChangeToCredit(false);
+      setRedeemPointsInput(0);
+      setSupervisorPin('');
+      setAllowOverCreditLimit(false);
+      onClearSupervisorPinError?.();
+      if (total === 0) setPaymentMethod?.('cash');
+      if (paymentMethod === 'cash' && cash === 0 && total > 0 && mathResult.effectiveTotal > 0) {
+        setCashReceived?.(mathResult.effectiveTotal);
+      }
+      selectCashInputText();
+    } else if (!isOpen && wasOpenRef.current) {
+      setCashReceived?.(0);
+      setCardReceived?.(0);
+      setSupervisorPin('');
+      onClearSupervisorPinError?.();
+    }
+    wasOpenRef.current = isOpen;
+  }, [
+    isOpen,
+    total,
+    paymentMethod,
+    cash,
+    mathResult.effectiveTotal,
+    setPaymentMethod,
+    setCashReceived,
+    setCardReceived,
+    onClearSupervisorPinError,
+    selectCashInputText,
+  ]);
 
   const smartPresets = getSmartCashPresets(mathResult.effectiveTotal);
 
@@ -419,6 +443,11 @@ export const CheckoutModal = ({
     onClose,
     handleConfirm,
     setPaymentMethod,
+    setCashReceived,
+    effectiveTotalAmount: mathResult.effectiveTotal,
+    cash,
+    total,
+    selectCashInputText,
     matchedCustomers,
     setSelectedCustomerId,
   });
@@ -429,6 +458,11 @@ export const CheckoutModal = ({
       onClose,
       handleConfirm,
       setPaymentMethod,
+      setCashReceived,
+      effectiveTotalAmount: mathResult.effectiveTotal,
+      cash,
+      total,
+      selectCashInputText,
       matchedCustomers,
       setSelectedCustomerId,
     };
@@ -437,8 +471,10 @@ export const CheckoutModal = ({
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
+      const noMod = !e.altKey && !e.ctrlKey && !e.metaKey;
+
       // Allow Escape always
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && noMod) {
         e.preventDefault();
         e.stopPropagation();
         keyStateRef.current.onClose();
@@ -446,19 +482,27 @@ export const CheckoutModal = ({
       }
 
       // F1, F2, F3 functional payment shortcuts (always active even when cash/search input is focused)
-      if (e.key === 'F1') {
+      if (e.key === 'F1' && noMod) {
         e.preventDefault();
         e.stopPropagation();
         keyStateRef.current.setPaymentMethod?.('cash');
+        if (
+          keyStateRef.current.total > 0 &&
+          keyStateRef.current.cash === 0 &&
+          keyStateRef.current.effectiveTotalAmount > 0
+        ) {
+          keyStateRef.current.setCashReceived?.(keyStateRef.current.effectiveTotalAmount);
+        }
+        keyStateRef.current.selectCashInputText();
         return;
       }
-      if (e.key === 'F2') {
+      if (e.key === 'F2' && noMod) {
         e.preventDefault();
         e.stopPropagation();
         keyStateRef.current.setPaymentMethod?.('credit');
         return;
       }
-      if (e.key === 'F3') {
+      if (e.key === 'F3' && noMod) {
         e.preventDefault();
         e.stopPropagation();
         keyStateRef.current.setPaymentMethod?.('split');
@@ -470,7 +514,7 @@ export const CheckoutModal = ({
         e.target instanceof HTMLInputElement &&
         e.target.getAttribute('data-field') === 'customer-search'
       ) {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && noMod) {
           e.preventDefault();
           e.stopPropagation();
           const first = keyStateRef.current.matchedCustomers[0];
@@ -482,7 +526,7 @@ export const CheckoutModal = ({
         return;
       }
 
-      if (e.key === 'Enter') {
+      if ((e.key === 'Enter' || e.key === 'F4') && noMod) {
         const {
           isConfirmDisabled: disabled,
           isSubmitting: submitting,
@@ -831,9 +875,12 @@ export const CheckoutModal = ({
                       دج
                     </span>
                     <input
+                      ref={cashInputRef}
+                      data-testid="checkout-cash-input"
                       autoFocus
                       type="number"
                       value={cash || ''}
+                      onFocus={e => e.currentTarget.select?.()}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }

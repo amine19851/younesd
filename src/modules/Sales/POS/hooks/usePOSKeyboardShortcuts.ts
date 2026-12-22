@@ -42,6 +42,7 @@ interface UsePOSKeyboardShortcutsProps {
   requiresCheckoutModalRef?: MutableRefObject<boolean>;
   lastBarcodeScanAtRef?: MutableRefObject<number>;
   onFocusSearch?: () => void;
+  enterCheckoutModeRef?: MutableRefObject<'two_step' | 'instant'>;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -65,6 +66,7 @@ export function usePOSKeyboardShortcuts({
   requiresCheckoutModalRef,
   lastBarcodeScanAtRef,
   onFocusSearch,
+  enterCheckoutModeRef,
 }: UsePOSKeyboardShortcutsProps) {
   const isAnyModalOpenRef = useRef(isAnyModalOpen);
   useEffect(() => {
@@ -101,8 +103,10 @@ export function usePOSKeyboardShortcuts({
         );
       };
 
+      const noMod = !e.altKey && !e.ctrlKey && !e.metaKey;
+
       // ─── 1. GLOBAL FUNCTION KEYS (F1 - F12) ───────────────────────────
-      if (e.key === 'F1') {
+      if (e.key === 'F1' && noMod) {
         e.preventDefault();
         const targetItem = getTargetItem();
         if (targetItem) {
@@ -114,7 +118,7 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F2') {
+      if (e.key === 'F2' && noMod) {
         e.preventDefault();
         const targetItem = getTargetItem();
         if (targetItem) {
@@ -127,14 +131,14 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F3') {
+      if (e.key === 'F3' && noMod) {
         e.preventDefault();
         cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
         posSounds.playRemove();
         return;
       }
 
-      if (e.key === 'F4') {
+      if (e.key === 'F4' && noMod) {
         e.preventDefault();
         if (isSubmittingRef.current) return;
         if (currentCart.length > 0) {
@@ -143,7 +147,7 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F5') {
+      if (e.key === 'F5' && noMod) {
         e.preventDefault();
         if (setIsCustomerModalOpen) {
           setIsCustomerModalOpen(true);
@@ -151,7 +155,7 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F6') {
+      if (e.key === 'F6' && noMod) {
         e.preventDefault();
         if (setIsDiscountOpen) {
           setIsDiscountOpen(true);
@@ -159,25 +163,25 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F7') {
+      if (e.key === 'F7' && noMod) {
         e.preventDefault();
         setIsCashflowOpen(true);
         return;
       }
 
-      if (e.key === 'F8') {
+      if (e.key === 'F8' && noMod) {
         e.preventDefault();
         handleHoldSaleRef.current();
         return;
       }
 
-      if (e.key === 'F9') {
+      if (e.key === 'F9' && noMod) {
         e.preventDefault();
         setIsHoldOpen(true);
         return;
       }
 
-      if (e.key === 'F10') {
+      if (e.key === 'F10' && noMod) {
         e.preventDefault();
         // Supermarket Invariant: Never close or open shift while an active non-empty cart exists
         if (currentCart.length > 0) {
@@ -202,14 +206,17 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F11' || (e.ctrlKey && (e.key === 'd' || e.key === 'D'))) {
+      if (
+        (e.key === 'F11' && noMod) ||
+        (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'd' || e.key === 'D'))
+      ) {
         e.preventDefault();
         e.stopPropagation();
         onOpenCashDrawerRef?.current?.();
         return;
       }
 
-      if (e.key === 'F12') {
+      if (e.key === 'F12' && noMod) {
         e.preventDefault();
         onReprintLastReceiptRef?.current?.();
         return;
@@ -235,8 +242,8 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      // ─── 2. INSTANT ENTER CHECKOUT (سوبرماركت - دفع فوري) ───────────
-      if (e.key === 'Enter') {
+      // ─── 2. ENTER CHECKOUT ('two_step' modal confirm vs 'instant' cash) ───
+      if (e.key === 'Enter' && noMod) {
         // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/search element is focused!
         // Instant Enter checkout is strictly for non-input elements (e.g. cart panel focus or global keypress).
         if (targetInput) {
@@ -253,10 +260,11 @@ export function usePOSKeyboardShortcuts({
         // Only when outside any input element:
         if (currentCart.length > 0 && !isSubmittingRef.current) {
           e.preventDefault();
+          const enterMode = enterCheckoutModeRef?.current ?? 'instant';
           if (cartLogicRef.current?.isReturnMode) {
             cartLogicRef.current.setPaymentMethod?.('cash');
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-          } else if (requiresCheckoutModalRef?.current) {
+          } else if (requiresCheckoutModalRef?.current || enterMode === 'two_step') {
             setIsCheckoutOpen(true);
           } else if (cartLogicRef.current?.paymentMethod === 'cash') {
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
@@ -382,6 +390,7 @@ export function usePOSKeyboardShortcuts({
     requiresCheckoutModalRef,
     lastBarcodeScanAtRef,
     onFocusSearch,
+    enterCheckoutModeRef,
   ]);
 }
 

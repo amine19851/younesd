@@ -448,6 +448,15 @@ export default function POSModule({
     requiresCheckoutModalRef.current = requiresCheckoutModalForPin;
   }, [requiresCheckoutModalForPin]);
 
+  const posEnterCheckoutMode: 'two_step' | 'instant' =
+    (storeSettings as Record<string, unknown> | undefined)?.posEnterCheckoutMode === 'instant'
+      ? 'instant'
+      : 'two_step';
+  const enterCheckoutModeRef = useRef<'two_step' | 'instant'>(posEnterCheckoutMode);
+  useEffect(() => {
+    enterCheckoutModeRef.current = posEnterCheckoutMode;
+  }, [posEnterCheckoutMode]);
+
   const promoEvaluation = useMemo(() => {
     if (cartLogic.isReturnMode) {
       return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
@@ -755,6 +764,7 @@ export default function POSModule({
     requiresCheckoutModalRef,
     lastBarcodeScanAtRef,
     onFocusSearch: focusSearchInput,
+    enterCheckoutModeRef,
   });
 
   const handleOpenCustomerSelect = useCallback(() => {
@@ -1377,9 +1387,13 @@ export default function POSModule({
           {showSuccessToast && (
             <div
               data-testid="sale-success"
-              className="fixed top-20 left-1/2 transform -translate-x-1/2 z-[9999] bg-yellow-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce"
+              className={`fixed top-20 left-1/2 transform -translate-x-1/2 z-[9999] ${
+                isOnline ? 'bg-emerald-600' : 'bg-yellow-500'
+              } text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce`}
             >
-              <span>تم حفظ العملية محلياً — بانتظار المزامنة</span>
+              <span>
+                {isOnline ? 'تم تأكيد العملية بنجاح ✓' : 'تم حفظ العملية محلياً — بانتظار المزامنة'}
+              </span>
             </div>
           )}
 
