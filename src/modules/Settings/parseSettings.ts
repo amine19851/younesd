@@ -11,6 +11,12 @@ export const VALID_NEGATIVE_STOCK_MODES = new Set<NegativeStockMode>([
 ]);
 export const MAX_NEGATIVE_STOCK_CAP = 1000000;
 
+export type PosEnterCheckoutMode = 'two_step' | 'instant';
+export const VALID_POS_ENTER_CHECKOUT_MODES = new Set<PosEnterCheckoutMode>([
+  'two_step',
+  'instant',
+]);
+
 export interface AppSettings {
   // Store Identity
   storeName: string;
@@ -91,6 +97,7 @@ export interface AppSettings {
   defaultMinStock: number;
   barcodeSound: boolean;
   showLogoOnInvoice: boolean;
+  posEnterCheckoutMode: PosEnterCheckoutMode;
 
   [key: string]: unknown;
 }
@@ -146,6 +153,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultMinStock: 5,
   barcodeSound: true,
   showLogoOnInvoice: false,
+  posEnterCheckoutMode: 'two_step',
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
   geminiTemperature: 0.2,
@@ -215,6 +223,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'creditMarkupPct',
   'defaultMinStock',
   'barcodeSound',
+  'posEnterCheckoutMode',
   'lockDate',
   'allowNegativeStock',
   'negativeStockMode',
@@ -365,6 +374,14 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
       ? 'exclusive'
       : 'inclusive';
 
+  const rawEnterMode =
+    typeof raw.posEnterCheckoutMode === 'string' ? raw.posEnterCheckoutMode.trim() : '';
+  result.posEnterCheckoutMode = VALID_POS_ENTER_CHECKOUT_MODES.has(
+    rawEnterMode as PosEnterCheckoutMode
+  )
+    ? (rawEnterMode as PosEnterCheckoutMode)
+    : DEFAULT_SETTINGS.posEnterCheckoutMode;
+
   return result;
 }
 
@@ -390,6 +407,11 @@ export function sanitizeSettingsForServer(
     } else if (key === 'negativeStockMode') {
       const trimmed = String(value).trim();
       result[key] = VALID_NEGATIVE_STOCK_MODES.has(trimmed as NegativeStockMode) ? trimmed : 'off';
+    } else if (key === 'posEnterCheckoutMode') {
+      const trimmed = String(value).trim();
+      result[key] = VALID_POS_ENTER_CHECKOUT_MODES.has(trimmed as PosEnterCheckoutMode)
+        ? trimmed
+        : 'two_step';
     } else {
       result[key] = String(value);
     }

@@ -268,4 +268,51 @@ describe('CheckoutModal', () => {
         .disabled
     ).toBe(true);
   });
+
+  it('auto-prefills exact effectiveTotal on open in cash mode and confirms via Enter or F4 (ignoring Alt+F4)', async () => {
+    mockOnConfirmSale.mockClear();
+    const setCash = vi.fn();
+
+    const StatefulHarness = () => {
+      const [cash, setCashState] = React.useState(0);
+      const handleSetCash = (val: number) => {
+        setCash(val);
+        setCashState(val);
+      };
+      return (
+        <CheckoutModal
+          {...defaultProps}
+          total={450}
+          cart={[{ id: '1', name: 'Item', price: 450, qty: 1, stock: 10, total: 450 }]}
+          cashReceived={cash}
+          setCashReceived={handleSetCash}
+        />
+      );
+    };
+
+    render(<StatefulHarness />);
+
+    // Prefills exact payable total (450) immediately upon opening
+    expect(setCash).toHaveBeenCalledWith(450);
+    const cashInput = screen.getByTestId('checkout-cash-input') as HTMLInputElement;
+    expect(cashInput.value).toBe('450');
+
+    // Alt+F4 must NOT confirm the sale
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'F4', altKey: true });
+    });
+    expect(mockOnConfirmSale).not.toHaveBeenCalled();
+
+    // Bare F4 confirms immediately
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'F4' });
+    });
+    expect(mockOnConfirmSale).toHaveBeenCalledTimes(1);
+
+    // Bare Enter also confirms immediately
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+    });
+    expect(mockOnConfirmSale).toHaveBeenCalledTimes(2);
+  });
 });

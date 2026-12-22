@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import DisplaySettings from '../DisplaySettings';
+import { useStore } from '../../../../store/useStore';
 
 describe('DisplaySettings Component', () => {
   beforeEach(() => {
@@ -102,5 +103,30 @@ describe('DisplaySettings Component', () => {
     fireEvent.click(dialogCheckbox);
     expect(dialogCheckbox).toBeChecked();
     expect(document.body.classList.contains('pos-modal-compact')).toBe(true);
+  });
+
+  it('switches POS Enter key checkout mode between two_step and instant', async () => {
+    const saveSettingsMock = vi.fn().mockImplementation(async (patch: Record<string, unknown>) => {
+      useStore.setState(prev => ({
+        settings: { ...prev.settings, ...patch },
+      }));
+    });
+    useStore.setState({
+      settings: { ...useStore.getState().settings, posEnterCheckoutMode: 'two_step' },
+      saveSettings: saveSettingsMock as never,
+    });
+
+    render(<DisplaySettings />);
+    expect(screen.getByText('سلوك مفتاح الإدخال (Enter) في شاشة البيع')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('enter-mode-instant'));
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ posEnterCheckoutMode: 'instant' });
+    });
+
+    fireEvent.click(screen.getByTestId('enter-mode-two-step'));
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ posEnterCheckoutMode: 'two_step' });
+    });
   });
 });

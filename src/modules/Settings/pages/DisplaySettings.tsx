@@ -21,9 +21,39 @@ import {
   ZOOM_STEP,
   type GridDensity,
 } from '../../../shared/utils/displaySettings';
+import { useStore } from '../../../store/useStore';
+import { notify } from '../../../shared/notify';
+import type { PosEnterCheckoutMode } from '../parseSettings';
 
 export default function DisplaySettings() {
   const { config, updateConfig, resetDefaults, zoomIn, zoomOut } = useDisplaySettings();
+  const posEnterCheckoutMode = useStore(
+    state =>
+      (state.settings?.posEnterCheckoutMode as PosEnterCheckoutMode | undefined) ?? 'two_step'
+  );
+  const currentUserRole = useStore(state => state.currentUser?.role?.name);
+  const canEditStorePolicy = !currentUserRole || currentUserRole === 'admin';
+
+  const handleSelectEnterMode = async (nextMode: PosEnterCheckoutMode) => {
+    if (!canEditStorePolicy || nextMode === posEnterCheckoutMode) return;
+    try {
+      const saveSettings = useStore.getState().saveSettings;
+      if (typeof saveSettings === 'function') {
+        await saveSettings({ posEnterCheckoutMode: nextMode });
+        notify.success(
+          nextMode === 'two_step'
+            ? 'تم تفعيل وضع التأكيد المزدوج الآمن بمفتاح Enter'
+            : 'تم تفعيل وضع البيع النقدي الفوري بضغطة Enter واحدة'
+        );
+      } else {
+        useStore.setState(prev => ({
+          settings: { ...prev.settings, posEnterCheckoutMode: nextMode },
+        }));
+      }
+    } catch {
+      notify.error('تعذر حفظ إعداد سلوك مفتاح Enter');
+    }
+  };
 
   const zoomPercent = Math.round(config.zoomFactor * 100);
 
@@ -351,6 +381,75 @@ export default function DisplaySettings() {
               </p>
             </div>
           </label>
+        </div>
+      </div>
+
+      {/* 3.5 POS Enter Key Checkout Mode */}
+      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <Keyboard className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">
+              سلوك مفتاح الإدخال (Enter) في شاشة البيع
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              اختر بين التأكيد المزدوج الآمن مع حساب الصرف أو البيع النقدي الفوري بضغطة واحدة
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            data-testid="enter-mode-two-step"
+            disabled={!canEditStorePolicy}
+            onClick={() => void handleSelectEnterMode('two_step')}
+            className={`p-4 rounded-xl border-2 text-right transition-all flex flex-col justify-between disabled:opacity-60 ${
+              posEnterCheckoutMode === 'two_step'
+                ? 'border-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/40 shadow-sm'
+                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/50'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-bold text-slate-800 dark:text-slate-100 text-sm">
+                التأكيد المزدوج الآمن (Enter ثم Enter) — موصى به
+              </span>
+              {posEnterCheckoutMode === 'two_step' && (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              الضغطة الأولى تفتح نافذة الدفع مملوءة بالمبلغ المطابق وجاهزة لكتابة الورقة النقدية
+              وحساب الصرف، والضغطة الثانية تؤكد البيع وتطبع الوصل.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            data-testid="enter-mode-instant"
+            disabled={!canEditStorePolicy}
+            onClick={() => void handleSelectEnterMode('instant')}
+            className={`p-4 rounded-xl border-2 text-right transition-all flex flex-col justify-between disabled:opacity-60 ${
+              posEnterCheckoutMode === 'instant'
+                ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 shadow-sm'
+                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/50'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-bold text-slate-800 dark:text-slate-100 text-sm">
+                البيع النقدي الفوري بضغطة واحدة (Instant Enter)
+              </span>
+              {posEnterCheckoutMode === 'instant' && (
+                <CheckCircle2 className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              ضغطة Enter واحدة من السلة تسجل البيع النقدي وتطبع فوراً بدون نافذة، مع بقاء مفتاح F4
+              لفتح نافذة الدفع المفصل وحساب الصرف.
+            </p>
+          </button>
         </div>
       </div>
 

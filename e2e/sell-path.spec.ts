@@ -122,3 +122,38 @@ test('crash net shows recovery screen', async ({ page }) => {
   });
   await expect(page.getByRole('heading', { name: /حدث خطأ/i })).toBeVisible();
 });
+
+test('keyboard-only sale completes via / search, Cart-First Focus, and two-step Enter checkout', async ({
+  page,
+}) => {
+  await login(page);
+  await expect(page.locator('[data-testid="product-tile"]').first()).toBeVisible({
+    timeout: 15000,
+  });
+
+  // 1. Cart-First Focus on mount: #cart-panel holds focus, '/' jumps to #pos-product-search
+  await expect(page.locator('#cart-panel')).toBeFocused();
+  await page.keyboard.press('/');
+  const searchInput = page.locator('#pos-product-search');
+  await expect(searchInput).toBeFocused();
+  await searchInput.fill('E2E-999');
+  await page.keyboard.press('Enter');
+
+  // 2. Item added and focus returned automatically to #cart-panel
+  await expect(page.getByTestId('cart-line').first()).toBeVisible();
+  await expect(page.locator('#cart-panel')).toBeFocused();
+
+  // 2.5 CR+LF trailing-Enter cooldown (< 450ms) blocks accidental checkout immediately after barcode resolution
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('checkout-cash-input')).not.toBeVisible();
+  await page.waitForTimeout(500);
+
+  // 3. First Enter after cooldown opens CheckoutModal pre-filled with exact 150 DZD; second Enter confirms & closes
+  await page.keyboard.press('Enter');
+  const cashInput = page.getByTestId('checkout-cash-input');
+  await expect(cashInput).toBeVisible();
+  await expect(cashInput).toHaveValue('150');
+
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('sale-success')).toBeVisible();
+});

@@ -99,9 +99,9 @@ describe('Settings Allowlist Hardening (F-15)', () => {
     if (originalGeminiKey) process.env.GEMINI_API_KEY = originalGeminiKey;
   });
 
-  it('GET /settings for cashier returns exactly 31 public keys including TVA, return, and negative stock policies', async () => {
+  it('GET /settings for cashier returns exactly 32 public keys including TVA, return, negative stock, and POS Enter mode policies', async () => {
     const { PUBLIC_SETTING_KEYS } = require('../services/settingsAllowlist');
-    expect(PUBLIC_SETTING_KEYS.size).toBe(31);
+    expect(PUBLIC_SETTING_KEYS.size).toBe(32);
 
     const insert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     for (const key of PUBLIC_SETTING_KEYS) {
@@ -112,8 +112,9 @@ describe('Settings Allowlist Hardening (F-15)', () => {
     const res = await request(app).get('/api/settings').set('x-test-role', 'cashier');
     expect(res.status).toBe(200);
     const returnedKeys = Object.keys(res.body.settings);
-    expect(returnedKeys).toHaveLength(31);
+    expect(returnedKeys).toHaveLength(32);
     expect(returnedKeys).not.toContain('geminiApiKey');
+    expect(returnedKeys).toContain('posEnterCheckoutMode');
     expect(returnedKeys).toContain('lockDate');
     expect(returnedKeys).toContain('arabicRasterMode');
     expect(returnedKeys).toContain('scaleWeightPrefixes');

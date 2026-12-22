@@ -644,5 +644,46 @@ describe('usePOSKeyboardShortcuts hook', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
       expect(onFocusSearch).toHaveBeenCalledTimes(2);
     });
+
+    it('opens CheckoutModal on Enter in two_step mode, executes direct sale in instant mode, and ignores Alt+F4', () => {
+      const handleConfirmSale = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      const enterCheckoutModeRef = { current: 'two_step' as 'two_step' | 'instant' };
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'cash',
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen,
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: handleConfirmSale },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+          enterCheckoutModeRef,
+        })
+      );
+
+      // Alt+F4 must never open CheckoutModal
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', altKey: true }));
+      expect(setIsCheckoutOpen).not.toHaveBeenCalled();
+
+      // In two_step mode, Enter opens CheckoutModal instead of firing instant sale
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(setIsCheckoutOpen).toHaveBeenCalledWith(true);
+      expect(handleConfirmSale).not.toHaveBeenCalled();
+
+      // Switch to instant mode -> Enter fires direct cash sale
+      setIsCheckoutOpen.mockClear();
+      enterCheckoutModeRef.current = 'instant';
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(handleConfirmSale).toHaveBeenCalledTimes(1);
+      expect(setIsCheckoutOpen).not.toHaveBeenCalled();
+    });
   });
 });

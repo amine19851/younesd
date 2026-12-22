@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import POSModule from '../index';
@@ -141,12 +141,13 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    useStore.setState({
+    useStore.setState(prev => ({
       products: [sampleProduct],
       customers: [zeroDebtCustomer, indebtedCustomer],
       heldCarts: [],
       isTrainingMode: false,
-    });
+      settings: { ...prev.settings, posEnterCheckoutMode: 'two_step' },
+    }));
   });
 
   it('keeps default payment mode as cash for walk-in and debt=0 customers, matching click and Enter', async () => {
@@ -185,11 +186,28 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Add item again and verify pressing Enter gives identical cash instant sale
+    // Add item again: in default two_step mode, first Enter opens CheckoutModal pre-filled with 450, second Enter confirms!
     fireEvent.click(within(gridPane).getByText('قهوة إسبريسو'));
     fireEvent.keyDown(document.body, { key: 'Enter' });
     await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect((screen.getByTestId('checkout-cash-input') as HTMLInputElement).value).toBe('450');
+    });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => {
       expect(enqueue).toHaveBeenCalledTimes(2);
+    });
+
+    // When posEnterCheckoutMode is configured to 'instant', single Enter completes cash sale directly
+    act(() => {
+      useStore.setState(prev => ({
+        settings: { ...prev.settings, posEnterCheckoutMode: 'instant' },
+      }));
+    });
+    fireEvent.click(within(gridPane).getByText('قهوة إسبريسو'));
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalledTimes(3);
     });
   });
 

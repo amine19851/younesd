@@ -525,12 +525,15 @@ async function createWindow({ portBlocked = false } = {}) {
     }
   }
 
-  // Support F5 and Ctrl+R for instant hard refresh in Electron
+  // Support Ctrl+R / Cmd+R for instant hard refresh in Electron (F5 is reserved for POS Customer Select)
   if (mainWindow.webContents && typeof mainWindow.webContents.on === 'function') {
     mainWindow.webContents.on('before-input-event', (event, input) => {
       if (
         input.type === 'keyDown' &&
-        ((input.control && input.key.toLowerCase() === 'r') || input.key === 'F5')
+        (input.control || input.meta) &&
+        !input.alt &&
+        typeof input.key === 'string' &&
+        input.key.toLowerCase() === 'r'
       ) {
         event.preventDefault();
         if (typeof mainWindow.webContents.reloadIgnoringCache === 'function') {
