@@ -356,7 +356,7 @@ describe('Wave 3: P2-POS-01 & P2-OFF-01', () => {
     expect(lastCartProps.onClearCustomer).toBe(firstCartProps.onClearCustomer);
   });
 
-  it('activates row virtualization starting at 24 products (not 51) and restores focus to #pos-product-search after modal closes', () => {
+  it('activates row virtualization starting at 24 products (not 51) and returns focus to cart via Cart-First Focus after modal closes', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
       configurable: true,
@@ -407,6 +407,7 @@ describe('Wave 3: P2-POS-01 & P2-OFF-01', () => {
     try {
       const products23 = Array.from({ length: 23 }, (_, i) => makeProduct(i + 1));
       const products24 = Array.from({ length: 24 }, (_, i) => makeProduct(i + 1));
+      const onReturnFocusToCart = vi.fn();
 
       const { rerender } = render(
         <>
@@ -417,6 +418,7 @@ describe('Wave 3: P2-POS-01 & P2-OFF-01', () => {
             cart={[] as CartItem[]}
             onProductSelect={vi.fn()}
             isAnyModalOpen={false}
+            onReturnFocusToCart={onReturnFocusToCart}
           />
         </>
       );
@@ -435,6 +437,7 @@ describe('Wave 3: P2-POS-01 & P2-OFF-01', () => {
             cart={[] as CartItem[]}
             onProductSelect={vi.fn()}
             isAnyModalOpen={true}
+            onReturnFocusToCart={onReturnFocusToCart}
           />
         </>
       );
@@ -456,13 +459,15 @@ describe('Wave 3: P2-POS-01 & P2-OFF-01', () => {
             cart={[] as CartItem[]}
             onProductSelect={vi.fn()}
             isAnyModalOpen={false}
+            onReturnFocusToCart={onReturnFocusToCart}
           />
         </>
       );
 
       const searchInput = document.getElementById('pos-product-search');
       expect(searchInput).not.toBeNull();
-      expect(document.activeElement).toBe(searchInput);
+      expect(document.activeElement).not.toBe(searchInput);
+      expect(onReturnFocusToCart).toHaveBeenCalled();
     } finally {
       rectSpy.mockRestore();
       global.ResizeObserver = originalResizeObserver;

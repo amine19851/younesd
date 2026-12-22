@@ -1,9 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { normalizeAzertyBarcodeChar } from '../shared/utils/normalizeArabic';
 
+/**
+ * Duration (ms) after a confirmed barcode scan during which an empty trailing
+ * Enter key (from CR+LF scanners) is swallowed in capture phase so it cannot
+ * accidentally trigger cart checkout.
+ */
+export const SCAN_TRAILING_ENTER_SWALLOW_MS = 150;
+
 export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = true) => {
   const buffer = useRef('');
   const lastKeyTime = useRef(0);
+  const lastScanAtRef = useRef(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -31,11 +39,20 @@ export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = t
           // It's a fast sequence of characters followed by Enter => Barcode Scanner!
           const scannedCode = buffer.current;
           buffer.current = '';
+          lastScanAtRef.current = now;
 
           // Execute callback
           onScan(scannedCode);
 
           // Stop propagation so the Enter key doesn't trigger anything else
+          e.preventDefault();
+          e.stopPropagation();
+        } else if (
+          lastScanAtRef.current > 0 &&
+          now - lastScanAtRef.current <= SCAN_TRAILING_ENTER_SWALLOW_MS
+        ) {
+          // Layer 1 CR+LF guard: swallow duplicate trailing Enter immediately after a scan
+          lastScanAtRef.current = 0;
           e.preventDefault();
           e.stopPropagation();
         }

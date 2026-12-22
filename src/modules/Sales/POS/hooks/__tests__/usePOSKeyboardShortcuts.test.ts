@@ -535,5 +535,114 @@ describe('usePOSKeyboardShortcuts hook', () => {
 
       expect(handleUpdateQty).not.toHaveBeenCalled();
     });
+
+    it('blocks Enter checkout within 450ms post-scan cooldown (Layer 2 CR+LF guard) and allows after cooldown', () => {
+      const handleConfirmSale = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      const lastBarcodeScanAtRef = { current: 10_000 };
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'cash',
+      };
+
+      const dateSpy = vi.spyOn(Date, 'now').mockReturnValue(10_200);
+      try {
+        renderHook(() =>
+          usePOSKeyboardShortcuts({
+            cartLogicRef: { current: cartLogic as never },
+            activeCartItemIdRef: { current: 'item-1' },
+            isSubmittingRef: { current: false },
+            setIsCheckoutOpen,
+            setIsHoldOpen: vi.fn(),
+            setIsCashflowOpen: vi.fn(),
+            handleConfirmSaleRef: { current: handleConfirmSale },
+            handleHoldSaleRef: { current: vi.fn() },
+            isAnyModalOpen: false,
+            lastBarcodeScanAtRef,
+          })
+        );
+
+        // 200ms after barcode scan -> must be blocked
+        const blockedEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        });
+        window.dispatchEvent(blockedEvent);
+        expect(blockedEvent.defaultPrevented).toBe(true);
+        expect(handleConfirmSale).not.toHaveBeenCalled();
+        expect(setIsCheckoutOpen).not.toHaveBeenCalled();
+
+        // 500ms after barcode scan -> must proceed
+        dateSpy.mockReturnValue(10_500);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(handleConfirmSale).toHaveBeenCalledTimes(1);
+      } finally {
+        dateSpy.mockRestore();
+      }
+    });
+
+    it('ignores French/Algerian AZERTY Digit6 "-" key so 613... scans never decrement cart qty', () => {
+      const handleUpdateQty = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        handleUpdateQty,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      // Digit6 emits '-' on AZERTY keyboards during 613... barcode scans
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '-', code: 'Digit6', bubbles: true })
+      );
+      expect(handleUpdateQty).not.toHaveBeenCalled();
+
+      // Genuine NumpadSubtract still decrements cart qty
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '-', code: 'NumpadSubtract', bubbles: true })
+      );
+      expect(handleUpdateQty).toHaveBeenCalledWith('item-1', 0);
+    });
+
+    it('focuses search input on / (NumpadDivide) outside inputs and on Ctrl+F', () => {
+      const onFocusSearch = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'cash',
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+          onFocusSearch,
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'NumpadDivide' }));
+      expect(onFocusSearch).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
+      expect(onFocusSearch).toHaveBeenCalledTimes(2);
+    });
   });
 });

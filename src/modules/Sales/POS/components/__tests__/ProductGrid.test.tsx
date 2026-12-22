@@ -781,4 +781,46 @@ describe('ProductGrid', () => {
         })) as never);
     }
   });
+
+  /* ─── 27. Cart-First Focus: عدم سرقة التركيز وإرجاعه للسلة عند Esc والنقر والمسح ─── */
+  it('does not auto-focus #pos-product-search on mount and returns focus to cart on Escape, tile click, and barcode scan', () => {
+    const onProductSelect = vi.fn();
+    const onReturnFocusToCart = vi.fn();
+    const onBarcodeScanned = vi.fn();
+    const item = makeProduct({ id: 950, name: 'زيت إيليو', barcode: '613000950' });
+
+    render(
+      <ProductGrid
+        products={[item]}
+        categories={['زيوت']}
+        cart={[]}
+        onProductSelect={onProductSelect}
+        onReturnFocusToCart={onReturnFocusToCart}
+        onBarcodeScanned={onBarcodeScanned}
+      />
+    );
+
+    const searchInput = document.getElementById('pos-product-search') as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+    expect(document.activeElement).not.toBe(searchInput);
+
+    // 1. Typing in search and pressing Escape clears search and returns focus to cart
+    searchInput.focus();
+    fireEvent.change(searchInput, { target: { value: 'زيت' } });
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(searchInput.value).toBe('');
+    expect(onReturnFocusToCart).toHaveBeenCalledTimes(1);
+
+    // 2. Clicking a product tile adds product and returns focus to cart
+    fireEvent.click(screen.getAllByTestId('product-tile')[0]!);
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+    expect(onReturnFocusToCart).toHaveBeenCalledTimes(2);
+
+    // 3. Barcode submission via Enter notifies onBarcodeScanned and returns focus to cart
+    fireEvent.change(searchInput, { target: { value: '613000950' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onProductSelect).toHaveBeenCalledTimes(2);
+    expect(onBarcodeScanned).toHaveBeenCalledTimes(1);
+    expect(onReturnFocusToCart).toHaveBeenCalledTimes(3);
+  });
 });

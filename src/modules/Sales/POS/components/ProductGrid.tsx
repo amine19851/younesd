@@ -148,7 +148,6 @@ const MemoizedProductCard = React.memo(
             else posSounds.playError();
           }
         }}
-        onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
         className={`rounded-2xl border flex flex-col ${cardHeight} cursor-pointer select-none relative group transition-all duration-200 active:scale-[0.97]
         ${
           isFocused
@@ -318,6 +317,8 @@ export interface ProductGridProps {
   isReturnMode?: boolean;
   resetSignal?: number;
   isAnyModalOpen?: boolean;
+  onReturnFocusToCart?: () => void;
+  onBarcodeScanned?: () => void;
 }
 
 export type ProductSortOption = 'default' | 'name-asc' | 'price-asc' | 'price-desc' | 'stock-desc';
@@ -332,6 +333,8 @@ export const ProductGrid = React.memo(
     isReturnMode = false,
     resetSignal,
     isAnyModalOpen = false,
+    onReturnFocusToCart,
+    onBarcodeScanned,
   }: ProductGridProps) => {
     const storeSettings = useStore((state: AppState) => state.settings);
     const negativeStockPolicy = useMemo(
@@ -425,13 +428,23 @@ export const ProductGrid = React.memo(
       }
     };
 
+    const handleTileAdd = React.useCallback(
+      (product: Product, qty: number, isScale: boolean) => {
+        onProductSelect(product, qty, isScale);
+        onReturnFocusToCart?.();
+      },
+      [onProductSelect, onReturnFocusToCart]
+    );
+
     const handleCameraScan = (scannedCode: string) => {
+      onBarcodeScanned?.();
       const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
       if (result) {
         selectResolvedProduct(result);
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
+        onReturnFocusToCart?.();
       } else {
         if (searchInputRef.current) {
           searchInputRef.current.value = scannedCode;
@@ -453,10 +466,10 @@ export const ProductGrid = React.memo(
           typeof document === 'undefined' ||
           !document.querySelector('[role="dialog"], [aria-modal="true"]')
         ) {
-          searchInputRef.current?.focus();
+          onReturnFocusToCart?.();
         }
       }
-    }, [anyGridOrOuterModalOpen]);
+    }, [anyGridOrOuterModalOpen, onReturnFocusToCart]);
 
     const resolveAndSelectBarcode = React.useCallback(
       (scannedCode: string) => {
@@ -466,12 +479,14 @@ export const ProductGrid = React.memo(
         ) {
           return;
         }
+        onBarcodeScanned?.();
         const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
         if (result) {
           selectResolvedProduct(result);
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
+          onReturnFocusToCart?.();
         } else {
           posSounds.playError();
           if (searchInputRef.current) searchInputRef.current.value = '';
@@ -479,6 +494,7 @@ export const ProductGrid = React.memo(
           setFocusedIndex(-1);
           if (!canQuickAdd) {
             notify.warning(`الباركود "${scannedCode}" غير مسجل — إضافة الأصناف متاحة للمدير فقط`);
+            onReturnFocusToCart?.();
             return;
           }
           setQuickAddBarcode(scannedCode);
@@ -487,7 +503,7 @@ export const ProductGrid = React.memo(
         }
       },
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [products, scaleOptions, canQuickAdd]
+      [products, scaleOptions, canQuickAdd, onBarcodeScanned, onReturnFocusToCart]
     );
 
     // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
@@ -559,6 +575,8 @@ export const ProductGrid = React.memo(
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
+          onBarcodeScanned?.();
+          onReturnFocusToCart?.();
           return;
         }
         if (detail.barcode) {
@@ -635,14 +653,15 @@ export const ProductGrid = React.memo(
       if (resetSignal && resetSignal > 0) {
         if (searchInputRef.current) {
           searchInputRef.current.value = '';
-          searchInputRef.current.focus();
         }
         // Intentional: Sync debounced query state on external reset signal
         setDebouncedQuery('');
         setSelectedCategory('الكل');
         setSortBy('default');
+        setFocusedIndex(-1);
+        onReturnFocusToCart?.();
       }
-    }, [resetSignal]);
+    }, [resetSignal, onReturnFocusToCart]);
 
     const getColumnsCount = () => {
       if (gridContainerRef.current && typeof window !== 'undefined') {
@@ -726,21 +745,18 @@ export const ProductGrid = React.memo(
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (focusedIndex >= 0) {
-          // Return focus from grid back to search input without clearing query
-          setFocusedIndex(-1);
-        } else {
-          // If already in search input, clear search query
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
-          setFocusedIndex(-1);
+        if (searchInputRef.current) {
+          searchInputRef.current.value = '';
+          searchInputRef.current.blur();
         }
-        setTimeout(() => searchInputRef.current?.focus(), 10);
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+        onReturnFocusToCart?.();
       } else if (e.key === 'Tab') {
-        // Prevent barcode scanner Tab suffix from stealing focus
+        // Prevent barcode scanner Tab suffix from jumping randomly; return focus to cart
         e.preventDefault();
         e.stopPropagation();
-        setTimeout(() => searchInputRef.current?.focus(), 10);
+        onReturnFocusToCart?.();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
@@ -800,6 +816,8 @@ export const ProductGrid = React.memo(
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
+          onBarcodeScanned?.();
+          onReturnFocusToCart?.();
           return;
         }
 
@@ -830,6 +848,7 @@ export const ProductGrid = React.memo(
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
+          onReturnFocusToCart?.();
           return;
         }
 
@@ -1102,7 +1121,7 @@ export const ProductGrid = React.memo(
               setIsQuickAddOpen(false);
               setQuickAddBarcode('');
               setQuickAddName('');
-              setTimeout(() => searchInputRef.current?.focus(), 100);
+              onReturnFocusToCart?.();
             }}
             onSuccess={createdProduct => {
               onProductSelect(createdProduct, 1, false);
@@ -1112,7 +1131,7 @@ export const ProductGrid = React.memo(
               setIsQuickAddOpen(false);
               setQuickAddBarcode('');
               setQuickAddName('');
-              setTimeout(() => searchInputRef.current?.focus(), 100);
+              onReturnFocusToCart?.();
             }}
           />
         )}
@@ -1122,7 +1141,6 @@ export const ProductGrid = React.memo(
           <div className="relative mb-1.5 flex items-center gap-1.5">
             <div className="relative flex-1">
               <input
-                autoFocus
                 id="pos-product-search"
                 ref={searchInputRef}
                 type="text"
@@ -1130,11 +1148,20 @@ export const ProductGrid = React.memo(
                 onChange={handleInputChange}
                 onKeyDown={handleSearchKeyDown}
                 placeholder="ابحث بالاسم أو امسح الباركود..."
-                className="w-full h-9 pl-4 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
+                className="w-full h-9 pl-12 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
               />
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
                 <Search className="w-3.5 h-3.5" />
               </div>
+              {!debouncedQuery && (
+                <kbd
+                  aria-hidden="true"
+                  title="اضغط / أو Ctrl+F للبحث السريع"
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] font-black text-slate-400 dark:text-slate-500 bg-white/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-700 px-1.5 py-0.5 rounded-md shadow-2xs"
+                >
+                  /
+                </kbd>
+              )}
               {debouncedQuery && (
                 <button
                   onClick={() => {
@@ -1192,7 +1219,6 @@ export const ProductGrid = React.memo(
                 setSelectedCategory('الكل');
                 setDisplayLimit(50);
               }}
-              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
               className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
                 selectedCategory === 'الكل'
                   ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-sm shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
@@ -1229,7 +1255,6 @@ export const ProductGrid = React.memo(
                     setSelectedCategory(category);
                     setDisplayLimit(50);
                   }}
-                  onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
                   className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
                     isSelected
                       ? `bg-gradient-to-r ${bgGradient} text-white shadow-sm border-transparent`
@@ -1302,7 +1327,7 @@ export const ProductGrid = React.memo(
                           product={product}
                           price={product.sellPrice}
                           inCartQty={qtyInCart}
-                          onAdd={onProductSelect}
+                          onAdd={handleTileAdd}
                           onEdit={canQuickEdit ? setEditingProduct : undefined}
                           isFocused={index === focusedIndex}
                           allowNegativeStock={allowNegativeStock}
@@ -1338,7 +1363,7 @@ export const ProductGrid = React.memo(
                     product={product}
                     price={product.sellPrice}
                     inCartQty={qtyInCart}
-                    onAdd={onProductSelect}
+                    onAdd={handleTileAdd}
                     onEdit={canQuickEdit ? setEditingProduct : undefined}
                     isFocused={index === focusedIndex}
                     allowNegativeStock={allowNegativeStock}
