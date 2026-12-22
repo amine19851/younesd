@@ -376,6 +376,7 @@ interface CartPanelProps {
   onToggleExpandCart?: () => void;
   oversoldItems?: CartOversoldItem[];
   requirePinForNegativeStock?: boolean;
+  cartPanelRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = React.memo(
@@ -413,6 +414,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     onToggleExpandCart,
     oversoldItems = [],
     requirePinForNegativeStock = false,
+    cartPanelRef,
   }) => {
     const oversoldByProductId = React.useMemo(() => {
       const map = new Map<string, CartOversoldItem>();
@@ -427,6 +429,25 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     const setDiscountNumpadOpen = setIsDiscountOpen || setLocalDiscountOpen;
     const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
     const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
+    const [isCartFocused, setIsCartFocused] = useState(false);
+    const anyCartSubModalOpen = Boolean(discountNumpadOpen || qtyEditItem || priceEditItem);
+    const prevCartSubModalOpenRef = useRef(anyCartSubModalOpen);
+
+    useEffect(() => {
+      const wasOpen = prevCartSubModalOpenRef.current;
+      prevCartSubModalOpenRef.current = anyCartSubModalOpen;
+      if (wasOpen && !anyCartSubModalOpen) {
+        const restoreFocus = () => {
+          if (
+            typeof document === 'undefined' ||
+            !document.querySelector('[role="dialog"], [aria-modal="true"]')
+          ) {
+            cartPanelRef?.current?.focus({ preventScroll: true });
+          }
+        };
+        restoreFocus();
+      }
+    }, [anyCartSubModalOpen, cartPanelRef]);
     const [cartDensity, setCartDensity] = useState<CartRowDensity>(() => {
       try {
         const saved = localStorage.getItem(CART_DENSITY_STORAGE_KEY);
@@ -570,14 +591,22 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     return (
       <div
         id="cart-panel"
-        tabIndex={0}
+        ref={cartPanelRef}
+        tabIndex={-1}
+        data-cart-focused={isCartFocused ? 'true' : 'false'}
+        onFocus={() => setIsCartFocused(true)}
+        onBlur={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsCartFocused(false);
+          }
+        }}
         onKeyDown={e => {
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
             document.getElementById('pos-product-search')?.focus();
           }
         }}
-        className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none"
+        className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500/35 transition-shadow"
         dir="rtl"
       >
         {/* ── ZONE 1: Top Compact Customer, Mode & Layout Controls (36px) ── */}
@@ -760,7 +789,18 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
         {/* ── ZONE 2: Ultra-Slim Table Header (22px) ─────────────────── */}
         <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
           <div className="w-5 shrink-0 text-center">#</div>
-          <div className="flex-1 min-w-0 pr-1.5">السلعة</div>
+          <div className="flex-1 min-w-0 pr-1.5 flex items-center gap-1.5">
+            <span>السلعة</span>
+            {isCartFocused && (
+              <span
+                data-testid="cart-focus-indicator"
+                className="inline-flex items-center gap-1 text-[9px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-100/90 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/70 px-1.5 py-0.2 rounded-full whitespace-nowrap"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span>جاهز للمسح والدفع</span>
+              </span>
+            )}
+          </div>
           <div className="w-24 sm:w-28 shrink-0 text-center">الكمية</div>
           <div className="w-[74px] sm:w-20 shrink-0 text-left pl-1">المجموع</div>
           <div className="w-7 shrink-0 text-center"></div>

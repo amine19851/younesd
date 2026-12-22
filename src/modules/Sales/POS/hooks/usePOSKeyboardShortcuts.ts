@@ -4,6 +4,12 @@ import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { CartItem } from '../../../../shared/types';
 import type { useCartLogic } from './useCartLogic';
 
+/**
+ * Layer 2 post-scan checkout cooldown (ms): prevents a slow CR+LF barcode
+ * scanner's trailing Enter from triggering cart checkout immediately after scan.
+ */
+export const SCAN_CHECKOUT_COOLDOWN_MS = 450;
+
 interface UsePOSKeyboardShortcutsProps {
   cartLogicRef: MutableRefObject<
     | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
@@ -34,6 +40,8 @@ interface UsePOSKeyboardShortcutsProps {
   onReprintLastReceiptRef?: MutableRefObject<(() => void) | undefined>;
   onOpenCashDrawerRef?: MutableRefObject<(() => void) | undefined>;
   requiresCheckoutModalRef?: MutableRefObject<boolean>;
+  lastBarcodeScanAtRef?: MutableRefObject<number>;
+  onFocusSearch?: () => void;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -55,6 +63,8 @@ export function usePOSKeyboardShortcuts({
   onReprintLastReceiptRef,
   onOpenCashDrawerRef,
   requiresCheckoutModalRef,
+  lastBarcodeScanAtRef,
+  onFocusSearch,
 }: UsePOSKeyboardShortcutsProps) {
   const isAnyModalOpenRef = useRef(isAnyModalOpen);
   useEffect(() => {
@@ -205,11 +215,38 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
+      // ─── 1.5 QUICK SEARCH SHORTCUT (/ or NumpadDivide or Ctrl+F) ──────
+      if (
+        ((e.key === '/' || e.code === 'NumpadDivide') &&
+          !targetInput &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.metaKey) ||
+        ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F'))
+      ) {
+        e.preventDefault();
+        if (onFocusSearch) {
+          onFocusSearch();
+        } else if (typeof document !== 'undefined') {
+          const searchEl = document.getElementById('pos-product-search') as HTMLInputElement | null;
+          searchEl?.focus();
+          searchEl?.select?.();
+        }
+        return;
+      }
+
       // ─── 2. INSTANT ENTER CHECKOUT (سوبرماركت - دفع فوري) ───────────
       if (e.key === 'Enter') {
         // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/search element is focused!
         // Instant Enter checkout is strictly for non-input elements (e.g. cart panel focus or global keypress).
         if (targetInput) {
+          return;
+        }
+
+        // Layer 2 CR+LF cooldown guard: ignore Enter immediately after a barcode scan
+        const lastScanAt = lastBarcodeScanAtRef?.current ?? 0;
+        if (lastScanAt > 0 && Date.now() - lastScanAt < SCAN_CHECKOUT_COOLDOWN_MS) {
+          e.preventDefault();
           return;
         }
 
@@ -281,7 +318,17 @@ export function usePOSKeyboardShortcuts({
       }
 
       // ─── 6. NUMPAD PLUS / MINUS QUANTITY ADJUSTMENT ─────────────────
-      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
+      if (
+        (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey
+      ) {
+        // AZERTY Guard: On French/Algerian AZERTY keyboards, top-row Digit6 emits '-' during
+        // 613... barcode scans. Never let Digit6 decrement cart quantities!
+        if (e.code === 'Digit6' && e.key === '-') {
+          return;
+        }
         if (targetInput) {
           // If in search input, only allow +/- if search input is completely empty (supermarket numpad flow)
           if (isSearchInput) {
@@ -333,6 +380,8 @@ export function usePOSKeyboardShortcuts({
     onReprintLastReceiptRef,
     onOpenCashDrawerRef,
     requiresCheckoutModalRef,
+    lastBarcodeScanAtRef,
+    onFocusSearch,
   ]);
 }
 

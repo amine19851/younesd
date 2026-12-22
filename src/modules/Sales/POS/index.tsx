@@ -185,6 +185,8 @@ export default function POSModule({
   const [activeCartItemId, setActiveCartItemId] = useState<string | null>(null);
   const lastCartItemIdRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
+  const cartPanelRef = useRef<HTMLDivElement | null>(null);
+  const lastBarcodeScanAtRef = useRef<number>(0);
 
   // Sync activeCartItemId with cart changes
   useEffect(() => {
@@ -682,6 +684,56 @@ export default function POSModule({
     !!zReport ||
     showOutboxModal;
 
+  const isAnyModalOpenRef = useRef(isAnyModalOpen);
+  useEffect(() => {
+    isAnyModalOpenRef.current = isAnyModalOpen;
+  }, [isAnyModalOpen]);
+
+  const focusCartPanel = useCallback(() => {
+    if (isAnyModalOpenRef.current) return;
+    if (
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+    ) {
+      return;
+    }
+    cartPanelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const focusSearchInput = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const searchEl = document.getElementById('pos-product-search') as HTMLInputElement | null;
+    searchEl?.focus();
+    searchEl?.select?.();
+  }, []);
+
+  const handleBarcodeScanned = useCallback(() => {
+    lastBarcodeScanAtRef.current = Date.now();
+  }, []);
+
+  // Cart-First Focus lifecycle: focus cart panel on mount, after sale reset, and when modals close
+  useEffect(() => {
+    focusCartPanel();
+  }, [focusCartPanel]);
+
+  useEffect(() => {
+    if (resetSignal > 0) {
+      focusCartPanel();
+    }
+  }, [resetSignal, focusCartPanel]);
+
+  const prevOuterModalOpenRef = useRef(isAnyModalOpen);
+  useEffect(() => {
+    const wasOpen = prevOuterModalOpenRef.current;
+    prevOuterModalOpenRef.current = isAnyModalOpen;
+    if (wasOpen && !isAnyModalOpen) {
+      focusCartPanel();
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => focusCartPanel());
+      }
+    }
+  }, [isAnyModalOpen, focusCartPanel]);
+
   usePOSKeyboardShortcuts({
     cartLogicRef,
     activeCartItemIdRef,
@@ -701,6 +753,8 @@ export default function POSModule({
     onReprintLastReceiptRef: handleReprintLastReceiptRef,
     onOpenCashDrawerRef: handleOpenCashDrawerRef,
     requiresCheckoutModalRef,
+    lastBarcodeScanAtRef,
+    onFocusSearch: focusSearchInput,
   });
 
   const handleOpenCustomerSelect = useCallback(() => {
@@ -1106,6 +1160,7 @@ export default function POSModule({
             onToggleExpandCart={handleToggleExpandCart}
             oversoldItems={oversoldItems}
             requirePinForNegativeStock={negativeStockPolicy.requirePin}
+            cartPanelRef={cartPanelRef}
           />
         </div>
 
@@ -1342,6 +1397,8 @@ export default function POSModule({
               resetSignal={resetSignal}
               cart={cartLogic.cart}
               isAnyModalOpen={isAnyModalOpen}
+              onReturnFocusToCart={focusCartPanel}
+              onBarcodeScanned={handleBarcodeScanned}
             />
           </div>
         </div>
@@ -1367,6 +1424,13 @@ export default function POSModule({
                 F4
               </kbd>
               <span>دفع مفصّل</span>
+            </span>
+            <span className="text-slate-700">|</span>
+            <span className="flex items-center gap-1">
+              <kbd className="bg-slate-800 text-cyan-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
+                /
+              </kbd>
+              <span>بحث سريع</span>
             </span>
             <span className="text-slate-700">|</span>
             <span className="flex items-center gap-1">
