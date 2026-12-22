@@ -1019,9 +1019,16 @@ const CLOSED_PO_STATUSES = [
 
 function stripControlChars(value) {
   if (value === null || value === undefined) return '';
-  return String(value)
-    .replace(/[\u0000-\u001F\u007F\u200B\uFEFF]/g, '')
-    .trim();
+  const str = String(value);
+  let out = '';
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x200b || code === 0xfeff) {
+      continue;
+    }
+    out += str[i];
+  }
+  return out.trim();
 }
 
 router.get('/purchase-orders', mobileDeviceAuthLimiter, (req, res) => {
