@@ -110,6 +110,50 @@ function stripControlChars(raw) {
   return out;
 }
 
+const PLACEHOLDER_PHONE_RE = /^(?:0{1,4}|[-_./\\]+|بدون|لا\s*يوجد|none|null|n\/a)$/i;
+
+function sanitizeImportedPhone(raw) {
+  const cleaned = stripControlChars(raw)
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim();
+  if (!cleaned || PLACEHOLDER_PHONE_RE.test(cleaned)) return '';
+  return cleaned;
+}
+
+function parseServerLocalizedAmount(raw) {
+  if (typeof raw === 'number') {
+    return raw > -0.005 && raw < 0.005 ? 0 : raw;
+  }
+  if (raw === undefined || raw === null || raw === '') return 0;
+  const normalized = String(raw)
+    .replace(/[\u0660-\u0669]/g, ch => String.fromCharCode(ch.charCodeAt(0) - (0x0660 - 0x0030)))
+    .replace(/[\u06f0-\u06f9]/g, ch => String.fromCharCode(ch.charCodeAt(0) - (0x06f0 - 0x0030)))
+    .replace(/\u066b/g, '.')
+    .replace(/\u066c/g, '')
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/دينار\s*جزائري|دينار|د\.?\s*ج/g, '')
+    .replace(/(^|[^a-zA-Z])(dzd|da)(?=[^a-zA-Z]|$)/gi, '$1')
+    .trim()
+    .replace(/\u00a0/g, '')
+    .replace(/\s+/g, '');
+  if (!normalized) return 0;
+  const lastComma = normalized.lastIndexOf(',');
+  const lastDot = normalized.lastIndexOf('.');
+  let num;
+  if (lastComma !== -1 && lastDot !== -1) {
+    num =
+      lastComma > lastDot
+        ? Number(normalized.replace(/\./g, '').replace(',', '.'))
+        : Number(normalized.replace(/,/g, ''));
+  } else if (lastComma !== -1) {
+    num = Number(normalized.replace(',', '.'));
+  } else {
+    num = Number(normalized);
+  }
+  if (!Number.isFinite(num)) return NaN;
+  return num > -0.005 && num < 0.005 ? 0 : num;
+}
+
 function parseImportedAdditionalBarcodes(raw, primaryBarcode = '') {
   const cleanPrimary = stripControlChars(primaryBarcode).trim();
   let parts = [];
@@ -139,6 +183,8 @@ function sanitizeImportMeta(rawMeta) {
       totalRows: null,
       negativeZeroedCount: null,
       mergedMultiBarcodeGroups: null,
+      subDinarZeroedCount: null,
+      excludedPlaceholderCount: null,
     };
   }
   let fileName = null;
@@ -163,6 +209,8 @@ function sanitizeImportMeta(rawMeta) {
     totalRows: parseSafeCount(rawMeta.totalRows),
     negativeZeroedCount: parseSafeCount(rawMeta.negativeZeroedCount),
     mergedMultiBarcodeGroups: parseSafeCount(rawMeta.mergedMultiBarcodeGroups),
+    subDinarZeroedCount: parseSafeCount(rawMeta.subDinarZeroedCount),
+    excludedPlaceholderCount: parseSafeCount(rawMeta.excludedPlaceholderCount),
   };
 }
 
@@ -177,6 +225,13 @@ function buildAuditMetaFields(sanitizedMeta) {
     ...(sanitizedMeta.mergedMultiBarcodeGroups !== null &&
     sanitizedMeta.mergedMultiBarcodeGroups > 0
       ? { mergedMultiBarcodeGroups: sanitizedMeta.mergedMultiBarcodeGroups }
+      : {}),
+    ...(sanitizedMeta.subDinarZeroedCount !== null && sanitizedMeta.subDinarZeroedCount > 0
+      ? { subDinarZeroedCount: sanitizedMeta.subDinarZeroedCount }
+      : {}),
+    ...(sanitizedMeta.excludedPlaceholderCount !== null &&
+    sanitizedMeta.excludedPlaceholderCount > 0
+      ? { excludedPlaceholderCount: sanitizedMeta.excludedPlaceholderCount }
       : {}),
   };
 }
@@ -818,7 +873,7 @@ function executeCustomersImport(
         const c = custs[i] || {};
         const rowNum = c.row || i + 1;
         const cleanName = stripControlChars(c.name).trim();
-        const phone = stripControlChars(c.phone || c.barcode || '').trim();
+        const phone = sanitizeImportedPhone(c.phone || c.barcode || '');
         const cleanAddress = stripControlChars(c.address || '').trim();
         try {
           if (!cleanName) {
@@ -859,8 +914,8 @@ function executeCustomersImport(
 
           const hasExplicitLimit =
             c.creditLimit !== undefined && c.creditLimit !== null && c.creditLimit !== '';
-          const creditLimit = hasExplicitLimit ? Number(c.creditLimit) : 10000;
-          const rawDebt = Number(c.debt ?? c.balance ?? 0);
+          const creditLimit = hasExplicitLimit ? parseServerLocalizedAmount(c.creditLimit) : 10000;
+          const rawDebt = parseServerLocalizedAmount(c.debt ?? c.balance ?? 0);
           if (!Number.isFinite(creditLimit) || creditLimit < 0) {
             skipped++;
             pushImportError(errors, errorDetails, {

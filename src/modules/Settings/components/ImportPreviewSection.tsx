@@ -17,8 +17,12 @@ import {
   DEFAULT_PRODUCT_MIN_STOCK,
   formatImportUnitLabel,
   isFractionalImportUnit,
+  normalizeDebtFloatZeroDust,
   parseAdditionalBarcodesList,
+  sanitizeImportedPhone,
 } from '../utils/importPreviewHelpers';
+import { fromCents, toCents } from '../../../core/financial/money';
+import { parseLocalizedNumber } from '../utils/importFileParser';
 import type {
   EvaluatedPreviewRow,
   ImportEntityType,
@@ -31,14 +35,18 @@ export const PREVIEW_PAGE_SIZE_OPTIONS = [50, 100, 200] as const;
 
 export interface PreviewRowInlineEditPatch {
   name: string;
-  barcode: string;
-  additionalBarcodes: string[];
+  barcode?: string;
+  additionalBarcodes?: string[];
   cost?: number;
-  price: number;
+  price?: number;
   stock?: number;
   warehouseStock?: number;
-  unitType: string;
-  isScale: boolean;
+  unitType?: string;
+  isScale?: boolean;
+  phone?: string;
+  address?: string;
+  debt?: number;
+  creditLimit?: number;
 }
 
 interface InlineEditDraftState {
@@ -50,6 +58,10 @@ interface InlineEditDraftState {
   stock: string;
   warehouseStock: string;
   unitType: string;
+  phone: string;
+  address: string;
+  debt: string;
+  creditLimit: string;
 }
 
 const INLINE_UNIT_OPTIONS: readonly { value: string; label: string }[] = [
@@ -81,6 +93,10 @@ export interface ImportPreviewSectionProps {
   onZeroNegativeStockChange: (nextVal: boolean) => void;
   autoKiloForFractional: boolean;
   onAutoKiloForFractionalChange: (nextVal: boolean) => void;
+  zeroSubDinarDebt?: boolean;
+  onZeroSubDinarDebtChange?: (nextVal: boolean) => void;
+  excludePlaceholderCustomers?: boolean;
+  onExcludePlaceholderCustomersChange?: (nextVal: boolean) => void;
   onDownloadNegativeStockCsv: () => void;
   onUpdatePreviewRow: (targetRow: EvaluatedPreviewRow, patch: PreviewRowInlineEditPatch) => void;
   onGenerateBarcodeForRow: (targetRow: EvaluatedPreviewRow) => string;
@@ -111,6 +127,10 @@ export default function ImportPreviewSection({
   onZeroNegativeStockChange,
   autoKiloForFractional,
   onAutoKiloForFractionalChange,
+  zeroSubDinarDebt = true,
+  onZeroSubDinarDebtChange,
+  excludePlaceholderCustomers = true,
+  onExcludePlaceholderCustomersChange,
   onDownloadNegativeStockCsv,
   onUpdatePreviewRow,
   onGenerateBarcodeForRow,
@@ -144,7 +164,25 @@ export default function ImportPreviewSection({
 
   const startRowDisplay = filteredRows.length === 0 ? 0 : startIdx + 1;
   const endRowDisplay = Math.min(startIdx + pagedRows.length, filteredRows.length);
-  const tableColSpan = activeTab === 'products' ? 11 : 7;
+  const tableColSpan = activeTab === 'products' ? 11 : 8;
+
+  const customerOpeningSummary = useMemo(() => {
+    if (activeTab === 'products') {
+      return { indebtedCount: 0, totalDebtDzd: 0 };
+    }
+    let indebtedCount = 0;
+    let totalDebtCents = 0;
+    for (const r of validEvaluatedRows) {
+      if (r.debt !== undefined && Number.isFinite(r.debt) && r.debt > 0) {
+        indebtedCount++;
+        totalDebtCents += toCents(r.debt);
+      }
+    }
+    return {
+      indebtedCount,
+      totalDebtDzd: fromCents(totalDebtCents),
+    };
+  }, [activeTab, validEvaluatedRows]);
 
   const beginEditRow = (row: EvaluatedPreviewRow) => {
     const resolvedUnit = row.unitType || (row.isScale ? 'kilo' : 'piece');
@@ -158,6 +196,13 @@ export default function ImportPreviewSection({
       stock: row.stock !== undefined ? String(row.stock) : '',
       warehouseStock: row.warehouseStock !== undefined ? String(row.warehouseStock) : '',
       unitType: resolvedUnit,
+      phone: row.phone ?? '',
+      address: row.address ?? '',
+      debt: row.debt !== undefined && Number.isFinite(row.debt) ? String(row.debt) : '',
+      creditLimit:
+        row.creditLimit !== undefined && Number.isFinite(row.creditLimit)
+          ? String(row.creditLimit)
+          : '',
     });
   };
 
@@ -168,6 +213,28 @@ export default function ImportPreviewSection({
 
   const commitEditRow = (row: EvaluatedPreviewRow) => {
     if (!editDraft) return;
+    if (activeTab !== 'products') {
+      const cleanPhone = sanitizeImportedPhone(editDraft.phone);
+      const parsedDebt =
+        editDraft.debt.trim() === ''
+          ? undefined
+          : normalizeDebtFloatZeroDust(parseLocalizedNumber(editDraft.debt));
+      const parsedCreditLimit =
+        editDraft.creditLimit.trim() === ''
+          ? undefined
+          : parseLocalizedNumber(editDraft.creditLimit);
+
+      onUpdatePreviewRow(row, {
+        name: editDraft.name.trim(),
+        phone: cleanPhone,
+        address: editDraft.address.trim(),
+        ...(parsedDebt !== undefined ? { debt: parsedDebt } : {}),
+        ...(parsedCreditLimit !== undefined ? { creditLimit: parsedCreditLimit } : {}),
+      });
+      cancelEditRow();
+      return;
+    }
+
     const cleanBarcode = editDraft.barcode.trim();
     const parsedPrice = Number(editDraft.price);
     const parsedCost = editDraft.cost.trim() === '' ? undefined : Number(editDraft.cost);
@@ -321,6 +388,81 @@ export default function ImportPreviewSection({
         </div>
       )}
 
+      {activeTab === 'customers' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 p-3.5 bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl">
+          <label className="flex items-start gap-2 cursor-pointer select-none">
+            <input
+              id="zeroSubDinarDebtCheckbox"
+              data-testid="zero-subdinar-debt-checkbox"
+              type="checkbox"
+              checked={zeroSubDinarDebt}
+              onChange={e => onZeroSubDinarDebtChange?.(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 shrink-0"
+            />
+            <div className="text-xs">
+              <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                تصفير بقايا السنتيمات الأقل من 1 د.ج
+              </span>
+              {datasetStats.subDinarDebtRowCount > 0 ? (
+                <span
+                  data-testid="subdinar-debt-detected-hint"
+                  className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                >
+                  {datasetStats.subDinarDebtRowCount} صف ببقايا سنتيمات (&lt; 1 د.ج مثل 0.01)
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  تجاهل كسور التقريب الضئيلة (مثل 0.01 د.ج و -0.00 د.ج)
+                </span>
+              )}
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2 cursor-pointer select-none">
+            <input
+              id="excludePlaceholderCustomersCheckbox"
+              data-testid="exclude-placeholder-customers-checkbox"
+              type="checkbox"
+              checked={excludePlaceholderCustomers}
+              onChange={e => onExcludePlaceholderCustomersChange?.(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 dark:border-slate-600 shrink-0"
+            />
+            <div className="text-xs">
+              <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                استثناء زبون الطاولة الافتراضي (VENTE COMPTOIR)
+              </span>
+              {datasetStats.placeholderCustomerRowCount > 0 ? (
+                <span
+                  data-testid="placeholder-customers-detected-hint"
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  {excludePlaceholderCustomers
+                    ? `تم استثناء ${datasetStats.placeholderCustomerRowCount} حساب افتراضي`
+                    : `يوجد ${datasetStats.placeholderCustomerRowCount} حساب افتراضي مضمّن`}
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  منع استيراد حسابات الطاولة العامة المكررة من البرامج القديمة
+                </span>
+              )}
+            </div>
+          </label>
+
+          <div
+            data-testid="customers-opening-debt-summary"
+            className="flex flex-col justify-center rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+          >
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+              إجمالي الديون الافتتاحية الصالحة:
+            </span>
+            <span className="font-black text-indigo-700 dark:text-indigo-300 font-mono">
+              {customerOpeningSummary.totalDebtDzd.toLocaleString('en-US')} د.ج (
+              {customerOpeningSummary.indebtedCount} زبون مدين)
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
         <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
@@ -413,7 +555,7 @@ export default function ImportPreviewSection({
                   </>
                 )}
                 <th className="px-4 py-3">الحالة</th>
-                {activeTab === 'products' && <th className="px-4 py-3">إجراء</th>}
+                <th className="px-4 py-3">إجراء</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -430,7 +572,7 @@ export default function ImportPreviewSection({
                 </tr>
               ) : (
                 pagedRows.map((row, idx) => {
-                  const isEditingThisRow = activeTab === 'products' && editingRowNumber === row.row;
+                  const isEditingThisRow = editingRowNumber === row.row;
                   const effectiveCost = row.cost ?? 0;
                   const effectiveShopStock = row.stock ?? 0;
                   const effectiveWarehouseStock = row.warehouseStock ?? 0;
@@ -482,7 +624,7 @@ export default function ImportPreviewSection({
                         )}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
-                        {isEditingThisRow && editDraft ? (
+                        {isEditingThisRow && editDraft && activeTab === 'products' ? (
                           <div className="space-y-1.5 min-w-[170px]">
                             <div className="flex items-center gap-1">
                               <input
@@ -524,6 +666,19 @@ export default function ImportPreviewSection({
                               className="w-full px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                             />
                           </div>
+                        ) : isEditingThisRow && editDraft && activeTab !== 'products' ? (
+                          <input
+                            type="text"
+                            aria-label="تعديل رقم الهاتف"
+                            data-testid={`inline-edit-phone-${row.row}`}
+                            value={editDraft.phone}
+                            onChange={e =>
+                              setEditDraft(prev =>
+                                prev ? { ...prev, phone: e.target.value } : prev
+                              )
+                            }
+                            className="w-full min-w-[120px] px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
                         ) : activeTab === 'products' ? (
                           <div className="space-y-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -746,31 +901,91 @@ export default function ImportPreviewSection({
                       ) : (
                         <>
                           <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                            {row.address || '-'}
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="text"
+                                aria-label="تعديل العنوان"
+                                data-testid={`inline-edit-address-${row.row}`}
+                                value={editDraft.address}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, address: e.target.value } : prev
+                                  )
+                                }
+                                className="w-full min-w-[120px] px-2 py-1 text-xs rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              row.address || '-'
+                            )}
                           </td>
                           <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                            <div className="flex items-center gap-1.5">
-                              <span>{row.debt !== undefined ? `${row.debt} د.ج` : '0 د.ج'}</span>
-                              {row.debt === undefined && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل الدين الافتتاحي"
+                                data-testid={`inline-edit-debt-${row.row}`}
+                                value={editDraft.debt}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, debt: e.target.value } : prev
+                                  )
+                                }
+                                className="w-24 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {row.debt !== undefined && Number.isFinite(row.debt)
+                                    ? `${row.debt} د.ج`
+                                    : row.debt !== undefined
+                                      ? 'غير صالح'
+                                      : '0 د.ج'}
                                 </span>
-                              )}
-                            </div>
+                                {row.debt === undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
+                                )}
+                                {row.subDinarDebtZeroed && row.originalDebt !== undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300">
+                                    الأصل: {row.originalDebt}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
-                            <div className="flex items-center gap-1.5">
-                              <span>
-                                {row.creditLimit !== undefined
-                                  ? `${row.creditLimit} د.ج`
-                                  : `${DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
-                              </span>
-                              {row.creditLimit === undefined && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                                  افتراضي
+                            {isEditingThisRow && editDraft ? (
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label="تعديل سقف الائتمان"
+                                data-testid={`inline-edit-credit-limit-${row.row}`}
+                                value={editDraft.creditLimit}
+                                onChange={e =>
+                                  setEditDraft(prev =>
+                                    prev ? { ...prev, creditLimit: e.target.value } : prev
+                                  )
+                                }
+                                className="w-24 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {row.creditLimit !== undefined && Number.isFinite(row.creditLimit)
+                                    ? `${row.creditLimit} د.ج`
+                                    : row.creditLimit !== undefined
+                                      ? 'غير صالح'
+                                      : `${DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
                                 </span>
-                              )}
-                            </div>
+                                {row.creditLimit === undefined && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                    افتراضي
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </>
                       )}
@@ -787,43 +1002,41 @@ export default function ImportPreviewSection({
                           </div>
                         )}
                       </td>
-                      {activeTab === 'products' && (
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          {isEditingThisRow ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                data-testid={`save-preview-row-btn-${row.row}`}
-                                onClick={() => commitEditRow(row)}
-                                title="حفظ التعديل"
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
-                              >
-                                <Check className="w-3 h-3" />
-                                حفظ
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`cancel-preview-row-btn-${row.row}`}
-                                onClick={cancelEditRow}
-                                title="إلغاء التعديل"
-                                className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ) : (
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {isEditingThisRow ? (
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              data-testid={`edit-preview-row-btn-${row.row}`}
-                              onClick={() => beginEditRow(row)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold"
+                              data-testid={`save-preview-row-btn-${row.row}`}
+                              onClick={() => commitEditRow(row)}
+                              title="حفظ التعديل"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
                             >
-                              <Pencil className="w-3 h-3" />
-                              تعديل
+                              <Check className="w-3 h-3" />
+                              حفظ
                             </button>
-                          )}
-                        </td>
-                      )}
+                            <button
+                              type="button"
+                              data-testid={`cancel-preview-row-btn-${row.row}`}
+                              onClick={cancelEditRow}
+                              title="إلغاء التعديل"
+                              className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`edit-preview-row-btn-${row.row}`}
+                            onClick={() => beginEditRow(row)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            تعديل
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })

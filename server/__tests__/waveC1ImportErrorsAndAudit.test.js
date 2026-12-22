@@ -155,4 +155,60 @@ describe('Wave C1: Structured errorDetails, Idempotent Replay Snapshot & Audit M
     expect(auditDetails.fileSha256).toBeUndefined();
     expect(auditDetails.totalRows).toBe(2);
   });
+
+  it('normalizes legacy -0.00 float residue, DZD currency strings, and placeholder "0" phones without duplicate errors while rejecting true negative debt', async () => {
+    const batchId = 'WC1-CUST-LEGACY-DZ';
+    const res = await request(app)
+      .post('/api/import/customers')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', '1')
+      .set('Idempotency-Key', `${batchId}:chunk:0`)
+      .send({
+        importBatchId: batchId,
+        importMeta: {
+          fileName: 'shop_customers.xlsx',
+          totalRows: 4,
+          subDinarZeroedCount: 2,
+          excludedPlaceholderCount: 1,
+        },
+        customers: [
+          { row: 2, name: 'زبون صفر سالب عائم', phone: '0', debt: -0.0001 },
+          { row: 3, name: 'زبون عملة نصية وهاتف وهمي ثان', phone: '0', debt: '6,920.00 دج' },
+          { row: 4, name: 'زبون نص صفر سالب', phone: '-', debt: 'دج -0.00' },
+          { row: 5, name: 'زبون دين سالب حقيقي', phone: '', debt: 'دج -150.00' },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.imported).toBe(3);
+    expect(res.body.skipped).toBe(1);
+    expect(res.body.errorDetails).toEqual([
+      {
+        row: 5,
+        code: 'NEGATIVE_DEBT',
+        message: 'مبلغ الدين لا يمكن أن يكون سالباً',
+        name: 'زبون دين سالب حقيقي',
+      },
+    ]);
+
+    const importedRows = db
+      .prepare(
+        'SELECT name, phone, currentDebtCents FROM customers WHERE import_batch_id = ? ORDER BY id ASC'
+      )
+      .all(batchId);
+    expect(importedRows).toEqual([
+      { name: 'زبون صفر سالب عائم', phone: '', currentDebtCents: 0 },
+      { name: 'زبون عملة نصية وهاتف وهمي ثان', phone: '', currentDebtCents: 692000 },
+      { name: 'زبون نص صفر سالب', phone: '', currentDebtCents: 0 },
+    ]);
+
+    const auditRow = db
+      .prepare(
+        "SELECT details FROM audit_logs WHERE action = 'IMPORT_CUSTOMERS' AND details LIKE ? ORDER BY id DESC LIMIT 1"
+      )
+      .get(`%${batchId}%`);
+    const auditDetails = JSON.parse(auditRow.details);
+    expect(auditDetails.subDinarZeroedCount).toBe(2);
+    expect(auditDetails.excludedPlaceholderCount).toBe(1);
+  });
 });

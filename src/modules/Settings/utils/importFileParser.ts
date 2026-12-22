@@ -6,10 +6,13 @@ import {
 } from '../../../shared/utils/csvParser';
 import {
   isFractionalImportUnit,
+  isPlaceholderCustomerName,
+  normalizeDebtFloatZeroDust,
   normalizeImportSalePriceDinars,
   normalizeImportUnitType,
   parseAdditionalBarcodesList,
   parseImportBooleanFlag,
+  sanitizeImportedPhone,
   stripImportControlChars,
 } from './importPreviewHelpers';
 import { toCents } from '../../../core/financial/money';
@@ -74,7 +77,9 @@ export interface EvaluatedPreviewRow extends PreviewRow {
   sourceRowNumbers?: number[];
   originalStock?: number;
   originalWarehouseStock?: number;
+  originalDebt?: number;
   negativeStockZeroed?: boolean;
+  subDinarDebtZeroed?: boolean;
   fractionalUnitAutoDetected?: boolean;
   effectivePrice: number;
 }
@@ -84,6 +89,8 @@ export interface PreviewTransformOptions {
   mergeMultiBarcode?: boolean;
   zeroNegativeStock?: boolean;
   autoKiloForFractional?: boolean;
+  zeroSubDinarDebt?: boolean;
+  excludePlaceholderCustomers?: boolean;
   existingBarcodeSet?: ReadonlySet<string>;
   existingPhoneSet?: ReadonlySet<string>;
 }
@@ -96,6 +103,8 @@ export interface PreviewDatasetStats {
   negativeStockRowCount: number;
   fractionalNonScaleRowCount: number;
   smallPriceRoundTo5Count: number;
+  subDinarDebtRowCount: number;
+  placeholderCustomerRowCount: number;
 }
 
 export interface EvaluatedPreviewDataset {
@@ -350,12 +359,22 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
       'name',
       'اسم',
       'الاسم',
+      'الإسم',
+      'اللقب',
+      'لقب',
+      'الاسم واللقب',
       'اسم الزبون',
+      'الزبون',
+      'زبون',
+      'اسم العميل',
       'العميل',
       'client',
       'nom',
       'nom client',
       'customer',
+      'full name',
+      'fullname',
+      'raison sociale',
     ],
     isText: true,
   },
@@ -369,7 +388,12 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
       'رقم الهاتف',
       'الهاتف',
       'الجوال',
+      'رقم الجوال',
       'الموبايل',
+      'نقال',
+      'النقال',
+      'رقم النقال',
+      'هاتف الزبون',
       'tel',
       'tél',
       'telephone',
@@ -383,7 +407,20 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
     field: 'address',
     labelAr: 'العنوان',
     required: false,
-    aliases: ['address', 'عنوان', 'العنوان', 'adresse', 'ville', 'city', 'wilaya'],
+    aliases: [
+      'address',
+      'عنوان',
+      'العنوان',
+      'الولاية',
+      'البلدية',
+      'الحي',
+      'المنطقة',
+      'موقع',
+      'adresse',
+      'ville',
+      'city',
+      'wilaya',
+    ],
     isText: true,
   },
   {
@@ -392,15 +429,29 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
     required: false,
     aliases: [
       'debt',
+      'الدين الحالي',
+      'الرصيد الحالي',
+      'كريدي',
+      'الكريدي',
+      'الدين الافتتاحي',
+      'الرصيد الافتتاحي',
+      'الدين الاولي',
+      'الدين الأولي',
       'دين',
       'الدين',
-      'الدين الافتتاحي',
       'الرصيد',
-      'الرصيد الافتتاحي',
+      'رصيد',
+      'الباقي',
+      'باقي',
       'dette',
+      'solde actuel',
       'solde',
       'creance',
       'créance',
+      'crédit',
+      'credit client',
+      'balance',
+      'opening balance',
     ],
     isText: false,
   },
@@ -413,6 +464,8 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
       'سقف الائتمان',
       'حد الائتمان',
       'الحد الائتماني',
+      'سقف الكريدي',
+      'سقف الدين',
       'plafond',
       'credit',
       'limite credit',
@@ -513,25 +566,33 @@ function normalizeUnicodeNumberChars(input: string): string {
 }
 
 export function parseLocalizedNumber(raw: unknown): number {
-  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'number') {
+    return Object.is(raw, -0) ? 0 : raw;
+  }
   const s = normalizeUnicodeNumberChars(String(raw ?? ''))
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/دينار\s*جزائري|دينار|د\.?\s*ج/g, '')
+    .replace(/(^|[^a-zA-Z])(dzd|da)(?=[^a-zA-Z]|$)/gi, '$1')
     .trim()
     .replace(/\u00a0/g, '')
     .replace(/\s+/g, '');
   if (!s) return NaN;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
+  let parsed: number;
   if (lastComma !== -1 && lastDot !== -1) {
     // Whichever separator appears last is decimal; the other is thousands separator
     if (lastComma > lastDot) {
-      return Number(s.replace(/\./g, '').replace(',', '.'));
+      parsed = Number(s.replace(/\./g, '').replace(',', '.'));
+    } else {
+      parsed = Number(s.replace(/,/g, ''));
     }
-    return Number(s.replace(/,/g, ''));
+  } else if (lastComma !== -1) {
+    parsed = Number(s.replace(',', '.'));
+  } else {
+    parsed = Number(s);
   }
-  if (lastComma !== -1) {
-    return Number(s.replace(',', '.'));
-  }
-  return Number(s);
+  return Object.is(parsed, -0) ? 0 : parsed;
 }
 
 function formatExcelCellForImport(
@@ -996,17 +1057,18 @@ export function parseRawImportRows(
     const name = stripImportControlChars(
       resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
     ).trim();
-    const phone = stripImportControlChars(
+    const phone = sanitizeImportedPhone(
       resolveFieldValue(row, descriptorMap, 'phone', columnMapping) ?? ''
-    ).trim();
+    );
     const address = stripImportControlChars(
       resolveFieldValue(row, descriptorMap, 'address', columnMapping) ?? ''
     ).trim();
     const rawDebt = resolveFieldValue(row, descriptorMap, 'debt', columnMapping);
-    const debt =
+    const parsedDebt =
       rawDebt !== undefined && String(rawDebt).trim() !== ''
         ? parseLocalizedNumber(rawDebt)
         : undefined;
+    const debt = parsedDebt !== undefined ? normalizeDebtFloatZeroDust(parsedDebt) : undefined;
     const rawCredit = resolveFieldValue(row, descriptorMap, 'creditLimit', columnMapping);
     const creditLimit =
       rawCredit !== undefined && String(rawCredit).trim() !== ''
@@ -1020,8 +1082,8 @@ export function parseRawImportRows(
       price: 0,
       phone,
       address,
-      ...(debt !== undefined && Number.isFinite(debt) ? { debt } : {}),
-      ...(creditLimit !== undefined && Number.isFinite(creditLimit) ? { creditLimit } : {}),
+      ...(debt !== undefined ? { debt } : {}),
+      ...(creditLimit !== undefined ? { creditLimit } : {}),
       status: 'valid',
     };
 
@@ -1160,20 +1222,74 @@ export function evaluatePreviewDataset(
     negativeStockRowCount: 0,
     fractionalNonScaleRowCount: 0,
     smallPriceRoundTo5Count: 0,
+    subDinarDebtRowCount: 0,
+    placeholderCustomerRowCount: 0,
   };
 
   if (activeTab !== 'products') {
+    const zeroSubDinarDebt = Boolean(options.zeroSubDinarDebt);
+    const excludePlaceholderCustomers = Boolean(options.excludePlaceholderCustomers);
+    let placeholderCustomerRowCount = 0;
+    let subDinarDebtRowCount = 0;
     const seenPhones = new Set<string>();
-    const customerRows: EvaluatedPreviewRow[] = previewData.map(row => {
-      const validation = validateCustomerRow(row, seenPhones, options.existingPhoneSet);
-      return {
-        ...row,
+    const customerRows: EvaluatedPreviewRow[] = [];
+
+    for (const raw of previewData) {
+      const cleanName = stripImportControlChars(raw.name).trim();
+      const cleanPhone = sanitizeImportedPhone(raw.phone ?? '');
+      const cleanAddress = stripImportControlChars(raw.address ?? '').trim();
+      const normalizedDebt =
+        raw.debt !== undefined ? normalizeDebtFloatZeroDust(raw.debt) : undefined;
+
+      const isPlaceholder = isPlaceholderCustomerName(cleanName);
+      if (isPlaceholder) {
+        placeholderCustomerRowCount++;
+        if (excludePlaceholderCustomers) {
+          continue;
+        }
+      }
+
+      const hasSubDinarDebt =
+        normalizedDebt !== undefined &&
+        Number.isFinite(normalizedDebt) &&
+        normalizedDebt > 0 &&
+        normalizedDebt < 1;
+      if (hasSubDinarDebt) {
+        subDinarDebtRowCount++;
+      }
+
+      const nextDebt = zeroSubDinarDebt && hasSubDinarDebt ? 0 : normalizedDebt;
+      const subDinarDebtZeroed = Boolean(zeroSubDinarDebt && hasSubDinarDebt);
+
+      const candidateRow: EvaluatedPreviewRow = {
+        ...raw,
+        name: cleanName,
+        barcode: cleanPhone,
+        phone: cleanPhone,
+        address: cleanAddress,
+        ...(nextDebt !== undefined ? { debt: nextDebt } : {}),
+        ...(hasSubDinarDebt ? { originalDebt: normalizedDebt } : {}),
+        ...(subDinarDebtZeroed ? { subDinarDebtZeroed: true } : {}),
+        effectivePrice: raw.price,
+      };
+
+      const validation = validateCustomerRow(candidateRow, seenPhones, options.existingPhoneSet);
+      customerRows.push({
+        ...candidateRow,
         status: validation.isValid ? 'valid' : 'error',
         error: validation.error,
-        effectivePrice: row.price,
-      };
-    });
-    return { rows: customerRows, stats: emptyStats, negativeRowsRaw: [] };
+      });
+    }
+
+    return {
+      rows: customerRows,
+      stats: {
+        ...emptyStats,
+        subDinarDebtRowCount,
+        placeholderCustomerRowCount,
+      },
+      negativeRowsRaw: [],
+    };
   }
 
   const mergeMultiBarcode = Boolean(options.mergeMultiBarcode);
@@ -1340,6 +1456,8 @@ export function evaluatePreviewDataset(
       negativeStockRowCount,
       fractionalNonScaleRowCount,
       smallPriceRoundTo5Count,
+      subDinarDebtRowCount: 0,
+      placeholderCustomerRowCount: 0,
     },
     negativeRowsRaw,
   };
