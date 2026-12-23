@@ -20,6 +20,7 @@ import {
   MAX_ZOOM,
   ZOOM_STEP,
   type GridDensity,
+  type GridColumnsOption,
 } from '../../../shared/utils/displaySettings';
 import { useStore } from '../../../store/useStore';
 import { notify } from '../../../shared/notify';
@@ -172,7 +173,8 @@ export default function DisplaySettings() {
               <Keyboard className="w-4 h-4 text-slate-400 shrink-0" />
               <span>
                 اختصارات سريعة: <strong>Ctrl + +</strong> للتكبير | <strong>Ctrl + -</strong>{' '}
-                للتصغير | <strong>Ctrl + 0</strong> لإعادة الضبط | <strong>F11</strong> لملء الشاشة
+                للتصغير | <strong>Ctrl + 0</strong> لإعادة الضبط | <strong>Ctrl + F11</strong> لملء
+                الشاشة (<strong>F11</strong> داخل البيع لفتح الدرج)
               </span>
             </div>
             <button
@@ -343,8 +345,62 @@ export default function DisplaySettings() {
           })}
         </div>
 
-        {/* Space Savers Toggles */}
+        {/* Space Savers & Layout Toggles */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <div>
+              <span className="text-sm font-bold text-slate-800 dark:text-slate-100 block">
+                عدد أعمدة شبكة المنتجات في نقطة البيع
+              </span>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                الافتراضي التلقائي يعرض 3 أعمدة على الشاشات العادية وعمودين على الشاشات الضيقة.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'auto' as GridColumnsOption, label: 'تلقائي (3)' },
+                  { id: 2 as GridColumnsOption, label: '2 أعمدة' },
+                  { id: 3 as GridColumnsOption, label: '3 أعمدة' },
+                  { id: 4 as GridColumnsOption, label: '4 أعمدة' },
+                ] as const
+              ).map(opt => (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  data-testid={`grid-cols-${String(opt.id)}`}
+                  onClick={() => updateConfig({ gridColumns: opt.id })}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                    config.gridColumns === opt.id
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="toggle-giant-total-banner"
+              checked={config.showGiantTotalBanner}
+              onChange={e => updateConfig({ showGiantTotalBanner: e.target.checked })}
+              className="mt-0.5 w-5 h-5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                إظهار شاشة المجموع العملاقة أعلى شبكة المنتجات
+              </span>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                تعرض المبلغ الإجمالي بخط رقمي بارز (68px) في الجانب الأيسر، وإلغاؤها يعيد سطر
+                المجموع المصغّر داخل السلة لتوفير مساحة إضافية للمنتجات.
+              </p>
+            </div>
+          </label>
+
           <label className="flex items-start gap-3 cursor-pointer">
             <input
               type="checkbox"

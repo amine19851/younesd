@@ -72,6 +72,7 @@ import type { Supplier } from '../../../data/procurementTypes';
 import { ClockDisplay } from './components/PosHeaderClock';
 import { computeCustomerDebtAfterPayment, isCustomer } from './utils/posCustomerMath';
 import { usePosShiftHandlers } from './hooks/usePosShiftHandlers';
+import { useDisplaySettings } from '../../../shared/utils/displaySettings';
 
 export default function POSModule({
   allowNegativeStock,
@@ -111,6 +112,8 @@ export default function POSModule({
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const currentUser = useStore(state => state.currentUser);
   const storeSettings = useStore((state: AppState) => state.settings);
+  const { config: displayConfig } = useDisplaySettings();
+  const showGiantTotalBanner = displayConfig.showGiantTotalBanner !== false;
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
@@ -695,6 +698,15 @@ export default function POSModule({
     handleOpenCashDrawerRef.current = handleOpenCashDrawer;
   }, [handleOpenCashDrawer]);
 
+  // Wire CommandPalette's custom 'open-cash-drawer' event to the active POS drawer handler
+  useEffect(() => {
+    const onDrawerEvent = () => {
+      void handleOpenCashDrawerRef.current();
+    };
+    window.addEventListener('open-cash-drawer', onDrawerEvent);
+    return () => window.removeEventListener('open-cash-drawer', onDrawerEvent);
+  }, []);
+
   const isAnyModalOpen =
     isCheckoutOpen ||
     isCustomerModalOpen ||
@@ -1189,7 +1201,8 @@ export default function POSModule({
             oversoldItems={oversoldItems}
             requirePinForNegativeStock={negativeStockPolicy.requirePin}
             cartPanelRef={cartPanelRef}
-            hideTotalStrip={true}
+            hideTotalStrip={showGiantTotalBanner}
+            enterCheckoutMode={posEnterCheckoutMode}
           />
         </div>
 
@@ -1417,16 +1430,18 @@ export default function POSModule({
           )}
 
           {/* ── شاشة المجموع الكلي العملاقة (Studio Left-Pane Obsidian-Emerald 68px) ── */}
-          <PosGiantTotalBanner
-            cart={cartLogic.cart}
-            total={cartLogic.total}
-            globalDiscount={cartLogic.globalDiscount}
-            promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
-            taxPolicy={taxPolicy}
-            isReturnMode={cartLogic.isReturnMode}
-            lastTouchedItem={lastTouchedItem}
-            lastTouchedPulseKey={lastTouchedPulseKey}
-          />
+          {showGiantTotalBanner && (
+            <PosGiantTotalBanner
+              cart={cartLogic.cart}
+              total={cartLogic.total}
+              globalDiscount={cartLogic.globalDiscount}
+              promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
+              taxPolicy={taxPolicy}
+              isReturnMode={cartLogic.isReturnMode}
+              lastTouchedItem={lastTouchedItem}
+              lastTouchedPulseKey={lastTouchedPulseKey}
+            />
+          )}
 
           {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
           <div
