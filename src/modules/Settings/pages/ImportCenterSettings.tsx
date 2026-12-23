@@ -9,6 +9,7 @@ import {
   Package,
   Truck,
   Download,
+  Image as ImageIcon,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -53,6 +54,7 @@ import ImportPreviewSection, {
   type PreviewRowInlineEditPatch,
   type PreviewStatusFilter,
 } from '../components/ImportPreviewSection';
+import BulkImageImportTab from '../components/BulkImageImportTab';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_DISPLAYED_IMPORT_ERRORS = 100;
@@ -88,7 +90,10 @@ export default function ImportCenterSettings() {
   const settingsRoundTo5 = useStore(state => state.settings?.importRoundTo5);
   const saveSettings = useStore(state => state.saveSettings);
   const isAdmin = (currentUser?.role?.name || '').toLowerCase() === 'admin';
-  const [activeTab, setActiveTab] = useState<'products' | 'customers' | 'suppliers'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'customers' | 'suppliers' | 'images'>(
+    'products'
+  );
+  const entityTab: ImportEntityType = activeTab === 'images' ? 'products' : activeTab;
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingLabel, setProcessingLabel] = useState<string>('');
@@ -118,6 +123,10 @@ export default function ImportCenterSettings() {
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [reportErrorEntries, setReportErrorEntries] = useState<ImportReportErrorEntry[]>([]);
+  const [postImportSkippedPreview, setPostImportSkippedPreview] = useState<{
+    entity: ImportEntityType;
+    entries: ImportReportErrorEntry[];
+  } | null>(null);
   const [offlineErrorMessage, setOfflineErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileSha256Ref = useRef<{
@@ -168,7 +177,7 @@ export default function ImportCenterSettings() {
 
   const evaluatedDataset = useMemo<EvaluatedPreviewDataset>(
     () =>
-      evaluatePreviewDataset(previewData, activeTab as ImportEntityType, {
+      evaluatePreviewDataset(previewData, entityTab, {
         roundTo5,
         mergeMultiBarcode,
         zeroNegativeStock,
@@ -180,7 +189,7 @@ export default function ImportCenterSettings() {
         existingSupplierNameSet,
       }),
     [
-      activeTab,
+      entityTab,
       autoKiloForFractional,
       excludePlaceholderCustomers,
       existingBarcodeSet,
@@ -258,7 +267,7 @@ export default function ImportCenterSettings() {
       const parsed = await parseImportFileAsync({
         file: selected,
         kind,
-        activeTab,
+        activeTab: entityTab,
         sheetName: requestedSheet,
         existingBarcodes,
         existingPhones,
@@ -327,6 +336,7 @@ export default function ImportCenterSettings() {
 
     setImportErrors([]);
     setReportErrorEntries([]);
+    setPostImportSkippedPreview(null);
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     setImportProgress(null);
@@ -372,6 +382,7 @@ export default function ImportCenterSettings() {
     setExcludePlaceholderCustomers(true);
     setImportErrors([]);
     setReportErrorEntries([]);
+    setPostImportSkippedPreview(null);
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     await runParseForFile(file, 'excel', nextSheet);
@@ -392,6 +403,7 @@ export default function ImportCenterSettings() {
     setColumnMapping(nextMapping);
     setImportErrors([]);
     setReportErrorEntries([]);
+    setPostImportSkippedPreview(null);
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     await runParseForFile(file, getFileKind(file), selectedSheet || undefined, nextMapping);
@@ -403,6 +415,7 @@ export default function ImportCenterSettings() {
     setColumnMapping({ ...autoColumnMapping });
     setImportErrors([]);
     setReportErrorEntries([]);
+    setPostImportSkippedPreview(null);
     setOfflineErrorMessage(null);
     setImportBatchId(createImportBatchId());
     await runParseForFile(file, getFileKind(file), selectedSheet || undefined);
@@ -526,6 +539,7 @@ export default function ImportCenterSettings() {
     setProcessingLabel('');
     setImportErrors([]);
     setReportErrorEntries([]);
+    setPostImportSkippedPreview(null);
     setOfflineErrorMessage(null);
 
     let totalImported = 0;
@@ -536,7 +550,10 @@ export default function ImportCenterSettings() {
     const serverErrorEntries: ImportReportErrorEntry[] = [];
     const chunks = chunkItems(validRows, IMPORT_CHUNK_SIZE);
     const submittedRowsByNumber = new Map<number, ImportReportErrorEntry>(
-      validRows.map(r => [r.row, toImportReportErrorEntry(r, activeTab, 'server')])
+      validRows.map(r => [r.row, toImportReportErrorEntry(r, entityTab, 'server')])
+    );
+    const skippedPreviewEntriesForPostImport = invalidEvaluatedRows.map(r =>
+      toImportReportErrorEntry(r, entityTab, 'preview', 'PREVIEW_VALIDATION_ERROR')
     );
 
     try {
@@ -707,7 +724,7 @@ export default function ImportCenterSettings() {
             serverErrors.push(...data.errors.map(e => String(e)));
           }
           const normalizedChunkErrors = normalizeServerImportErrors(
-            activeTab,
+            entityTab,
             data.errorDetails,
             data.errors,
             submittedRowsByNumber
@@ -764,6 +781,14 @@ export default function ImportCenterSettings() {
       await refreshStoreAfterImport();
 
       handleCancel();
+      if (skippedPreviewEntriesForPostImport.length > 0) {
+        setPostImportSkippedPreview({
+          entity: entityTab,
+          entries: skippedPreviewEntriesForPostImport,
+        });
+      } else {
+        setPostImportSkippedPreview(null);
+      }
       if (serverErrors.length > 0) {
         setImportErrors(serverErrors);
         setReportErrorEntries(serverErrorEntries);
@@ -797,6 +822,7 @@ export default function ImportCenterSettings() {
     targetRow: EvaluatedPreviewRow,
     patch: PreviewRowInlineEditPatch
   ) => {
+    setImportBatchId(createImportBatchId());
     const targetRowNums = targetRow.sourceRowNumbers?.length
       ? targetRow.sourceRowNumbers
       : [targetRow.row];
@@ -845,6 +871,7 @@ export default function ImportCenterSettings() {
   };
 
   const handleGenerateBarcodeForRow = (targetRow: EvaluatedPreviewRow): string => {
+    setImportBatchId(createImportBatchId());
     const usedBarcodes = new Set<string>(existingBarcodeSet);
     for (const r of previewData) {
       if (r.barcode) usedBarcodes.add(r.barcode);
@@ -881,10 +908,14 @@ export default function ImportCenterSettings() {
     return generated;
   };
 
-  const downloadErrorsCsv = (entries: ImportReportErrorEntry[], filenameSuffix: string) => {
+  const downloadErrorsCsv = (
+    entries: ImportReportErrorEntry[],
+    filenameSuffix: string,
+    targetEntity: ImportEntityType = entityTab
+  ) => {
     if (entries.length === 0) return;
-    const csvContent = buildImportErrorsCsv(activeTab, entries);
-    const filename = `superpos_${activeTab}_errors_${filenameSuffix}.csv`;
+    const csvContent = buildImportErrorsCsv(targetEntity, entries);
+    const filename = `superpos_${targetEntity}_errors_${filenameSuffix}.csv`;
     triggerCsvDownload(csvContent, filename);
     toast.success(`تم تنزيل تقرير الأخطاء (${entries.length} صف)`);
   };
@@ -947,7 +978,7 @@ export default function ImportCenterSettings() {
         </p>
       </div>
 
-      <div className="flex gap-4 mb-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
         <button
           type="button"
           disabled={isProcessing || isSubmitting}
@@ -956,18 +987,19 @@ export default function ImportCenterSettings() {
             setActiveTab('products');
             setImportErrors([]);
             setReportErrorEntries([]);
+            setPostImportSkippedPreview(null);
             handleCancel();
           }}
-          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
+          className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
             activeTab === 'products'
               ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Package
-            className={`w-8 h-8 mb-2 ${activeTab === 'products' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
+            className={`w-7 h-7 mb-2 ${activeTab === 'products' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
           />
-          <span className="font-bold">استيراد المنتجات</span>
+          <span className="font-bold text-sm">استيراد المنتجات</span>
         </button>
         <button
           type="button"
@@ -977,18 +1009,19 @@ export default function ImportCenterSettings() {
             setActiveTab('customers');
             setImportErrors([]);
             setReportErrorEntries([]);
+            setPostImportSkippedPreview(null);
             handleCancel();
           }}
-          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
+          className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
             activeTab === 'customers'
               ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Users
-            className={`w-8 h-8 mb-2 ${activeTab === 'customers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
+            className={`w-7 h-7 mb-2 ${activeTab === 'customers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
           />
-          <span className="font-bold">استيراد الزبائن</span>
+          <span className="font-bold text-sm">استيراد الزبائن</span>
         </button>
         <button
           type="button"
@@ -998,340 +1031,423 @@ export default function ImportCenterSettings() {
             setActiveTab('suppliers');
             setImportErrors([]);
             setReportErrorEntries([]);
+            setPostImportSkippedPreview(null);
             handleCancel();
           }}
-          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
+          className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
             activeTab === 'suppliers'
               ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Truck
-            className={`w-8 h-8 mb-2 ${activeTab === 'suppliers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
+            className={`w-7 h-7 mb-2 ${activeTab === 'suppliers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
           />
-          <span className="font-bold">استيراد الموردين</span>
+          <span className="font-bold text-sm">استيراد الموردين</span>
+        </button>
+        <button
+          type="button"
+          data-testid="import-tab-images-btn"
+          disabled={isProcessing || isSubmitting}
+          onClick={() => {
+            if (activeTab === 'images' || isProcessing || isSubmitting) return;
+            setActiveTab('images');
+            setImportErrors([]);
+            setReportErrorEntries([]);
+            setPostImportSkippedPreview(null);
+            handleCancel();
+          }}
+          className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
+            activeTab === 'images'
+              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <ImageIcon
+            className={`w-7 h-7 mb-2 ${activeTab === 'images' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
+          />
+          <span className="font-bold text-sm">صور المنتجات</span>
         </button>
       </div>
 
-      {/* Official XLSX & CSV Sample Template Bar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-6">
-        <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>
-            تجهيز البيانات: حمّل النموذج الرسمي بصيغة Excel (.xlsx) أو CSV المتوافق مع العربية
-            (UTF-8).
-          </span>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <button
-            type="button"
-            data-testid={`download-${activeTab}-xlsx-template-btn`}
-            disabled={isDownloadingXlsxTemplate}
-            onClick={() => void handleDownloadXlsxTemplate(activeTab)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0 disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            تحميل نموذج Excel (.xlsx)
-          </button>
-          <button
-            type="button"
-            data-testid={`download-${activeTab}-template-btn`}
-            onClick={() => downloadTemplate(activeTab)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            تحميل نموذج CSV{' '}
-            {activeTab === 'products'
-              ? 'المنتجات'
-              : activeTab === 'suppliers'
-                ? 'الموردين'
-                : 'الزبائن'}
-          </button>
-        </div>
-      </div>
-
-      {!file ? (
-        <div
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-          className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <div className="w-16 h-16 bg-white dark:bg-slate-900 rounded-full flex items-center justify-center shadow-sm mb-4">
-            <UploadCloud className="w-8 h-8 text-indigo-500" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-1">
-            اسحب وأفلت ملف Excel أو CSV هنا
-          </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
-            أو انقر لاختيار ملف (.xlsx, .xls, .csv) من جهازك. الحد الأقصى لحجم الملف هو 10MB.
-          </p>
-          <button
-            type="button"
-            className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors"
-          >
-            استعراض الملفات
-          </button>
-          <input
-            type="file"
-            accept=".csv, .xlsx, .xls"
-            className="hidden"
-            ref={fileInputRef}
-            onChange={handleFileChange}
-          />
-        </div>
+      {activeTab === 'images' ? (
+        <BulkImageImportTab />
       ) : (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between gap-3 flex-wrap p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
-            <div className="flex items-center gap-3">
-              <FileSpreadsheet className="w-8 h-8 text-emerald-500" />
-              <div>
-                <p className="font-bold text-slate-800 dark:text-slate-100">{file.name}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {(file.size / 1024).toFixed(2)} KB
-                </p>
-              </div>
+        <>
+          {/* Official XLSX & CSV Sample Template Bar */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-6">
+            <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                تجهيز البيانات: حمّل النموذج الرسمي بصيغة Excel (.xlsx) أو CSV المتوافق مع العربية
+                (UTF-8).
+              </span>
             </div>
-            <div className="flex items-center gap-3 flex-wrap">
-              {sheetNames.length > 1 && (
-                <div
-                  data-testid="import-sheet-selector"
-                  className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5"
-                >
-                  <label
-                    htmlFor="importSheetSelect"
-                    className="text-xs font-bold text-slate-600 dark:text-slate-300"
-                  >
-                    ورقة العمل ({sheetNames.length} أوراق):
-                  </label>
-                  <select
-                    id="importSheetSelect"
-                    data-testid="import-sheet-select"
-                    value={selectedSheet}
-                    disabled={isProcessing}
-                    onChange={e => void handleSheetChange(e.target.value)}
-                    className="text-xs font-bold text-slate-800 dark:text-slate-100 bg-transparent focus:outline-none disabled:opacity-50"
-                  >
-                    {sheetNames.map(sheet => (
-                      <option key={sheet} value={sheet}>
-                        {sheet}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <button
-                onClick={handleCancel}
-                disabled={isProcessing}
-                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors disabled:opacity-40"
+                type="button"
+                data-testid={`download-${entityTab}-xlsx-template-btn`}
+                disabled={isDownloadingXlsxTemplate}
+                onClick={() => void handleDownloadXlsxTemplate(entityTab)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0 disabled:opacity-50"
               >
-                <X className="w-5 h-5" />
+                <Download className="w-3.5 h-3.5" />
+                تحميل نموذج Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                data-testid={`download-${entityTab}-template-btn`}
+                onClick={() => downloadTemplate(entityTab)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                تحميل نموذج CSV{' '}
+                {entityTab === 'products'
+                  ? 'المنتجات'
+                  : entityTab === 'suppliers'
+                    ? 'الموردين'
+                    : 'الزبائن'}
               </button>
             </div>
           </div>
 
-          <ImportColumnMapper
-            activeTab={activeTab}
-            detectedHeaders={detectedHeaders}
-            columnMapping={columnMapping}
-            autoColumnMapping={autoColumnMapping}
-            expandedOverride={columnMapperExpandedOverride}
-            onToggleExpanded={setColumnMapperExpandedOverride}
-            isProcessing={isSubmitting}
-            onMappingChange={(field, nextHeaderKey) =>
-              void handleColumnMappingChange(field, nextHeaderKey)
-            }
-            onResetMapping={() => void handleResetColumnMapping()}
-          />
-
-          {isProcessing ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
-              <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
-              <p className="font-medium text-sm">
-                {processingLabel
-                  ? processingLabel
-                  : importProgress
-                    ? `جاري استيراد الدفعة ${importProgress.currentChunk} من ${importProgress.totalChunks} (${importProgress.processedRows} / ${importProgress.totalRows} صف)...`
-                    : 'جاري قراءة الملف وتحليل البيانات...'}
+          {!file ? (
+            <div
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+              className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <div className="w-16 h-16 bg-white dark:bg-slate-900 rounded-full flex items-center justify-center shadow-sm mb-4">
+                <UploadCloud className="w-8 h-8 text-indigo-500" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-1">
+                اسحب وأفلت ملف Excel أو CSV هنا
+              </h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                أو انقر لاختيار ملف (.xlsx, .xls, .csv) من جهازك. الحد الأقصى لحجم الملف هو 10MB.
               </p>
-              {importProgress && importProgress.totalRows > 0 && (
-                <div className="w-full max-w-md mt-3">
-                  <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full bg-indigo-600 transition-all duration-200"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (importProgress.currentChunk / importProgress.totalChunks) * 100
-                          )
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <ImportPreviewSection
-              activeTab={activeTab}
-              evaluatedPreviewData={evaluatedPreviewData}
-              validEvaluatedRows={validEvaluatedRows}
-              invalidEvaluatedRows={invalidEvaluatedRows}
-              previewWarnings={previewWarnings}
-              datasetStats={evaluatedDataset.stats}
-              roundTo5={roundTo5}
-              onRoundTo5Change={nextVal => {
-                setRoundTo5Override(nextVal);
-                setCurrentPage(1);
-                if (typeof saveSettings === 'function') {
-                  void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(() => {});
-                }
-              }}
-              mergeMultiBarcode={mergeMultiBarcode}
-              onMergeMultiBarcodeChange={nextVal => {
-                setMergeMultiBarcode(nextVal);
-                setCurrentPage(1);
-              }}
-              zeroNegativeStock={zeroNegativeStock}
-              onZeroNegativeStockChange={nextVal => {
-                setZeroNegativeStock(nextVal);
-                setCurrentPage(1);
-              }}
-              autoKiloForFractional={autoKiloForFractional}
-              onAutoKiloForFractionalChange={nextVal => {
-                setAutoKiloForFractional(nextVal);
-                setCurrentPage(1);
-              }}
-              zeroSubDinarDebt={zeroSubDinarDebt}
-              onZeroSubDinarDebtChange={nextVal => {
-                setZeroSubDinarDebt(nextVal);
-                setCurrentPage(1);
-              }}
-              excludePlaceholderCustomers={excludePlaceholderCustomers}
-              onExcludePlaceholderCustomersChange={nextVal => {
-                setExcludePlaceholderCustomers(nextVal);
-                setCurrentPage(1);
-              }}
-              onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}
-              onUpdatePreviewRow={handleUpdatePreviewRow}
-              onGenerateBarcodeForRow={handleGenerateBarcodeForRow}
-              statusFilter={statusFilter}
-              onStatusFilterChange={nextFilter => {
-                setStatusFilter(nextFilter);
-                setCurrentPage(1);
-              }}
-              pageSize={pageSize}
-              onPageSizeChange={nextSize => {
-                setPageSize(nextSize);
-                setCurrentPage(1);
-              }}
-              currentPage={currentPage}
-              onPageChange={setCurrentPage}
-              onDownloadPreviewErrors={() =>
-                downloadErrorsCsv(
-                  invalidEvaluatedRows.map(r =>
-                    toImportReportErrorEntry(r, activeTab, 'preview', 'PREVIEW_VALIDATION_ERROR')
-                  ),
-                  'preview'
-                )
-              }
-              isAdmin={isAdmin}
-              backupBeforeImport={backupBeforeImport}
-              onBackupBeforeImportChange={setBackupBeforeImport}
-            />
-          )}
-
-          <div className="flex gap-3 justify-end pt-4">
-            <button
-              type="button"
-              onClick={handleCancel}
-              disabled={isProcessing}
-              className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
-            >
-              إلغاء
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmImport}
-              disabled={isProcessing || validEvaluatedRows.length === 0}
-              className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-50"
-            >
-              تأكيد الاستيراد
-            </button>
-          </div>
-        </div>
-      )}
-
-      {offlineErrorMessage && (
-        <div
-          role="alert"
-          data-testid="import-offline-alert"
-          className="mt-6 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200"
-        >
-          <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="flex-1 space-y-1">
-            <p className="font-bold text-sm text-amber-950 dark:text-amber-100">
-              انقطاع الاتصال بالخادم
-            </p>
-            <p>{offlineErrorMessage}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setOfflineErrorMessage(null)}
-            className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline shrink-0"
-          >
-            إخفاء
-          </button>
-        </div>
-      )}
-
-      {importErrors.length > 0 && (
-        <div className="mt-6 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-            <h4 className="font-bold text-rose-800 dark:text-rose-300 text-sm flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-              تفاصيل الصفوف التي تعذر استيرادها ({importErrors.length})
-            </h4>
-            <div className="flex items-center gap-3">
-              {reportErrorEntries.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="download-import-errors-csv-btn"
-                  onClick={() => downloadErrorsCsv(reportErrorEntries, 'server')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  تنزيل تقرير الأخطاء (CSV)
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => {
-                  setImportErrors([]);
-                  setReportErrorEntries([]);
-                }}
-                className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
+                className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors"
+              >
+                استعراض الملفات
+              </button>
+              <input
+                type="file"
+                accept=".csv, .xlsx, .xls"
+                className="hidden"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+              />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between gap-3 flex-wrap p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
+                <div className="flex items-center gap-3">
+                  <FileSpreadsheet className="w-8 h-8 text-emerald-500" />
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">{file.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {(file.size / 1024).toFixed(2)} KB
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 flex-wrap">
+                  {sheetNames.length > 1 && (
+                    <div
+                      data-testid="import-sheet-selector"
+                      className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5"
+                    >
+                      <label
+                        htmlFor="importSheetSelect"
+                        className="text-xs font-bold text-slate-600 dark:text-slate-300"
+                      >
+                        ورقة العمل ({sheetNames.length} أوراق):
+                      </label>
+                      <select
+                        id="importSheetSelect"
+                        data-testid="import-sheet-select"
+                        value={selectedSheet}
+                        disabled={isProcessing}
+                        onChange={e => void handleSheetChange(e.target.value)}
+                        className="text-xs font-bold text-slate-800 dark:text-slate-100 bg-transparent focus:outline-none disabled:opacity-50"
+                      >
+                        {sheetNames.map(sheet => (
+                          <option key={sheet} value={sheet}>
+                            {sheet}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <button
+                    onClick={handleCancel}
+                    disabled={isProcessing}
+                    className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors disabled:opacity-40"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <ImportColumnMapper
+                activeTab={entityTab}
+                detectedHeaders={detectedHeaders}
+                columnMapping={columnMapping}
+                autoColumnMapping={autoColumnMapping}
+                expandedOverride={columnMapperExpandedOverride}
+                onToggleExpanded={setColumnMapperExpandedOverride}
+                isProcessing={isSubmitting}
+                onMappingChange={(field, nextHeaderKey) =>
+                  void handleColumnMappingChange(field, nextHeaderKey)
+                }
+                onResetMapping={() => void handleResetColumnMapping()}
+              />
+
+              {isProcessing ? (
+                <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
+                  <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
+                  <p className="font-medium text-sm">
+                    {processingLabel
+                      ? processingLabel
+                      : importProgress
+                        ? `جاري استيراد الدفعة ${importProgress.currentChunk} من ${importProgress.totalChunks} (${importProgress.processedRows} / ${importProgress.totalRows} صف)...`
+                        : 'جاري قراءة الملف وتحليل البيانات...'}
+                  </p>
+                  {importProgress && importProgress.totalRows > 0 && (
+                    <div className="w-full max-w-md mt-3">
+                      <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-600 transition-all duration-200"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (importProgress.currentChunk / importProgress.totalChunks) * 100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <ImportPreviewSection
+                  activeTab={entityTab}
+                  evaluatedPreviewData={evaluatedPreviewData}
+                  validEvaluatedRows={validEvaluatedRows}
+                  invalidEvaluatedRows={invalidEvaluatedRows}
+                  previewWarnings={previewWarnings}
+                  datasetStats={evaluatedDataset.stats}
+                  roundTo5={roundTo5}
+                  onRoundTo5Change={nextVal => {
+                    setRoundTo5Override(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                    if (typeof saveSettings === 'function') {
+                      void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(
+                        () => {}
+                      );
+                    }
+                  }}
+                  mergeMultiBarcode={mergeMultiBarcode}
+                  onMergeMultiBarcodeChange={nextVal => {
+                    setMergeMultiBarcode(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                  }}
+                  zeroNegativeStock={zeroNegativeStock}
+                  onZeroNegativeStockChange={nextVal => {
+                    setZeroNegativeStock(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                  }}
+                  autoKiloForFractional={autoKiloForFractional}
+                  onAutoKiloForFractionalChange={nextVal => {
+                    setAutoKiloForFractional(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                  }}
+                  zeroSubDinarDebt={zeroSubDinarDebt}
+                  onZeroSubDinarDebtChange={nextVal => {
+                    setZeroSubDinarDebt(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                  }}
+                  excludePlaceholderCustomers={excludePlaceholderCustomers}
+                  onExcludePlaceholderCustomersChange={nextVal => {
+                    setExcludePlaceholderCustomers(nextVal);
+                    setImportBatchId(createImportBatchId());
+                    setCurrentPage(1);
+                  }}
+                  onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}
+                  onUpdatePreviewRow={handleUpdatePreviewRow}
+                  onGenerateBarcodeForRow={handleGenerateBarcodeForRow}
+                  statusFilter={statusFilter}
+                  onStatusFilterChange={nextFilter => {
+                    setStatusFilter(nextFilter);
+                    setCurrentPage(1);
+                  }}
+                  pageSize={pageSize}
+                  onPageSizeChange={nextSize => {
+                    setPageSize(nextSize);
+                    setCurrentPage(1);
+                  }}
+                  currentPage={currentPage}
+                  onPageChange={setCurrentPage}
+                  onDownloadPreviewErrors={() =>
+                    downloadErrorsCsv(
+                      invalidEvaluatedRows.map(r =>
+                        toImportReportErrorEntry(
+                          r,
+                          entityTab,
+                          'preview',
+                          'PREVIEW_VALIDATION_ERROR'
+                        )
+                      ),
+                      'preview'
+                    )
+                  }
+                  isAdmin={isAdmin}
+                  backupBeforeImport={backupBeforeImport}
+                  onBackupBeforeImportChange={setBackupBeforeImport}
+                />
+              )}
+
+              <div className="flex gap-3 justify-end pt-4">
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  disabled={isProcessing}
+                  className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmImport}
+                  disabled={isProcessing || validEvaluatedRows.length === 0}
+                  className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-50"
+                >
+                  تأكيد الاستيراد
+                </button>
+              </div>
+            </div>
+          )}
+
+          {offlineErrorMessage && (
+            <div
+              role="alert"
+              data-testid="import-offline-alert"
+              className="mt-6 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-1">
+                <p className="font-bold text-sm text-amber-950 dark:text-amber-100">
+                  انقطاع الاتصال بالخادم
+                </p>
+                <p>{offlineErrorMessage}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfflineErrorMessage(null)}
+                className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline shrink-0"
               >
                 إخفاء
               </button>
             </div>
-          </div>
-          <ul className="list-disc list-inside text-xs text-rose-700 dark:text-rose-300 space-y-1 max-h-40 overflow-y-auto">
-            {importErrors.slice(0, MAX_DISPLAYED_IMPORT_ERRORS).map((errMsg, index) => (
-              <li key={index}>{errMsg}</li>
-            ))}
-          </ul>
-          {importErrors.length > MAX_DISPLAYED_IMPORT_ERRORS && (
-            <p
-              data-testid="import-errors-truncated-notice"
-              className="mt-2 text-xs font-bold text-rose-800 dark:text-rose-200"
-            >
-              يتم عرض أول {MAX_DISPLAYED_IMPORT_ERRORS} خطأ فقط — استخدم زر «تنزيل تقرير الأخطاء
-              (CSV)» لمراجعة جميع الأخطاء ({importErrors.length}).
-            </p>
           )}
-        </div>
+
+          {postImportSkippedPreview && postImportSkippedPreview.entries.length > 0 && (
+            <div
+              data-testid="post-import-skipped-preview-banner"
+              className="mt-6 border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap text-xs"
+            >
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  تم استثناء{' '}
+                  <span className="font-bold">{postImportSkippedPreview.entries.length}</span> صف
+                  غير صالح من المعاينة قبل الرفع — يمكنك تنزيلها الآن لمراجعتها لاحقاً.
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  data-testid="download-post-import-skipped-csv-btn"
+                  onClick={() =>
+                    downloadErrorsCsv(
+                      postImportSkippedPreview.entries,
+                      'skipped-preview',
+                      postImportSkippedPreview.entity
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  تنزيل الصفوف المستثناة (CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPostImportSkippedPreview(null)}
+                  className="font-bold text-amber-700 dark:text-amber-300 hover:underline"
+                >
+                  إخفاء
+                </button>
+              </div>
+            </div>
+          )}
+
+          {importErrors.length > 0 && (
+            <div className="mt-6 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                <h4 className="font-bold text-rose-800 dark:text-rose-300 text-sm flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                  تفاصيل الصفوف التي تعذر استيرادها ({importErrors.length})
+                </h4>
+                <div className="flex items-center gap-3">
+                  {reportErrorEntries.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="download-import-errors-csv-btn"
+                      onClick={() => downloadErrorsCsv(reportErrorEntries, 'server')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      تنزيل تقرير الأخطاء (CSV)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportErrors([]);
+                      setReportErrorEntries([]);
+                    }}
+                    className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
+                  >
+                    إخفاء
+                  </button>
+                </div>
+              </div>
+              <ul className="list-disc list-inside text-xs text-rose-700 dark:text-rose-300 space-y-1 max-h-40 overflow-y-auto">
+                {importErrors.slice(0, MAX_DISPLAYED_IMPORT_ERRORS).map((errMsg, index) => (
+                  <li key={index}>{errMsg}</li>
+                ))}
+              </ul>
+              {importErrors.length > MAX_DISPLAYED_IMPORT_ERRORS && (
+                <p
+                  data-testid="import-errors-truncated-notice"
+                  className="mt-2 text-xs font-bold text-rose-800 dark:text-rose-200"
+                >
+                  يتم عرض أول {MAX_DISPLAYED_IMPORT_ERRORS} خطأ فقط — استخدم زر «تنزيل تقرير الأخطاء
+                  (CSV)» لمراجعة جميع الأخطاء ({importErrors.length}).
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

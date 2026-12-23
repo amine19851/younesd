@@ -686,10 +686,17 @@ function consumeApprovedRestorePath(filePath) {
   approvedRestorePaths.delete(path.resolve(filePath));
 }
 
+const SECURITY_LOG_MAX_BYTES = 5 * 1024 * 1024;
+
 function appendDesktopSecurityEvent(eventType, details = {}) {
   try {
     const logPath = path.join(app.getPath('userData'), 'security-events.log');
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    if (fs.existsSync(logPath) && fs.statSync(logPath).size >= SECURITY_LOG_MAX_BYTES) {
+      const rotated = `${logPath}.1`;
+      if (fs.existsSync(rotated)) fs.unlinkSync(rotated);
+      fs.renameSync(logPath, rotated);
+    }
     const entry = JSON.stringify({
       ts: new Date().toISOString(),
       event: eventType,
@@ -956,6 +963,22 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       version: app.getVersion(),
       reason: 'ELECTRON_UPDATER_NOT_INSTALLED',
     };
+  });
+
+  ipcMain.handle('system:open-logs-folder', async event => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error('Unauthorized IPC sender');
+    }
+    await requireAdminIpcSession(event, 'system:open-logs-folder');
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    if (shell && typeof shell.openPath === 'function') {
+      const openErr = await shell.openPath(logDir);
+      if (openErr) {
+        return { success: false, path: logDir, error: openErr };
+      }
+    }
+    return { success: true, path: logDir };
   });
 }
 

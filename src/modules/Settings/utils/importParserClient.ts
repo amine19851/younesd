@@ -75,6 +75,9 @@ async function buildPayload(options: ParseImportFileOptions): Promise<ParseImpor
     sheetName: options.sheetName,
     existingBarcodes: options.existingBarcodes,
     existingPhones: options.existingPhones,
+    ...(options.existingSupplierNames
+      ? { existingSupplierNames: options.existingSupplierNames }
+      : {}),
     ...(options.columnMapping ? { columnMapping: options.columnMapping } : {}),
   };
 }

@@ -45,8 +45,16 @@ if (typeof window !== 'undefined') {
   );
 }
 
+export async function getRecentDiagnostics() {
+  try {
+    return await db.diagnostics_log.orderBy('ts').reverse().toArray();
+  } catch {
+    return [];
+  }
+}
+
 export async function exportDiagnostics() {
-  const rows = await db.diagnostics_log.orderBy('ts').reverse().toArray();
+  const rows = await getRecentDiagnostics();
   const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
