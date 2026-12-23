@@ -23,7 +23,7 @@
     "defaultBranch": "main",
     "mainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
     "mainShaMeasuredAt": "2026-12-23T13:49:00Z",
-    "localMainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
+    "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
     "currentLocalMainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
     "localMainMeasuredAt": "2026-12-23T13:49:00Z",
     "mainSyncNote": "Synced on home machine after PR #457 (M-P5, a1af4d84) with public GitHub Actions CI active and green across all 4 workflows.",
