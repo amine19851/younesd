@@ -133,23 +133,20 @@ export const ReportFilterBar = ({
               </button>
             )}
 
-            {/* AI tab hidden per REPORTS-FIX-1 (hide UI only; do not delete code) */}
-            {import.meta.env.VITE_SHOW_AI_REPORTS === 'true' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('ai')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
-                  activeTab === 'ai'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-purple-700 dark:text-purple-300 hover:bg-purple-100/60 dark:hover:bg-purple-950/50'
-                }`}
-              >
-                <Sparkles
-                  className={`w-3.5 h-3.5 ${activeTab === 'ai' ? 'text-white' : 'text-purple-400'}`}
-                />
-                <span>التحليلات الذكية (AI)</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                activeTab === 'ai'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'text-purple-700 dark:text-purple-300 hover:bg-purple-100/60 dark:hover:bg-purple-950/50'
+              }`}
+            >
+              <Sparkles
+                className={`w-3.5 h-3.5 ${activeTab === 'ai' ? 'text-white' : 'text-purple-500 dark:text-purple-400'}`}
+              />
+              <span>التحليلات الذكية (AI)</span>
+            </button>
           </nav>
         ) : title ? (
           <div>

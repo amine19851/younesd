@@ -87,7 +87,18 @@ const aiLimiter = rateLimit({
 
 app.use('/api', globalLimiter);
 app.use(
-  ['/api/ai', '/api/ocr', '/api/phone/ocr', '/api/voice-command', '/api/predictive-restock'],
+  [
+    '/api/ai',
+    '/api/ocr',
+    '/api/phone/ocr',
+    '/api/phone/analytics',
+    '/api/voice-command',
+    '/api/predictive-restock',
+    '/api/settings/test-gemini',
+    '/api/products/bulk-auto-categorize',
+    '/api/fetch-temp-image',
+    '/api/products/bulk-auto-fetch-images',
+  ],
   aiLimiter
 );
 const { uploadsDir } = require('./config/paths');
@@ -317,7 +328,7 @@ const { db } = require('./db');
     { key: 'autoBackupLocal', value: 'true' },
     {
       key: 'geminiPrompt',
-      value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',
+      value: '',
     },
     { key: 'storeFooter', value: 'شكراً لزيارتكم!' },
   ];

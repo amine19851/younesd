@@ -906,7 +906,7 @@ const SUPPLIER_INVOICE_RESPONSE_SCHEMA = {
 /**
  * Scans a supplier invoice or delivery note (Bon de Livraison) using Gemini Vision API.
  */
-async function scanSupplierInvoice({ image, images, mimeType, customApiKey, signal }) {
+async function scanSupplierInvoice({ image, images, mimeType, supplierId, customApiKey, signal }) {
   const prompt = `You are an expert OCR accountant specialized in Algerian commercial invoices and delivery notes (Facture / Bon de Livraison). Extract the invoice details from the image.
 Return a strict JSON object with this exact structure:
 {
@@ -961,15 +961,21 @@ Return ONLY valid JSON. Nothing else.`;
   const matchedSupplier = parsedData.meta?.supplierName
     ? matchSupplier(parsedData.meta.supplierName)
     : null;
+  const effectiveSupplierId =
+    supplierId !== undefined && supplierId !== null && String(supplierId).trim() !== ''
+      ? String(supplierId).trim()
+      : matchedSupplier?.id || '';
 
   const enrichedResult = enrichItemsAndValidateMath(parsedData.products, parsedData.meta, {
-    supplierId: matchedSupplier?.id || '',
+    supplierId: effectiveSupplierId,
   });
 
   if (matchedSupplier) {
     enrichedResult.meta.matchedSupplier = matchedSupplier;
+  }
+  if (effectiveSupplierId && enrichedResult.meta?.invoiceNumber) {
     const dupInvoice = checkDuplicateSupplierInvoice(
-      matchedSupplier.id,
+      effectiveSupplierId,
       enrichedResult.meta?.invoiceNumber
     );
     if (dupInvoice) {
@@ -1015,6 +1021,8 @@ async function scanSupplierInvoiceText({ text, customApiKey, signal }) {
     responseSchema: SUPPLIER_INVOICE_RESPONSE_SCHEMA,
     customApiKey,
     preferredModel: typeof getGeminiModelName === 'function' ? getGeminiModelName() : undefined,
+    taskProfile: 'ocr_single',
+    temperature: 0.1,
     signal,
     trackQuota: true,
     failureMessage: 'فشل تحليل النص عبر الذكاء الاصطناعي.',

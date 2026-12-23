@@ -43,9 +43,12 @@ function listUncategorizedProducts(targetDb = defaultDb) {
     .all();
 }
 
+const ALLOWED_STANDARD_CATEGORY_SET = new Set(ALLOWED_STANDARD_CATEGORIES);
+
 function sanitizeCategoryLabel(raw) {
   const clean = typeof raw === 'string' ? raw.trim().slice(0, 64) : '';
-  return clean;
+  if (!clean) return '';
+  return ALLOWED_STANDARD_CATEGORY_SET.has(clean) ? clean : '';
 }
 
 async function runBulkAutoCategorize({
@@ -127,7 +130,7 @@ async function runBulkAutoCategorize({
             type: 'object',
             properties: {
               id: { type: 'number' },
-              category: { type: 'string' },
+              category: { type: 'string', enum: ALLOWED_STANDARD_CATEGORIES },
             },
             required: ['id', 'category'],
           },

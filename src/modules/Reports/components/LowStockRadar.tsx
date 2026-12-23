@@ -2,10 +2,40 @@ import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Card } from '../../../shared/components/ui/Card';
-import { AlertTriangle, PackageCheck, Printer, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  PackageCheck,
+  Printer,
+  RefreshCw,
+  Sparkles,
+  ShoppingBag,
+  TrendingDown,
+  Loader2,
+} from 'lucide-react';
 import type { LowStockItem } from '../../../schemas/reports';
 import { num } from '../../../shared/utils/format';
 import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
+import { apiFetch } from '../../../api/client';
+import { useStore } from '../../../store/useStore';
+import { notify } from '../../../shared/notify';
+
+interface RestockRecommendation {
+  productId: number | string;
+  productName: string;
+  currentStock?: number;
+  minStock?: number;
+  dailyVelocity?: number;
+  daysOfCover?: number | null;
+  recommendedQty: number;
+  reason?: string;
+}
+
+interface RestockApiResponse {
+  success: boolean;
+  source?: 'ai' | 'local';
+  recommendations?: RestockRecommendation[];
+  error?: string;
+}
 
 interface LowStockRadarProps {
   items: LowStockItem[];
@@ -19,6 +49,72 @@ const LOW_STOCK_ROW_HEIGHT = 58;
 export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRadarProps) {
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [isPrintMounted, setIsPrintMounted] = useState(false);
+  const [restockItems, setRestockItems] = useState<RestockRecommendation[]>([]);
+  const [restockSource, setRestockSource] = useState<'ai' | 'local' | null>(null);
+  const [restockLoading, setRestockLoading] = useState(false);
+  const [restockError, setRestockError] = useState<string | null>(null);
+  const [selectedRestockIds, setSelectedRestockIds] = useState<Set<string>>(new Set());
+
+  const loadRestockRecommendations = async (mode: 'local' | 'auto') => {
+    setRestockLoading(true);
+    setRestockError(null);
+    try {
+      const res = await apiFetch<RestockApiResponse>(`/api/predictive-restock?mode=${mode}`);
+      if (res?.success && Array.isArray(res.recommendations)) {
+        setRestockItems(res.recommendations);
+        setRestockSource(res.source || (mode === 'local' ? 'local' : 'ai'));
+        setSelectedRestockIds(new Set(res.recommendations.map(r => String(r.productId))));
+      } else {
+        setRestockError(res?.error || 'تعذر تحميل توصيات إعادة التزويد');
+      }
+    } catch (err: unknown) {
+      setRestockError(err instanceof Error ? err.message : 'تعذر الاتصال بخدمة التوصيات الذكية');
+    } finally {
+      setRestockLoading(false);
+    }
+  };
+
+  const toggleRestockSelection = (productId: string | number) => {
+    const key = String(productId);
+    setSelectedRestockIds(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleCreatePoFromRecommendations = () => {
+    const chosen = restockItems.filter(r => selectedRestockIds.has(String(r.productId)));
+    if (chosen.length === 0) {
+      notify.warning('يرجى تحديد صنف واحد على الأقل لإنشاء طلب الشراء');
+      return;
+    }
+    const storeState = useStore.getState();
+    const productById = new Map(storeState.products.map(p => [String(p.id), p]));
+    const draftItems = chosen.map(rec => {
+      const prod = productById.get(String(rec.productId));
+      return {
+        productId: rec.productId,
+        barcode: prod?.barcode || undefined,
+        productName: rec.productName,
+        qty: Math.max(1, Math.round(Number(rec.recommendedQty) || 1)),
+        unitPrice: Math.max(0, Number(prod?.buyPrice ?? 0) || 0),
+      };
+    });
+    storeState.setPendingPurchaseDraft?.({
+      items: draftItems,
+      source: 'predictive-restock',
+    });
+    try {
+      window.sessionStorage.setItem('superpos:pending-suppliers-tab', 'purchaseOrders');
+    } catch {
+      /* ignore */
+    }
+    window.location.hash = '#/suppliers';
+    window.dispatchEvent(new Event('open-supplier-po-tab'));
+    notify.success(`تم تجهيز مسودة طلب شراء تضم ${draftItems.length} صنفاً`);
+  };
 
   useEffect(() => {
     const handleBeforePrint = () => setIsPrintMounted(true);
@@ -277,6 +373,154 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
           )}
         </>
       )}
+
+      {/* AI-W4: Smart Predictive Restock Section (Local Velocity + Optional AI Enrichment -> 1-Click PO) */}
+      <div
+        data-testid="smart-restock-panel"
+        className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-700 space-y-4 no-print"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+              <TrendingDown className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="font-black text-slate-800 dark:text-white text-sm flex items-center gap-2">
+                توصيات إعادة التزويد الذكية (معدل السحب اليومي)
+                {restockSource && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+                    {restockSource === 'ai' ? 'مدعوم بـ Gemini AI' : 'تحليل محلي فوري'}
+                  </span>
+                )}
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                يحسب الكميات المقترح طلبها بناءً على المبيعات الفعلية لآخر 30 يوماً (المتجر +
+                المستودع) مع إرسال مباشر إلى طلبات الشراء.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="restock-load-local-btn"
+              disabled={restockLoading}
+              onClick={() => void loadRestockRecommendations('local')}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {restockLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>حساب التوصيات (محلي)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="restock-load-ai-btn"
+              disabled={restockLoading}
+              onClick={() => void loadRestockRecommendations('auto')}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>تحليل بالذكاء الاصطناعي</span>
+            </button>
+          </div>
+        </div>
+
+        {restockError && (
+          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold">
+            {restockError}
+          </div>
+        )}
+
+        {restockItems.length > 0 && (
+          <div className="space-y-3">
+            <div className="overflow-x-auto max-h-[260px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl">
+              <table className="w-full text-xs text-right">
+                <thead className="bg-slate-100 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 sticky top-0 border-b border-slate-200 dark:border-slate-700 font-bold">
+                  <tr>
+                    <th className="px-3 py-2.5 w-8 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="تحديد جميع التوصيات"
+                        checked={
+                          restockItems.length > 0 && selectedRestockIds.size === restockItems.length
+                        }
+                        onChange={e => {
+                          if (e.target.checked) {
+                            setSelectedRestockIds(
+                              new Set(restockItems.map(r => String(r.productId)))
+                            );
+                          } else {
+                            setSelectedRestockIds(new Set());
+                          }
+                        }}
+                      />
+                    </th>
+                    <th className="px-3 py-2.5">المنتج</th>
+                    <th className="px-3 py-2.5 text-center">الرصيد</th>
+                    <th className="px-3 py-2.5 text-center">البيع اليومي</th>
+                    <th className="px-3 py-2.5 text-center">الكمية المقترحة</th>
+                    <th className="px-3 py-2.5">السبب</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                  {restockItems.map(rec => {
+                    const key = String(rec.productId);
+                    const checked = selectedRestockIds.has(key);
+                    return (
+                      <tr
+                        key={key}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors"
+                      >
+                        <td className="px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`تحديد ${rec.productName}`}
+                            checked={checked}
+                            onChange={() => toggleRestockSelection(rec.productId)}
+                          />
+                        </td>
+                        <td className="px-3 py-2 font-bold text-slate-900 dark:text-white">
+                          {rec.productName}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono text-slate-700 dark:text-slate-200">
+                          {num(rec.currentStock ?? 0)}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono text-indigo-600 dark:text-indigo-400">
+                          {typeof rec.dailyVelocity === 'number'
+                            ? rec.dailyVelocity.toFixed(1)
+                            : '0.0'}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">
+                          +{num(rec.recommendedQty)}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300">
+                          {rec.reason || 'تغطية مخزون أسبوعين'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                data-testid="restock-create-po-btn"
+                disabled={selectedRestockIds.size === 0}
+                onClick={handleCreatePoFromRecommendations}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-2 shadow-sm disabled:opacity-40"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>إنشاء طلب شراء من التوصيات المحددة ({selectedRestockIds.size})</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </Card>
   );
 }
