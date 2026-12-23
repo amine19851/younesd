@@ -13,24 +13,32 @@ interface AIInsights {
 
 interface APIResponse {
   success: boolean;
+  source?: 'ai' | 'local';
+  cached?: boolean;
+  error?: string;
   message?: string;
   insights?: AIInsights;
+  localInsights?: AIInsights;
 }
 
 export function AIInsightsTab() {
   const [loading, setLoading] = useState(false);
   const [insights, setInsights] = useState<AIInsights | null>(null);
+  const [source, setSource] = useState<'ai' | 'local' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchInsights = async () => {
+  const fetchInsights = async (mode: 'auto' | 'local' = 'auto') => {
     setLoading(true);
     setError(null);
     try {
-      const data = (await apiFetch('/api/ai/financial-insights')) as APIResponse;
+      const endpoint =
+        mode === 'local' ? '/api/ai/financial-insights?mode=local' : '/api/ai/financial-insights';
+      const data = (await apiFetch(endpoint)) as APIResponse;
       if (data.success && data.insights) {
         setInsights(data.insights);
+        setSource(data.source || (mode === 'local' ? 'local' : 'ai'));
       } else {
-        setError(data.message || 'تعذر جلب التحليلات الذكية');
+        setError(data.error || data.message || 'تعذر جلب التحليلات الذكية');
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -43,21 +51,29 @@ export function AIInsightsTab() {
     }
   };
 
-  const generateLocalInsights = () => {
+  const generateLocalInsights = async () => {
+    setLoading(true);
     setError(null);
+    try {
+      const data = (await apiFetch('/api/ai/financial-insights?mode=local')) as APIResponse;
+      if (data?.success && data.insights) {
+        setInsights(data.insights);
+        setSource('local');
+        return;
+      }
+    } catch {
+      // Offline fallback if local server is unreachable
+    } finally {
+      setLoading(false);
+    }
+    setSource('local');
     setInsights({
       executiveSummary:
-        'تحليل إحصائي محلي: تم تحليل حركة المبيعات والمخزون استناداً إلى السجلات المتوفرة على النظام بنجاح.',
-      strengths: [
-        'تسجيل العمليات والمبيعات بنمط Offline-first مرن ومستقر',
-        'حفظ حركة المخزون والفواتير محلياً مع المزامنة الخلفية',
-      ],
-      warnings: [
-        'مفتاح Gemini API غير مهيأ — التحليلات الحالية مبنية على قواعد إحصائية محلية بدلاً من الذكاء التوليدي',
-      ],
+        'تحليل إحصائي محلي (وضع عدم الاتصال): تعذّر الاتصال بالخادم لاستخراج أرقام آخر 30 يوماً حالياً.',
+      strengths: ['النظام يعمل بنمط Offline-first مع حفظ المبيعات محلياً لحين عودة الاتصال'],
+      warnings: ['تعذر قراءة إحصائيات دفتر الأستاذ من الخادم في هذه اللحظة'],
       recommendations: [
-        'تكوين مفتاح Gemini في صفحة الإعدادات للحصول على توصيات تنبؤية متقدمة',
-        'متابعة ومراجعة فواتير المبيعات ونسب المرتجعات دورياً عبر تبويب سجل الفواتير',
+        'تحقق من تشغيل الخادم المحلي ثم اضغط مجدداً على زر التوليد لعرض الأرقام الدقيقة',
       ],
     });
   };
@@ -73,19 +89,30 @@ export function AIInsightsTab() {
             تحليل المبيعات والمخزون باستخدام الذكاء الاصطناعي
           </p>
         </div>
-        <button
-          type="button"
-          onClick={fetchInsights}
-          disabled={loading}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all disabled:opacity-50 disabled:scale-100"
-        >
-          {loading ? (
-            <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-          ) : (
-            <Sparkles className="w-5 h-5" />
-          )}
-          {loading ? 'جاري التحليل...' : 'توليد تقرير ذكي'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void fetchInsights('local')}
+            disabled={loading}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm rounded-xl border border-slate-200 dark:border-slate-700 transition-colors disabled:opacity-50"
+          >
+            <Activity className="w-4 h-4 text-indigo-500" />
+            تحليل إحصائي فوري
+          </button>
+          <button
+            type="button"
+            onClick={() => void fetchInsights('auto')}
+            disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold rounded-xl shadow-lg hover:shadow-xl hover:scale-105 transition-all disabled:opacity-50 disabled:scale-100"
+          >
+            {loading ? (
+              <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <Sparkles className="w-5 h-5" />
+            )}
+            {loading ? 'جاري التحليل...' : 'توليد تقرير ذكي'}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -96,7 +123,7 @@ export function AIInsightsTab() {
           </div>
           <button
             type="button"
-            onClick={generateLocalInsights}
+            onClick={() => void generateLocalInsights()}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-bold shadow transition-colors whitespace-nowrap"
           >
             توليد تحليل إحصائي محلي
@@ -111,9 +138,23 @@ export function AIInsightsTab() {
           className="grid grid-cols-1 md:grid-cols-2 gap-6"
         >
           <Card className="col-span-1 md:col-span-2 p-6 bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/40 dark:to-purple-950/40 border-indigo-100 dark:border-indigo-800">
-            <h4 className="flex items-center gap-2 text-lg font-black text-indigo-900 dark:text-indigo-200 mb-3">
-              <Activity className="text-indigo-500" /> ملخص تنفيذي
-            </h4>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h4 className="flex items-center gap-2 text-lg font-black text-indigo-900 dark:text-indigo-200">
+                <Activity className="text-indigo-500" /> ملخص تنفيذي
+              </h4>
+              {source && (
+                <span
+                  data-testid="insights-source-badge"
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                    source === 'ai'
+                      ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200'
+                      : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200'
+                  }`}
+                >
+                  {source === 'ai' ? 'مدعوم بـ Gemini AI' : 'تحليل إحصائي محلي دقيق'}
+                </span>
+              )}
+            </div>
             <p className="text-slate-700 dark:text-slate-200 leading-relaxed text-lg">
               {insights.executiveSummary}
             </p>
