@@ -108,3 +108,4 @@ run_retool_architect.bat
 !scripts/build-desktop-win.mjs
 !scripts/guard-migrations.mjs
 !scripts/run-knip.mjs
+!scripts/mobile-audit-gate.mjs

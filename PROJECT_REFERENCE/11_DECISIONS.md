@@ -1492,3 +1492,33 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Zero SQLite migrations, zero changes to `server/money.js` / `ledger.service.js`, and zero edits under `mobile/`.
+
+---
+
+## ADR-PRE-RELEASE-POLISH-01 — 6-Wave Pre-Release Hardening, Electron Packaging Fix, Mobile CI Audit Gate, POS/AI/Import Polish & Performance Optimization (`M-P1`..`M-P6`)
+
+- **Date:** `2026-12-23`
+- **Status:** `Accepted (Owner approved pre_release_master_polish_and_hardening_plan.md Option A for autonomous sequential execution through final Windows .exe build)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (recorded before modifying CI workflows, packaging config, SQLite indexes `0060`, and money-precision read paths).
+- **Scope:**
+  - `M-P1`: `electron-main.cjs`, `electron-builder.yml`, `.github/workflows/*.yml`, `scripts/mobile-audit-gate.mjs`, `src/modules/Settings/pages/HardwareSettings.tsx`, `.gitignore`, and packaging/Electron tests.
+  - `M-P2`: POS keyboard/focus hardening (`F11` conflict, button/drawer guards, `CheckoutModal` focus trap, `CommandPalette` cash drawer wiring, `CartPanel` parity, `ProductGrid` virtualizer + responsive columns, dark contrast).
+  - `M-P3`: AI settings (`geminiPrompt` poisoned default fix, `geminiTemperature`/`geminiPrompt` controls, `AIInsightsTab` unhidden, `aiLimiter` expansion, OCR hardening, `AI-W4` Smart Restock UI in `LowStockRadar`).
+  - `M-P4`: Frontend lazy-loading (`html5-qrcode`, `importEvaluator`, `SettingsLayout`, `HeaderClock`, Tailwind v4 `source("../src")`, `charts` chunk) + SQLite `N+1` elimination, `syncRoutes` index usage, `cache_size`/`temp_store` tuning, and additive index migration `0060_performance_indexes.sql`.
+  - `M-P5`: Bulk product images upload tab (chunked barcode-first matching) + Import Center UX fixes + Desktop Diagnostic Blackbox (`errorLogger.js`, redacted `/api/system/logs/export`, `system:open-logs-folder` IPC, `diagnostics.ts` boot wiring).
+  - `M-P6`: Money-cents precision read fixes (`parseSupplier`, `invoiceCancellationService`, `profitService` `!== 0`), root `es-toolkit` Dependabot `#155` override, governance sync (`STATE.json`, `BLUEPRINT.md`, `AGENTS.md`), and stale merged remote branch cleanup.
+
+### Context
+
+1. Pre-release forensic inspection uncovered a P0 packaged Electron startup bug (`mainWindow.once('ready-to-show')` registered after `await waitForServer()`, leaving the main window hidden forever on Windows), missing packaged window icon (`public/icons` absent from `app.asar`), `149 MB` root `node_modules` bloat inside `app.asar`, and `mobile` CI failures caused exclusively by `GHSA-rwwr-mcmf-whxp` (`plist < 5.0.1` via Expo's iOS/Xcode plugin graph).
+2. `mobile/` remains strictly frozen pending shop field-test logs from `YounesPOS v1.3.3 (vc8)`.
+
+### Decision
+
+1. Execute waves `M-P1` through `M-P6` sequentially (`One wave = One branch = One PR`), merging each PR only after green GitHub Actions Cloud CI (`desktop`, `server`, `mobile`).
+2. Keep `mobile/` completely untouched; resolve the `mobile` CI audit red check via a dedicated, fail-closed `scripts/mobile-audit-gate.mjs` script that explicitly allowlists only `GHSA-rwwr-mcmf-whxp` (`plist < 5.0.1`, iOS-only build dependency unused in Android APK builds) while still blocking on any other high/critical advisory.
+3. Preserve `%APPDATA%\SuperPOS` userData compatibility, keep `server/money.js` and `server/services/ledger.service.js` untouched, and build & smoke-test the Windows `.exe` installer once all 6 waves are merged to `main`.
+
+### Consequences
+
+- Unblocks a clean, fast, fully visible, and smoke-verified Windows `.exe` installer for shop deployment with zero regression to financial invariants or mobile field testing.

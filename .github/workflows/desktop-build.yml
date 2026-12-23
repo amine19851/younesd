@@ -7,6 +7,10 @@ on:
         description: 'Upload build to GitHub Release (true/false)'
         required: false
         default: 'false'
+      release_tag:
+        description: 'Git tag name when upload_release is true (e.g. v1.4.0)'
+        required: false
+        default: ''
   push:
     tags:
       - 'v*'
@@ -22,10 +26,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js from .nvmrc
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -45,14 +49,17 @@ jobs:
         working-directory: server
         run: npm ci --omit=dev
 
+      - name: Prepare bundled Windows Node runtime
+        run: node scripts/prepare-desktop-bin.mjs
+
       - name: Build Windows installer
-        run: npm run dist:win
+        run: node scripts/build-desktop-win.mjs
 
       - name: Verify packaged desktop payload and runtime smoke check
         run: node scripts/smoke-packaged-desktop.mjs release/win-unpacked/resources
 
       - name: Upload installer artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: SuperPOS-Windows-Installer
           path: |
@@ -62,9 +69,10 @@ jobs:
           retention-days: 14
 
       - name: Release to GitHub
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.upload_release == 'true'
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event.inputs.upload_release == 'true' && github.event.inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}
           files: |
             release/*.exe
             release/*.blockmap

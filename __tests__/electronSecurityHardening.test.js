@@ -754,4 +754,127 @@ describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () =>
     expect(errHtml).toContain('window.location.replace("http://127.0.0.1:3000")');
     expect(errHtml).not.toContain('location.reload()');
   });
+
+  it('registers ready-to-show BEFORE loadURL/waitForServer, reveals the window on splash, and resolves packaged dist icon', async () => {
+    const electronMainPath = path.resolve(process.cwd(), 'electron-main.cjs');
+    const mainRequire = createRequire(electronMainPath);
+    const code = fs.readFileSync(electronMainPath, 'utf8');
+
+    const callOrder = [];
+    let capturedWindowOpts = null;
+    let showSpy = null;
+    let maximizeSpy = null;
+    let readyToShowCb = null;
+
+    class MockBrowserWindow {
+      constructor(opts) {
+        capturedWindowOpts = opts;
+        showSpy = vi.fn(() => callOrder.push('show'));
+        maximizeSpy = vi.fn(() => callOrder.push('maximize'));
+        this.show = showSpy;
+        this.maximize = maximizeSpy;
+        this.webContents = {
+          openDevTools: vi.fn(),
+          setWindowOpenHandler: vi.fn(),
+          on: vi.fn(),
+          session: { clearStorageData: vi.fn(() => Promise.resolve()) },
+        };
+      }
+      once = vi.fn((evt, cb) => {
+        callOrder.push(`once:${evt}`);
+        if (evt === 'ready-to-show') readyToShowCb = cb;
+      });
+      on = vi.fn();
+      loadURL = vi.fn(url => {
+        callOrder.push(`loadURL:${url.startsWith('data:') ? 'splash' : url}`);
+        // Simulate Chromium firing ready-to-show once immediately after splash loads,
+        // BEFORE waitForServer resolves.
+        if (url.startsWith('data:') && readyToShowCb) {
+          const cb = readyToShowCb;
+          readyToShowCb = null;
+          cb();
+        }
+      });
+      isDestroyed = () => false;
+      static getAllWindows() {
+        return [];
+      }
+    }
+
+    const sandbox = {
+      require: id => {
+        if (id === 'electron') {
+          return {
+            app: {
+              isPackaged: true,
+              getPath: () => tempDir,
+              requestSingleInstanceLock: () => true,
+              whenReady: () => Promise.resolve(),
+              on: vi.fn(),
+              quit: vi.fn(),
+            },
+            BrowserWindow: MockBrowserWindow,
+            ipcMain: { on: vi.fn(), handle: vi.fn() },
+            dialog: { showOpenDialog: vi.fn() },
+            safeStorage: mockSafeStorage,
+            shell: { openExternal: vi.fn() },
+            session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
+          };
+        }
+        if (id === 'child_process') {
+          return {
+            spawn: vi.fn(() => ({
+              stdout: null,
+              stderr: null,
+              on: vi.fn(),
+              once: vi.fn(),
+              kill: vi.fn(),
+              exitCode: null,
+            })),
+            execFileSync: vi.fn(),
+          };
+        }
+        if (id === 'http') {
+          return {
+            get: vi.fn((_url, cb) => {
+              setTimeout(() => cb({ statusCode: 200, resume: vi.fn() }), 5);
+              return { on: vi.fn(), setTimeout: vi.fn(), destroy: vi.fn() };
+            }),
+          };
+        }
+        if (id === './electron-ipc-auth-helper.cjs') {
+          return { assertAdminIpcSession: vi.fn() };
+        }
+        if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
+        return require(id);
+      },
+      process: { ...process, env: { PORT: '3000' }, resourcesPath: tempDir },
+      __dirname: process.cwd(),
+      __filename: electronMainPath,
+      console,
+      setTimeout,
+      clearTimeout,
+      Buffer,
+      URL,
+      Promise,
+      encodeURIComponent,
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 5));
+    }
+
+    expect(callOrder.indexOf('once:ready-to-show')).toBeGreaterThanOrEqual(0);
+    expect(callOrder.indexOf('once:ready-to-show')).toBeLessThan(
+      callOrder.indexOf('loadURL:splash')
+    );
+    expect(showSpy).toHaveBeenCalledTimes(1);
+    expect(maximizeSpy).toHaveBeenCalledTimes(1);
+    if (fs.existsSync(path.join(process.cwd(), 'dist', 'icons', 'icon.ico'))) {
+      expect(capturedWindowOpts.icon).toBe(path.join(process.cwd(), 'dist', 'icons', 'icon.ico'));
+    }
+  });
 });

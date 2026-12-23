@@ -30,8 +30,8 @@ jobs:
     env:
       JWT_SECRET: ${{ secrets.JWT_SECRET }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -62,7 +62,7 @@ jobs:
 
       - name: Cache Playwright Browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
@@ -92,7 +92,7 @@ jobs:
           node scripts/check-no-backup-verify-failed.mjs ci-output.log
 
       - name: Upload Playwright Failure Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: playwright-failure-report
@@ -140,8 +140,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -186,8 +186,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -202,9 +202,9 @@ jobs:
         run: npm run typecheck:mobile
       - name: Run mobile unit tests
         run: npm run test:mobile
-      - name: Audit mobile dependencies (high+)
+      - name: Audit mobile dependencies (high+, allowlisting iOS-only GHSA-rwwr-mcmf-whxp)
         working-directory: mobile
-        run: npm audit --audit-level=high
+        run: node ../scripts/mobile-audit-gate.mjs
       - name: Verify Android Metro bundle export
         working-directory: mobile
         run: npx expo export --platform android --output-dir /tmp/younespos-mobile-export

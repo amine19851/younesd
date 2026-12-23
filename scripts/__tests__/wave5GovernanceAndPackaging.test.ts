@@ -180,6 +180,7 @@ describe('Wave 5 (P1-GOV-01 + P2-PKG-01): Governance, CI guards, Sync map & Clea
     expect(gitignore).toContain('!scripts/guard-migrations.mjs');
     expect(gitignore).toContain('!scripts/build-desktop-win.mjs');
     expect(gitignore).toContain('!scripts/sync-state.mjs');
+    expect(gitignore).toContain('!scripts/mobile-audit-gate.mjs');
 
     const electronMain = fs.readFileSync(path.join(ROOT_DIR, 'electron-main.cjs'), 'utf8');
     expect(electronMain).not.toContain("require('electron-updater')");
