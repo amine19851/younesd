@@ -30,10 +30,12 @@ const FIELD_GUIDANCE_NOTES: Record<ImportCanonicalField, string> = {
   unitType: 'قطعة | كرتون | كيلو | غرام | لتر | متر',
   isScale: 'نعم للمنتجات الموزونة أو القابلة للتجزئة، لا للوحدة الصحيحة',
   minStock: 'الحد الأدنى للتنبيه بنقص المخزون (عدد صحيح)',
-  phone: 'رقم هاتف الزبون (يُحفظ كنص للاحتفاظ بالصفر البادئ)',
-  address: 'عنوان الزبون أو المدينة',
-  debt: 'الدين الافتتاحي بالدينار الجزائري (>= 0)',
+  phone: 'رقم الهاتف (يُحفظ كنص للاحتفاظ بالصفر البادئ)',
+  company: 'اسم الشركة أو المؤسسة المورّدة',
+  address: 'العنوان أو المدينة',
+  debt: 'الدين الافتتاحي / الحالي بالدينار الجزائري (0 أو موجب فقط)',
   creditLimit: 'سقف الائتمان المسموح به بالدينار الجزائري',
+  notes: 'ملاحظات إضافية أو كود المورد القديم للمرجعية',
 };
 
 function getTemplateDefinition(entityType: ImportEntityType): TemplateDefinition {
@@ -73,6 +75,47 @@ function getTemplateDefinition(entityType: ImportEntityType): TemplateDefinition
       ],
       textColIndices: [1, 10],
       columnWidths: [24, 18, 12, 12, 12, 16, 18, 14, 10, 14, 24],
+    };
+  }
+
+  if (entityType === 'suppliers') {
+    return {
+      sheetName: 'الموردون',
+      filename: 'superpos_suppliers_template.xlsx',
+      headers: [
+        'المورد',
+        'رقم الهاتف',
+        'الشركة',
+        'العنوان',
+        'الفئة',
+        'الدين الحالي',
+        'سقف الائتمان',
+        'كود المورد',
+      ],
+      rows: [
+        [
+          'مؤسسة البركة للتوزيع',
+          '0661234567',
+          'شركة البركة',
+          'الجزائر العاصمة',
+          'مواد غذائية عامة',
+          120000,
+          500000,
+          'SUP-01',
+        ],
+        [
+          'موزع المشروبات حمود',
+          '0550987654',
+          'حمود بوعلام',
+          'بلوزداد',
+          'مشروبات',
+          0,
+          300000,
+          'SUP-02',
+        ],
+      ],
+      textColIndices: [1, 7],
+      columnWidths: [26, 16, 22, 22, 18, 16, 16, 16],
     };
   }
 

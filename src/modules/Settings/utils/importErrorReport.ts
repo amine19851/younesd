@@ -10,13 +10,14 @@ export interface StructuredImportErrorDetail {
 export interface ImportReportErrorEntry {
   row: number;
   source: 'preview' | 'server';
-  entityType: 'products' | 'customers';
+  entityType: 'products' | 'customers' | 'suppliers';
   code?: string;
   message: string;
   name?: string;
   barcode?: string;
   additionalBarcodes?: string[];
   phone?: string;
+  company?: string;
   category?: string;
   price?: number;
   cost?: number;
@@ -28,6 +29,7 @@ export interface ImportReportErrorEntry {
   address?: string;
   debt?: number;
   creditLimit?: number;
+  notes?: string;
 }
 
 export interface ImportReportSourceRow {
@@ -44,9 +46,11 @@ export interface ImportReportSourceRow {
   isScale?: boolean;
   minStock?: number;
   phone?: string;
+  company?: string;
   address?: string;
   debt?: number;
   creditLimit?: number;
+  notes?: string;
   error?: string;
 }
 
@@ -56,7 +60,7 @@ export interface ImportReportSourceRow {
  */
 export function toImportReportErrorEntry(
   r: ImportReportSourceRow,
-  entityType: 'products' | 'customers',
+  entityType: 'products' | 'customers' | 'suppliers',
   source: 'preview' | 'server',
   code = ''
 ): ImportReportErrorEntry {
@@ -82,12 +86,22 @@ export function toImportReportErrorEntry(
           isScale: r.isScale,
           minStock: r.minStock,
         }
-      : {
-          phone: r.phone || '',
-          address: r.address,
-          debt: r.debt,
-          creditLimit: r.creditLimit,
-        }),
+      : entityType === 'suppliers'
+        ? {
+            phone: r.phone || '',
+            company: r.company,
+            address: r.address,
+            category: r.category,
+            debt: r.debt,
+            creditLimit: r.creditLimit,
+            notes: r.notes,
+          }
+        : {
+            phone: r.phone || '',
+            address: r.address,
+            debt: r.debt,
+            creditLimit: r.creditLimit,
+          }),
   };
 }
 
@@ -112,7 +126,7 @@ export function escapeImportCsvCell(val: unknown): string {
  * so operators can fix rejected rows in Excel and re-upload cleanly.
  */
 export function buildImportErrorsCsv(
-  entityType: 'products' | 'customers',
+  entityType: 'products' | 'customers' | 'suppliers',
   entries: ImportReportErrorEntry[]
 ): string {
   const headers =
@@ -134,17 +148,32 @@ export function buildImportErrorsCsv(
           'رمز الخطأ',
           'سبب الخطأ',
         ]
-      : [
-          'رقم الصف',
-          'المصدر',
-          'الاسم',
-          'رقم الهاتف',
-          'العنوان',
-          'الدين الافتتاحي',
-          'سقف الائتمان',
-          'رمز الخطأ',
-          'سبب الخطأ',
-        ];
+      : entityType === 'suppliers'
+        ? [
+            'رقم الصف',
+            'المصدر',
+            'اسم المورد',
+            'رقم الهاتف',
+            'الشركة',
+            'العنوان',
+            'الفئة',
+            'الدين الافتتاحي',
+            'سقف الائتمان',
+            'ملاحظات / كود المورد',
+            'رمز الخطأ',
+            'سبب الخطأ',
+          ]
+        : [
+            'رقم الصف',
+            'المصدر',
+            'الاسم',
+            'رقم الهاتف',
+            'العنوان',
+            'الدين الافتتاحي',
+            'سقف الائتمان',
+            'رمز الخطأ',
+            'سبب الخطأ',
+          ];
 
   const rows: string[] = [headers.map(escapeImportCsvCell).join(',')];
 
@@ -169,17 +198,32 @@ export function buildImportErrorsCsv(
             item.code ?? '',
             item.message,
           ]
-        : [
-            item.row,
-            sourceLabel,
-            item.name ?? '',
-            item.phone ?? '',
-            item.address ?? '',
-            item.debt ?? '',
-            item.creditLimit ?? '',
-            item.code ?? '',
-            item.message,
-          ];
+        : entityType === 'suppliers'
+          ? [
+              item.row,
+              sourceLabel,
+              item.name ?? '',
+              item.phone ?? '',
+              item.company ?? '',
+              item.address ?? '',
+              item.category ?? '',
+              item.debt ?? '',
+              item.creditLimit ?? '',
+              item.notes ?? '',
+              item.code ?? '',
+              item.message,
+            ]
+          : [
+              item.row,
+              sourceLabel,
+              item.name ?? '',
+              item.phone ?? '',
+              item.address ?? '',
+              item.debt ?? '',
+              item.creditLimit ?? '',
+              item.code ?? '',
+              item.message,
+            ];
     rows.push(cells.map(escapeImportCsvCell).join(','));
   }
 
@@ -240,7 +284,7 @@ function parseFallbackErrorLine(rawLine: unknown, index: number): StructuredImpo
  * row attributes keyed by row number so the exported error report preserves full user data.
  */
 export function normalizeServerImportErrors(
-  entityType: 'products' | 'customers',
+  entityType: 'products' | 'customers' | 'suppliers',
   errorDetails: unknown,
   fallbackErrors: unknown,
   submittedRowsByNumber: Map<number, ImportReportErrorEntry>

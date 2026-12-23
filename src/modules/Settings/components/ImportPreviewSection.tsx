@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_CUSTOMER_CREDIT_LIMIT,
   DEFAULT_PRODUCT_MIN_STOCK,
+  DEFAULT_SUPPLIER_CREDIT_LIMIT,
   formatImportUnitLabel,
   isFractionalImportUnit,
   normalizeDebtFloatZeroDust,
@@ -44,9 +45,11 @@ export interface PreviewRowInlineEditPatch {
   unitType?: string;
   isScale?: boolean;
   phone?: string;
+  company?: string;
   address?: string;
   debt?: number;
   creditLimit?: number;
+  notes?: string;
 }
 
 interface InlineEditDraftState {
@@ -59,9 +62,11 @@ interface InlineEditDraftState {
   warehouseStock: string;
   unitType: string;
   phone: string;
+  company: string;
   address: string;
   debt: string;
   creditLimit: string;
+  notes: string;
 }
 
 const INLINE_UNIT_OPTIONS: readonly { value: string; label: string }[] = [
@@ -197,12 +202,14 @@ export default function ImportPreviewSection({
       warehouseStock: row.warehouseStock !== undefined ? String(row.warehouseStock) : '',
       unitType: resolvedUnit,
       phone: row.phone ?? '',
+      company: row.company ?? '',
       address: row.address ?? '',
       debt: row.debt !== undefined && Number.isFinite(row.debt) ? String(row.debt) : '',
       creditLimit:
         row.creditLimit !== undefined && Number.isFinite(row.creditLimit)
           ? String(row.creditLimit)
           : '',
+      notes: row.notes ?? '',
     });
   };
 
@@ -227,9 +234,11 @@ export default function ImportPreviewSection({
       onUpdatePreviewRow(row, {
         name: editDraft.name.trim(),
         phone: cleanPhone,
+        ...(activeTab === 'suppliers' ? { company: editDraft.company.trim() } : {}),
         address: editDraft.address.trim(),
         ...(parsedDebt !== undefined ? { debt: parsedDebt } : {}),
         ...(parsedCreditLimit !== undefined ? { creditLimit: parsedCreditLimit } : {}),
+        ...(activeTab === 'suppliers' ? { notes: editDraft.notes.trim() } : {}),
       });
       cancelEditRow();
       return;
@@ -463,6 +472,71 @@ export default function ImportPreviewSection({
         </div>
       )}
 
+      {activeTab === 'suppliers' && (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 p-3.5 bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl">
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                id="zeroSubDinarDebtCheckbox"
+                data-testid="zero-subdinar-debt-checkbox"
+                type="checkbox"
+                checked={zeroSubDinarDebt}
+                onChange={e => onZeroSubDinarDebtChange?.(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 shrink-0"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                  تصفير بقايا السنتيمات الأقل من 1 د.ج
+                </span>
+                {datasetStats.subDinarDebtRowCount > 0 ? (
+                  <span
+                    data-testid="subdinar-debt-detected-hint"
+                    className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                  >
+                    {datasetStats.subDinarDebtRowCount} صف ببقايا سنتيمات (&lt; 1 د.ج مثل 0.02)
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    تجاهل كسور التقريب الضئيلة (مثل 0.02 د.ج و -0.00 د.ج)
+                  </span>
+                )}
+              </div>
+            </label>
+
+            <div className="flex flex-col justify-center rounded-lg border border-rose-200/80 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs">
+              <span className="text-[11px] text-rose-700 dark:text-rose-300 font-bold">
+                سياسة الأرصدة السالبة للموردين:
+              </span>
+              {datasetStats.negativeDebtRowCount > 0 ? (
+                <span
+                  data-testid="negative-supplier-debt-warning"
+                  className="font-black text-rose-800 dark:text-rose-200"
+                >
+                  تم رفض {datasetStats.negativeDebtRowCount} مورد برصيد سالب (يُقبل 0 أو موجب فقط)
+                </span>
+              ) : (
+                <span className="text-[11px] text-rose-700/90 dark:text-rose-300/90">
+                  مرفوضة — يُقبل فقط الرصيد الصفري أو الموجب
+                </span>
+              )}
+            </div>
+
+            <div
+              data-testid="suppliers-opening-debt-summary"
+              className="flex flex-col justify-center rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            >
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+                إجمالي الديون الافتتاحية الصالحة للموردين:
+              </span>
+              <span className="font-black text-indigo-700 dark:text-indigo-300 font-mono">
+                {customerOpeningSummary.totalDebtDzd.toLocaleString('en-US')} د.ج (
+                {customerOpeningSummary.indebtedCount} مورد دائن)
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
         <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
@@ -546,6 +620,12 @@ export default function ImportPreviewSection({
                     <th className="px-4 py-3">مخزون المحل</th>
                     <th className="px-4 py-3">المستودع</th>
                     <th className="px-4 py-3">الوحدة</th>
+                  </>
+                ) : activeTab === 'suppliers' ? (
+                  <>
+                    <th className="px-4 py-3">الشركة / العنوان</th>
+                    <th className="px-4 py-3">الدين الافتتاحي</th>
+                    <th className="px-4 py-3">سقف الائتمان</th>
                   </>
                 ) : (
                   <>
@@ -902,18 +982,61 @@ export default function ImportPreviewSection({
                         <>
                           <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                             {isEditingThisRow && editDraft ? (
-                              <input
-                                type="text"
-                                aria-label="تعديل العنوان"
-                                data-testid={`inline-edit-address-${row.row}`}
-                                value={editDraft.address}
-                                onChange={e =>
-                                  setEditDraft(prev =>
-                                    prev ? { ...prev, address: e.target.value } : prev
-                                  )
-                                }
-                                className="w-full min-w-[120px] px-2 py-1 text-xs rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                              />
+                              <div className="space-y-1 min-w-[140px]">
+                                {activeTab === 'suppliers' && (
+                                  <input
+                                    type="text"
+                                    aria-label="تعديل الشركة"
+                                    placeholder="الشركة"
+                                    data-testid={`inline-edit-company-${row.row}`}
+                                    value={editDraft.company}
+                                    onChange={e =>
+                                      setEditDraft(prev =>
+                                        prev ? { ...prev, company: e.target.value } : prev
+                                      )
+                                    }
+                                    className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  />
+                                )}
+                                <input
+                                  type="text"
+                                  aria-label="تعديل العنوان"
+                                  data-testid={`inline-edit-address-${row.row}`}
+                                  value={editDraft.address}
+                                  onChange={e =>
+                                    setEditDraft(prev =>
+                                      prev ? { ...prev, address: e.target.value } : prev
+                                    )
+                                  }
+                                  className="w-full px-2 py-1 text-xs rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                                {activeTab === 'suppliers' && (
+                                  <input
+                                    type="text"
+                                    aria-label="تعديل الملاحظات / كود المورد"
+                                    placeholder="كود المورد / ملاحظات"
+                                    data-testid={`inline-edit-notes-${row.row}`}
+                                    value={editDraft.notes}
+                                    onChange={e =>
+                                      setEditDraft(prev =>
+                                        prev ? { ...prev, notes: e.target.value } : prev
+                                      )
+                                    }
+                                    className="w-full px-2 py-1 text-[11px] rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  />
+                                )}
+                              </div>
+                            ) : activeTab === 'suppliers' ? (
+                              <div className="space-y-0.5">
+                                <span>
+                                  {[row.company, row.address].filter(Boolean).join(' · ') || '-'}
+                                </span>
+                                {row.notes && (
+                                  <span className="block text-[10px] font-mono text-slate-400">
+                                    كود/ملاحظة: {row.notes}
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               row.address || '-'
                             )}
@@ -977,7 +1100,7 @@ export default function ImportPreviewSection({
                                     ? `${row.creditLimit} د.ج`
                                     : row.creditLimit !== undefined
                                       ? 'غير صالح'
-                                      : `${DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
+                                      : `${activeTab === 'suppliers' ? DEFAULT_SUPPLIER_CREDIT_LIMIT : DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج`}
                                 </span>
                                 {row.creditLimit === undefined && (
                                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
@@ -1140,8 +1263,12 @@ export default function ImportPreviewSection({
           )}
           {previewWarnings.defaultCreditCount > 0 && (
             <p>
-              • سيتم اعتماد سقف الائتمان الافتراضي ({DEFAULT_CUSTOMER_CREDIT_LIMIT} د.ج) لعدد{' '}
-              {previewWarnings.defaultCreditCount} زبائن لغيابه في الملف.
+              • سيتم اعتماد سقف الائتمان الافتراضي (
+              {activeTab === 'suppliers'
+                ? DEFAULT_SUPPLIER_CREDIT_LIMIT
+                : DEFAULT_CUSTOMER_CREDIT_LIMIT}{' '}
+              د.ج) لعدد {previewWarnings.defaultCreditCount}{' '}
+              {activeTab === 'suppliers' ? 'موردين' : 'زبائن'} لغيابه في الملف.
             </p>
           )}
         </div>

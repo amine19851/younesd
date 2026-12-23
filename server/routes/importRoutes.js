@@ -11,6 +11,8 @@ const {
   emitProductsImportRealtime,
   executeCustomersImport,
   emitCustomersImportRealtime,
+  executeSuppliersImport,
+  emitSuppliersImportRealtime,
 } = require('../services/importService');
 
 const router = express.Router();
@@ -84,6 +86,35 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
     res.json(outcome.body);
   } catch (err) {
     sendInternalError(res, err, 'POST /import/customers');
+  }
+});
+
+/**
+ * Bulk import suppliers
+ */
+router.post('/suppliers', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
+  const { suppliers, importBatchId, importMeta } = req.body || {};
+  const idempotencyKey = extractIdempotencyKey(req);
+
+  try {
+    const outcome = executeSuppliersImport(dbModule.db, {
+      suppliers,
+      importBatchId,
+      idempotencyKey,
+      importMeta,
+      actor: resolveActor(req),
+      actorId: req.user?.id ?? req.user?.uid ?? null,
+      ip: req.ip,
+    });
+
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json(outcome.body);
+    }
+
+    emitSuppliersImportRealtime(io, dbModule.db, outcome);
+    res.json(outcome.body);
+  } catch (err) {
+    sendInternalError(res, err, 'POST /import/suppliers');
   }
 });
 

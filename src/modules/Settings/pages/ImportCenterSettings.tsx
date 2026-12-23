@@ -7,15 +7,24 @@ import {
   X,
   Users,
   Package,
+  Truck,
   Download,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiFetch, ProductsAPI, CustomersAPI, SystemAPI } from '../../../api/client';
+import {
+  apiFetch,
+  ProductsAPI,
+  CustomersAPI,
+  SuppliersAPI,
+  DocumentsAPI,
+  SystemAPI,
+} from '../../../api/client';
 import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import { getAllProductBarcodes } from '../../../shared/utils/scaleBarcode';
 import { useStore } from '../../../store/useStore';
 import {
   generateUniqueInternalBarcode,
+  normalizeSupplierNameKey,
   stripImportControlChars,
 } from '../utils/importPreviewHelpers';
 import {
@@ -75,10 +84,11 @@ export default function ImportCenterSettings() {
   const currentUser = useStore(state => state.currentUser);
   const existingProducts = useStore(state => state.products);
   const existingCustomers = useStore(state => state.customers);
+  const existingSuppliers = useStore(state => state.suppliers);
   const settingsRoundTo5 = useStore(state => state.settings?.importRoundTo5);
   const saveSettings = useStore(state => state.saveSettings);
   const isAdmin = (currentUser?.role?.name || '').toLowerCase() === 'admin';
-  const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'customers' | 'suppliers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingLabel, setProcessingLabel] = useState<string>('');
@@ -127,16 +137,34 @@ export default function ImportCenterSettings() {
 
   const existingBarcodeSet = useMemo(() => new Set(existingBarcodes), [existingBarcodes]);
 
-  const existingPhones = useMemo(
-    () =>
-      (existingCustomers || [])
-        .filter(c => (c as { status?: string }).status !== 'archived')
-        .map(c => (c.phone || '').trim())
-        .filter(Boolean),
-    [existingCustomers]
-  );
+  const existingPhones = useMemo(() => {
+    if (activeTab === 'suppliers') {
+      return (existingSuppliers || [])
+        .filter(s => !s.isArchived && (s as { status?: string }).status !== 'archived')
+        .map(s => (s.phone || '').trim())
+        .filter(Boolean);
+    }
+    return (existingCustomers || [])
+      .filter(c => (c as { status?: string }).status !== 'archived')
+      .map(c => (c.phone || '').trim())
+      .filter(Boolean);
+  }, [activeTab, existingCustomers, existingSuppliers]);
 
   const existingPhoneSet = useMemo(() => new Set(existingPhones), [existingPhones]);
+
+  const existingSupplierNames = useMemo(
+    () =>
+      (existingSuppliers || [])
+        .filter(s => !s.isArchived && (s as { status?: string }).status !== 'archived')
+        .map(s => normalizeSupplierNameKey(s.name || ''))
+        .filter(Boolean),
+    [existingSuppliers]
+  );
+
+  const existingSupplierNameSet = useMemo(
+    () => new Set(existingSupplierNames),
+    [existingSupplierNames]
+  );
 
   const evaluatedDataset = useMemo<EvaluatedPreviewDataset>(
     () =>
@@ -149,6 +177,7 @@ export default function ImportCenterSettings() {
         excludePlaceholderCustomers,
         existingBarcodeSet,
         existingPhoneSet,
+        existingSupplierNameSet,
       }),
     [
       activeTab,
@@ -156,6 +185,7 @@ export default function ImportCenterSettings() {
       excludePlaceholderCustomers,
       existingBarcodeSet,
       existingPhoneSet,
+      existingSupplierNameSet,
       mergeMultiBarcode,
       previewData,
       roundTo5,
@@ -232,6 +262,7 @@ export default function ImportCenterSettings() {
         sheetName: requestedSheet,
         existingBarcodes,
         existingPhones,
+        existingSupplierNames,
         ...(customMapping ? { columnMapping: customMapping } : {}),
       });
       if (requestId !== parseRequestIdRef.current) return;
@@ -441,6 +472,24 @@ export default function ImportCenterSettings() {
       return;
     }
 
+    if (activeTab === 'suppliers') {
+      try {
+        const supRes = await SuppliersAPI.getAll();
+        if (supRes && Array.isArray(supRes.suppliers)) {
+          const { parseSupplier } = await import('../../../shared/utils/parseProduct');
+          await useStore.getState().setSuppliers(supRes.suppliers.map(parseSupplier));
+        }
+        const docsRes = await DocumentsAPI.getAll();
+        if (Array.isArray(docsRes)) {
+          const { parseDocument } = await import('../../../shared/utils/parseProduct');
+          await useStore.getState().setDocuments(docsRes.map(parseDocument));
+        }
+      } catch {
+        // best-effort reload
+      }
+      return;
+    }
+
     try {
       const custRes = await CustomersAPI.getAll();
       if (Array.isArray(custRes)) {
@@ -530,7 +579,7 @@ export default function ImportCenterSettings() {
           ? validRows.filter(r => (r.sourceRowNumbers?.length ?? 1) > 1).length
           : 0;
       const subDinarZeroedForAudit =
-        activeTab === 'customers' && zeroSubDinarDebt
+        (activeTab === 'customers' || activeTab === 'suppliers') && zeroSubDinarDebt
           ? validRows.filter(r => r.subDinarDebtZeroed).length
           : 0;
       const excludedPlaceholdersForAudit =
@@ -551,8 +600,18 @@ export default function ImportCenterSettings() {
           }
         : undefined;
 
-      const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
-      const payloadKey = activeTab === 'products' ? 'products' : 'customers';
+      const endpoint =
+        activeTab === 'products'
+          ? '/api/import/products'
+          : activeTab === 'suppliers'
+            ? '/api/import/suppliers'
+            : '/api/import/customers';
+      const payloadKey =
+        activeTab === 'products'
+          ? 'products'
+          : activeTab === 'suppliers'
+            ? 'suppliers'
+            : 'customers';
       let processedRows = 0;
 
       for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
@@ -582,14 +641,26 @@ export default function ImportCenterSettings() {
                 ...(r.isScale !== undefined ? { isScale: r.isScale } : {}),
                 ...(r.minStock !== undefined ? { minStock: r.minStock } : {}),
               }))
-            : chunk.map(r => ({
-                row: r.row,
-                name: stripImportControlChars(r.name).trim(),
-                phone: stripImportControlChars(r.phone || '').trim(),
-                ...(r.address ? { address: stripImportControlChars(r.address).trim() } : {}),
-                ...(r.debt !== undefined ? { debt: r.debt } : {}),
-                ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
-              }));
+            : activeTab === 'suppliers'
+              ? chunk.map(r => ({
+                  row: r.row,
+                  name: stripImportControlChars(r.name).trim(),
+                  phone: stripImportControlChars(r.phone || '').trim(),
+                  ...(r.company ? { company: stripImportControlChars(r.company).trim() } : {}),
+                  ...(r.address ? { address: stripImportControlChars(r.address).trim() } : {}),
+                  ...(r.category ? { category: stripImportControlChars(r.category).trim() } : {}),
+                  ...(r.debt !== undefined ? { debt: r.debt } : {}),
+                  ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
+                  ...(r.notes ? { notes: stripImportControlChars(r.notes).trim() } : {}),
+                }))
+              : chunk.map(r => ({
+                  row: r.row,
+                  name: stripImportControlChars(r.name).trim(),
+                  phone: stripImportControlChars(r.phone || '').trim(),
+                  ...(r.address ? { address: stripImportControlChars(r.address).trim() } : {}),
+                  ...(r.debt !== undefined ? { debt: r.debt } : {}),
+                  ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
+                }));
 
         const payloadBody =
           activeTab === 'products'
@@ -745,9 +816,15 @@ export default function ImportCenterSettings() {
               name: patch.name,
               barcode: cleanPhone,
               phone: cleanPhone,
+              ...(activeTab === 'suppliers' && patch.company !== undefined
+                ? { company: patch.company }
+                : {}),
               address: patch.address ?? r.address ?? '',
               ...(patch.debt !== undefined ? { debt: patch.debt } : {}),
               ...(patch.creditLimit !== undefined ? { creditLimit: patch.creditLimit } : {}),
+              ...(activeTab === 'suppliers' && patch.notes !== undefined
+                ? { notes: patch.notes }
+                : {}),
             };
           }
           const { cost: _oldCost, stock: _oldStock, warehouseStock: _oldWarehouse, ...rest } = r;
@@ -812,13 +889,15 @@ export default function ImportCenterSettings() {
     toast.success(`تم تنزيل تقرير الأخطاء (${entries.length} صف)`);
   };
 
-  const handleDownloadXlsxTemplate = async (type: 'products' | 'customers') => {
+  const handleDownloadXlsxTemplate = async (type: 'products' | 'customers' | 'suppliers') => {
     if (isDownloadingXlsxTemplate) return;
     setIsDownloadingXlsxTemplate(true);
     try {
       const { downloadImportXlsxTemplate } = await import('../utils/importXlsxTemplate');
       downloadImportXlsxTemplate(type);
-      toast.success(`تم تنزيل نموذج Excel (${type === 'products' ? 'المنتجات' : 'الزبائن'}) بنجاح`);
+      const label =
+        type === 'products' ? 'المنتجات' : type === 'suppliers' ? 'الموردين' : 'الزبائن';
+      toast.success(`تم تنزيل نموذج Excel (${label}) بنجاح`);
     } catch {
       toast.error('تعذر إنشاء ملف نموذج Excel');
     } finally {
@@ -826,23 +905,31 @@ export default function ImportCenterSettings() {
     }
   };
 
-  const downloadTemplate = (type: 'products' | 'customers') => {
-    const isProducts = type === 'products';
-    const csvContent = isProducts
-      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان,الحد الأدنى,باركودات إضافية\n' +
-        'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا,10,6130001001999\n' +
-        'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا,5,\n' +
-        'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم,3,\n'
-      : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
-        'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
-        'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
-        'مؤسسة النور,0770334455,المنطقة الصناعية الرويبة,0,50000\n';
+  const downloadTemplate = (type: 'products' | 'customers' | 'suppliers') => {
+    const csvContent =
+      type === 'products'
+        ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,مخزون المستودع,التصنيف,نوع الوحدة,ميزان,الحد الأدنى,باركودات إضافية\n' +
+          'حليب كانديا 1 لتر,6130001001,150,130,50,20,ألبان وأجبان,قطعة,لا,10,6130001001999\n' +
+          'زيت إيليو 5 لتر,6130001002,650,600,30,10,مواد غذائية,قطعة,لا,5,\n' +
+          'لحم غنم طازج,6130001003,1850,1650,12.5,0,لحوم,كيلو,نعم,3,\n'
+        : type === 'suppliers'
+          ? '\uFEFFالمورد,رقم الهاتف,الشركة,العنوان,الفئة,الدين الحالي,سقف الائتمان,كود المورد\n' +
+            'مؤسسة البركة للتوزيع,0661234567,شركة البركة,الجزائر العاصمة,مواد غذائية عامة,120000,500000,SUP-01\n' +
+            'موزع المشروبات حمود,0550987654,حمود بوعلام,بلوزداد,مشروبات,0,300000,SUP-02\n'
+          : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
+            'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
+            'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
+            'مؤسسة النور,0770334455,المنطقة الصناعية الرويبة,0,50000\n';
 
-    const filename = isProducts
-      ? 'superpos_products_template.csv'
-      : 'superpos_customers_template.csv';
+    const filename =
+      type === 'products'
+        ? 'superpos_products_template.csv'
+        : type === 'suppliers'
+          ? 'superpos_suppliers_template.csv'
+          : 'superpos_customers_template.csv';
+    const label = type === 'products' ? 'المنتجات' : type === 'suppliers' ? 'الموردين' : 'الزبائن';
     triggerCsvDownload(csvContent, filename);
-    toast.success(`تم تنزيل نموذج ${isProducts ? 'المنتجات' : 'الزبائن'} بنجاح`);
+    toast.success(`تم تنزيل نموذج ${label} بنجاح`);
   };
 
   return (
@@ -855,7 +942,8 @@ export default function ImportCenterSettings() {
           مركز الاستيراد
         </h2>
         <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed">
-          قم باستيراد المنتجات والزبائن دفعة واحدة عبر ملفات Excel (.xlsx / .xls) أو ملفات CSV.
+          قم باستيراد المنتجات والزبائن والموردين دفعة واحدة عبر ملفات Excel (.xlsx / .xls) أو ملفات
+          CSV.
         </p>
       </div>
 
@@ -902,6 +990,27 @@ export default function ImportCenterSettings() {
           />
           <span className="font-bold">استيراد الزبائن</span>
         </button>
+        <button
+          type="button"
+          disabled={isProcessing || isSubmitting}
+          onClick={() => {
+            if (activeTab === 'suppliers' || isProcessing || isSubmitting) return;
+            setActiveTab('suppliers');
+            setImportErrors([]);
+            setReportErrorEntries([]);
+            handleCancel();
+          }}
+          className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors disabled:opacity-60 ${
+            activeTab === 'suppliers'
+              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Truck
+            className={`w-8 h-8 mb-2 ${activeTab === 'suppliers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
+          />
+          <span className="font-bold">استيراد الموردين</span>
+        </button>
       </div>
 
       {/* Official XLSX & CSV Sample Template Bar */}
@@ -931,7 +1040,12 @@ export default function ImportCenterSettings() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            تحميل نموذج CSV {activeTab === 'products' ? 'المنتجات' : 'الزبائن'}
+            تحميل نموذج CSV{' '}
+            {activeTab === 'products'
+              ? 'المنتجات'
+              : activeTab === 'suppliers'
+                ? 'الموردين'
+                : 'الزبائن'}
           </button>
         </div>
       </div>

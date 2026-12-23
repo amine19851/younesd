@@ -41,6 +41,7 @@
   - `GET /api/sync/ledger`: قيود الدفتر المحاسبي (`admin` فقط).
   - `GET /api/sync/purchase-orders`: طلبات الشراء (`admin, manager`).
   - `GET /api/sync/supplier-invoices`: فواتير الموردين (`admin, manager`).
+  - `POST /api/import/suppliers`: الاستيراد الجماعي للموردين وأرصدتهم الافتتاحية (`admin, manager`, `lockDateGuard`, `Idempotency-Key`)؛ يكتب `suppliers` + `documents` (`opening_balance`) + قيود `ledger` متوازنة (`OpeningBalanceEquity` / `AccountsPayable`) ويبث لحظياً `suppliers_delta` / `suppliers_updated` و`documents_delta` / `ledger_delta`.
 
 ---
 

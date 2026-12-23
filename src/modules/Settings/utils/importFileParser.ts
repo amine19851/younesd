@@ -10,6 +10,7 @@ import {
   normalizeDebtFloatZeroDust,
   normalizeImportSalePriceDinars,
   normalizeImportUnitType,
+  normalizeSupplierNameKey,
   parseAdditionalBarcodesList,
   parseImportBooleanFlag,
   sanitizeImportedPhone,
@@ -17,7 +18,7 @@ import {
 } from './importPreviewHelpers';
 import { toCents } from '../../../core/financial/money';
 
-export type ImportEntityType = 'products' | 'customers';
+export type ImportEntityType = 'products' | 'customers' | 'suppliers';
 
 export type ProductCanonicalField =
   | 'name'
@@ -34,7 +35,11 @@ export type ProductCanonicalField =
 
 export type CustomerCanonicalField = 'name' | 'phone' | 'address' | 'debt' | 'creditLimit';
 
-export type ImportCanonicalField = ProductCanonicalField | CustomerCanonicalField;
+export type SupplierCanonicalField =
+  'name' | 'phone' | 'company' | 'address' | 'category' | 'debt' | 'creditLimit' | 'notes';
+
+export type ImportCanonicalField =
+  ProductCanonicalField | CustomerCanonicalField | SupplierCanonicalField;
 
 export type ImportColumnMapping = Partial<Record<ImportCanonicalField, string>>;
 
@@ -66,9 +71,11 @@ export interface PreviewRow {
   isScale?: boolean;
   minStock?: number;
   phone?: string;
+  company?: string;
   address?: string;
   debt?: number;
   creditLimit?: number;
+  notes?: string;
   status: string;
   error?: string;
 }
@@ -93,6 +100,7 @@ export interface PreviewTransformOptions {
   excludePlaceholderCustomers?: boolean;
   existingBarcodeSet?: ReadonlySet<string>;
   existingPhoneSet?: ReadonlySet<string>;
+  existingSupplierNameSet?: ReadonlySet<string>;
 }
 
 export interface PreviewDatasetStats {
@@ -105,6 +113,7 @@ export interface PreviewDatasetStats {
   smallPriceRoundTo5Count: number;
   subDinarDebtRowCount: number;
   placeholderCustomerRowCount: number;
+  negativeDebtRowCount: number;
 }
 
 export interface EvaluatedPreviewDataset {
@@ -121,6 +130,7 @@ export interface ParseImportPayload {
   sheetName?: string;
   existingBarcodes: string[];
   existingPhones: string[];
+  existingSupplierNames?: string[];
   columnMapping?: ImportColumnMapping;
 }
 
@@ -474,14 +484,138 @@ export const CUSTOMER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
   },
 ];
 
+export const SUPPLIER_IMPORT_FIELDS: readonly ImportFieldDescriptor[] = [
+  {
+    field: 'name',
+    labelAr: 'اسم المورد',
+    required: true,
+    aliases: [
+      'المورد',
+      'اسم المورد',
+      'مورد',
+      'name',
+      'اسم',
+      'الاسم',
+      'الإسم',
+      'اللقب',
+      'fournisseur',
+      'nom fournisseur',
+      'supplier',
+      'supplier name',
+      'vendor',
+      'nom',
+      'raison sociale',
+    ],
+    isText: true,
+  },
+  {
+    field: 'phone',
+    labelAr: 'رقم الهاتف',
+    required: false,
+    aliases: [
+      'رقم الهاتف',
+      'هاتف',
+      'الهاتف',
+      'هاتف المورد',
+      'الجوال',
+      'رقم الجوال',
+      'الموبايل',
+      'نقال',
+      'النقال',
+      'phone',
+      'tel',
+      'tél',
+      'telephone',
+      'téléphone',
+      'gsm',
+      'mobile',
+    ],
+    isText: true,
+  },
+  {
+    field: 'debt',
+    labelAr: 'الدين الحالي / الافتتاحي',
+    required: false,
+    aliases: [
+      'الدين الحالي',
+      'الرصيد الحالي',
+      'debt',
+      'الدين الافتتاحي',
+      'الرصيد الافتتاحي',
+      'كريدي',
+      'الكريدي',
+      'الدين',
+      'دين',
+      'الرصيد',
+      'رصيد',
+      'الدين الاولي',
+      'الدين الأولي',
+      'solde actuel',
+      'dette',
+      'solde',
+      'balance',
+      'opening balance',
+    ],
+    isText: false,
+  },
+  {
+    field: 'company',
+    labelAr: 'الشركة / المؤسسة',
+    required: false,
+    aliases: ['company', 'الشركة', 'شركة', 'المؤسسة', 'مؤسسة', 'societe', 'société', 'entreprise'],
+    isText: true,
+  },
+  {
+    field: 'address',
+    labelAr: 'العنوان',
+    required: false,
+    aliases: [
+      'address',
+      'عنوان',
+      'العنوان',
+      'الولاية',
+      'البلدية',
+      'المنطقة',
+      'adresse',
+      'ville',
+      'city',
+      'wilaya',
+    ],
+    isText: true,
+  },
+  {
+    field: 'category',
+    labelAr: 'الفئة / النشاط',
+    required: false,
+    aliases: ['category', 'الفئة', 'النشاط', 'التصنيف', 'categorie', 'catégorie', 'activité'],
+    isText: true,
+  },
+  {
+    field: 'creditLimit',
+    labelAr: 'سقف الائتمان',
+    required: false,
+    aliases: ['creditlimit', 'سقف الائتمان', 'حد الائتمان', 'الحد الائتماني', 'plafond'],
+    isText: false,
+  },
+  {
+    field: 'notes',
+    labelAr: 'ملاحظات / كود المورد',
+    required: false,
+    aliases: ['كود المورد', 'الرمز', 'كود', 'ملاحظات', 'notes', 'code fournisseur', 'code'],
+    isText: true,
+  },
+];
+
 export function getImportFieldDescriptors(
   activeTab: ImportEntityType
 ): readonly ImportFieldDescriptor[] {
-  return activeTab === 'products' ? PRODUCT_IMPORT_FIELDS : CUSTOMER_IMPORT_FIELDS;
+  if (activeTab === 'products') return PRODUCT_IMPORT_FIELDS;
+  if (activeTab === 'suppliers') return SUPPLIER_IMPORT_FIELDS;
+  return CUSTOMER_IMPORT_FIELDS;
 }
 
 const DEFAULT_TEXT_PRESERVED_KEYS = new Set<string>(
-  [...PRODUCT_IMPORT_FIELDS, ...CUSTOMER_IMPORT_FIELDS]
+  [...PRODUCT_IMPORT_FIELDS, ...CUSTOMER_IMPORT_FIELDS, ...SUPPLIER_IMPORT_FIELDS]
     .filter(descriptor => descriptor.isText)
     .flatMap(descriptor => descriptor.aliases)
 );
@@ -950,6 +1084,64 @@ function validateCustomerRow(
   return { isValid, error };
 }
 
+function validateSupplierRow(
+  row: PreviewRow,
+  seenNames: Set<string>,
+  seenPhones: Set<string>,
+  existingSupplierNameSet: ReadonlySet<string> | undefined,
+  existingPhoneSet: ReadonlySet<string> | undefined
+): { isValid: boolean; error: string | undefined } {
+  const { name, phone = '', debt, creditLimit } = row;
+  const nameKey = normalizeSupplierNameKey(name);
+  const hasFiniteDebt = debt === undefined || Number.isFinite(debt);
+  const isNegativeDebt = debt !== undefined && Number.isFinite(debt) && debt < 0;
+  const hasValidCredit =
+    creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
+
+  let isValid = name.length > 0 && hasFiniteDebt && !isNegativeDebt && hasValidCredit;
+  let error: string | undefined = undefined;
+
+  if (!name.length) {
+    error = 'اسم المورد مفقود';
+  } else if (isNegativeDebt) {
+    isValid = false;
+    error = 'الرصيد السالب غير مقبول — يجب أن يكون الدين 0 أو موجباً';
+  } else if (!hasFiniteDebt || !hasValidCredit) {
+    isValid = false;
+    error = 'قيمة الدين أو سقف الائتمان غير صالحة';
+  } else if (seenNames.has(nameKey)) {
+    isValid = false;
+    error = 'اسم المورد مكرر داخل نفس الملف';
+  } else if (
+    existingSupplierNameSet
+      ? existingSupplierNameSet.has(nameKey)
+      : row.error === 'المورد مسجل مسبقاً في المتجر'
+  ) {
+    isValid = false;
+    error = 'المورد مسجل مسبقاً في المتجر';
+  } else if (phone && seenPhones.has(phone)) {
+    isValid = false;
+    error = 'رقم الهاتف مكرر داخل نفس الملف';
+  } else if (
+    phone &&
+    (existingPhoneSet
+      ? existingPhoneSet.has(phone)
+      : row.error === 'رقم الهاتف مسجل مسبقاً لدى مورد حالي')
+  ) {
+    isValid = false;
+    error = 'رقم الهاتف مسجل مسبقاً لدى مورد حالي';
+  }
+
+  if (isValid) {
+    seenNames.add(nameKey);
+    if (phone) {
+      seenPhones.add(phone);
+    }
+  }
+
+  return { isValid, error };
+}
+
 /**
  * Normalizes and validates parsed spreadsheet records against active import rules and store duplicates.
  */
@@ -959,10 +1151,12 @@ export function parseRawImportRows(
   existingBarcodeSet: ReadonlySet<string>,
   existingPhoneSet: ReadonlySet<string>,
   columnMapping?: ImportColumnMapping,
-  rowNumbers?: number[]
+  rowNumbers?: number[],
+  existingSupplierNameSet?: ReadonlySet<string>
 ): PreviewRow[] {
   const seenBarcodes = new Set<string>();
   const seenPhones = new Set<string>();
+  const seenSupplierNames = new Set<string>();
   const descriptorMap = new Map(
     getImportFieldDescriptors(activeTab).map(descriptor => [descriptor.field, descriptor])
   );
@@ -1054,6 +1248,66 @@ export function parseRawImportRows(
       };
     }
 
+    if (activeTab === 'suppliers') {
+      const name = stripImportControlChars(
+        resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
+      ).trim();
+      const phone = sanitizeImportedPhone(
+        resolveFieldValue(row, descriptorMap, 'phone', columnMapping) ?? ''
+      );
+      const company = stripImportControlChars(
+        resolveFieldValue(row, descriptorMap, 'company', columnMapping) ?? ''
+      ).trim();
+      const address = stripImportControlChars(
+        resolveFieldValue(row, descriptorMap, 'address', columnMapping) ?? ''
+      ).trim();
+      const category = stripImportControlChars(
+        resolveFieldValue(row, descriptorMap, 'category', columnMapping) ?? ''
+      ).trim();
+      const notes = stripImportControlChars(
+        resolveFieldValue(row, descriptorMap, 'notes', columnMapping) ?? ''
+      ).trim();
+      const rawDebt = resolveFieldValue(row, descriptorMap, 'debt', columnMapping);
+      const parsedDebt =
+        rawDebt !== undefined && String(rawDebt).trim() !== ''
+          ? parseLocalizedNumber(rawDebt)
+          : undefined;
+      const debt = parsedDebt !== undefined ? normalizeDebtFloatZeroDust(parsedDebt) : undefined;
+      const rawCredit = resolveFieldValue(row, descriptorMap, 'creditLimit', columnMapping);
+      const creditLimit =
+        rawCredit !== undefined && String(rawCredit).trim() !== ''
+          ? parseLocalizedNumber(rawCredit)
+          : undefined;
+
+      const draftSupplier: PreviewRow = {
+        row: rowNumber,
+        name,
+        barcode: phone,
+        price: 0,
+        phone,
+        ...(company ? { company } : {}),
+        address,
+        ...(category ? { category } : {}),
+        ...(notes ? { notes } : {}),
+        ...(debt !== undefined ? { debt } : {}),
+        ...(creditLimit !== undefined ? { creditLimit } : {}),
+        status: 'valid',
+      };
+
+      const validation = validateSupplierRow(
+        draftSupplier,
+        seenSupplierNames,
+        seenPhones,
+        existingSupplierNameSet,
+        existingPhoneSet
+      );
+      return {
+        ...draftSupplier,
+        status: validation.isValid ? 'valid' : 'error',
+        error: validation.error,
+      };
+    }
+
     const name = stripImportControlChars(
       resolveFieldValue(row, descriptorMap, 'name', columnMapping) ?? ''
     ).trim();
@@ -1102,6 +1356,9 @@ export function parseRawImportRows(
 export function parseImportPayload(payload: ParseImportPayload): ParsedImportDataset {
   const existingBarcodeSet = new Set(payload.existingBarcodes);
   const existingPhoneSet = new Set(payload.existingPhones);
+  const existingSupplierNameSet = new Set(
+    (payload.existingSupplierNames ?? []).map(n => normalizeSupplierNameKey(n)).filter(Boolean)
+  );
 
   if (payload.kind === 'csv') {
     const { headers, rows: parsed, rowNumbers } = parseCSVWithHeaders(payload.text ?? '');
@@ -1120,7 +1377,8 @@ export function parseImportPayload(payload: ParseImportPayload): ParsedImportDat
         existingBarcodeSet,
         existingPhoneSet,
         appliedMapping,
-        rowNumbers
+        rowNumbers,
+        existingSupplierNameSet
       ),
     };
   }
@@ -1176,7 +1434,8 @@ export function parseImportPayload(payload: ParseImportPayload): ParsedImportDat
       existingBarcodeSet,
       existingPhoneSet,
       appliedMapping,
-      rowNumbers
+      rowNumbers,
+      existingSupplierNameSet
     ),
   };
 }
@@ -1224,7 +1483,82 @@ export function evaluatePreviewDataset(
     smallPriceRoundTo5Count: 0,
     subDinarDebtRowCount: 0,
     placeholderCustomerRowCount: 0,
+    negativeDebtRowCount: 0,
   };
+
+  if (activeTab === 'suppliers') {
+    const zeroSubDinarDebt = Boolean(options.zeroSubDinarDebt);
+    let subDinarDebtRowCount = 0;
+    let negativeDebtRowCount = 0;
+    const seenNames = new Set<string>();
+    const seenPhones = new Set<string>();
+    const supplierRows: EvaluatedPreviewRow[] = [];
+
+    for (const raw of previewData) {
+      const cleanName = stripImportControlChars(raw.name).trim();
+      const cleanPhone = sanitizeImportedPhone(raw.phone ?? '');
+      const cleanCompany = stripImportControlChars(raw.company ?? '').trim();
+      const cleanAddress = stripImportControlChars(raw.address ?? '').trim();
+      const cleanCategory = stripImportControlChars(raw.category ?? '').trim();
+      const cleanNotes = stripImportControlChars(raw.notes ?? '').trim();
+      const normalizedDebt =
+        raw.debt !== undefined ? normalizeDebtFloatZeroDust(raw.debt) : undefined;
+
+      if (normalizedDebt !== undefined && Number.isFinite(normalizedDebt) && normalizedDebt < 0) {
+        negativeDebtRowCount++;
+      }
+
+      const hasSubDinarDebt =
+        normalizedDebt !== undefined &&
+        Number.isFinite(normalizedDebt) &&
+        normalizedDebt > 0 &&
+        normalizedDebt < 1;
+      if (hasSubDinarDebt) {
+        subDinarDebtRowCount++;
+      }
+
+      const nextDebt = zeroSubDinarDebt && hasSubDinarDebt ? 0 : normalizedDebt;
+      const subDinarDebtZeroed = Boolean(zeroSubDinarDebt && hasSubDinarDebt);
+
+      const candidateRow: EvaluatedPreviewRow = {
+        ...raw,
+        name: cleanName,
+        barcode: cleanPhone,
+        phone: cleanPhone,
+        ...(cleanCompany ? { company: cleanCompany } : {}),
+        address: cleanAddress,
+        ...(cleanCategory ? { category: cleanCategory } : {}),
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
+        ...(nextDebt !== undefined ? { debt: nextDebt } : {}),
+        ...(hasSubDinarDebt ? { originalDebt: normalizedDebt } : {}),
+        ...(subDinarDebtZeroed ? { subDinarDebtZeroed: true } : {}),
+        effectivePrice: raw.price,
+      };
+
+      const validation = validateSupplierRow(
+        candidateRow,
+        seenNames,
+        seenPhones,
+        options.existingSupplierNameSet,
+        options.existingPhoneSet
+      );
+      supplierRows.push({
+        ...candidateRow,
+        status: validation.isValid ? 'valid' : 'error',
+        error: validation.error,
+      });
+    }
+
+    return {
+      rows: supplierRows,
+      stats: {
+        ...emptyStats,
+        subDinarDebtRowCount,
+        negativeDebtRowCount,
+      },
+      negativeRowsRaw: [],
+    };
+  }
 
   if (activeTab !== 'products') {
     const zeroSubDinarDebt = Boolean(options.zeroSubDinarDebt);
@@ -1458,6 +1792,7 @@ export function evaluatePreviewDataset(
       smallPriceRoundTo5Count,
       subDinarDebtRowCount: 0,
       placeholderCustomerRowCount: 0,
+      negativeDebtRowCount: 0,
     },
     negativeRowsRaw,
   };

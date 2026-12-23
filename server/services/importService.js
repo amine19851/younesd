@@ -19,7 +19,8 @@ const {
   resolveExistingUserId,
 } = require('./inventoryAdjustmentLedger');
 const { recordCustomerOpeningBalance } = require('./customerOpeningBalanceService');
-const { emitDocumentsDelta, emitLedgerDelta } = require('./realtimeDelta');
+const { recordSupplierOpeningBalance } = require('./supplierOpeningBalanceService');
+const { emitDocumentsDelta, emitLedgerDelta, emitSuppliersDelta } = require('./realtimeDelta');
 const { findProductByBarcode } = require('./mobileCountService');
 const { isFractionalUnitType } = require('../checkoutGuards');
 
@@ -1081,10 +1082,397 @@ function emitCustomersImportRealtime(io, db, outcome) {
   }
 }
 
+function executeSuppliersImport(
+  db,
+  {
+    suppliers,
+    importBatchId = null,
+    idempotencyKey = null,
+    importMeta = null,
+    actor = 'system',
+    actorId = null,
+    ip = null,
+  }
+) {
+  if (!Array.isArray(suppliers) || suppliers.length === 0) {
+    return { status: 400, body: { error: 'مصفوفة الموردين فارغة أو غير صالحة' } };
+  }
+  if (suppliers.length > MAX_IMPORT_ROWS_PER_REQUEST) {
+    return {
+      status: 400,
+      body: {
+        error: `تجاوز الحد الأقصى المسموح به للدفعة (${MAX_IMPORT_ROWS_PER_REQUEST} صف في الطلب)`,
+        code: 'IMPORT_ROW_LIMIT_EXCEEDED',
+        maxRows: MAX_IMPORT_ROWS_PER_REQUEST,
+        receivedRows: suppliers.length,
+      },
+    };
+  }
+
+  const { batchId, lookupKey, persistKey } = resolveBatchMetadata({
+    entityType: 'suppliers',
+    importBatchId,
+    idempotencyKey,
+  });
+  const sanitizedMeta = sanitizeImportMeta(importMeta);
+
+  const hasImportBatches = hasTable(db, 'import_batches');
+  const hasSupplierBatchCol = hasColumn(db, 'suppliers', 'import_batch_id');
+  const hasSupplierCategoryCol = hasColumn(db, 'suppliers', 'category');
+  const hasSupplierCreditLimitCol = hasColumn(db, 'suppliers', 'creditLimitCents');
+  const hasSupplierPaymentTermsCol = hasColumn(db, 'suppliers', 'paymentTerms');
+  const hasSupplierNotesCol = hasColumn(db, 'suppliers', 'internalNotes');
+  const hasSupplierIsArchivedCol = hasColumn(db, 'suppliers', 'isArchived');
+  const verifiedActorId = resolveExistingUserId(db, actorId);
+  const openingSchemaInfo = {
+    hasDocuments: hasTable(db, 'documents'),
+    hasLedger: hasTable(db, 'ledger'),
+    hasCashierUserId: hasColumn(db, 'documents', 'cashier_user_id'),
+    hasAmountCents: hasColumn(db, 'documents', 'amountCents'),
+    resolvedActorId: verifiedActorId,
+  };
+
+  if (lookupKey && hasImportBatches) {
+    const existing = findExistingImportBatch(db, lookupKey);
+    if (existing) {
+      return {
+        status: 200,
+        replay: true,
+        body: buildDuplicateReplayPayload(existing.response_snapshot, batchId),
+      };
+    }
+  }
+
+  const normalizeNameKey = name => name.replace(/\s+/g, ' ').trim().normalize('NFC').toLowerCase();
+
+  try {
+    const outcome = db.transaction(supList => {
+      if (lookupKey && hasImportBatches) {
+        const insideExisting = findExistingImportBatch(db, lookupKey);
+        if (insideExisting) {
+          return {
+            replay: true,
+            body: buildDuplicateReplayPayload(insideExisting.response_snapshot, batchId),
+          };
+        }
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      const errors = [];
+      const errorDetails = [];
+      const openingDocIds = [];
+      const createdSupplierIds = [];
+      const seenPhones = new Set();
+      const seenNames = new Set();
+
+      const activeFilterSql = hasSupplierIsArchivedCol
+        ? "COALESCE(isArchived, 0) = 0 AND (status IS NULL OR status != 'archived')"
+        : "(status IS NULL OR status != 'archived')";
+
+      const existingRows = db
+        .prepare(`SELECT name, phone FROM suppliers WHERE ${activeFilterSql}`)
+        .all();
+      const existingNameSet = new Set(
+        existingRows.map(r => normalizeNameKey(stripControlChars(r.name || ''))).filter(Boolean)
+      );
+      const existingPhoneSet = new Set(
+        existingRows.map(r => sanitizeImportedPhone(r.phone || '')).filter(Boolean)
+      );
+
+      const cols = [
+        'id',
+        'name',
+        'company',
+        'phone',
+        'address',
+        'status',
+        'balanceCents',
+        ...(hasSupplierCategoryCol ? ['category'] : []),
+        ...(hasSupplierCreditLimitCol ? ['creditLimitCents'] : []),
+        ...(hasSupplierPaymentTermsCol ? ['paymentTerms'] : []),
+        ...(hasSupplierNotesCol ? ['internalNotes'] : []),
+        ...(hasSupplierIsArchivedCol ? ['isArchived'] : []),
+        ...(hasSupplierBatchCol ? ['import_batch_id'] : []),
+      ];
+      const placeholders = cols.map(() => '?').join(', ');
+      const insertStmt = db.prepare(
+        `INSERT INTO suppliers (${cols.join(', ')}) VALUES (${placeholders})`
+      );
+
+      for (let i = 0; i < supList.length; i++) {
+        const s = supList[i] || {};
+        const rowNum = s.row || i + 1;
+        const cleanName = stripControlChars(s.name).trim();
+        const phone = sanitizeImportedPhone(s.phone || s.barcode || '');
+        const cleanCompany = stripControlChars(s.company || '').trim();
+        const cleanAddress = stripControlChars(s.address || '').trim();
+        const cleanCategory =
+          stripControlChars(s.category || 'مواد غذائية عامة').trim() || 'مواد غذائية عامة';
+        const cleanNotes = stripControlChars(s.notes || s.internalNotes || '').trim();
+
+        try {
+          if (!cleanName) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'MISSING_NAME',
+              message: 'اسم المورد مفقود',
+              phone,
+            });
+            continue;
+          }
+
+          const nameKey = normalizeNameKey(cleanName);
+          if (seenNames.has(nameKey)) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'DUPLICATE_SUPPLIER_NAME_IN_FILE',
+              message: `اسم المورد "${cleanName}" مكرر داخل نفس الملف`,
+              name: cleanName,
+              phone,
+            });
+            continue;
+          }
+          if (existingNameSet.has(nameKey)) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'DUPLICATE_SUPPLIER_NAME_IN_STORE',
+              message: `المورد "${cleanName}" مسجل مسبقاً في المتجر`,
+              name: cleanName,
+              phone,
+            });
+            continue;
+          }
+
+          if (phone) {
+            if (seenPhones.has(phone)) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'DUPLICATE_PHONE_IN_FILE',
+                message: `الهاتف ${phone} مكرر داخل نفس الملف`,
+                name: cleanName,
+                phone,
+              });
+              continue;
+            }
+            if (existingPhoneSet.has(phone)) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'DUPLICATE_PHONE_IN_STORE',
+                message: `الهاتف ${phone} مسجل مسبقاً لدى مورد حالي`,
+                name: cleanName,
+                phone,
+              });
+              continue;
+            }
+          }
+
+          const hasExplicitLimit =
+            s.creditLimit !== undefined && s.creditLimit !== null && s.creditLimit !== '';
+          const creditLimit = hasExplicitLimit ? parseServerLocalizedAmount(s.creditLimit) : 500000;
+          const rawDebt = parseServerLocalizedAmount(s.debt ?? s.balance ?? 0);
+
+          if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_CREDIT_LIMIT',
+              message: 'سقف الائتمان غير صالح',
+              name: cleanName,
+              phone,
+            });
+            continue;
+          }
+          if (!Number.isFinite(rawDebt) || rawDebt < 0) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'NEGATIVE_DEBT',
+              message: 'الرصيد السالب غير مقبول — يجب أن يكون الدين 0 أو موجباً',
+              name: cleanName,
+              phone,
+            });
+            continue;
+          }
+
+          const creditLimitCents = ceilToDinarCents(toCents(creditLimit));
+          const rawDebtCents = toCents(rawDebt);
+          const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
+          const supplierId = crypto.randomUUID();
+
+          const params = [
+            supplierId,
+            cleanName,
+            cleanCompany,
+            phone,
+            cleanAddress,
+            'active',
+            wholeDebtCents,
+            ...(hasSupplierCategoryCol ? [cleanCategory] : []),
+            ...(hasSupplierCreditLimitCol ? [creditLimitCents] : []),
+            ...(hasSupplierPaymentTermsCol ? ['دفع نقدي'] : []),
+            ...(hasSupplierNotesCol ? [cleanNotes] : []),
+            ...(hasSupplierIsArchivedCol ? [0] : []),
+            ...(hasSupplierBatchCol ? [batchId] : []),
+          ];
+
+          insertStmt.run(...params);
+          seenNames.add(nameKey);
+          existingNameSet.add(nameKey);
+          if (phone) {
+            seenPhones.add(phone);
+            existingPhoneSet.add(phone);
+          }
+          createdSupplierIds.push(supplierId);
+
+          if (wholeDebtCents > 0) {
+            const openingDoc = recordSupplierOpeningBalance(db, {
+              supplierId,
+              supplierName: cleanName,
+              openingDebtCents: wholeDebtCents,
+              actorId: verifiedActorId,
+              source: 'Supplier Bulk Import Opening Balance',
+              importBatchId: batchId,
+              schemaInfo: openingSchemaInfo,
+            });
+            if (openingDoc?.docId) {
+              openingDocIds.push(openingDoc.docId);
+            }
+          }
+
+          imported++;
+        } catch (err) {
+          skipped++;
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'ROW_IMPORT_ERROR',
+            message: err.message,
+            name: cleanName,
+            phone,
+          });
+        }
+      }
+
+      logAudit(
+        actor,
+        'IMPORT_SUPPLIERS',
+        'suppliers',
+        null,
+        {
+          imported,
+          skipped,
+          importBatchId: batchId,
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
+        ip
+      );
+
+      appendFromActor(db, {
+        actor,
+        action: 'IMPORT_SUPPLIERS',
+        entityType: 'import_batch',
+        entityId: batchId,
+        ip,
+        details: {
+          imported,
+          skipped,
+          ...buildAuditMetaFields(sanitizedMeta),
+        },
+      });
+
+      const responseBody = {
+        success: true,
+        importBatchId: batchId,
+        imported,
+        skipped,
+        errors,
+        errorDetails,
+      };
+
+      if (hasImportBatches) {
+        saveImportBatchRecord(db, {
+          entityType: 'suppliers',
+          batchId,
+          idempotencyKey: persistKey,
+          importedCount: imported,
+          skippedCount: skipped,
+          zeroCostCount: 0,
+          adjustmentDocId: null,
+          responseBody,
+          actorId: verifiedActorId,
+        });
+      }
+
+      return {
+        replay: false,
+        body: responseBody,
+        openingDocIds,
+        createdSupplierIds,
+      };
+    })(suppliers);
+
+    return { status: 200, ...outcome };
+  } catch (err) {
+    if (lookupKey && hasImportBatches && String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const concurrent = findExistingImportBatch(db, lookupKey);
+      if (concurrent) {
+        return {
+          status: 200,
+          replay: true,
+          body: buildDuplicateReplayPayload(concurrent.response_snapshot, batchId),
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+function emitSuppliersImportRealtime(io, db, outcome) {
+  if (!io || outcome.replay || !outcome.body) return;
+  const openingDocIds = outcome.openingDocIds || [];
+  if (openingDocIds.length > 0) {
+    if (openingDocIds.length <= DELTA_EMIT_LIMIT) {
+      emitDocumentsDelta(io, db, openingDocIds);
+      const placeholders = openingDocIds.map(() => '?').join(', ');
+      const ledgerRows = db
+        .prepare(`SELECT * FROM ledger WHERE documentRef IN (${placeholders})`)
+        .all(...openingDocIds);
+      emitLedgerDelta(io, ledgerRows);
+    } else {
+      io.emit('documents_updated', { refresh: true });
+      io.emit('ledger_updated', { refresh: true });
+    }
+  }
+  const createdIds = outcome.createdSupplierIds || [];
+  if (outcome.body.imported > 0) {
+    if (createdIds.length > 0 && createdIds.length <= DELTA_EMIT_LIMIT) {
+      const placeholders = createdIds.map(() => '?').join(', ');
+      const rows = db
+        .prepare(`SELECT * FROM suppliers WHERE id IN (${placeholders})`)
+        .all(...createdIds);
+      if (rows.length > 0) {
+        emitSuppliersDelta(io, rows);
+        return;
+      }
+    }
+    const allSuppliers = db
+      .prepare('SELECT * FROM suppliers WHERE COALESCE(isArchived, 0) = 0 ORDER BY updated_at DESC')
+      .all();
+    io.emit('suppliers_updated', { suppliers: allSuppliers });
+  }
+}
+
 module.exports = {
   MAX_IMPORT_ROWS_PER_REQUEST,
   executeProductsImport,
   emitProductsImportRealtime,
   executeCustomersImport,
   emitCustomersImportRealtime,
+  executeSuppliersImport,
+  emitSuppliersImportRealtime,
 };
