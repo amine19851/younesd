@@ -6,6 +6,7 @@ import {
 } from '../../../shared/utils/csvParser';
 import { normalizeSupplierNameKey } from './importPreviewHelpers';
 import {
+  DEFAULT_TEXT_PRESERVED_KEYS,
   buildAutoColumnMapping,
   resolveTextPreservedKeys,
   parseRawImportRows,

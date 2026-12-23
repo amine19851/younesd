@@ -608,7 +608,7 @@ export function getImportFieldDescriptors(
   return CUSTOMER_IMPORT_FIELDS;
 }
 
-const DEFAULT_TEXT_PRESERVED_KEYS = new Set<string>(
+export const DEFAULT_TEXT_PRESERVED_KEYS = new Set<string>(
   [...PRODUCT_IMPORT_FIELDS, ...CUSTOMER_IMPORT_FIELDS, ...SUPPLIER_IMPORT_FIELDS]
     .filter(descriptor => descriptor.isText)
     .flatMap(descriptor => descriptor.aliases)
