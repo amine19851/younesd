@@ -111,7 +111,7 @@ const CartItemRow = React.memo(
               {item.name}
             </span>
             {item.isScale && (
-              <span className="inline-flex items-center gap-0.5 text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-200/80 px-1 py-0.2 rounded shrink-0">
+              <span className="inline-flex items-center gap-0.5 text-[9px] font-black text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800 px-1 py-0.2 rounded shrink-0">
                 <Scale size={9} /> ميزان
               </span>
             )}
@@ -121,14 +121,14 @@ const CartItemRow = React.memo(
               </span>
             )}
             {isNegative && (
-              <span className="text-[9px] font-black text-red-600 bg-red-100 border border-red-200 px-1 py-0.2 rounded shrink-0">
+              <span className="text-[9px] font-black text-red-600 dark:text-rose-300 bg-red-100 dark:bg-rose-950/60 border border-red-200 dark:border-rose-800 px-1 py-0.2 rounded shrink-0">
                 إرجاع
               </span>
             )}
             {!isNegative && oversoldInfo && (
               <span
                 title={`الرصيد سينخفض إلى ${oversoldInfo.stockAfter}`}
-                className="text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-300 px-1 py-0.2 rounded shrink-0"
+                className="text-[9px] font-black text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 px-1 py-0.2 rounded shrink-0"
               >
                 سالب ({oversoldInfo.stockAfter})
               </span>
@@ -136,7 +136,7 @@ const CartItemRow = React.memo(
             {!isNegative && oversoldInfo?.hasMissingCost && (
               <span
                 title="سعر الشراء 0 دج — يرجى تغطيته بفاتورة شراء"
-                className="text-[9px] font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 py-0.2 rounded shrink-0"
+                className="text-[9px] font-black text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 px-1 py-0.2 rounded shrink-0"
               >
                 بلا تكلفة
               </span>
@@ -215,7 +215,7 @@ const CartItemRow = React.memo(
                 }}
                 title={`تحويل إلى كرتونة (${item.unitsPerPack} حبة)`}
                 aria-label={`إضافة كرتونة من ${item.name}`}
-                className="px-1.5 py-0 rounded text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                className="px-1.5 py-0 rounded text-[9px] font-black bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
               >
                 📦 ×{item.unitsPerPack}
               </button>
@@ -378,6 +378,7 @@ interface CartPanelProps {
   requirePinForNegativeStock?: boolean;
   cartPanelRef?: React.RefObject<HTMLDivElement | null>;
   hideTotalStrip?: boolean;
+  enterCheckoutMode?: 'two_step' | 'instant';
 }
 
 export const CartPanel: React.FC<CartPanelProps> = React.memo(
@@ -417,6 +418,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     requirePinForNegativeStock = false,
     cartPanelRef,
     hideTotalStrip = false,
+    enterCheckoutMode = 'instant',
   }) => {
     const oversoldByProductId = React.useMemo(() => {
       const map = new Map<string, CartOversoldItem>();
@@ -582,7 +584,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
       }
       return {
         label: 'دفع نقدي فوري',
-        shortcutHint: '↵ Enter',
+        shortcutHint: enterCheckoutMode === 'two_step' ? 'فوري' : '↵ Enter',
         icon: Banknote,
         color:
           'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
@@ -1029,7 +1031,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
               >
                 <span>دفع مفصّل</span>
                 <kbd className="hidden sm:inline text-[9px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1 rounded border border-slate-200 dark:border-slate-700 font-bold">
-                  F4
+                  {enterCheckoutMode === 'two_step' ? '↵ / F4' : 'F4'}
                 </kbd>
               </button>
             </div>

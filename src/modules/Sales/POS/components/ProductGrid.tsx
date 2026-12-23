@@ -144,6 +144,7 @@ const MemoizedProductCard = React.memo(
         onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            e.stopPropagation();
             if (!isDisabled) onAdd(product, 1, false);
             else posSounds.playError();
           }
@@ -666,6 +667,7 @@ export const ProductGrid = React.memo(
     const [viewportWidth, setViewportWidth] = useState<number>(() =>
       typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280
     );
+    const [containerWidth, setContainerWidth] = useState<number>(0);
 
     React.useEffect(() => {
       if (typeof window === 'undefined') return;
@@ -678,8 +680,31 @@ export const ProductGrid = React.memo(
       return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    // Synchronized 3-column Studio layout (>= 640px) with 2-column narrow fallback
-    const gridColumnCount = viewportWidth >= 640 ? 3 : 2;
+    React.useEffect(() => {
+      const el = scrollContainerRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const updateWidth = () => {
+        if (el.clientWidth > 0) {
+          setContainerWidth(el.clientWidth);
+        }
+      };
+      updateWidth();
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, []);
+
+    // Synchronized responsive Studio layout (respects explicit DisplaySettings column override)
+    const gridColumnCount =
+      typeof displayConfig.gridColumns === 'number'
+        ? displayConfig.gridColumns
+        : containerWidth > 0
+          ? containerWidth >= 520
+            ? 3
+            : 2
+          : viewportWidth >= 640
+            ? 3
+            : 2;
 
     const getColumnsCount = () => {
       if (gridContainerRef.current && typeof window !== 'undefined') {
@@ -977,12 +1002,17 @@ export const ProductGrid = React.memo(
     }, [cart]);
 
     const rowCount = Math.ceil(visibleProducts.length / gridColumnCount);
-    const rowHeightEstimate =
-      displayConfig.gridDensity === 'compact'
-        ? 148
+    const rowHeightEstimate = !displayConfig.showProductImages
+      ? displayConfig.gridDensity === 'compact'
+        ? 96
         : displayConfig.gridDensity === 'comfortable'
-          ? 220
-          : 184;
+          ? 126
+          : 108
+      : displayConfig.gridDensity === 'compact'
+        ? 156
+        : displayConfig.gridDensity === 'comfortable'
+          ? 196
+          : 174;
 
     const rowVirtualizer = useVirtualizer({
       count: rowCount,
@@ -991,11 +1021,22 @@ export const ProductGrid = React.memo(
       overscan: 3,
     });
 
+    React.useEffect(() => {
+      rowVirtualizer.measure();
+    }, [rowVirtualizer, rowHeightEstimate, gridColumnCount]);
+
     const virtualRows = rowVirtualizer.getVirtualItems();
     const shouldUseRowVirtualization =
       visibleProducts.length >= 24 &&
       (scrollContainerRef.current?.clientHeight ?? 0) > 0 &&
       virtualRows.length > 0;
+
+    React.useEffect(() => {
+      if (focusedIndex >= 0 && shouldUseRowVirtualization) {
+        const targetRow = Math.floor(focusedIndex / Math.max(1, gridColumnCount));
+        rowVirtualizer.scrollToIndex(targetRow, { align: 'auto' });
+      }
+    }, [focusedIndex, shouldUseRowVirtualization, gridColumnCount, rowVirtualizer]);
 
     const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
@@ -1269,7 +1310,9 @@ export const ProductGrid = React.memo(
 
                   <span
                     className={`relative z-10 text-[9px] px-1.5 py-0.2 rounded font-bold transition-colors inline-block ${
-                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
                     }`}
                   >
                     {cnt}
@@ -1346,6 +1389,11 @@ export const ProductGrid = React.memo(
               ref={gridContainerRef}
               data-testid="product-grid-cells"
               data-grid-cols={gridColumnCount}
+              style={
+                typeof displayConfig.gridColumns === 'number'
+                  ? { gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))` }
+                  : undefined
+              }
               className={
                 displayConfig.gridDensity === 'compact'
                   ? 'grid grid-cols-2 sm:grid-cols-3 gap-2'
@@ -1378,8 +1426,8 @@ export const ProductGrid = React.memo(
           )}
 
           {visibleProducts.length === 0 && (
-            <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-4 opacity-70">
-              <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center">
+            <div className="h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 gap-4 opacity-75">
+              <div className="w-24 h-24 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center">
                 <Package className="w-12 h-12" />
               </div>
               <p className="text-lg font-bold">لا توجد منتجات مطابقة</p>

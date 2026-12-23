@@ -2,12 +2,15 @@ import { useState, useEffect, useCallback } from 'react';
 
 export type WindowMode = 'maximized' | 'fullscreen' | 'windowed';
 export type GridDensity = 'auto' | 'compact' | 'comfortable';
+export type GridColumnsOption = 'auto' | 2 | 3 | 4;
 
 export interface DisplayConfig {
   zoomFactor: number; // 0.75 to 1.30, default 1.0
   windowMode: WindowMode;
   gridDensity: GridDensity;
+  gridColumns?: GridColumnsOption;
   showProductImages: boolean;
+  showGiantTotalBanner?: boolean;
   modalCompact: boolean;
 }
 
@@ -15,7 +18,9 @@ export const DEFAULT_DISPLAY_CONFIG: DisplayConfig = {
   zoomFactor: 1.0,
   windowMode: 'maximized',
   gridDensity: 'auto',
+  gridColumns: 'auto',
   showProductImages: true,
+  showGiantTotalBanner: true,
   modalCompact: false,
 };
 
@@ -71,10 +76,21 @@ export function loadDisplayConfig(): DisplayConfig {
       gridDensity: ['auto', 'compact', 'comfortable'].includes(parsed.gridDensity)
         ? (parsed.gridDensity as GridDensity)
         : DEFAULT_DISPLAY_CONFIG.gridDensity,
+      gridColumns:
+        parsed.gridColumns === 'auto' ||
+        parsed.gridColumns === 2 ||
+        parsed.gridColumns === 3 ||
+        parsed.gridColumns === 4
+          ? (parsed.gridColumns as GridColumnsOption)
+          : DEFAULT_DISPLAY_CONFIG.gridColumns,
       showProductImages:
         typeof parsed.showProductImages === 'boolean'
           ? parsed.showProductImages
           : DEFAULT_DISPLAY_CONFIG.showProductImages,
+      showGiantTotalBanner:
+        typeof parsed.showGiantTotalBanner === 'boolean'
+          ? parsed.showGiantTotalBanner
+          : DEFAULT_DISPLAY_CONFIG.showGiantTotalBanner,
       modalCompact:
         typeof parsed.modalCompact === 'boolean'
           ? parsed.modalCompact
@@ -167,13 +183,59 @@ export function saveDisplayConfig(updates: Partial<DisplayConfig>): DisplayConfi
   return next;
 }
 
+let displayShortcutRefCount = 0;
+
+function handleGlobalDisplayKeyDown(e: KeyboardEvent): void {
+  if (e.defaultPrevented) return;
+
+  // Zoom in: Ctrl + '+' or Ctrl + '='
+  if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) {
+    e.preventDefault();
+    const cur = loadDisplayConfig();
+    const nextZoom = Math.min(MAX_ZOOM, Number((cur.zoomFactor + ZOOM_STEP).toFixed(2)));
+    saveDisplayConfig({ zoomFactor: nextZoom });
+    return;
+  }
+
+  // Zoom out: Ctrl + '-'
+  if (e.ctrlKey && (e.key === '-' || e.code === 'NumpadSubtract')) {
+    e.preventDefault();
+    const cur = loadDisplayConfig();
+    const nextZoom = Math.max(MIN_ZOOM, Number((cur.zoomFactor - ZOOM_STEP).toFixed(2)));
+    saveDisplayConfig({ zoomFactor: nextZoom });
+    return;
+  }
+
+  // Reset zoom: Ctrl + '0'
+  if (e.ctrlKey && (e.key === '0' || e.code === 'Numpad0')) {
+    e.preventDefault();
+    saveDisplayConfig({ zoomFactor: 1.0 });
+    return;
+  }
+
+  // Toggle fullscreen: Ctrl+F11 everywhere, or bare F11 ONLY outside POS screen
+  // (inside POS, bare F11 is reserved for opening the cash drawer).
+  if (e.key === 'F11') {
+    const isPosMounted =
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('[data-testid="pos-screen"]'));
+    if (isPosMounted && !e.ctrlKey) {
+      return;
+    }
+    e.preventDefault();
+    const currentMode = loadDisplayConfig().windowMode;
+    const newMode: WindowMode = currentMode === 'fullscreen' ? 'maximized' : 'fullscreen';
+    saveDisplayConfig({ windowMode: newMode });
+  }
+}
+
 /**
  * React hook to read, update, and react to display & window scaling settings,
- * plus registering keyboard shortcuts:
+ * plus registering deduplicated global keyboard shortcuts:
  * - Ctrl + '+' / '=': Zoom in
  * - Ctrl + '-': Zoom out
  * - Ctrl + '0': Reset zoom (100%)
- * - F11: Toggle fullscreen
+ * - Ctrl + F11 (or F11 outside POS): Toggle fullscreen
  */
 export function useDisplaySettings() {
   const [config, setConfig] = useState<DisplayConfig>(() => loadDisplayConfig());
@@ -224,46 +286,19 @@ export function useDisplaySettings() {
     });
   }, []);
 
-  // Global Keyboard shortcuts
+  // Deduplicated Global Keyboard shortcuts (single window listener regardless of consumer count)
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-
-      // Zoom in: Ctrl + '+' or Ctrl + '='
-      if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) {
-        e.preventDefault();
-        zoomIn();
-        return;
-      }
-
-      // Zoom out: Ctrl + '-'
-      if (e.ctrlKey && (e.key === '-' || e.code === 'NumpadSubtract')) {
-        e.preventDefault();
-        zoomOut();
-        return;
-      }
-
-      // Reset zoom: Ctrl + '0'
-      if (e.ctrlKey && (e.key === '0' || e.code === 'Numpad0')) {
-        e.preventDefault();
-        updateConfig({ zoomFactor: 1.0 });
-        return;
-      }
-
-      // Toggle fullscreen on F11
-      if (e.key === 'F11') {
-        e.preventDefault();
-        const currentMode = loadDisplayConfig().windowMode;
-        const newMode: WindowMode = currentMode === 'fullscreen' ? 'maximized' : 'fullscreen';
-        updateConfig({ windowMode: newMode });
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
+    displayShortcutRefCount += 1;
+    if (displayShortcutRefCount === 1) {
+      window.addEventListener('keydown', handleGlobalDisplayKeyDown);
+    }
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      displayShortcutRefCount = Math.max(0, displayShortcutRefCount - 1);
+      if (displayShortcutRefCount === 0) {
+        window.removeEventListener('keydown', handleGlobalDisplayKeyDown);
+      }
     };
-  }, [zoomIn, zoomOut, updateConfig]);
+  }, []);
 
   return {
     config,

@@ -89,8 +89,18 @@ export function usePOSKeyboardShortcuts({
 
       const currentCart = cartLogicRef.current?.cart || [];
       const activeId = activeCartItemIdRef.current;
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
       const targetInput =
-        e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        Boolean(targetEl?.isContentEditable);
+      const isInteractiveControl = Boolean(
+        e.target instanceof HTMLButtonElement ||
+        e.target instanceof HTMLAnchorElement ||
+        e.target instanceof HTMLSelectElement ||
+        targetEl?.closest('button, a[href], select, [role="button"], [contenteditable="true"]')
+      );
       const isSearchInput =
         e.target instanceof HTMLInputElement && e.target.id === 'pos-product-search';
 
@@ -244,9 +254,9 @@ export function usePOSKeyboardShortcuts({
 
       // ─── 2. ENTER CHECKOUT ('two_step' modal confirm vs 'instant' cash) ───
       if (e.key === 'Enter' && noMod) {
-        // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/search element is focused!
+        // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/button/interactive control is focused!
         // Instant Enter checkout is strictly for non-input elements (e.g. cart panel focus or global keypress).
-        if (targetInput) {
+        if (targetInput || isInteractiveControl) {
           return;
         }
 
@@ -276,7 +286,7 @@ export function usePOSKeyboardShortcuts({
       }
 
       // ─── 3. ARROW KEYS NAVIGATION IN CART (التنقل بين أسطر السلة) ────
-      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !targetInput) {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !targetInput && !isInteractiveControl) {
         if (currentCart.length > 0 && setActiveCartItemId) {
           e.preventDefault();
           const currentIndex = currentCart.findIndex(item => item.cartItemId === activeId);

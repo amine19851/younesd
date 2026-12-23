@@ -77,8 +77,8 @@ const METHODS = [
       from: 'from-emerald-400',
       to: 'to-emerald-600',
       border: 'border-emerald-500',
-      bg: 'bg-emerald-50',
-      text: 'text-emerald-700',
+      bg: 'bg-emerald-50 dark:bg-emerald-950/50',
+      text: 'text-emerald-700 dark:text-emerald-300',
       shadow: 'shadow-emerald-500/30',
     },
   },
@@ -92,8 +92,8 @@ const METHODS = [
       from: 'from-amber-400',
       to: 'to-amber-600',
       border: 'border-amber-500',
-      bg: 'bg-amber-50',
-      text: 'text-amber-700',
+      bg: 'bg-amber-50 dark:bg-amber-950/50',
+      text: 'text-amber-700 dark:text-amber-300',
       shadow: 'shadow-amber-500/30',
     },
   },
@@ -107,8 +107,8 @@ const METHODS = [
       from: 'from-blue-400',
       to: 'to-blue-600',
       border: 'border-blue-500',
-      bg: 'bg-blue-50',
-      text: 'text-blue-700',
+      bg: 'bg-blue-50 dark:bg-blue-950/50',
+      text: 'text-blue-700 dark:text-blue-300',
       shadow: 'shadow-blue-500/30',
     },
   },
@@ -468,10 +468,41 @@ export const CheckoutModal = ({
     };
   });
 
+  const modalDialogRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
       const noMod = !e.altKey && !e.ctrlKey && !e.metaKey;
+
+      // Focus trap for Tab / Shift+Tab inside modal
+      if (e.key === 'Tab' && modalDialogRef.current) {
+        const focusable = Array.from(
+          modalDialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter(el => el.offsetParent !== null);
+        if (focusable.length > 0) {
+          const first = focusable[0]!;
+          const last = focusable[focusable.length - 1]!;
+          if (e.shiftKey) {
+            if (
+              document.activeElement === first ||
+              !modalDialogRef.current.contains(document.activeElement)
+            ) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (
+            document.activeElement === last ||
+            !modalDialogRef.current.contains(document.activeElement)
+          ) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
 
       // Allow Escape always
       if (e.key === 'Escape' && noMod) {
@@ -526,6 +557,16 @@ export const CheckoutModal = ({
         return;
       }
 
+      // Do not hijack Enter when focused on a secondary button (preset, payment method, close, etc.)
+      if (e.key === 'Enter' && noMod && e.target instanceof HTMLButtonElement) {
+        const isConfirmBtn =
+          e.target.getAttribute('data-testid') === 'confirm-checkout-btn' ||
+          e.target.getAttribute('data-action') === 'confirm-checkout';
+        if (!isConfirmBtn) {
+          return;
+        }
+      }
+
       if ((e.key === 'Enter' || e.key === 'F4') && noMod) {
         const {
           isConfirmDisabled: disabled,
@@ -549,6 +590,7 @@ export const CheckoutModal = ({
     <AnimatePresence>
       {isOpen && (
         <div
+          ref={modalDialogRef}
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6"
@@ -582,7 +624,7 @@ export const CheckoutModal = ({
                   <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
                     {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
                   </h2>
-                  <p className="text-slate-500 font-semibold text-xs mt-1 flex items-center gap-1.5">
+                  <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mt-1 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
                     {total === 0
                       ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
@@ -591,7 +633,7 @@ export const CheckoutModal = ({
                 </div>
                 <button
                   onClick={onClose}
-                  className="p-2 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-all"
+                  className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl transition-all"
                   aria-label="إغلاق"
                 >
                   <X size={18} strokeWidth={2.5} />
@@ -774,8 +816,10 @@ export const CheckoutModal = ({
                       </label>
                       <div className="relative">
                         <input
+                          ref={cashInputRef}
                           type="number"
                           value={cash || ''}
+                          onFocus={e => e.currentTarget.select?.()}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCashReceived(Number(e.target.value))
                           }

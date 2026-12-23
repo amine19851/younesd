@@ -312,6 +312,19 @@ export default function Layout({
     return () => window.removeEventListener('open-pos-drawer', handleOpenDrawer);
   }, []);
 
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc, { capture: true });
+    return () => window.removeEventListener('keydown', handleEsc, { capture: true });
+  }, [isDrawerOpen]);
+
   const allowedMenuItems = menuItems.filter(item => {
     if (currentUser?.role.name === 'admin') return true;
     if (currentUser?.role.name === 'cashier') {
@@ -649,6 +662,9 @@ export default function Layout({
               className="no-print fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9990]"
             />
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="قائمة التنقل"
               initial={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}

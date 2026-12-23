@@ -95,13 +95,13 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
         data-testid="pos-giant-total-banner"
         data-theme={isReturnMode ? 'return-rose' : 'obsidian-emerald'}
         dir="rtl"
-        className={`w-full shrink-0 px-4 py-2.5 border-b-2 transition-colors select-none overflow-hidden ${
+        className={`w-full shrink-0 px-3 sm:px-4 py-2 sm:py-2.5 border-b-2 transition-colors select-none overflow-hidden ${
           isReturnMode
             ? 'bg-gradient-to-l from-[#1A0810] via-[#1C0B14] to-[#12070C] border-rose-500/60 shadow-[inset_0_1px_0_rgba(244,63,94,0.18)]'
             : 'bg-gradient-to-l from-[#070B14] via-[#0B1220] to-[#081A17] border-emerald-500/45 shadow-[inset_0_1px_0_rgba(16,185,129,0.14)]'
         }`}
       >
-        <div className="flex items-center justify-between gap-4 min-h-[72px]">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 min-h-[68px] sm:min-h-[72px]">
           {/* Right side (RTL): Label, item stats, adjustment pills, and Last Touched Item */}
           <div className="flex flex-col justify-between gap-1.5 min-w-0 flex-1">
             <div className="flex items-center flex-wrap gap-2">
