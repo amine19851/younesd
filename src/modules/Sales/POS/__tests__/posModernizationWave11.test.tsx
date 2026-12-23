@@ -138,9 +138,11 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
     expect(onProductSelect).not.toHaveBeenCalled();
     expect(screen.getByTestId('quick-edit-modal')).toBeInTheDocument();
 
-    // Adaptive CSS grid container keeps cards at least 148px wide
+    // Synchronized 3-column Studio CSS grid container (2 cols narrow, 3 cols >= 640px)
     const gridCells = screen.getByTestId('product-grid-cells');
-    expect(gridCells.className).toContain('grid-cols-[repeat(auto-fill,minmax(148px,1fr))]');
+    expect(gridCells.className).toContain('grid-cols-2');
+    expect(gridCells.className).toContain('sm:grid-cols-3');
+    expect(gridCells).toHaveAttribute('data-grid-cols', '3');
   });
 
   it('prevents top micro-bar button wrapping/clipping and constrains split-pane cart width responsively', async () => {
@@ -178,6 +180,10 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
     const gridPane = screen.getByTestId('pos-grid-pane');
     expect(gridPane.className).toContain('min-w-0');
     expect(gridPane.className).toContain('overflow-hidden');
+
+    // Wave 4 Studio layout: Giant total banner is on the left pane and CartPanel hides its internal total strip
+    expect(screen.getByTestId('pos-giant-total-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('cart-total-strip')).not.toBeInTheDocument();
   });
 
   it('keeps CartPanel customer bar and UnsentSalesBadge single-line without wrapping', () => {
@@ -259,7 +265,7 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
       });
       localStorage.removeItem('pos_cart_width');
       render(<POSModule />);
-      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '480px' });
+      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '420px' });
     } finally {
       Object.defineProperty(window, 'innerWidth', {
         writable: true,
@@ -281,21 +287,22 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
       });
       render(<POSModule />);
 
+      expect(screen.queryByTestId('pos-shortcuts-bar')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('toggle-shortcuts-bar'));
       expect(screen.getByTestId('pos-shortcuts-bar')).toBeInTheDocument();
+      expect(localStorage.getItem('pos_shortcuts_bar_visible')).toBe('true');
+
       fireEvent.click(screen.getByTestId('toggle-shortcuts-bar'));
       expect(screen.queryByTestId('pos-shortcuts-bar')).not.toBeInTheDocument();
       expect(localStorage.getItem('pos_shortcuts_bar_visible')).toBe('false');
 
-      fireEvent.click(screen.getByTestId('toggle-shortcuts-bar'));
-      expect(screen.getByTestId('pos-shortcuts-bar')).toBeInTheDocument();
-
       const cartPane = screen.getByTestId('pos-cart-pane');
-      expect(cartPane).toHaveStyle({ width: '430px' });
+      expect(cartPane).toHaveStyle({ width: '420px' });
       fireEvent.click(screen.getByTestId('cart-expand-toggle'));
       expect(parseInt(cartPane.style.width, 10)).toBeGreaterThan(500);
 
       fireEvent.click(screen.getByTestId('cart-expand-toggle'));
-      expect(cartPane).toHaveStyle({ width: '430px' });
+      expect(cartPane).toHaveStyle({ width: '420px' });
     } finally {
       Object.defineProperty(window, 'innerWidth', {
         writable: true,

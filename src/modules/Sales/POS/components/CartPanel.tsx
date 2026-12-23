@@ -91,7 +91,7 @@ const CartItemRow = React.memo(
               ? 'bg-rose-50/70 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100'
               : index % 2 === 0
                 ? 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                : 'bg-slate-50/60 dark:bg-slate-900/60 border-slate-100 dark:border-slate-800/80 hover:bg-slate-100/70 dark:hover:bg-slate-800/80'
+                : 'bg-slate-50/85 dark:bg-slate-800/45 border-slate-100 dark:border-slate-800/80 hover:bg-slate-100/75 dark:hover:bg-slate-800/75'
         }`}
       >
         {/* Col 1: Index */}
@@ -104,7 +104,7 @@ const CartItemRow = React.memo(
           <div className="flex items-center gap-1">
             <span
               className={`font-black text-slate-900 dark:text-slate-100 truncate leading-tight tracking-tight ${
-                isCompact ? 'text-[13px]' : 'text-[14px] sm:text-[15px]'
+                isCompact ? 'text-[15px]' : 'text-[15px] sm:text-[16px]'
               }`}
               title={item.name}
             >
@@ -145,7 +145,7 @@ const CartItemRow = React.memo(
           {/* Subtext: Price / Unit toggle */}
           <div
             className={`text-slate-500 flex items-center gap-1.5 ${
-              isCompact ? 'text-[10px] leading-none mt-0.5' : 'text-xs mt-0.5'
+              isCompact ? 'text-[12px] leading-tight mt-0.5' : 'text-[12px] mt-0.5'
             }`}
           >
             <button
@@ -310,7 +310,7 @@ const CartItemRow = React.memo(
         <div className="w-[74px] sm:w-20 shrink-0 text-left pl-1">
           <span
             className={`font-mono tabular-nums font-black ${
-              isCompact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+              isCompact ? 'text-[14px]' : 'text-[15px]'
             } ${
               isNegative ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'
             }`}
@@ -377,6 +377,7 @@ interface CartPanelProps {
   oversoldItems?: CartOversoldItem[];
   requirePinForNegativeStock?: boolean;
   cartPanelRef?: React.RefObject<HTMLDivElement | null>;
+  hideTotalStrip?: boolean;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = React.memo(
@@ -415,6 +416,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     oversoldItems = [],
     requirePinForNegativeStock = false,
     cartPanelRef,
+    hideTotalStrip = false,
   }) => {
     const oversoldByProductId = React.useMemo(() => {
       const map = new Map<string, CartOversoldItem>();
@@ -905,73 +907,77 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           </div>
         )}
 
-        {/* ── ZONE 4: COMPACT DIGITAL TOTAL STRIP (~50px) ────────────── */}
-        {(() => {
-          const netSummary = computeCartPayableSummary({
-            cart,
-            globalDiscount,
-            promoDiscountDzd,
-            taxPolicy,
-            isReturnMode,
-          });
-          const activePromoDzd =
-            !isReturnMode && total > 0 ? fromCents(netSummary.promoDiscountCents) : 0;
-          const exclusiveTaxDzd =
-            !isReturnMode && total > 0 ? fromCents(netSummary.exclusiveAddedTaxCents) : 0;
-          const hasAdjustments = activePromoDzd > 0 || exclusiveTaxDzd > 0;
-          const displayTotalAmount =
-            cart.length > 0 && hasAdjustments
-              ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(netSummary.settledTotalCents)
-              : total;
-          return (
-            <div className="bg-slate-950 text-white px-3 py-1.5 shrink-0 shadow-lg border-t-2 border-emerald-500/40">
-              <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 font-bold mb-0.5">
-                <span className="flex items-center gap-1 whitespace-nowrap">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                  <span className="text-slate-300">
-                    {cart.length} أصناف · {totalPieces} قطعة
+        {/* ── ZONE 4: COMPACT DIGITAL TOTAL STRIP (~50px, hidden when POS shows PosGiantTotalBanner) ── */}
+        {!hideTotalStrip &&
+          (() => {
+            const netSummary = computeCartPayableSummary({
+              cart,
+              globalDiscount,
+              promoDiscountDzd,
+              taxPolicy,
+              isReturnMode,
+            });
+            const activePromoDzd =
+              !isReturnMode && total > 0 ? fromCents(netSummary.promoDiscountCents) : 0;
+            const exclusiveTaxDzd =
+              !isReturnMode && total > 0 ? fromCents(netSummary.exclusiveAddedTaxCents) : 0;
+            const hasAdjustments = activePromoDzd > 0 || exclusiveTaxDzd > 0;
+            const displayTotalAmount =
+              cart.length > 0 && hasAdjustments
+                ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(netSummary.settledTotalCents)
+                : total;
+            return (
+              <div
+                data-testid="cart-total-strip"
+                className="bg-slate-950 text-white px-3 py-1.5 shrink-0 shadow-lg border-t-2 border-emerald-500/40"
+              >
+                <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 font-bold mb-0.5">
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                    <span className="text-slate-300">
+                      {cart.length} أصناف · {totalPieces} قطعة
+                    </span>
                   </span>
-                </span>
-                {(globalDiscount > 0 || activePromoDzd > 0 || exclusiveTaxDzd > 0) && (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {globalDiscount > 0 && (
-                      <span className="text-amber-400 font-mono font-black bg-amber-400/10 px-1.5 py-0.2 rounded border border-amber-400/20">
-                        خصم: -{formatDZDPlain(globalDiscount)}
-                      </span>
-                    )}
-                    {activePromoDzd > 0 && (
-                      <span className="text-sky-300 font-mono font-black bg-sky-400/10 px-1.5 py-0.2 rounded border border-sky-400/20">
-                        عروض: -{formatDZDPlain(activePromoDzd)}
-                      </span>
-                    )}
-                    {exclusiveTaxDzd > 0 && (
-                      <span className="text-indigo-300 font-mono font-black bg-indigo-400/10 px-1.5 py-0.2 rounded border border-indigo-400/20">
-                        +TVA: {formatDZDPlain(exclusiveTaxDzd)}
-                      </span>
-                    )}
+                  {(globalDiscount > 0 || activePromoDzd > 0 || exclusiveTaxDzd > 0) && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {globalDiscount > 0 && (
+                        <span className="text-amber-400 font-mono font-black bg-amber-400/10 px-1.5 py-0.2 rounded border border-amber-400/20">
+                          خصم: -{formatDZDPlain(globalDiscount)}
+                        </span>
+                      )}
+                      {activePromoDzd > 0 && (
+                        <span className="text-sky-300 font-mono font-black bg-sky-400/10 px-1.5 py-0.2 rounded border border-sky-400/20">
+                          عروض: -{formatDZDPlain(activePromoDzd)}
+                        </span>
+                      )}
+                      {exclusiveTaxDzd > 0 && (
+                        <span className="text-indigo-300 font-mono font-black bg-indigo-400/10 px-1.5 py-0.2 rounded border border-indigo-400/20">
+                          +TVA: {formatDZDPlain(exclusiveTaxDzd)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
+                    {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
+                  </span>
+                  <div className="text-left font-mono tabular-nums shrink-0 leading-none">
+                    <span
+                      className={`text-2xl sm:text-3xl font-black tracking-tight drop-shadow-[0_2px_8px_rgba(52,211,153,0.28)] ${
+                        isReturnMode
+                          ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
+                          : 'text-emerald-400'
+                      }`}
+                    >
+                      {formatDZDPlain(Math.abs(displayTotalAmount))}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-slate-400 mr-1">د.ج</span>
                   </div>
-                )}
-              </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
-                  {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
-                </span>
-                <div className="text-left font-mono tabular-nums shrink-0 leading-none">
-                  <span
-                    className={`text-2xl sm:text-3xl font-black tracking-tight drop-shadow-[0_2px_8px_rgba(52,211,153,0.28)] ${
-                      isReturnMode
-                        ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
-                        : 'text-emerald-400'
-                    }`}
-                  >
-                    {formatDZDPlain(Math.abs(displayTotalAmount))}
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-400 mr-1">د.ج</span>
                 </div>
               </div>
-            </div>
-          );
-        })()}
+            );
+          })()}
 
         {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
         <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
@@ -1086,7 +1092,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           </div>
         </div>
 
-        {/* ── ZONE 6: SLEEK DOMINANT CHECKOUT BUTTON (~52px) ─────────── */}
+        {/* ── ZONE 6: SLEEK DOMINANT CHECKOUT BUTTON (38px / 13px) ───── */}
         <div className="bg-white dark:bg-slate-900 px-2.5 py-1.5 shrink-0 border-t border-slate-200 dark:border-slate-800">
           <button
             data-testid="checkout-btn"
@@ -1097,23 +1103,23 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                 ? 'جاري معالجة البيع...'
                 : `${primaryAction.label} (${primaryAction.shortcutHint})`
             }
-            className={`w-full h-10 sm:h-11 flex items-center justify-between px-4 rounded-xl font-black text-sm sm:text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
+            className={`w-full h-[38px] flex items-center justify-between px-3.5 rounded-xl font-black text-[13px] text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
           >
             <div className="flex items-center gap-2">
               {isSubmitting ? (
                 <>
-                  <Loader2 size={18} className="shrink-0 animate-spin" />
+                  <Loader2 size={16} className="shrink-0 animate-spin" />
                   <span className="tracking-wide">جاري معالجة البيع...</span>
                 </>
               ) : (
                 <>
-                  <primaryAction.icon size={18} className="shrink-0" />
+                  <primaryAction.icon size={16} className="shrink-0" />
                   <span className="tracking-wide">{primaryAction.label}</span>
                 </>
               )}
             </div>
             {!isSubmitting && (
-              <kbd className="font-mono text-[11px] sm:text-xs bg-black/30 px-2 py-0.5 rounded-lg text-white font-bold border border-white/20 shadow-inner">
+              <kbd className="font-mono text-[11px] bg-black/30 px-2 py-0.5 rounded-lg text-white font-bold border border-white/20 shadow-inner">
                 {primaryAction.shortcutHint}
               </kbd>
             )}

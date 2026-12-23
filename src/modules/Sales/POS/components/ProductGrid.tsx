@@ -663,6 +663,24 @@ export const ProductGrid = React.memo(
       }
     }, [resetSignal, onReturnFocusToCart]);
 
+    const [viewportWidth, setViewportWidth] = useState<number>(() =>
+      typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280
+    );
+
+    React.useEffect(() => {
+      if (typeof window === 'undefined') return;
+      const handleResize = () => {
+        if (window.innerWidth > 0) {
+          setViewportWidth(window.innerWidth);
+        }
+      };
+      window.addEventListener('resize', handleResize);
+      return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
+    // Synchronized 3-column Studio layout (>= 640px) with 2-column narrow fallback
+    const gridColumnCount = viewportWidth >= 640 ? 3 : 2;
+
     const getColumnsCount = () => {
       if (gridContainerRef.current && typeof window !== 'undefined') {
         try {
@@ -676,17 +694,7 @@ export const ProductGrid = React.memo(
           // fallback
         }
       }
-      const width =
-        (gridContainerRef.current?.clientWidth && gridContainerRef.current.clientWidth > 0
-          ? gridContainerRef.current.clientWidth
-          : 0) || (typeof window !== 'undefined' ? window.innerWidth : 1024);
-      const targetMin =
-        displayConfig.gridDensity === 'compact'
-          ? 122
-          : displayConfig.gridDensity === 'comfortable'
-            ? 180
-            : 148;
-      return Math.max(2, Math.floor((width + 12) / targetMin));
+      return gridColumnCount;
     };
 
     const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -967,17 +975,6 @@ export const ProductGrid = React.memo(
       }
       return map;
     }, [cart]);
-
-    const gridColumnCount = useMemo(() => {
-      const targetMin =
-        displayConfig.gridDensity === 'compact'
-          ? 122
-          : displayConfig.gridDensity === 'comfortable'
-            ? 180
-            : 148;
-      const width = typeof window !== 'undefined' ? window.innerWidth * 0.6 : 720;
-      return Math.max(2, Math.floor((width + 12) / targetMin));
-    }, [displayConfig.gridDensity]);
 
     const rowCount = Math.ceil(visibleProducts.length / gridColumnCount);
     const rowHeightEstimate =
@@ -1293,6 +1290,7 @@ export const ProductGrid = React.memo(
             <div
               ref={gridContainerRef}
               data-testid="product-grid-cells"
+              data-grid-cols={gridColumnCount}
               className="relative w-full"
               style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
             >
@@ -1347,12 +1345,13 @@ export const ProductGrid = React.memo(
             <div
               ref={gridContainerRef}
               data-testid="product-grid-cells"
+              data-grid-cols={gridColumnCount}
               className={
                 displayConfig.gridDensity === 'compact'
-                  ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
+                  ? 'grid grid-cols-2 sm:grid-cols-3 gap-2'
                   : displayConfig.gridDensity === 'comfortable'
-                    ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
-                    : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
+                    ? 'grid grid-cols-2 sm:grid-cols-3 gap-4'
+                    : 'grid grid-cols-2 sm:grid-cols-3 gap-3'
               }
             >
               {visibleProducts.map((product: Product, index: number) => {
