@@ -2,6 +2,14 @@ import { fromCents, toCents } from '../../../core/financial/money';
 
 export const DEFAULT_PRODUCT_MIN_STOCK = 10;
 export const DEFAULT_CUSTOMER_CREDIT_LIMIT = 10000;
+export const DEFAULT_SUPPLIER_CREDIT_LIMIT = 500000;
+
+/**
+ * Normalizes a supplier name for case-insensitive, whitespace-collapsed duplicate checks.
+ */
+export function normalizeSupplierNameKey(raw: unknown): string {
+  return stripImportControlChars(raw).replace(/\s+/g, ' ').trim().normalize('NFC').toLowerCase();
+}
 
 export const FRACTIONAL_UNIT_TYPES = new Set(['weight', 'kilo', 'kg', 'g', 'liter', 'l', 'meter']);
 

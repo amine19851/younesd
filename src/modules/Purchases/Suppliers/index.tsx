@@ -420,7 +420,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     };
 
     rawDocuments.forEach((doc: ErpDocument) => {
-      if (!['payment', 'return', 'opening'].includes(doc.type)) return;
+      if (!['payment', 'return', 'opening', 'opening_balance'].includes(doc.type)) return;
       if (doc.status === 'cancelled' || doc.status === 'ملغاة') return;
       if (doc.type === 'return' && seenReturnDocIds.has(String(doc.id))) return;
 
@@ -459,7 +459,12 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         amount: Math.abs(doc.amount),
         date: doc.date,
         ref: doc.reference,
-        label: doc.type === 'opening' ? 'رصيد افتتاحي' : doc.type === 'return' ? 'مرتجع' : 'دفعة',
+        label:
+          doc.type === 'opening' || doc.type === 'opening_balance'
+            ? 'رصيد افتتاحي'
+            : doc.type === 'return'
+              ? 'مرتجع'
+              : 'دفعة',
       });
     });
 

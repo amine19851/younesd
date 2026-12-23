@@ -15,6 +15,7 @@ export interface ParseImportFileOptions {
   sheetName?: string;
   existingBarcodes: string[];
   existingPhones: string[];
+  existingSupplierNames?: string[];
   columnMapping?: ImportColumnMapping;
   createWorker?: () => Worker;
 }
@@ -61,6 +62,9 @@ async function buildPayload(options: ParseImportFileOptions): Promise<ParseImpor
       activeTab: options.activeTab,
       existingBarcodes: options.existingBarcodes,
       existingPhones: options.existingPhones,
+      ...(options.existingSupplierNames
+        ? { existingSupplierNames: options.existingSupplierNames }
+        : {}),
       ...(options.columnMapping ? { columnMapping: options.columnMapping } : {}),
     };
   }
