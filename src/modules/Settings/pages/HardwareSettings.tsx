@@ -121,11 +121,16 @@ export default function HardwareSettings() {
 
     const prevAllowLan = Boolean(settings.allowLan);
     const res = await saveSettings(form);
-    if (res.success && prevAllowLan !== form.allowLan) {
+    const lanChanged = prevAllowLan !== form.allowLan;
+    if (res.success && (lanChanged || form.allowLan)) {
       const electronApi = (
         window as unknown as {
           electron?: {
-            setNetworkConfig?: (cfg: { allowLan: boolean; restartBackend?: boolean }) => Promise<{
+            setNetworkConfig?: (cfg: {
+              allowLan: boolean;
+              restartBackend?: boolean;
+              onlyIfChanged?: boolean;
+            }) => Promise<{
               success?: boolean;
               cancelled?: boolean;
               restarted?: boolean;
@@ -136,10 +141,11 @@ export default function HardwareSettings() {
       ).electron;
       if (electronApi && typeof electronApi.setNetworkConfig === 'function') {
         try {
-          const netRes = await electronApi.setNetworkConfig({
-            allowLan: form.allowLan,
-            restartBackend: true,
-          });
+          const netRes = await electronApi.setNetworkConfig(
+            lanChanged
+              ? { allowLan: form.allowLan, restartBackend: true }
+              : { allowLan: form.allowLan, restartBackend: true, onlyIfChanged: true }
+          );
           if (netRes?.cancelled) {
             const revertedForm = { ...form, allowLan: prevAllowLan };
             setForm(revertedForm);
@@ -159,9 +165,11 @@ export default function HardwareSettings() {
             }
           }
         } catch {
-          toast('يرجى إعادة تشغيل التطبيق لتطبيق إعداد الشبكة المحلية (LAN)');
+          if (lanChanged) {
+            toast('يرجى إعادة تشغيل التطبيق لتطبيق إعداد الشبكة المحلية (LAN)');
+          }
         }
-      } else {
+      } else if (lanChanged) {
         toast('يرجى إعادة تشغيل الخادم لتفعيل تغيير وضع الشبكة المحلية (LAN)');
       }
     } else if (!res.success) {

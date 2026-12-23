@@ -40,5 +40,8 @@ describe('electron-builder package payload exclusions', () => {
         serverIncludeIndex
       );
     }
+
+    expect(files).toContain("- '!node_modules/**'");
+    expect(config).toContain("artifactName: '${productName}-Setup-${version}.${ext}'");
   });
 });

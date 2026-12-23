@@ -31,6 +31,7 @@ files:
   - 'electron-secret-helper.cjs'
   - 'electron-ipc-auth-helper.cjs'
   - 'package.json'
+  - '!node_modules/**'
 asarUnpack:
   - 'server/**/*'
   - 'dist/**/*'
@@ -41,6 +42,7 @@ win:
   target:
     - nsis
   icon: public/icons/icon.ico
+  artifactName: '${productName}-Setup-${version}.${ext}'
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

@@ -33,6 +33,32 @@ function escapeHtmlText(value) {
     .replace(/"/g, '&quot;');
 }
 
+function appendBackendLog(line) {
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const logFile = path.join(logDir, 'backend.log');
+    fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  } catch {
+    /* non-fatal logging */
+  }
+}
+
+function resolveWindowIconPath() {
+  const candidates = [
+    path.join(__dirname, 'dist', 'icons', 'icon.ico'),
+    path.join(__dirname, 'dist', 'icons', 'icon-512.png'),
+    path.join(__dirname, 'public', 'icons', 'icon.ico'),
+    path.join(__dirname, 'public', 'icons', 'icon-512.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 function buildStartupLoadingHtml(port) {
   return `<!doctype html>
 <html dir="rtl" lang="ar" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
@@ -490,7 +516,7 @@ function applyWindowSecurityGuards(win) {
 }
 
 async function createWindow({ portBlocked = false } = {}) {
-  const iconPath = path.join(__dirname, 'public', 'icons', 'icon-512.png');
+  const iconPath = resolveWindowIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -505,7 +531,19 @@ async function createWindow({ portBlocked = false } = {}) {
       preload: path.join(__dirname, 'preload.js'),
       webSecurity: true,
     },
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: iconPath,
+  });
+
+  // Register lifecycle hooks BEFORE any await or loadURL so the initial ready-to-show
+  // event from the startup loading screen is never missed.
+  mainWindow.once('ready-to-show', () => {
+    if (!isWindowAvailable(mainWindow)) return;
+    mainWindow.show();
+    mainWindow.maximize();
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   applyWindowSecurityGuards(mainWindow);
@@ -553,13 +591,16 @@ async function createWindow({ portBlocked = false } = {}) {
     mainWindow.webContents.openDevTools();
   } else if (portBlocked) {
     const logPath = path.join(app.getPath('userData'), 'logs', 'backend.log');
+    appendBackendLog(
+      `[port-blocked] Port ${BACKEND_PORT} is already in use; refusing fallback port to preserve offline Outbox origin.`
+    );
     const errHtml = `<!doctype html>
 <html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
   <div style="text-align:center;max-width:560px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
-    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ المنفذ ${BACKEND_PORT} محجوز حالياً</h1>
-    <p style="color:#94a3b8;font-size:15px;line-height:1.7;margin-bottom:16px;">رفض التطبيق الانتقال إلى منفذ بديل لحماية عمليات البيع المحفوظة دون اتصال (Outbox). قد تكون هناك نسخة سابقة من SuperPOS لا تزال تغلق أو برنامج آخر يستخدم المنفذ ${BACKEND_PORT}. أغلق البرنامج الشاغل ثم أعد تشغيل SuperPOS.</p>
+    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ المنفذ ${escapeHtmlText(BACKEND_PORT)} محجوز حالياً</h1>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.7;margin-bottom:16px;">رفض التطبيق الانتقال إلى منفذ بديل لحماية عمليات البيع المحفوظة دون اتصال (Outbox). قد تكون هناك نسخة سابقة من SuperPOS لا تزال تغلق أو برنامج آخر يستخدم المنفذ ${escapeHtmlText(BACKEND_PORT)}. أغلق البرنامج الشاغل ثم أعد تشغيل SuperPOS.</p>
     <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
-      <strong>Log file:</strong><br/>${logPath}
+      <strong>Log file:</strong><br/>${escapeHtmlText(logPath)}
     </div>
     <button onclick="window.close()" style="padding:12px 28px;background:#dc2626;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:bold;">إغلاق النافذة</button>
   </div>
@@ -588,16 +629,6 @@ async function createWindow({ portBlocked = false } = {}) {
       mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errHtml)}`);
     }
   }
-
-  // Graceful show to prevent flickering
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-    mainWindow.maximize();
-  });
-
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
 }
 
 // Window Display & Sizing IPC Handlers with senderFrame verification
@@ -846,16 +877,23 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     await requireAdminIpcSession(event, 'system:set-network-config');
     const allowLan = Boolean(config && config.allowLan);
     const restartBackend = config?.restartBackend !== false;
+    const onlyIfChanged = Boolean(config && config.onlyIfChanged);
     const cfgPath = path.join(app.getPath('userData'), 'network-config.json');
 
+    let cfgExists = false;
     let previousAllowLan = false;
     try {
       if (fs.existsSync(cfgPath)) {
+        cfgExists = true;
         const existingCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
         previousAllowLan = Boolean(existingCfg && existingCfg.allowLan);
       }
     } catch {
       previousAllowLan = false;
+    }
+
+    if (onlyIfChanged && cfgExists && allowLan === previousAllowLan) {
+      return { success: true, allowLan, restarted: false, ready: true };
     }
 
     if (allowLan && !previousAllowLan && app.isPackaged && dialog && dialog.showMessageBox) {
@@ -970,6 +1008,11 @@ function startBackend() {
     try {
       desktopJwtSecret = getOrCreateDesktopJwtSecret(app.getPath('userData'), secretOpts);
     } catch (secretErr) {
+      backendExitInfo = {
+        code: null,
+        signal: null,
+        error: `JWT_SECRET_ERROR: ${secretErr.message}`,
+      };
       logStream.write(`[error] Failed to prepare desktop JWT secret: ${secretErr.message}\n`);
       if (typeof logStream.end === 'function') logStream.end();
       console.error('Failed to prepare desktop JWT secret:', secretErr.message);
@@ -978,6 +1021,11 @@ function startBackend() {
     try {
       desktopAuditChainKey = getOrCreateDesktopAuditChainKey(app.getPath('userData'), secretOpts);
     } catch (auditErr) {
+      backendExitInfo = {
+        code: null,
+        signal: null,
+        error: `AUDIT_CHAIN_KEY_ERROR: ${auditErr.message}`,
+      };
       logStream.write(`[error] Failed to prepare desktop audit chain key: ${auditErr.message}\n`);
       if (typeof logStream.end === 'function') logStream.end();
       console.error('Failed to prepare desktop audit chain key:', auditErr.message);
