@@ -391,9 +391,9 @@ export const AiAPI = {
     apiFetch<unknown>('/api/ocr/scan-invoice', {
       method: 'POST',
       body: JSON.stringify(
-        images && images.length > 0 ? { image, mimeType, images } : { image, mimeType }
+        images && images.length > 0 ? { images, mimeType } : { image, mimeType }
       ),
-      timeoutMs: 45000,
+      timeoutMs: 85000,
       retries: 0,
     }),
 

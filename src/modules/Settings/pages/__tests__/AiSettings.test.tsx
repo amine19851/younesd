@@ -67,6 +67,8 @@ describe('AiSettings Component', () => {
     expect(screen.getByText(/محرك الذكاء الاصطناعي والمسح الضوئي/i)).toBeInTheDocument();
     expect(screen.getByText(/المفتاح مثبت ونشط في الخادم/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 4 Hydrogen/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 4 Neon/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 4 Carbon/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 3.5 Flash-Lite/i)).toBeInTheDocument();
   });
 

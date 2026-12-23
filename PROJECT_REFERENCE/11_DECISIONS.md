@@ -1464,3 +1464,31 @@ Following interactive layout design review (`pos_total_display_design_studio.htm
 
 - Zero changes to financial ledger math, server routes, SQLite migrations, or `mobile/`.
 - `Cart-First Focus`, barcode `CR+LF` cooldown, `AZERTY` protection, and `Enter` checkout modes (`PR #445`–`PR #446`) remain fully intact.
+
+---
+
+## ADR-AI-ENGINE-UPGRADE-01 — Gemini 4 Engine Hardening, Interactions Config Wiring, `ai_prompt_cache` Activation, Analytics/Restock Accuracy, and Delta-Sync Safe Catalog AI (`AI-W1`..`AI-W3`)
+
+- **Date:** `2026-12-23`
+- **Status:** `Accepted (Owner approved ai_engine_forensics_and_upgrade_plan.md sequentially after POS waves)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (recorded prior to implementing `AI-W1`..`AI-W3`).
+- **Scope:** `server/services/aiService.js`, `server/services/ocrService.js`, `server/services/aiAnalyticsService.js`, `server/services/aiCatalogService.js`, `server/routes/aiRoutes.js`, `server/routes/aiImageRoutes.js`, `server/routes/phoneRoutes.js`, `server/routes/systemRoutes.js`, `server/index.js`, `src/api/client.ts`, `src/modules/Settings/pages/AiSettings.tsx`, `src/modules/Purchases/Suppliers/components/InvoiceOCRModal.tsx`, `src/modules/Reports/components/AIInsightsTab.tsx`.
+
+### Context
+
+Forensic review of the AI/OCR stack revealed:
+
+1. `geminiTemperature` and `geminiPrompt` settings were never wired to `ai.interactions.create` (`system_instruction` / `generation_config`), and `gemini-4-neon` + `gemini-4-carbon` were missing from the active model roster and Settings UI (live Google Gemini API documentation confirms all four Gen 4 models — `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon` — are actively supported).
+2. Fixed `18s/40s` timeouts dropped multi-page Algerian invoices (`3-5` pages at high resolution), `InvoiceOCRModal` duplicated page 1 base64 in multi-page payloads, and migrated table `ai_prompt_cache` (`0011`) had zero callers.
+3. `GET /api/predictive-restock` queried `warehouseStock` only (ignoring `shopStock`/`minStock`) and serialized the entire catalog; `GET /api/ai/financial-insights` omitted real `profitService` revenue/COGS/expense/net-profit cents and returned `message` without `error`; `/api/ai/generate`, `/api/voice-command`, and `/api/phone/analytics` lacked strict input caps and `system_instruction` separation.
+4. `bulk-auto-categorize` and `aiImageRoutes.js` updated `products` without `updated_at = CURRENT_TIMESTAMP` (breaking mobile Delta Sync from migration `0058`), lacked audit logs/batching, and performed socketless-timeout `https.get` calls risking stuck `isBulkFetching`.
+
+### Decision (3 Isolated Waves, Zero SQL Migrations, `mobile/` Frozen)
+
+1. **`AI-W1` (`fix/ai-models-config-timeouts-and-cache`):** Expand official Gen 4 lineup (`gemini-4-neon`, `gemini-4-carbon` alongside `gemini-4-hydrogen` & `gemini-4-argon`), wire `system_instruction` and explicit `temperature`, add task timeout profiles (`interactive`, `ocr_single`, `ocr_multipage` `45s/80s`, `analytics`, `catalog`), activate `ai_prompt_cache` (`0011`) with SHA-256 keys & TTL, track `usage.total_tokens`, raise client `scanInvoice` timeout to `85s`, and remove page-1 duplicate base64 upload.
+2. **`AI-W2` (`fix/ai-analytics-restock-and-prompt-safety`):** Extract `server/services/aiAnalyticsService.js`, ground financial insights in integer-cents `profitService.calculateProfit` with a real local statistical fallback and Arabic `error` fields, fix `predictive-restock` to compute `shopStock + warehouseStock` vs `minStock` and `stock_ledger` velocity over top critical SKUs with `productId`, and enforce strict input limits, `system_instruction` isolation, and role-safe `buyPrice` redaction.
+3. **`AI-W3` (`fix/ai-bulk-categorize-sync-and-image-timeouts`):** Extract `server/services/aiCatalogService.js`, batch `bulk-auto-categorize` (`25` items/call via JSON Schema), update `updated_at = CURRENT_TIMESTAMP` + `logAudit` on both auto-categorize and image updates, and enforce `8000ms` socket timeouts + guaranteed `finally` lock release in `aiImageRoutes.js`.
+
+### Consequences
+
+- Zero SQLite migrations, zero changes to `server/money.js` / `ledger.service.js`, and zero edits under `mobile/`.

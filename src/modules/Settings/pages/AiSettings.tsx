@@ -26,6 +26,7 @@ interface AiUsageResponse {
   success: boolean;
   count: number;
   limit: number;
+  tokensUsed?: number;
 }
 
 interface ItemAliasRow {
@@ -59,16 +60,28 @@ const AVAILABLE_MODELS = [
     desc: 'النموذج الأسرع والأعلى دقة متعددة الوسائط لقراءة فواتير الموردين (OCR) باللغتين العربية والفرنسية والملفات الطويلة.',
   },
   {
-    id: 'gemini-3.5-flash-lite',
-    name: 'Gemini 3.5 Flash-Lite',
-    badge: 'فائق السرعة',
-    desc: 'نموذج مخفف واقتصادي فائق الاستجابة، مثالي للاتصالات المحدودة وعمليات المسح السريع.',
+    id: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    badge: 'سريع متطور',
+    desc: 'نموذج الجيل الرابع السريع والمتوازن لمسح الفواتير الكثيفة والتقارير التحليلية بدقة واستجابة ممتازة.',
+  },
+  {
+    id: 'gemini-4-carbon',
+    name: 'Gemini 4 Carbon',
+    badge: 'أقوى استدلال',
+    desc: 'أقوى نماذج الجيل الرابع للفواتير الورقية الصعبة، الخط اليدوي، والجداول متعددة الصفحات المعقدة.',
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
     badge: 'تحليل متوازن',
-    desc: 'نموذج متطور من الجيل الرابع لمعالجة الجداول الفاتورية المعقدة والتصنيف الذكي بدقة عالية.',
+    desc: 'نموذج متطور من الجيل الرابع لمعالجة الجداول الفاتورية والتصنيف الذكي بدقة عالية.',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash-Lite',
+    badge: 'فائق السرعة',
+    desc: 'نموذج مخفف واقتصادي فائق الاستجابة، مثالي للاتصالات المحدودة وعمليات المسح السريع.',
   },
   {
     id: 'gemini-3.1-flash-lite',
@@ -119,7 +132,9 @@ export default function AiSettings() {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Usage state
-  const [usage, setUsage] = useState<{ count: number; limit: number } | null>(null);
+  const [usage, setUsage] = useState<{ count: number; limit: number; tokensUsed?: number } | null>(
+    null
+  );
   const [isLoadingUsage, setIsLoadingUsage] = useState(false);
 
   // OCR Aliases management state
@@ -190,7 +205,11 @@ export default function AiSettings() {
     try {
       const res = await apiFetch<AiUsageResponse>('/api/settings/ai-usage');
       if (res && res.success) {
-        setUsage({ count: res.count, limit: res.limit || 1500 });
+        setUsage({
+          count: res.count,
+          limit: res.limit || 1500,
+          tokensUsed: typeof res.tokensUsed === 'number' ? res.tokensUsed : undefined,
+        });
       }
     } catch {
       // ignore
@@ -209,7 +228,11 @@ export default function AiSettings() {
     void apiFetch<AiUsageResponse>('/api/settings/ai-usage')
       .then(res => {
         if (active && res?.success) {
-          setUsage({ count: res.count, limit: res.limit || 1500 });
+          setUsage({
+            count: res.count,
+            limit: res.limit || 1500,
+            tokensUsed: typeof res.tokensUsed === 'number' ? res.tokensUsed : undefined,
+          });
         }
       })
       .catch(() => {});
@@ -585,6 +608,17 @@ export default function AiSettings() {
                     style={{ width: `${usagePercent}%` }}
                   />
                 </div>
+                {typeof usage.tokensUsed === 'number' && usage.tokensUsed > 0 && (
+                  <div
+                    data-testid="ai-usage-tokens"
+                    className="flex justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400 pt-1"
+                  >
+                    <span>التوكنات المستهلكة اليوم:</span>
+                    <span className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                      {usage.tokensUsed.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                )}
                 <p className="text-[11px] text-slate-400 leading-tight">
                   تتجدد الحصة المجانية تلقائياً كل 24 ساعة وفقاً لسياسة Google Cloud.
                 </p>
