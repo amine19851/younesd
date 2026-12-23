@@ -371,7 +371,7 @@ export default function DisplaySettings() {
                   data-testid={`grid-cols-${String(opt.id)}`}
                   onClick={() => updateConfig({ gridColumns: opt.id })}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                    config.gridColumns === opt.id
+                    (config.gridColumns ?? 'auto') === opt.id
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                       : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
@@ -386,7 +386,7 @@ export default function DisplaySettings() {
             <input
               type="checkbox"
               data-testid="toggle-giant-total-banner"
-              checked={config.showGiantTotalBanner}
+              checked={config.showGiantTotalBanner !== false}
               onChange={e => updateConfig({ showGiantTotalBanner: e.target.checked })}
               className="mt-0.5 w-5 h-5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500"
             />

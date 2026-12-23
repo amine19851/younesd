@@ -8,9 +8,9 @@ export interface DisplayConfig {
   zoomFactor: number; // 0.75 to 1.30, default 1.0
   windowMode: WindowMode;
   gridDensity: GridDensity;
-  gridColumns: GridColumnsOption;
+  gridColumns?: GridColumnsOption;
   showProductImages: boolean;
-  showGiantTotalBanner: boolean;
+  showGiantTotalBanner?: boolean;
   modalCompact: boolean;
 }
 
