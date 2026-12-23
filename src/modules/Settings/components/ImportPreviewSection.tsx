@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Download,
   Pencil,
+  Search,
   ShieldCheck,
   Wand2,
   X,
@@ -152,12 +153,27 @@ export default function ImportPreviewSection({
 }: ImportPreviewSectionProps) {
   const [editingRowNumber, setEditingRowNumber] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<InlineEditDraftState | null>(null);
+  const [previewSearch, setPreviewSearch] = useState<string>('');
 
-  const filteredRows = useMemo(() => {
+  const statusFilteredRows = useMemo(() => {
     if (statusFilter === 'errors') return invalidEvaluatedRows;
     if (statusFilter === 'valid') return validEvaluatedRows;
     return evaluatedPreviewData;
   }, [evaluatedPreviewData, invalidEvaluatedRows, statusFilter, validEvaluatedRows]);
+
+  const filteredRows = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    if (!q) return statusFilteredRows;
+    return statusFilteredRows.filter(row => {
+      if (row.name && row.name.toLowerCase().includes(q)) return true;
+      if (row.barcode && row.barcode.toLowerCase().includes(q)) return true;
+      if (row.phone && row.phone.toLowerCase().includes(q)) return true;
+      if (row.company && row.company.toLowerCase().includes(q)) return true;
+      if (row.category && row.category.toLowerCase().includes(q)) return true;
+      if (row.additionalBarcodes?.some(b => b.toLowerCase().includes(q))) return true;
+      return false;
+    });
+  }, [previewSearch, statusFilteredRows]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -245,11 +261,15 @@ export default function ImportPreviewSection({
     }
 
     const cleanBarcode = editDraft.barcode.trim();
-    const parsedPrice = Number(editDraft.price);
-    const parsedCost = editDraft.cost.trim() === '' ? undefined : Number(editDraft.cost);
-    const parsedStock = editDraft.stock.trim() === '' ? undefined : Number(editDraft.stock);
+    const parsedPrice = parseLocalizedNumber(editDraft.price);
+    const parsedCost =
+      editDraft.cost.trim() === '' ? undefined : parseLocalizedNumber(editDraft.cost);
+    const parsedStock =
+      editDraft.stock.trim() === '' ? undefined : parseLocalizedNumber(editDraft.stock);
     const parsedWarehouseStock =
-      editDraft.warehouseStock.trim() === '' ? undefined : Number(editDraft.warehouseStock);
+      editDraft.warehouseStock.trim() === ''
+        ? undefined
+        : parseLocalizedNumber(editDraft.warehouseStock);
     const nextUnit = editDraft.unitType || 'piece';
 
     onUpdatePreviewRow(row, {
@@ -582,6 +602,20 @@ export default function ImportPreviewSection({
               >
                 صالح فقط ({validEvaluatedRows.length})
               </button>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="preview-search-input"
+                value={previewSearch}
+                onChange={e => {
+                  setPreviewSearch(e.target.value);
+                  onPageChange(1);
+                }}
+                placeholder="بحث بالاسم أو الباركود أو الهاتف..."
+                className="w-52 sm:w-64 pr-8 pl-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
             </div>
           </div>
 

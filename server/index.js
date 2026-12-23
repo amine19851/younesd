@@ -446,6 +446,7 @@ function sanitizeErrorPayload(body) {
 }
 
 const AppError = require('./errors/AppError');
+const { logServerError } = require('./utils/errorLogger');
 
 // central error handler — surfaces AppError with stable status/code, logs sanitized unexpected errors
 function centralErrorHandler(err, req, res, _next) {
@@ -462,6 +463,12 @@ function centralErrorHandler(err, req, res, _next) {
     return undefined;
   }
   const safeBody = sanitizeErrorPayload(req.body);
+  logServerError('UNHANDLED_ROUTE', err, {
+    method: req?.method,
+    path: req?.originalUrl || req?.url,
+    code: err?.code || 'INTERNAL_SERVER_ERROR',
+    details: safeBody && Object.keys(safeBody).length > 0 ? { body: safeBody } : undefined,
+  });
   if (safeBody && Object.keys(safeBody).length > 0) {
     console.error('[UNHANDLED_PAYLOAD]', req.method, req.originalUrl, safeBody);
   }
@@ -478,6 +485,7 @@ let activeShutdownHandler = null;
 let fatalExitTriggered = false;
 
 process.on('uncaughtException', e => {
+  logServerError('uncaughtException', e, { code: 'UNCAUGHT_EXCEPTION' }, { level: 'fatal' });
   console.error('[FATAL][uncaughtException]', e);
   if (process.env.NODE_ENV === 'test' || process.env.VITEST || fatalExitTriggered) {
     return;
@@ -491,7 +499,10 @@ process.on('uncaughtException', e => {
     process.exit(1);
   }
 });
-process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
+process.on('unhandledRejection', e => {
+  logServerError('unhandledRejection', e, { code: 'UNHANDLED_REJECTION' });
+  console.error('[unhandledRejection]', e);
+});
 
 function resolveServerBindHost(envObj = process.env) {
   if (envObj?.HOST && String(envObj.HOST).trim()) {

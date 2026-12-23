@@ -39,7 +39,8 @@ const {
   MAX_NEGATIVE_STOCK_CAP,
   getNegativeStockPolicy,
 } = require('../services/negativeStockPolicyService');
-const { backupsDir } = require('../config/paths');
+const { backupsDir, dbDir } = require('../config/paths');
+const { readRecentServerErrors } = require('../utils/errorLogger');
 
 let _io = null;
 const setIo = instance => {
@@ -1301,6 +1302,84 @@ router.get('/system/pre-update-check', requireRole('manager', 'admin'), (req, re
     });
   } catch (error) {
     sendInternalError(res, error, 'GET /system/pre-update-check', { includeSuccessFalse: true });
+  }
+});
+
+router.get('/system/logs/export', requireRole('admin'), (req, res) => {
+  try {
+    let appVersion = process.env.APP_VERSION || '1.1.1';
+    if (!process.env.APP_VERSION) {
+      try {
+        const rootPkg = require('../../package.json');
+        if (rootPkg?.version) appVersion = rootPkg.version;
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const dbPath = path.join(dbDir, 'database.sqlite');
+    let dbSizeBytes = null;
+    try {
+      if (fs.existsSync(dbPath)) {
+        dbSizeBytes = fs.statSync(dbPath).size;
+      }
+    } catch {
+      dbSizeBytes = null;
+    }
+
+    const journalRes = db.pragma('journal_mode', { simple: true });
+    const journalMode = String(journalRes?.journal_mode ?? journalRes ?? '').toLowerCase();
+    const versionRes = db.pragma('user_version', { simple: true });
+    const schemaVersion = Number(versionRes?.user_version ?? versionRes ?? 0);
+
+    let appliedMigrationsCount = 0;
+    try {
+      appliedMigrationsCount =
+        Number(db.prepare('SELECT COUNT(*) as c FROM _migrations').get()?.c) || 0;
+    } catch {
+      appliedMigrationsCount = 0;
+    }
+
+    let auditTotal = 0;
+    let lastAuditAt = null;
+    try {
+      const row = db
+        .prepare('SELECT COUNT(*) as total, MAX(timestamp) as lastAt FROM audit_logs')
+        .get();
+      auditTotal = Number(row?.total) || 0;
+      lastAuditAt = row?.lastAt || null;
+    } catch {
+      /* ignore */
+    }
+
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 200, 1), 500);
+    const recentServerErrors = readRecentServerErrors(limit);
+    const mem = process.memoryUsage();
+
+    res.json({
+      success: true,
+      exportedAt: new Date().toISOString(),
+      system: {
+        appVersion,
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        uptimeSeconds: Math.round(process.uptime()),
+        memoryRssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+        dbSizeBytes,
+        journalMode,
+        schemaVersion,
+        appliedMigrationsCount,
+      },
+      auditSummary: {
+        totalEntries: auditTotal,
+        lastAuditAt,
+      },
+      recentServerErrorsCount: recentServerErrors.length,
+      recentServerErrors,
+    });
+  } catch (error) {
+    sendInternalError(res, error, 'GET /system/logs/export', { includeSuccessFalse: true });
   }
 });
 

@@ -43,8 +43,9 @@ export async function apiFetch<T = unknown>(
   const { timeoutMs = 15000, retries = 1, skipAuthLogout = false, headers, ...rest } = options;
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const method = rest.method?.toUpperCase() || 'GET';
+  const isFormData = typeof FormData !== 'undefined' && rest.body instanceof FormData;
   const customHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...authHeaders(),
     ...(headers as Record<string, string>),
   };
@@ -712,6 +713,29 @@ export const SystemAPI = {
         timeoutMs: 45000,
       }
     ),
+  exportLogs: (limit = 200) =>
+    apiFetch<{
+      success: boolean;
+      exportedAt: string;
+      system: {
+        appVersion: string;
+        nodeVersion: string;
+        platform: string;
+        arch: string;
+        uptimeSeconds: number;
+        memoryRssMb: number;
+        dbSizeBytes: number | null;
+        journalMode: string;
+        schemaVersion: number;
+        appliedMigrationsCount: number;
+      };
+      auditSummary: { totalEntries: number; lastAuditAt: string | null };
+      recentServerErrorsCount: number;
+      recentServerErrors: Array<Record<string, unknown>>;
+    }>(`/api/system/logs/export?limit=${encodeURIComponent(String(limit))}`, {
+      retries: 0,
+      timeoutMs: 15000,
+    }),
 };
 
 export type SaveSettingsResponse = {

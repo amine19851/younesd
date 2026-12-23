@@ -19,6 +19,7 @@ vi.mock('../../../api/client', () => ({
     createBackup: vi.fn(),
     getBackupStatus: vi.fn(),
     getPreUpdateCheck: vi.fn(),
+    exportLogs: vi.fn(),
   },
 }));
 
@@ -368,6 +369,59 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
     fireEvent.click(confirmBtn);
     await waitFor(() => {
       expect(restoreMock).toHaveBeenCalledWith('C:\\backups\\superpos-2026.db');
+    });
+  });
+
+  it('M-P5: exports Desktop Blackbox JSON bundle and exposes open-logs-folder button in Electron', async () => {
+    const openLogsFolderMock = vi.fn().mockResolvedValue({ success: true, path: 'C:\\logs' });
+    (
+      window as unknown as {
+        electron?: { openLogsFolder?: typeof openLogsFolderMock };
+      }
+    ).electron = { openLogsFolder: openLogsFolderMock };
+    vi.mocked(SystemAPI.exportLogs).mockResolvedValue({
+      success: true,
+      exportedAt: '2026-12-23T12:00:00.000Z',
+      system: {
+        appVersion: '1.1.1',
+        nodeVersion: 'v22.0.0',
+        platform: 'win32',
+        arch: 'x64',
+        uptimeSeconds: 120,
+        memoryRssMb: 80,
+        dbSizeBytes: 1024,
+        journalMode: 'wal',
+        schemaVersion: 60,
+        appliedMigrationsCount: 61,
+      },
+      auditSummary: { totalEntries: 5, lastAuditAt: null },
+      recentServerErrorsCount: 0,
+      recentServerErrors: [],
+    });
+
+    if (!window.URL.createObjectURL) {
+      window.URL.createObjectURL = vi.fn().mockReturnValue('blob:mock-blackbox');
+    } else {
+      vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:mock-blackbox');
+    }
+    if (!window.URL.revokeObjectURL) {
+      window.URL.revokeObjectURL = vi.fn();
+    } else {
+      vi.spyOn(window.URL, 'revokeObjectURL').mockImplementation(() => {});
+    }
+
+    render(<BackupSettings />);
+
+    expect(screen.getByTestId('diagnostics-blackbox-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('open-logs-folder-btn'));
+    await waitFor(() => {
+      expect(openLogsFolderMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTestId('export-diagnostics-bundle-btn'));
+    await waitFor(() => {
+      expect(SystemAPI.exportLogs).toHaveBeenCalledWith(200);
+      expect(toast.success).toHaveBeenCalledWith('تم تصدير حزمة التشخيص الكاملة (Blackbox) بنجاح');
     });
   });
 });

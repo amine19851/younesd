@@ -1,3 +1,5 @@
+const { logServerError } = require('./errorLogger');
+
 /**
  * Sends a sanitized HTTP 500 JSON response without leaking raw internal error
  * details (SQLite schema, file paths, stack fragments) to API clients.
@@ -7,6 +9,11 @@
  * suppressed under Vitest/test mode while still returning a uniform 500 body.
  */
 function sendInternalError(res, err, contextLabel = 'Route error', opts = {}) {
+  logServerError(contextLabel, err, {
+    code: opts.code || 'INTERNAL_ERROR',
+    method: res?.req?.method,
+    path: res?.req?.originalUrl || res?.req?.url,
+  });
   if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
     console.error(`[${contextLabel}]`, err);
   }

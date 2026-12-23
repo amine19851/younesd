@@ -16,8 +16,10 @@ import {
   FolderOpen,
   Lock,
   Save,
+  FileWarning,
 } from 'lucide-react';
 import { SystemAPI, type BackupStatus, type PreUpdateCheckResponse } from '../../../api/client';
+import { getRecentDiagnostics } from '../../../shared/utils/diagnostics';
 import { useUnsentCount } from '../../../db/outbox';
 import { Modal } from '../../../shared/components/Modal';
 import toast from 'react-hot-toast';
@@ -73,6 +75,71 @@ export default function BackupSettings() {
   const [cloudSecretKey, setCloudSecretKey] = useState('');
   const [isSavingOffsite, setIsSavingOffsite] = useState(false);
   const [isSyncingOffsite, setIsSyncingOffsite] = useState(false);
+  const [isExportingDiagnostics, setIsExportingDiagnostics] = useState(false);
+
+  const canOpenLogsFolder = Boolean(
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { electron?: { openLogsFolder?: unknown } }).electron
+      ?.openLogsFolder === 'function'
+  );
+
+  const handleExportDiagnosticsBundle = async () => {
+    if (isExportingDiagnostics) return;
+    setIsExportingDiagnostics(true);
+    try {
+      const clientDiagnostics = await getRecentDiagnostics();
+      let serverBundle: Record<string, unknown> | null = null;
+      let serverFetchError: string | null = null;
+      if (typeof SystemAPI.exportLogs === 'function') {
+        try {
+          serverBundle = await SystemAPI.exportLogs(200);
+        } catch (err: unknown) {
+          serverFetchError = err instanceof Error ? err.message : 'تعذر جلب سجلات الخادم';
+        }
+      }
+      const bundle = {
+        exportedAt: new Date().toISOString(),
+        source: 'SuperPOS Desktop Blackbox',
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+        server: serverBundle,
+        ...(serverFetchError ? { serverFetchError } : {}),
+        clientDiagnosticsCount: clientDiagnostics.length,
+        clientDiagnostics,
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `superpos-blackbox-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('تم تصدير حزمة التشخيص الكاملة (Blackbox) بنجاح');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر تصدير حزمة التشخيص';
+      toast.error(msg);
+    } finally {
+      setIsExportingDiagnostics(false);
+    }
+  };
+
+  const handleOpenLogsFolder = async () => {
+    const electronApi = (
+      window as unknown as {
+        electron?: {
+          openLogsFolder?: () => Promise<{ success: boolean; path?: string; error?: string }>;
+        };
+      }
+    ).electron;
+    if (!electronApi || typeof electronApi.openLogsFolder !== 'function') return;
+    try {
+      const res = await electronApi.openLogsFolder();
+      if (res && !res.success) {
+        toast.error(res.error || 'تعذر فتح مجلد السجلات');
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'تعذر فتح مجلد السجلات');
+    }
+  };
 
   const secretsMap = (settings._secrets || {}) as Record<string, boolean>;
   const hasSavedEncryptionPass = Boolean(secretsMap.offsiteEncryptionPassword_set);
@@ -946,6 +1013,50 @@ export default function BackupSettings() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Desktop Diagnostic Blackbox Card */}
+      <div
+        data-testid="diagnostics-blackbox-card"
+        className="mt-6 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="space-y-1">
+          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm flex items-center gap-2">
+            <FileWarning className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <span>الصندوق الأسود وسجل الأخطاء (Diagnostics Blackbox)</span>
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            صدّر حزمة تشخيص منقّحة وخالية من الأسرار (أخطاء الخادم الدوّارة + أخطاء الواجهة المحلية
+            + حالة قاعدة البيانات) لتشخيص أي عطل ميداني في ثوانٍ.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+          <button
+            type="button"
+            data-testid="export-diagnostics-bundle-btn"
+            disabled={isExportingDiagnostics}
+            onClick={() => void handleExportDiagnosticsBundle()}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50"
+          >
+            {isExportingDiagnostics ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>تصدير حزمة التشخيص (JSON)</span>
+          </button>
+          {canOpenLogsFolder && (
+            <button
+              type="button"
+              data-testid="open-logs-folder-btn"
+              onClick={() => void handleOpenLogsFolder()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>فتح مجلد السجلات</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Confirm Database Restore Modal */}

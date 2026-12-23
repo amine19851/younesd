@@ -428,20 +428,111 @@ function createAiImageRouter({
 
         const products = db
           .prepare(
-            "SELECT id, name FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+            "SELECT id, name, barcode, wholesaleBarcode, metadata FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
           )
           .all();
-        const productNames = products.map(p => p.name);
+
+        const productById = new Map();
+        const barcodeToProduct = new Map();
+        const registerBarcode = (rawCode, product) => {
+          if (rawCode === null || rawCode === undefined) return;
+          const clean = String(rawCode).trim();
+          if (clean && !barcodeToProduct.has(clean)) {
+            barcodeToProduct.set(clean, product);
+          }
+        };
+
+        for (const product of products) {
+          productById.set(String(product.id), product);
+          registerBarcode(product.barcode, product);
+          registerBarcode(product.wholesaleBarcode, product);
+          if (product.metadata) {
+            try {
+              const meta =
+                typeof product.metadata === 'string'
+                  ? JSON.parse(product.metadata)
+                  : product.metadata;
+              if (Array.isArray(meta?.additionalBarcodes)) {
+                for (const extra of meta.additionalBarcodes) {
+                  registerBarcode(extra, product);
+                }
+              }
+              if (Array.isArray(meta?.packTiers)) {
+                for (const tier of meta.packTiers) {
+                  registerBarcode(tier?.barcode, product);
+                }
+              }
+            } catch {
+              /* ignore malformed metadata JSON */
+            }
+          }
+        }
+
+        // Parse optional explicit file -> productId mappings sent by the client dry-run UI
+        const explicitByIndex = new Map();
+        const explicitByFilename = new Map();
+        if (req.body?.mappings) {
+          try {
+            const parsedMappings =
+              typeof req.body.mappings === 'string'
+                ? JSON.parse(req.body.mappings)
+                : req.body.mappings;
+            if (Array.isArray(parsedMappings)) {
+              for (const item of parsedMappings) {
+                if (!item || typeof item !== 'object') continue;
+                const pid = item.productId != null ? String(item.productId) : '';
+                if (!pid) continue;
+                if (typeof item.index === 'number') explicitByIndex.set(item.index, pid);
+                if (typeof item.file === 'string' && item.file)
+                  explicitByFilename.set(item.file, pid);
+              }
+            } else if (parsedMappings && typeof parsedMappings === 'object') {
+              for (const [key, val] of Object.entries(parsedMappings)) {
+                if (val == null || val === '') continue;
+                const pid = String(val);
+                if (/^\d+$/.test(key)) explicitByIndex.set(Number(key), pid);
+                explicitByFilename.set(key, pid);
+              }
+            }
+          } catch {
+            /* ignore malformed optional mappings and fall back to auto-match */
+          }
+        }
+
+        const productNames = products.map(p => p.name).filter(Boolean);
         const results = [];
         const matchedProductIds = [];
 
-        for (const file of files) {
-          const baseName = path.parse(file.originalname).name;
-          const match = stringSimilarity.findBestMatch(baseName, productNames);
+        for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
+          const file = files[fileIndex];
+          const baseName = path.parse(file.originalname).name.trim();
 
-          if (match.bestMatch.rating > 0.4) {
-            const matchedProduct = products.find(p => p.name === match.bestMatch.target);
+          let matchedProduct = null;
+          let matchType = 'unmatched';
+          let matchRating = 0;
 
+          const explicitId =
+            explicitByIndex.get(fileIndex) || explicitByFilename.get(file.originalname);
+          if (explicitId && productById.has(explicitId)) {
+            matchedProduct = productById.get(explicitId);
+            matchType = 'manual';
+            matchRating = 1;
+          } else if (baseName && barcodeToProduct.has(baseName)) {
+            matchedProduct = barcodeToProduct.get(baseName);
+            matchType = 'barcode';
+            matchRating = 1;
+          } else if (productNames.length > 0 && baseName) {
+            const match = stringSimilarity.findBestMatch(baseName, productNames);
+            matchRating = match.bestMatch.rating;
+            if (match.bestMatch.rating > 0.4) {
+              matchedProduct = products.find(p => p.name === match.bestMatch.target) || null;
+              if (matchedProduct) {
+                matchType = 'name';
+              }
+            }
+          }
+
+          if (matchedProduct) {
             try {
               const finalPath = await processImage(file.path);
               processedFiles.add(finalPath);
@@ -456,7 +547,9 @@ function createAiImageRouter({
               results.push({
                 file: file.originalname,
                 matchedProduct: matchedProduct.name,
-                rating: match.bestMatch.rating,
+                matchedProductId: matchedProduct.id,
+                matchType,
+                rating: matchRating,
                 status: 'success',
                 imageUrl,
               });
@@ -472,6 +565,9 @@ function createAiImageRouter({
                 console.error('Error processing bulk upload image:', err);
               results.push({
                 file: file.originalname,
+                matchedProduct: matchedProduct.name,
+                matchedProductId: matchedProduct.id,
+                matchType,
                 status: 'failed',
                 error: err.message,
               });
@@ -481,8 +577,9 @@ function createAiImageRouter({
 
             results.push({
               file: file.originalname,
+              matchType: 'unmatched',
               status: 'unmatched',
-              rating: match.bestMatch.rating,
+              rating: matchRating,
             });
           }
         }
