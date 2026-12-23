@@ -4,6 +4,7 @@ import {
   parseCustomer,
   parseDocument,
   parseLedgerEntry,
+  parseSupplier,
   toArr,
   toObj,
 } from '../parseProduct';
@@ -148,6 +149,38 @@ describe('parseProduct utils', () => {
       debit: 100,
       credit: 50,
       details: [1],
+    });
+  });
+
+  it('parseSupplier prefers exact balanceCents (including 0) over legacy float debt/outstandingBalance', () => {
+    expect(
+      parseSupplier({
+        id: 'sup-1',
+        name: 'مورد الاختبار',
+        balanceCents: 12345,
+        debt: 999.99,
+        outstandingBalance: 888.88,
+      })
+    ).toMatchObject({
+      id: 'sup-1',
+      debt: 123.45,
+      outstandingBalance: 123.45,
+      balanceCents: 12345,
+    });
+
+    // Zero balanceCents must win over stale non-zero legacy float
+    expect(
+      parseSupplier({
+        id: 'sup-2',
+        name: 'مورد مسدّد',
+        balanceCents: 0,
+        debt: 500,
+        outstandingBalance: 500,
+      })
+    ).toMatchObject({
+      debt: 0,
+      outstandingBalance: 0,
+      balanceCents: 0,
     });
   });
 });

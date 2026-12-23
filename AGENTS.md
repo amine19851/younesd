@@ -100,7 +100,7 @@
 
 ## Database rules
 
-- Legacy `REAL` money columns (`amount`, `debit`, `credit`) are NOT yet fully retired. Three known, tracked read-fallback locations remain pending a dedicated cleanup sprint (`MONEY-LEGACY-READ-01`): `server/services/statsService.js` (SQL-level COALESCE — HIGHEST priority, this is the exact forbidden pattern below, live in a customer-facing profit figure), `server/routes/inventoryRoutes.js` (`readMoneyCents` JS-level fallback), `src/shared/utils/parseProduct.ts` (frontend fallback). New code must NEVER add a new fallback of this kind; existing ones are tracked debt, not precedent.
+- Legacy `REAL` money columns (`amount`, `debit`, `credit`) are NOT yet fully retired. `server/services/statsService.js` now delegates directly to `profitService.calculateProfit()` (integer-cents), and `parseSupplier`, `invoiceCancellationService.js`, and `profitService.js` strictly prefer `*Cents != null` over legacy floats (as of `M-P6`). Remaining bounded read-fallbacks when `*Cents` is absent are tracked under `MONEY-LEGACY-READ-01` (`server/routes/inventoryRoutes.js` `readMoneyCents`, `src/shared/utils/parseProduct.ts`). New code must NEVER add a new fallback of this kind; existing ones are tracked debt, not precedent.
 
 - There is no `server/schema/` directory; versioned schema changes live in `server/migrations/`.
 - `0002_full_schema.sql` is the committed full-schema freeze.

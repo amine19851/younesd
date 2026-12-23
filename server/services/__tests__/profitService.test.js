@@ -472,4 +472,25 @@ describe('profitService (Q-100 real profit calculation)', () => {
     expect(result.cogs).toBe(50);
     expect(result.grossProfit).toBe(50);
   });
+
+  it('12. respects explicit zero amountCents without falling back to stale float amount (M-P6)', () => {
+    db.prepare(
+      `INSERT INTO documents (id, type, date, amount, amountCents, status, details)
+       VALUES ('DOC-SALE-ZERO-EXP', 'sale', '2026-10-25 10:00', 200, 20000, 'posted', ?)`
+    ).run(
+      JSON.stringify({
+        cart: [{ id: 1, name: 'Item', qty: 1, priceCents: 20000, costCents: 10000 }],
+      })
+    );
+
+    // Explicit amountCents=0 must NOT fall back to stale float amount=99
+    db.prepare(
+      `INSERT INTO expenses (id, amount, amountCents, date, category)
+       VALUES ('EXP-ZERO', 99, 0, '2026-10-25 11:00', 'adjustment')`
+    ).run();
+
+    const result = calculateProfit({ from: '2026-10-25', to: '2026-10-25', db });
+    expect(result.expenses).toBe(0);
+    expect(result.netProfit).toBe(100);
+  });
 });
