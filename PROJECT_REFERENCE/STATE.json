@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T11:41:20.130Z",
+  "updatedAt": "2026-12-23T13:50:49.011Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -18,36 +18,121 @@
   },
   "remote": {
     "repo": "amine19851/younesd",
-    "repoPrivate": true,
-    "repoOwnerType": "Organization",
+    "repoPrivate": false,
+    "repoOwnerType": "User",
     "defaultBranch": "main",
-    "mainSha": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
-    "mainShaMeasuredAt": "2026-12-22T19:02:17Z",
+    "mainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
+    "mainShaMeasuredAt": "2026-12-23T13:49:00Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "currentLocalMainSha": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
-    "localMainMeasuredAt": "2026-12-22T19:02:17Z",
-    "mainSyncNote": "Synced on home machine after PR #443 squash-merge (2026-12-22, 7f0e3462) on top of v1.3.3-catalog-sync-hardened (PR #442, bb2f7fa).",
+    "currentLocalMainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
+    "localMainMeasuredAt": "2026-12-23T13:49:00Z",
+    "mainSyncNote": "Synced on home machine after PR #457 (M-P5, a1af4d84) with public GitHub Actions CI active and green across all 4 workflows.",
     "mainProtected": false,
-    "mainProtectedMeasuredAt": "2026-08-20T10:19:00Z",
-    "mainProtectedNote": "Server-side protection and rulesets are unavailable for a private repository on the current plan. The authenticated collaborator was measured with admin: true, so this is a plan limit, not a permissions problem. Compensated in-repo by PRO-GUARD-01.",
+    "mainProtectedMeasuredAt": "2026-12-23T13:49:00Z",
+    "mainProtectedNote": "Repository converted to public (2026-12-23) with unlimited GitHub Actions CI; guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-22T19:02:17Z",
+    "openPullRequestsMeasuredAt": "2026-12-23T13:49:00Z",
     "remoteBranchCount": 2,
-    "branchListMeasuredAt": "2026-12-22T19:02:17Z",
+    "branchListMeasuredAt": "2026-12-23T13:49:00Z",
     "lastMerge": {
-      "pr": 443,
-      "mergeCommit": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
-      "base": "bb2f7fabad6de48eaf402d269d5e6d9a0bd6af59",
-      "head": "521154d",
-      "mergedAt": "2026-12-22T19:00:02Z",
+      "pr": 457,
+      "mergeCommit": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
+      "base": "7c1ba20",
+      "head": "d6997fb",
+      "mergedAt": "2026-12-23T13:48:00Z",
       "mergedBy": "amine19851",
-      "title": "fix(server): eliminate no-control-regex lint error in mobileSyncRoutes (PR-0)",
-      "localGateConclusion": "success",
-      "localServerCheckConclusion": "success",
-      "checksCompletedAt": "2026-12-22T18:46:12Z",
+      "title": "feat(import,blackbox): add bulk product image upload tab, import edge fixes & desktop diagnostic blackbox (M-P5)",
+      "desktopCiConclusion": "success",
+      "serverCiConclusion": "success",
+      "mobileCiConclusion": "success",
+      "checksCompletedAt": "2026-12-23T13:47:17Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 456,
+        "mergeCommit": "7c1ba20",
+        "mergedAt": "2026-12-23T13:09:00Z",
+        "title": "perf(frontend,db): lazy-load scanner/xlsx/settings tabs, isolate HeaderClock & add SQLite 0060 indexes (M-P4)"
+      },
+      {
+        "pr": 455,
+        "mergeCommit": "67f6e13",
+        "mergedAt": "2026-12-23T12:20:00Z",
+        "title": "fix(ai,reports): fix poisoned geminiPrompt, wire AI settings, unhide AIInsightsTab & add AI-W4 Smart Restock UI (M-P3)"
+      },
+      {
+        "pr": 454,
+        "mergeCommit": "fe33ce1",
+        "mergedAt": "2026-12-23T11:55:00Z",
+        "title": "fix(pos): resolve F11 conflict, button shortcut leakage, virtualizer sizing & dark mode polish (M-P2)"
+      },
+      {
+        "pr": 453,
+        "mergeCommit": "352833b",
+        "mergedAt": "2026-12-23T11:25:00Z",
+        "title": "fix(desktop,ci): fix Electron ready-to-show startup, icon, app.asar bloat & mobile audit gate (M-P1)"
+      },
+      {
+        "pr": 452,
+        "mergeCommit": "a523c1c",
+        "mergedAt": "2026-12-23T01:30:00Z",
+        "title": "fix(ai): batch bulk-auto-categorize, bump updated_at for mobile Delta Sync & add image socket timeouts (AI-W3)"
+      },
+      {
+        "pr": 451,
+        "mergeCommit": "3859ff1",
+        "mergedAt": "2026-12-23T01:05:00Z",
+        "title": "fix(ai): ground financial insights in profitService, fix restock velocity & harden prompt safety (AI-W2)"
+      },
+      {
+        "pr": 450,
+        "mergeCommit": "fa6f806",
+        "mergedAt": "2026-12-23T00:40:00Z",
+        "title": "fix(ai): expand Gen 4 models, wire interactions config, task timeouts, and ai_prompt_cache (AI-W1)"
+      },
+      {
+        "pr": 449,
+        "mergeCommit": "552e949",
+        "mergedAt": "2026-12-23T00:10:00Z",
+        "title": "feat(pos): apply SuperPOS Studio layout with 68px left giant total and 3-column grid (Wave 4)"
+      },
+      {
+        "pr": 448,
+        "mergeCommit": "6ca134d",
+        "mergedAt": "2026-12-22T23:30:00Z",
+        "title": "feat(import): add bulk suppliers import with atomic opening ledger (IMP-W2)"
+      },
+      {
+        "pr": 447,
+        "mergeCommit": "86ebcf5",
+        "mergedAt": "2026-12-22T23:00:00Z",
+        "title": "feat(import): legacy customer Excel mapper, dust zeroing & placeholder exclusion (IMP-W1)"
+      },
+      {
+        "pr": 446,
+        "mergeCommit": "17bc634",
+        "mergedAt": "2026-12-22T22:35:00Z",
+        "title": "feat(pos): Enter checkout mode setting, CheckoutModal auto-fill & F5 Electron pass-through (Wave 3)"
+      },
+      {
+        "pr": 445,
+        "mergeCommit": "a33c9cf",
+        "mergedAt": "2026-12-22T22:05:00Z",
+        "title": "feat(pos): Cart-First Focus, CR+LF scanner cooldown & quick search shortcuts (Wave 2)"
+      },
+      {
+        "pr": 444,
+        "mergeCommit": "d84c96d",
+        "mergedAt": "2026-12-22T19:40:00Z",
+        "title": "docs(gov): sync STATE.json, BLUEPRINT.md & record ADR-POS-CART-FOCUS-01 (Wave 1)"
+      },
+      {
+        "pr": 443,
+        "mergeCommit": "7f0e3462b3c4f3fc46389dc260cb739fcdcd988b",
+        "mergedAt": "2026-12-22T19:00:02Z",
+        "title": "fix(server): eliminate no-control-regex lint error in mobileSyncRoutes (PR-0)"
+      },
       {
         "pr": 442,
         "mergeCommit": "bb2f7fabad6de48eaf402d269d5e6d9a0bd6af59",
@@ -402,7 +487,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-23T11:41:20.130Z",
+    "measuredAt": "2026-12-23T13:50:49.011Z",
     "measuredFrom": "[LOCAL-RAW@7f0e346]",
     "routesDir": "server/routes/",
     "routeFiles": [
@@ -608,13 +693,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 1472000,
     "machine": "home",
-    "timestamp": "2026-12-23T11:41:20.130Z",
+    "timestamp": "2026-12-23T13:50:49.011Z",
     "coverageMeasuredAtSha": "521154d (squash-merged as 7f0e346)",
     "coverageNote": "Measured [LOCAL-RAW] via full npm run verify:ci on home (Node v24.16.0 / npm 11.13.0) on PR #443 (identical tree to main@7f0e346): 436 root test files / 2861 tests, 16 mobile test files / 100 tests, 200 isolated server test files / 1360 tests (npm --prefix server run check), 9 Playwright E2E passed (1.9m), TSC_ERRORS=0, coverage within quality-baseline.json tolerances.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-23T11:41:20.130Z",
+    "lastMeasuredAt": "2026-12-23T13:50:49.011Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "67f6e13",
+    "lastMeasuredSha": "a1af4d8",
     "note": "PR #443 (merged main@7f0e346) restored green local npm run verify:ci baseline after PR #442 (v1.3.3-catalog-sync-hardened). While GitHub Actions is paused for billing (CI-BILLING-PAUSED-01), local npm run verify:ci is the mandatory pre-merge gate.",
     "e2eTestsPassed": 9,
     "e2eDurationSeconds": 114,

@@ -143,7 +143,12 @@ export const parseSupplier = (s: unknown): Supplier => {
     articleNo: typeof base.articleNo === 'string' ? base.articleNo : '',
     ccp: typeof base.ccp === 'string' ? base.ccp : '',
     rib: typeof base.rib === 'string' ? base.rib : '',
-    debt: typeof base.debt === 'number' ? base.debt : toSafeDinar(base.balanceCents),
+    debt:
+      typeof base.balanceCents === 'number'
+        ? toSafeDinar(base.balanceCents)
+        : typeof base.debt === 'number'
+          ? base.debt
+          : 0,
     creditLimit: typeof base.creditLimit === 'number' ? base.creditLimit : 0,
     status: typeof base.status === 'string' ? base.status : undefined,
     lastSupply: typeof base.lastSupply === 'string' ? base.lastSupply : '',
@@ -156,9 +161,11 @@ export const parseSupplier = (s: unknown): Supplier => {
       typeof base.communicationMethod === 'string' ? base.communicationMethod : '',
     email: typeof base.email === 'string' ? base.email : undefined,
     outstandingBalance:
-      typeof base.outstandingBalance === 'number'
-        ? base.outstandingBalance
-        : toSafeDinar(base.balanceCents),
+      typeof base.balanceCents === 'number'
+        ? toSafeDinar(base.balanceCents)
+        : typeof base.outstandingBalance === 'number'
+          ? base.outstandingBalance
+          : 0,
     balanceCents: typeof base.balanceCents === 'number' ? base.balanceCents : undefined,
     tags: Array.isArray(base.tags) ? (base.tags as string[]) : undefined,
     isArchived: Boolean(base.isArchived),

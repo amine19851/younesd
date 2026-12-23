@@ -167,7 +167,11 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       }
     } else if (details.paymentMethod === 'credit' || details.paymentMethod === 'debt') {
       creditAmountCents =
-        row.amountCents || details.effectiveTotalCents || toCents(row.amount || 0);
+        row.amountCents != null
+          ? row.amountCents
+          : details.effectiveTotalCents != null
+            ? details.effectiveTotalCents
+            : toCents(row.amount || 0);
     }
     if (
       creditAmountCents > 0 ||
@@ -340,9 +344,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
 
     if (items.length === 0) {
       rowRefundCents = Math.abs(
-        row.amountCents != null && row.amountCents !== 0
-          ? row.amountCents
-          : toCents(row.amount || 0)
+        row.amountCents != null ? row.amountCents : toCents(row.amount || 0)
       );
     }
 
@@ -373,9 +375,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
         continue;
       }
       totalExpensesCents += Math.abs(
-        row.amountCents != null && row.amountCents !== 0
-          ? row.amountCents
-          : toCents(row.amount || 0)
+        row.amountCents != null ? row.amountCents : toCents(row.amount || 0)
       );
     }
   } catch {
@@ -404,14 +404,8 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
         continue;
       }
-      const dCents =
-        lRow.debitCents != null && lRow.debitCents !== 0
-          ? lRow.debitCents
-          : toCents(lRow.debit || 0);
-      const cCents =
-        lRow.creditCents != null && lRow.creditCents !== 0
-          ? lRow.creditCents
-          : toCents(lRow.credit || 0);
+      const dCents = lRow.debitCents != null ? lRow.debitCents : toCents(lRow.debit || 0);
+      const cCents = lRow.creditCents != null ? lRow.creditCents : toCents(lRow.credit || 0);
       ledgerOperatingExpensesCents += dCents - cCents;
     }
   } catch {
@@ -483,8 +477,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
         continue;
       }
-      totalPurchasesCents +=
-        row.amountCents != null && row.amountCents > 0 ? row.amountCents : toCents(row.amount || 0);
+      totalPurchasesCents += row.amountCents != null ? row.amountCents : toCents(row.amount || 0);
     }
   } catch {
     // ignore if table not present in test db

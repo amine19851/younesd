@@ -141,9 +141,9 @@ function cancelSaleInvoice(
     .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'AccountsReceivable'")
     .all(invoiceId);
   for (const r of arRows) {
-    const creditVal = Number(r.credit) || 0;
+    const creditValCents = readMoneyCents(r, 'creditCents', 'credit');
     const desc = String(r.description || '');
-    if (creditVal > 0 || desc.includes('خصم من الرصيد')) {
+    if (creditValCents > 0 || desc.includes('خصم من الرصيد')) {
       const err = new Error('Invoice customer balance operations unsupported for cancellation');
       err.status = 409;
       err.code = 'CANCEL_UNSUPPORTED_CUSTOMER_BALANCE';
@@ -153,8 +153,9 @@ function cancelSaleInvoice(
 
   let newDebtCents = 0;
   for (const r of arRows) {
-    if (r.debit > 0) {
-      newDebtCents += readMoneyCents(r, 'debitCents', 'debit');
+    const debitValCents = readMoneyCents(r, 'debitCents', 'debit');
+    if (debitValCents > 0) {
+      newDebtCents += debitValCents;
     }
   }
 

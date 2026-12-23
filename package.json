@@ -141,6 +141,8 @@
     "source-map-js": "1.2.2",
     "dompurify": "^3.4.18",
     "@electron/asar": "^4.3.4",
+    "es-toolkit": ">=1.53.1",
+    "parse5": ">=8.1.1",
     "temp": {
       "rimraf": "^6.1.5"
     }
