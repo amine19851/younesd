@@ -21,7 +21,6 @@ const {
 const { recordCustomerOpeningBalance } = require('./customerOpeningBalanceService');
 const { recordSupplierOpeningBalance } = require('./supplierOpeningBalanceService');
 const { emitDocumentsDelta, emitLedgerDelta, emitSuppliersDelta } = require('./realtimeDelta');
-const { findProductByBarcode } = require('./mobileCountService');
 const { isFractionalUnitType } = require('../checkoutGuards');
 
 const MAX_IMPORT_ROWS_PER_REQUEST = 1000;
