@@ -46,7 +46,7 @@ import {
   type ImportDetectedHeader,
   type ImportEntityType,
   type PreviewRow,
-} from '../utils/importFileParser';
+} from '../utils/importEvaluator';
 import { parseImportFileAsync } from '../utils/importParserClient';
 import ImportColumnMapper from '../components/ImportColumnMapper';
 import ImportPreviewSection, {

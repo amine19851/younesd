@@ -1,12 +1,11 @@
-import {
-  parseImportPayload,
-  type ImportColumnMapping,
-  type ImportEntityType,
-  type ImportWorkerRequest,
-  type ImportWorkerResponse,
-  type ParsedImportDataset,
-  type ParseImportPayload,
-} from './importFileParser';
+import type {
+  ImportColumnMapping,
+  ImportEntityType,
+  ImportWorkerRequest,
+  ImportWorkerResponse,
+  ParsedImportDataset,
+  ParseImportPayload,
+} from './importEvaluator';
 
 export interface ParseImportFileOptions {
   file: File;
@@ -168,6 +167,7 @@ export async function parseImportFileAsync(
 
   if (!canUseWorker) {
     const payload = await buildPayload(options);
+    const { parseImportPayload } = await import('./importFileParser');
     return parseImportPayload(payload);
   }
 
@@ -195,6 +195,7 @@ export async function parseImportFileAsync(
     }
     // Worker load, instantiation, or runtime transport errors fall back safely to synchronous parse
     const fallbackPayload = await buildPayload(options);
+    const { parseImportPayload } = await import('./importFileParser');
     return parseImportPayload(fallbackPayload);
   }
 }

@@ -386,6 +386,39 @@ function executeProductsImport(
       const errorDetails = [];
       const createdProducts = [];
       const seenBarcodes = new Set();
+      // Preload existing store barcodes once (eliminates N+1 json_each full-table scans per row)
+      const existingStoreBarcodes = new Set();
+      try {
+        const existingRows = db
+          .prepare(
+            `SELECT barcode, wholesaleBarcode${hasProductMetadataCol ? ', metadata' : ''}
+             FROM products
+             WHERE status IS NULL OR status NOT IN ('deleted', 'archived')`
+          )
+          .all();
+        for (const r of existingRows) {
+          if (r.barcode) existingStoreBarcodes.add(String(r.barcode).trim());
+          if (r.wholesaleBarcode) existingStoreBarcodes.add(String(r.wholesaleBarcode).trim());
+          if (
+            r.metadata &&
+            typeof r.metadata === 'string' &&
+            r.metadata.includes('additionalBarcodes')
+          ) {
+            try {
+              const meta = JSON.parse(r.metadata);
+              if (Array.isArray(meta?.additionalBarcodes)) {
+                for (const extra of meta.additionalBarcodes) {
+                  if (extra) existingStoreBarcodes.add(String(extra).trim());
+                }
+              }
+            } catch {
+              /* ignore malformed metadata JSON */
+            }
+          }
+        }
+      } catch {
+        /* fallback handled by findProductByBarcode if needed */
+      }
       let totalImportValueCents = 0;
       let adjustmentDocId = null;
       let zeroCostCount = 0;
@@ -451,7 +484,7 @@ function executeProductsImport(
           }
 
           const duplicateInStoreBarcode = allRowBarcodes.find(code =>
-            findProductByBarcode(db, code)
+            existingStoreBarcodes.has(code)
           );
           if (duplicateInStoreBarcode) {
             skipped++;

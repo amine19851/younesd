@@ -77,6 +77,8 @@ db.pragma('journal_mode = WAL');
 db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
+db.pragma('cache_size = -16000');
+db.pragma('temp_store = MEMORY');
 
 const { runMigrations } = require('./migrate');
 // H2-U2: versioned migrations; full schema freeze deferred to W3-A0

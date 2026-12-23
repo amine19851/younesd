@@ -23,12 +23,12 @@ import {
   sanitizeImportedPhone,
 } from '../utils/importPreviewHelpers';
 import { fromCents, toCents } from '../../../core/financial/money';
-import { parseLocalizedNumber } from '../utils/importFileParser';
+import { parseLocalizedNumber } from '../utils/importEvaluator';
 import type {
   EvaluatedPreviewRow,
   ImportEntityType,
   PreviewDatasetStats,
-} from '../utils/importFileParser';
+} from '../utils/importEvaluator';
 
 export type PreviewStatusFilter = 'all' | 'errors' | 'valid';
 

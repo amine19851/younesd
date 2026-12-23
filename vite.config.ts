@@ -95,6 +95,8 @@ export default defineConfig({
             if (/\/node_modules\/dexie/.test(normalized)) return 'db';
             if (/\/node_modules\/(@e965\/xlsx|xlsx)\//.test(normalized)) return 'excel';
             if (/\/node_modules\/(html5-qrcode|zxing)/.test(normalized)) return 'scanner';
+            if (/\/node_modules\/(recharts|d3-.*|victory-vendor)\//.test(normalized))
+              return 'charts';
             if (/\/node_modules\/zod\//.test(normalized)) return 'utils';
           }
         },

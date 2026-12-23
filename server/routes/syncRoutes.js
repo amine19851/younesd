@@ -74,19 +74,19 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
       if (lastId) {
         rows = db
           .prepare(
-            "SELECT * FROM suppliers WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM suppliers WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
           .all(since, since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            "SELECT * FROM suppliers WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM suppliers WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare("SELECT * FROM suppliers ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
+        .prepare('SELECT * FROM suppliers ORDER BY updated_at ASC, id ASC LIMIT ?')
         .all(limit);
     }
 
@@ -127,19 +127,19 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
       if (lastId > 0) {
         rows = db
           .prepare(
-            "SELECT * FROM customers WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM customers WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
           .all(since, since, lastId, limit);
       } else {
         rows = db
           .prepare(
-            "SELECT * FROM customers WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+            'SELECT * FROM customers WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
           )
           .all(since, limit);
       }
     } else {
       rows = db
-        .prepare("SELECT * FROM customers ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?")
+        .prepare('SELECT * FROM customers ORDER BY updated_at ASC, id ASC LIMIT ?')
         .all(limit);
     }
 
@@ -323,19 +323,17 @@ router.get('/sync/purchase-orders', requireAuth, requireRole('admin', 'manager')
       rows = lastId
         ? db
             .prepare(
-              "SELECT * FROM purchase_orders WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+              'SELECT * FROM purchase_orders WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
             )
             .all(since, since, lastId, limit)
         : db
             .prepare(
-              "SELECT * FROM purchase_orders WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+              'SELECT * FROM purchase_orders WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
             )
             .all(since, limit);
     } else {
       rows = db
-        .prepare(
-          "SELECT * FROM purchase_orders ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
-        )
+        .prepare('SELECT * FROM purchase_orders ORDER BY updated_at ASC, id ASC LIMIT ?')
         .all(limit);
     }
 
@@ -370,19 +368,17 @@ router.get('/sync/supplier-invoices', requireAuth, requireRole('admin', 'manager
       rows = lastId
         ? db
             .prepare(
-              "SELECT * FROM supplier_invoices WHERE (COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?) ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+              'SELECT * FROM supplier_invoices WHERE (updated_at > ?) OR (updated_at = ? AND id > ?) ORDER BY updated_at ASC, id ASC LIMIT ?'
             )
             .all(since, since, lastId, limit)
         : db
             .prepare(
-              "SELECT * FROM supplier_invoices WHERE COALESCE(updated_at, '') > ? ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
+              'SELECT * FROM supplier_invoices WHERE updated_at > ? ORDER BY updated_at ASC, id ASC LIMIT ?'
             )
             .all(since, limit);
     } else {
       rows = db
-        .prepare(
-          "SELECT * FROM supplier_invoices ORDER BY COALESCE(updated_at, '') ASC, id ASC LIMIT ?"
-        )
+        .prepare('SELECT * FROM supplier_invoices ORDER BY updated_at ASC, id ASC LIMIT ?')
         .all(limit);
     }
 

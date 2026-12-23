@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   Store,
   Percent,
@@ -11,19 +11,21 @@ import {
   Monitor,
   Users,
   Gift,
+  Brain,
+  Loader2,
 } from 'lucide-react';
 import StoreProfileSettings from './pages/StoreProfileSettings';
 import DisplaySettings from './pages/DisplaySettings';
 import TaxesSettings from './pages/TaxesSettings';
 import HardwareSettings from './pages/HardwareSettings';
 import ShiftsSettings from './pages/ShiftsSettings';
-import UsersSettings from './pages/UsersSettings';
-import BackupSettings from './pages/BackupSettings';
-import ImportCenterSettings from './pages/ImportCenterSettings';
-import AiSettings from './pages/AiSettings';
-import LoyaltyPromotionsSettings from './pages/LoyaltyPromotionsSettings';
-import { Brain } from 'lucide-react';
 import { useStore } from '../../store/useStore';
+
+const UsersSettings = lazy(() => import('./pages/UsersSettings'));
+const BackupSettings = lazy(() => import('./pages/BackupSettings'));
+const ImportCenterSettings = lazy(() => import('./pages/ImportCenterSettings'));
+const AiSettings = lazy(() => import('./pages/AiSettings'));
+const LoyaltyPromotionsSettings = lazy(() => import('./pages/LoyaltyPromotionsSettings'));
 
 type RoleName = 'admin' | 'manager' | 'cashier';
 
@@ -85,15 +87,65 @@ export function SettingsLayout() {
       case 'shifts':
         return <ShiftsSettings />;
       case 'loyalty':
-        return <LoyaltyPromotionsSettings />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-8 flex items-center justify-center text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            }
+          >
+            <LoyaltyPromotionsSettings />
+          </Suspense>
+        );
       case 'users':
-        return <UsersSettings />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-8 flex items-center justify-center text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            }
+          >
+            <UsersSettings />
+          </Suspense>
+        );
       case 'ai':
-        return <AiSettings />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-8 flex items-center justify-center text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            }
+          >
+            <AiSettings />
+          </Suspense>
+        );
       case 'backup':
-        return <BackupSettings />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-8 flex items-center justify-center text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            }
+          >
+            <BackupSettings />
+          </Suspense>
+        );
       case 'import':
-        return <ImportCenterSettings />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-8 flex items-center justify-center text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            }
+          >
+            <ImportCenterSettings />
+          </Suspense>
+        );
       default:
         return <StoreProfileSettings />;
     }
