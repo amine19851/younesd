@@ -12,48 +12,92 @@ const { stringSimilarity } = require('../utils/stringSimilarity');
 const { uploadsDir } = require('../config/paths');
 const { sendInternalError } = require('../utils/sendInternalError');
 
-function getHtml(targetUrl, userAgent) {
+const EXTERNAL_IMAGE_HTTP_TIMEOUT_MS = 8000;
+const MAX_EXTERNAL_TEXT_BYTES = 2 * 1024 * 1024; // 2 MB cap for HTML/JSON search pages
+
+function fetchTextWithTimeout(targetUrl, headers, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const options = {
-      headers: {
-        'User-Agent': userAgent,
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
     };
-    https
-      .get(targetUrl, options, res => {
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(targetUrl);
+    } catch {
+      return finish(new Error('Invalid external request URL'));
+    }
+
+    const requester = parsedUrl.protocol === 'https:' ? https : http;
+    const req = requester.get(
+      targetUrl,
+      {
+        headers,
+        timeout: timeoutMs,
+      },
+      res => {
+        if (res.statusCode && res.statusCode >= 400) {
+          res.resume();
+          return finish(new Error(`External request failed with HTTP ${res.statusCode}`));
+        }
         let data = '';
-        res.on('data', chunk => (data += chunk));
-        res.on('end', () => resolve(data));
-      })
-      .on('error', reject);
+        let totalBytes = 0;
+        res.on('data', chunk => {
+          totalBytes += Buffer.byteLength(chunk);
+          if (totalBytes > MAX_EXTERNAL_TEXT_BYTES) {
+            req.destroy();
+            return finish(new Error('External response exceeded maximum allowed size'));
+          }
+          data += chunk;
+        });
+        res.on('end', () => finish(null, data));
+        res.on('error', err => finish(err));
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      const timeoutErr = new Error(`External request timed out after ${timeoutMs}ms`);
+      timeoutErr.code = 'ETIMEDOUT';
+      req.destroy(timeoutErr);
+      finish(timeoutErr);
+    });
+
+    req.on('error', err => finish(err));
   });
 }
 
-function getJson(targetUrl, userAgent) {
-  return new Promise((resolve, reject) => {
-    const options = {
-      headers: {
-        'User-Agent': userAgent,
-        Accept: 'application/json, text/javascript, */*; q=0.01',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Referer: 'https://duckduckgo.com/',
-        'Sec-Fetch-Dest': 'empty',
-        'Sec-Fetch-Mode': 'cors',
-        'Sec-Fetch-Site': 'same-origin',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-    };
-    https
-      .get(targetUrl, options, res => {
-        let data = '';
-        res.on('data', chunk => (data += chunk));
-        res.on('end', () => resolve(data));
-      })
-      .on('error', reject);
-  });
+function getHtml(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
+  return fetchTextWithTimeout(
+    targetUrl,
+    {
+      'User-Agent': userAgent,
+      Accept:
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+    },
+    timeoutMs
+  );
+}
+
+function getJson(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
+  return fetchTextWithTimeout(
+    targetUrl,
+    {
+      'User-Agent': userAgent,
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Referer: 'https://duckduckgo.com/',
+      'Sec-Fetch-Dest': 'empty',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    timeoutMs
+  );
 }
 
 async function searchDuckDuckGoImage(query) {
@@ -198,13 +242,26 @@ function ssrfSafeLookup(hostname, options, callback) {
   });
 }
 
-function downloadFile(fileUrl, outputPath, redirectCount = 0) {
+function downloadFile(
+  fileUrl,
+  outputPath,
+  redirectCount = 0,
+  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS
+) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = err => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve();
+    };
+
     if (redirectCount > MAX_IMAGE_REDIRECTS) {
-      return reject(new Error('Too many redirects while downloading image'));
+      return finish(new Error('Too many redirects while downloading image'));
     }
     if (!isSafeExternalUrl(fileUrl)) {
-      return reject(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
+      return finish(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
     }
 
     const parsedUrl = new URL(fileUrl);
@@ -217,79 +274,104 @@ function downloadFile(fileUrl, outputPath, redirectCount = 0) {
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
         Referer: `${parsedUrl.protocol}//${parsedUrl.host}`,
       },
-      timeout: 10000,
+      timeout: timeoutMs,
     };
 
-    const req = requester
-      .get(fileUrl, options, res => {
-        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
-          const location = res.headers.location;
-          res.resume();
-          if (!location) {
-            return reject(new Error('Redirect response missing Location header'));
-          }
-          let redirectUrl;
-          try {
-            redirectUrl = new URL(location, fileUrl).toString();
-          } catch {
-            return reject(new Error('Invalid redirect Location header'));
-          }
-          downloadFile(redirectUrl, outputPath, redirectCount + 1)
-            .then(resolve)
-            .catch(reject);
-          return;
+    let activeFileStream = null;
+    const req = requester.get(fileUrl, options, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+        const location = res.headers.location;
+        res.resume();
+        if (!location) {
+          return finish(new Error('Redirect response missing Location header'));
         }
-
-        if (res.statusCode !== 200) {
-          res.resume();
-          reject(new Error(`Failed to download image. Status code: ${res.statusCode}`));
-          return;
+        let redirectUrl;
+        try {
+          redirectUrl = new URL(location, fileUrl).toString();
+        } catch {
+          return finish(new Error('Invalid redirect Location header'));
         }
+        downloadFile(redirectUrl, outputPath, redirectCount + 1, timeoutMs)
+          .then(() => finish(null))
+          .catch(finish);
+        return;
+      }
 
-        const contentType = res.headers['content-type'] || '';
-        if (!contentType.startsWith('image/')) {
-          res.resume();
-          reject(new Error(`Invalid content-type: ${contentType}`));
-          return;
-        }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return finish(new Error(`Failed to download image. Status code: ${res.statusCode}`));
+      }
 
-        const contentLength = parseInt(res.headers['content-length'] || '0', 10);
-        if (contentLength > MAX_IMAGE_DOWNLOAD_BYTES) {
+      const contentType = res.headers['content-type'] || '';
+      if (!contentType.startsWith('image/')) {
+        res.resume();
+        return finish(new Error(`Invalid content-type: ${contentType}`));
+      }
+
+      const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+      if (contentLength > MAX_IMAGE_DOWNLOAD_BYTES) {
+        req.destroy();
+        return finish(new Error('Image exceeds maximum allowed download size (5MB)'));
+      }
+
+      const fileStream = fs.createWriteStream(outputPath);
+      activeFileStream = fileStream;
+      let downloadedBytes = 0;
+      let aborted = false;
+
+      res.on('data', chunk => {
+        downloadedBytes += chunk.length;
+        if (downloadedBytes > MAX_IMAGE_DOWNLOAD_BYTES && !aborted) {
+          aborted = true;
           req.destroy();
-          reject(new Error('Image exceeds maximum allowed download size (5MB)'));
-          return;
-        }
-
-        const fileStream = fs.createWriteStream(outputPath);
-        let downloadedBytes = 0;
-        let aborted = false;
-
-        res.on('data', chunk => {
-          downloadedBytes += chunk.length;
-          if (downloadedBytes > MAX_IMAGE_DOWNLOAD_BYTES && !aborted) {
-            aborted = true;
-            req.destroy();
-            fileStream.destroy();
-            fs.unlink(outputPath, () => {});
-            reject(new Error('Image stream exceeded maximum allowed download size (5MB)'));
-          }
-        });
-
-        res.pipe(fileStream);
-
-        fileStream.on('finish', () => {
-          if (aborted) return;
-          fileStream.close();
-          resolve();
-        });
-
-        fileStream.on('error', err => {
-          if (aborted) return;
+          fileStream.destroy();
           fs.unlink(outputPath, () => {});
-          reject(err);
-        });
-      })
-      .on('error', reject);
+          finish(new Error('Image stream exceeded maximum allowed download size (5MB)'));
+        }
+      });
+
+      res.on('error', err => {
+        if (aborted) return;
+        aborted = true;
+        fileStream.destroy();
+        fs.unlink(outputPath, () => {});
+        finish(err);
+      });
+
+      res.pipe(fileStream);
+
+      fileStream.on('finish', () => {
+        if (aborted) return;
+        fileStream.close();
+        finish(null);
+      });
+
+      fileStream.on('error', err => {
+        if (aborted) return;
+        aborted = true;
+        fs.unlink(outputPath, () => {});
+        finish(err);
+      });
+    });
+
+    req.setTimeout(timeoutMs, () => {
+      const timeoutErr = new Error(`Image download timed out after ${timeoutMs}ms`);
+      timeoutErr.code = 'ETIMEDOUT';
+      if (activeFileStream) {
+        activeFileStream.destroy();
+        fs.unlink(outputPath, () => {});
+      }
+      req.destroy(timeoutErr);
+      finish(timeoutErr);
+    });
+
+    req.on('error', err => {
+      if (activeFileStream) {
+        activeFileStream.destroy();
+        fs.unlink(outputPath, () => {});
+      }
+      finish(err);
+    });
   });
 }
 
@@ -306,7 +388,15 @@ function cleanupUploadedFiles(files) {
   }
 }
 
-function createAiImageRouter({ db, requireRole, io }) {
+function createAiImageRouter({
+  db,
+  requireRole,
+  io,
+  logAudit,
+  imageSearchFn = searchDuckDuckGoImage,
+  imageDownloadFn = downloadFile,
+  bulkDelayMs = 1500,
+}) {
   const router = express.Router();
 
   function handleBulkUploadMiddleware(req, res, next) {
@@ -358,10 +448,9 @@ function createAiImageRouter({ db, requireRole, io }) {
               const finalFileName = path.basename(finalPath);
               const imageUrl = `/uploads/${finalFileName}`;
 
-              db.prepare('UPDATE products SET imageUrl = ? WHERE id = ?').run(
-                imageUrl,
-                matchedProduct.id
-              );
+              db.prepare(
+                'UPDATE products SET imageUrl = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+              ).run(imageUrl, matchedProduct.id);
               matchedProductIds.push(matchedProduct.id);
 
               results.push({
@@ -407,6 +496,20 @@ function createAiImageRouter({ db, requireRole, io }) {
           if (changedProducts.length > 0) {
             io.emit('products_delta', changedProducts);
           }
+          if (typeof logAudit === 'function') {
+            try {
+              logAudit(
+                req.user?.username || req.user?.fullName || 'system',
+                'BULK_IMAGE_UPLOAD_COMPLETED',
+                'products',
+                `upload:${uniqueIds.length}`,
+                { updatedCount: uniqueIds.length, totalFiles: files.length },
+                req.ip
+              );
+            } catch {
+              /* ignore audit failure */
+            }
+          }
         }
 
         res.json({ success: true, results });
@@ -424,7 +527,7 @@ function createAiImageRouter({ db, requireRole, io }) {
         return res.status(400).json({ error: 'Missing query parameter q' });
       }
 
-      const results = await searchDuckDuckGoImage(q);
+      const results = await imageSearchFn(q);
       if (results.length === 0) {
         return res.status(404).json({ error: 'No images found for this product' });
       }
@@ -452,7 +555,7 @@ function createAiImageRouter({ db, requireRole, io }) {
         const filePath = path.join(uploadDir, fileName);
 
         try {
-          await downloadFile(imgUrl, filePath);
+          await imageDownloadFn(imgUrl, filePath);
           const finalPath = await processImage(filePath);
           localImageUrl = `/uploads/${path.basename(finalPath)}`;
           success = true;
@@ -502,87 +605,129 @@ function createAiImageRouter({ db, requireRole, io }) {
         }
 
         isBulkFetching = true;
-        res.json({
-          success: true,
-          total: productsToUpdate.length,
-          message: 'Bulk image fetching started in the background.',
-        });
+        let launchedBackground = false;
+        try {
+          res.json({
+            success: true,
+            total: productsToUpdate.length,
+            message: 'Bulk image fetching started in the background.',
+          });
 
-        (async () => {
-          try {
-            const uploadDir = uploadsDir;
-            if (!fs.existsSync(uploadDir)) {
-              try {
-                fs.mkdirSync(uploadDir, { recursive: true });
-              } catch (err) {
-                console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
+          const actor = req.user?.username || req.user?.fullName || 'system';
+          const reqIp = req.ip;
+          launchedBackground = true;
+
+          (async () => {
+            try {
+              const uploadDir = uploadsDir;
+              if (!fs.existsSync(uploadDir)) {
+                try {
+                  fs.mkdirSync(uploadDir, { recursive: true });
+                } catch (err) {
+                  console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
+                }
               }
-            }
 
-            let current = 0;
-            const total = productsToUpdate.length;
+              let current = 0;
+              const total = productsToUpdate.length;
+              const updatedIds = [];
 
-            for (const prod of productsToUpdate) {
-              current++;
-              let status = 'failed';
-              let localImageUrl = '';
+              for (const prod of productsToUpdate) {
+                current++;
+                let status = 'failed';
+                let localImageUrl = '';
 
-              try {
-                await new Promise(r => setTimeout(r, 1500));
-
-                const results = await searchDuckDuckGoImage(prod.name);
-                if (results.length > 0) {
-                  let success = false;
-                  for (let i = 0; i < Math.min(results.length, 5); i++) {
-                    const imgUrl = results[i].image;
-                    let ext = path.extname(url.parse(imgUrl).pathname || '');
-                    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
-                      ext = '.jpg';
-                    }
-                    const fileName = `product-${prod.id}-${Date.now()}${ext}`;
-                    const filePath = path.join(uploadDir, fileName);
-
-                    try {
-                      await downloadFile(imgUrl, filePath);
-                      const finalPath = await processImage(filePath);
-                      localImageUrl = `/uploads/${path.basename(finalPath)}`;
-                      success = true;
-                      break;
-                    } catch (err) {
-                      console.warn(
-                        `Bulk download warning for image ${i}: ${imgUrl}. Error: ${err.message}`
-                      );
-                    }
+                try {
+                  if (bulkDelayMs > 0) {
+                    await new Promise(r => setTimeout(r, bulkDelayMs));
                   }
 
-                  if (success) {
-                    db.prepare('UPDATE products SET imageUrl = ? WHERE id = ?').run(
-                      localImageUrl,
-                      prod.id
+                  const results = await imageSearchFn(prod.name);
+                  if (Array.isArray(results) && results.length > 0) {
+                    let success = false;
+                    for (let i = 0; i < Math.min(results.length, 5); i++) {
+                      const imgUrl = results[i].image;
+                      let ext = path.extname(url.parse(imgUrl).pathname || '');
+                      if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
+                        ext = '.jpg';
+                      }
+                      const fileName = `product-${prod.id}-${Date.now()}${ext}`;
+                      const filePath = path.join(uploadDir, fileName);
+
+                      try {
+                        await imageDownloadFn(imgUrl, filePath);
+                        const finalPath = await processImage(filePath);
+                        localImageUrl = `/uploads/${path.basename(finalPath)}`;
+                        success = true;
+                        break;
+                      } catch (err) {
+                        console.warn(
+                          `Bulk download warning for image ${i}: ${imgUrl}. Error: ${err.message}`
+                        );
+                      }
+                    }
+
+                    if (success) {
+                      db.prepare(
+                        'UPDATE products SET imageUrl = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+                      ).run(localImageUrl, prod.id);
+                      updatedIds.push(prod.id);
+                      status = 'success';
+                    }
+                  }
+                } catch (err) {
+                  if (process.env.NODE_ENV !== 'test')
+                    console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
+                }
+
+                io.emit('bulk_image_progress', {
+                  current,
+                  total,
+                  productId: prod.id,
+                  productName: prod.name,
+                  status,
+                  imageUrl: localImageUrl,
+                });
+              }
+
+              if (updatedIds.length > 0) {
+                const uniqueIds = [...new Set(updatedIds)];
+                if (uniqueIds.length <= 200) {
+                  const placeholders = uniqueIds.map(() => '?').join(', ');
+                  const changed = db
+                    .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+                    .all(...uniqueIds);
+                  if (changed.length > 0) io.emit('products_delta', changed);
+                } else {
+                  io.emit('products_updated', { refresh: true });
+                }
+                if (typeof logAudit === 'function') {
+                  try {
+                    logAudit(
+                      actor,
+                      'AI_BULK_IMAGE_FETCH_COMPLETED',
+                      'products',
+                      `bulk-img:${uniqueIds.length}`,
+                      { total, updatedCount: uniqueIds.length },
+                      reqIp
                     );
-                    status = 'success';
+                  } catch {
+                    /* ignore audit error */
                   }
                 }
-              } catch (err) {
-                if (process.env.NODE_ENV !== 'test')
-                  console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
               }
-
-              io.emit('bulk_image_progress', {
-                current,
-                total,
-                productId: prod.id,
-                productName: prod.name,
-                status,
-                imageUrl: localImageUrl,
-              });
+            } catch (err) {
+              if (process.env.NODE_ENV !== 'test')
+                console.error('Background bulk fetch error:', err);
+            } finally {
+              isBulkFetching = false;
             }
-          } catch (err) {
-            if (process.env.NODE_ENV !== 'test') console.error('Background bulk fetch error:', err);
-          } finally {
+          })();
+        } finally {
+          if (!launchedBackground) {
             isBulkFetching = false;
           }
-        })();
+        }
       } catch (error) {
         if (!res.headersSent) {
           sendInternalError(res, error, 'Bulk Auto Fetch Image Error');
@@ -595,7 +740,11 @@ function createAiImageRouter({ db, requireRole, io }) {
 }
 
 module.exports = {
+  EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
   createAiImageRouter,
+  getHtml,
+  getJson,
+  searchDuckDuckGoImage,
   isSafeExternalUrl,
   downloadFile,
   ssrfSafeLookup,
