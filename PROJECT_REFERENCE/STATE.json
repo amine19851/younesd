@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T06:27:11.259Z",
+  "updatedAt": "2026-12-23T11:41:20.130Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -402,7 +402,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-23T06:27:11.259Z",
+    "measuredAt": "2026-12-23T11:41:20.130Z",
     "measuredFrom": "[LOCAL-RAW@7f0e346]",
     "routesDir": "server/routes/",
     "routeFiles": [
@@ -502,7 +502,8 @@
       "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
       "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
       "server/migrations/0058_mobile_catalog_sync_hardening.sql",
-      "server/migrations/0059_suppliers_import_batch_support.sql"
+      "server/migrations/0059_suppliers_import_batch_support.sql",
+      "server/migrations/0060_performance_indexes.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -520,8 +521,8 @@
       ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
       ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
     },
-    "latestMigrationFile": "server/migrations/0059_suppliers_import_batch_support.sql",
-    "migratedSchemaFilesCount": 60,
+    "latestMigrationFile": "server/migrations/0060_performance_indexes.sql",
+    "migratedSchemaFilesCount": 61,
     "routeFilesCount": 29
   },
   "agentWriteChannel": {
@@ -607,13 +608,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 1472000,
     "machine": "home",
-    "timestamp": "2026-12-23T06:27:11.259Z",
+    "timestamp": "2026-12-23T11:41:20.130Z",
     "coverageMeasuredAtSha": "521154d (squash-merged as 7f0e346)",
     "coverageNote": "Measured [LOCAL-RAW] via full npm run verify:ci on home (Node v24.16.0 / npm 11.13.0) on PR #443 (identical tree to main@7f0e346): 436 root test files / 2861 tests, 16 mobile test files / 100 tests, 200 isolated server test files / 1360 tests (npm --prefix server run check), 9 Playwright E2E passed (1.9m), TSC_ERRORS=0, coverage within quality-baseline.json tolerances.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-23T06:27:11.259Z",
+    "lastMeasuredAt": "2026-12-23T11:41:20.130Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "e453540",
+    "lastMeasuredSha": "67f6e13",
     "note": "PR #443 (merged main@7f0e346) restored green local npm run verify:ci baseline after PR #442 (v1.3.3-catalog-sync-hardened). While GitHub Actions is paused for billing (CI-BILLING-PAUSED-01), local npm run verify:ci is the mandatory pre-merge gate.",
     "e2eTestsPassed": 9,
     "e2eDurationSeconds": 114,
@@ -836,7 +837,8 @@
       "server/migrations/0056_mobile_m2_warehouse_receiving_transfers.sql",
       "server/migrations/0057_ghost_items_event_id_and_audit_trigger.sql",
       "server/migrations/0058_mobile_catalog_sync_hardening.sql",
-      "server/migrations/0059_suppliers_import_batch_support.sql"
+      "server/migrations/0059_suppliers_import_batch_support.sql",
+      "server/migrations/0060_performance_indexes.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -851,9 +853,9 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0059_suppliers_import_batch_support.sql",
-    "migratedSchemaFilesCount": 60,
-    "freshSchemaExpectedUserVersion": 60,
+    "latestMigrationFile": "server/migrations/0060_performance_indexes.sql",
+    "migratedSchemaFilesCount": 61,
+    "freshSchemaExpectedUserVersion": 61,
     "liveDatabaseUserVersion": null
   },
   "dirtyLocalRepository": {

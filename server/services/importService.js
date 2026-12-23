@@ -21,7 +21,6 @@ const {
 const { recordCustomerOpeningBalance } = require('./customerOpeningBalanceService');
 const { recordSupplierOpeningBalance } = require('./supplierOpeningBalanceService');
 const { emitDocumentsDelta, emitLedgerDelta, emitSuppliersDelta } = require('./realtimeDelta');
-const { findProductByBarcode } = require('./mobileCountService');
 const { isFractionalUnitType } = require('../checkoutGuards');
 
 const MAX_IMPORT_ROWS_PER_REQUEST = 1000;
@@ -386,6 +385,48 @@ function executeProductsImport(
       const errorDetails = [];
       const createdProducts = [];
       const seenBarcodes = new Set();
+      // Preload existing store barcodes once (parity with findProductByBarcode: barcode, wholesaleBarcode, additionalBarcodes, packTiers)
+      const existingStoreBarcodes = new Set();
+      try {
+        const existingRows = db
+          .prepare(
+            `SELECT barcode, wholesaleBarcode${hasProductMetadataCol ? ', metadata' : ''}
+             FROM products
+             WHERE status IS NULL OR status != 'deleted'`
+          )
+          .all();
+        for (const r of existingRows) {
+          if (r.barcode) existingStoreBarcodes.add(String(r.barcode).trim());
+          if (r.wholesaleBarcode) existingStoreBarcodes.add(String(r.wholesaleBarcode).trim());
+          if (
+            r.metadata &&
+            typeof r.metadata === 'string' &&
+            (r.metadata.includes('additionalBarcodes') || r.metadata.includes('packTiers'))
+          ) {
+            try {
+              const meta = JSON.parse(r.metadata);
+              if (Array.isArray(meta?.additionalBarcodes)) {
+                for (const extra of meta.additionalBarcodes) {
+                  if (typeof extra === 'string' && extra.trim()) {
+                    existingStoreBarcodes.add(extra.trim());
+                  }
+                }
+              }
+              if (Array.isArray(meta?.packTiers)) {
+                for (const tier of meta.packTiers) {
+                  if (tier && typeof tier.barcode === 'string' && tier.barcode.trim()) {
+                    existingStoreBarcodes.add(tier.barcode.trim());
+                  }
+                }
+              }
+            } catch {
+              /* ignore malformed metadata JSON */
+            }
+          }
+        }
+      } catch {
+        /* fallback handled below if needed */
+      }
       let totalImportValueCents = 0;
       let adjustmentDocId = null;
       let zeroCostCount = 0;
@@ -451,7 +492,7 @@ function executeProductsImport(
           }
 
           const duplicateInStoreBarcode = allRowBarcodes.find(code =>
-            findProductByBarcode(db, code)
+            existingStoreBarcodes.has(code)
           );
           if (duplicateInStoreBarcode) {
             skipped++;

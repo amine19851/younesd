@@ -48,6 +48,22 @@ const menuItems = [
   { id: 'settings', icon: Settings, color: '#64748b' },
 ];
 
+const HeaderClock = React.memo(function HeaderClock() {
+  const [time, setTime] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setTime(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div
+      className="hidden xl:flex items-center px-2.5 py-1.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/60 dark:border-slate-700 shadow-sm font-mono tabular-nums text-[11px] font-bold text-slate-500 dark:text-slate-300"
+      dir="ltr"
+    >
+      {time.toLocaleTimeString('fr-DZ')}
+    </div>
+  );
+});
+
 export interface LayoutProps {
   children: ReactNode;
   onLogout: () => void;
@@ -67,7 +83,6 @@ export default function Layout({
 }: LayoutProps) {
   const isPos = activeTab === 'pos';
   const t = translations[lang as 'ar' | 'fr'] || translations.ar;
-  const now = new Date();
 
   const currentUser = useStore(state => state.currentUser);
 
@@ -87,7 +102,6 @@ export default function Layout({
     }
   };
 
-  const [time, setTime] = useState(now);
   const [showQRModal, setShowQRModal] = useState(false);
   const [pendingOcrCount, setPendingOcrCount] = useState(0);
   const [pendingMobileReceiptsCount, setPendingMobileReceiptsCount] = useState(0);
@@ -299,11 +313,6 @@ export default function Layout({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showNotifications]);
 
-  useEffect(() => {
-    const id = setInterval(() => setTime(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   useEffect(() => {
@@ -408,13 +417,8 @@ export default function Layout({
             {/* Unsent Sales Badge (ARCH-1 PR1) */}
             <UnsentSalesBadge lang={lang} onClick={() => setShowOutboxModal(true)} />
 
-            {/* Live Clock */}
-            <div
-              className="hidden xl:flex items-center px-2.5 py-1.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/60 dark:border-slate-700 shadow-sm font-mono tabular-nums text-[11px] font-bold text-slate-500 dark:text-slate-300"
-              dir="ltr"
-            >
-              {time.toLocaleTimeString('fr-DZ')}
-            </div>
+            {/* Live Clock (isolated memoized component so Layout does not re-render 60x/min) */}
+            <HeaderClock />
 
             {/* QR Code */}
             <button

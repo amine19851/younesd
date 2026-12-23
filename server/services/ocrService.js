@@ -497,25 +497,6 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
   const supplierId = String(
     options?.supplierId || meta?.supplierId || meta?.matchedSupplier?.id || ''
   ).trim();
-  const getProductByBarcode = db.prepare(
-    `SELECT id, name, buyPrice, sellPrice, barcode
-     FROM products
-     WHERE ${ACTIVE_PRODUCT_FILTER}
-       AND (
-         barcode = ?
-         OR wholesaleBarcode = ?
-         OR (
-           metadata IS NOT NULL
-           AND json_valid(metadata) = 1
-           AND EXISTS (
-             SELECT 1
-             FROM json_each(json_extract(metadata, '$.additionalBarcodes'))
-             WHERE json_each.value = ?
-           )
-         )
-       )
-     LIMIT 1`
-  );
   const getProductAlias = db.prepare(
     `SELECT p.id, p.name, p.buyPrice, p.sellPrice, p.barcode, a.supplier_id
      FROM item_aliases a
@@ -535,13 +516,49 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
   );
   const activeProducts = db
     .prepare(
-      `SELECT id, name, buyPrice, sellPrice, barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER}`
+      `SELECT id, name, buyPrice, sellPrice, barcode, wholesaleBarcode, metadata
+       FROM products
+       WHERE ${ACTIVE_PRODUCT_FILTER}`
     )
     .all();
 
+  const barcodeMap = new Map();
   const exactNormMap = new Map();
   const compactNormMap = new Map();
   for (const prod of activeProducts) {
+    if (prod.barcode && !barcodeMap.has(String(prod.barcode).trim())) {
+      barcodeMap.set(String(prod.barcode).trim(), prod);
+    }
+    if (prod.wholesaleBarcode && !barcodeMap.has(String(prod.wholesaleBarcode).trim())) {
+      barcodeMap.set(String(prod.wholesaleBarcode).trim(), prod);
+    }
+    if (
+      prod.metadata &&
+      typeof prod.metadata === 'string' &&
+      (prod.metadata.includes('additionalBarcodes') || prod.metadata.includes('packTiers'))
+    ) {
+      try {
+        const meta = JSON.parse(prod.metadata);
+        if (Array.isArray(meta?.additionalBarcodes)) {
+          for (const extra of meta.additionalBarcodes) {
+            const cleanExtra = String(extra || '').trim();
+            if (cleanExtra && !barcodeMap.has(cleanExtra)) {
+              barcodeMap.set(cleanExtra, prod);
+            }
+          }
+        }
+        if (Array.isArray(meta?.packTiers)) {
+          for (const tier of meta.packTiers) {
+            const cleanTier = String(tier?.barcode || '').trim();
+            if (cleanTier && !barcodeMap.has(cleanTier)) {
+              barcodeMap.set(cleanTier, prod);
+            }
+          }
+        }
+      } catch {
+        /* ignore malformed metadata */
+      }
+    }
     const normP = normalizeOcrText(prod.name);
     if (normP && !exactNormMap.has(normP)) exactNormMap.set(normP, prod);
     const compactP = normP.replace(/\s+/g, '');
@@ -568,9 +585,9 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
 
       totalCalculatedItemsCents = addCents(totalCalculatedItemsCents, calculatedTotalCents);
 
-      // Tier 0: Exact Barcode Match (hardware identity)
+      // Tier 0: Exact Barcode Match (O(1) in-memory map preloaded from activeProducts)
       if (rawBarcode) {
-        const barcodeMatch = getProductByBarcode.get(rawBarcode, rawBarcode, rawBarcode);
+        const barcodeMatch = barcodeMap.get(rawBarcode);
         if (barcodeMatch) {
           const priceIncreased = buyPrice > barcodeMatch.buyPrice;
           return {

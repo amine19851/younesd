@@ -6,7 +6,7 @@ import {
   type ImportColumnMapping,
   type ImportDetectedHeader,
   type ImportEntityType,
-} from '../utils/importFileParser';
+} from '../utils/importEvaluator';
 
 export interface ImportColumnMapperProps {
   activeTab: ImportEntityType;

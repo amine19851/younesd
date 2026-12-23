@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import type { Html5Qrcode } from 'html5-qrcode';
 import { Camera, X, AlertTriangle, RefreshCw } from 'lucide-react';
 import { posSounds } from '../utils/audioUtils';
 import { logger } from '../utils/logger';
@@ -43,7 +43,10 @@ export function BarcodeScannerModal({
         setError(null);
         setIsInitializing(true);
 
-        const scanner = new Html5Qrcode(containerId);
+        const { Html5Qrcode: Html5QrcodeCtor } = await import('html5-qrcode');
+        if (!mounted) return;
+
+        const scanner = new Html5QrcodeCtor(containerId);
         scannerRef.current = scanner;
 
         await scanner.start(
