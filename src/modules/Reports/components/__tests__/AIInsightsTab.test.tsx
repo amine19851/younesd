@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import '@testing-library/jest-dom';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AIInsightsTab } from '../AIInsightsTab';
 import { apiFetch } from '../../../../api/client';
@@ -94,6 +95,32 @@ describe('AIInsightsTab', () => {
       expect(
         (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
       ).toBe(false);
+    });
+  });
+
+  it('fetches real local statistical insights via ?mode=local and shows source badge', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      success: true,
+      source: 'local',
+      insights: {
+        executiveSummary: 'تحليل مالي إحصائي لآخر 30 يوماً: صافي المبيعات 50,000 د.ج',
+        strengths: ['ربحية مستقرة'],
+        warnings: ['صنف واحد منخفض المخزون'],
+        recommendations: ['اطلب تمويناً فورياً'],
+      },
+    });
+
+    render(<AIInsightsTab />);
+
+    const localBtn = screen.getByRole('button', { name: /تحليل إحصائي فوري/i });
+    fireEvent.click(localBtn);
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/api/ai/financial-insights?mode=local');
+      expect(screen.getByText(/صافي المبيعات 50,000 د.ج/)).toBeTruthy();
+      expect(screen.getByTestId('insights-source-badge')).toHaveTextContent(
+        'تحليل إحصائي محلي دقيق'
+      );
     });
   });
 });

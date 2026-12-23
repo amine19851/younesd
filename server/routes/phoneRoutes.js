@@ -3,9 +3,8 @@ const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 
-const { getGeminiApiKey, getGeminiModelName, runAiWithFallback } = require('../services/aiService');
 const ocrService = require('../services/ocrService');
-const { getLiveTickerData } = require('../services/statsService');
+const aiAnalyticsService = require('../services/aiAnalyticsService');
 const { requireRole } = require('../middleware/auth');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 const { sendInternalError } = require('../utils/sendInternalError');
@@ -269,56 +268,15 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
   };
   res.on('close', abortIfClosed);
   try {
-    const { query } = req.body;
-    if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
-    const apiKey = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
-    if (!apiKey) {
-      return res.status(503).json({
-        success: false,
-        code: 'AI_NOT_CONFIGURED',
-        error: 'خدمة الذكاء الاصطناعي غير مفعلة',
-      });
-    }
-
-    const products = db
-      .prepare(
-        `SELECT name, shopStock, warehouseStock, minStock, metadata, buyPrice, sellPrice
-         FROM products
-         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
-      )
-      .all();
-    const lowStock = products
-      .filter(p => {
-        const total = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
-        const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
-        return total <= threshold;
-      })
-      .slice(0, 10);
-    const stats = getLiveTickerData();
-
-    const prompt = `أنت الخبير المالي ومساعد المدير الذكي لمتجر YounesPOS. 
-    قم بالإجابة على سؤال المدير التالي باللغة العربية بذكاء واختصار وبطريقة مهنية بناءً على بيانات المتجر الحالية:
-    
-    البيانات الحالية للمحل:
-    - إجمالي مبيعات اليوم: ${stats.dailyRevenue} د.ج
-    - إجمالي أرباح اليوم التقريبية: ${stats.dailyProfit} د.ج
-    - عدد عمليات اليوم: ${stats.recentTransactionsCount} عملية
-    - عدد المنتجات الإجمالي: ${products.length} منتج
-    - عينة من المنتجات منخفضة المخزون: ${JSON.stringify(lowStock)}
-    
-    سؤال المدير: "${query}"
-    الإجابة:`;
-
-    const aiRes = await runAiWithFallback({
-      prompt,
-      customApiKey: apiKey,
-      preferredModel: typeof getGeminiModelName === 'function' ? getGeminiModelName() : undefined,
+    const userRole =
+      typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name || 'manager';
+    const result = await aiAnalyticsService.answerPhoneAnalytics({
+      db,
+      query: req.body?.query,
+      userRole,
       signal: controller.signal,
-      trackQuota: true,
-      failureMessage: 'فشل مساعد الذكاء الاصطناعي.',
     });
-    res.json({ success: true, answer: aiRes.text.trim(), usedModel: aiRes.usedModel });
+    res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (error.status && error.status < 500) {
@@ -328,7 +286,7 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
         error: error.message || 'فشل مساعد الذكاء الاصطناعي.',
       });
     }
-    if (error.status === 502 || error.status === 504) {
+    if (error.status === 502 || error.status === 503 || error.status === 504) {
       return res.status(error.status).json({
         success: false,
         code: error.code,

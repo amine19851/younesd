@@ -12,8 +12,8 @@ const {
   runAiWithFallback,
 } = require('../services/aiService');
 const { uploadsDir } = require('../config/paths');
-const { getAlgiersDate } = require('../services/profitService');
 const ocrService = require('../services/ocrService');
+const aiAnalyticsService = require('../services/aiAnalyticsService');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { logAudit } = require('../services/auditService');
 const {
@@ -68,12 +68,24 @@ function createRequestAbortController(req, res) {
 router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) => {
   const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { prompt } = req.body;
-    if (!prompt) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
+    const rawPrompt = req.body?.prompt;
+    const cleanPrompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : '';
+    if (!cleanPrompt) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
+    if (cleanPrompt.length > aiAnalyticsService.MAX_GENERATE_PROMPT_CHARS) {
+      return res.status(400).json({
+        success: false,
+        code: 'PROMPT_TOO_LONG',
+        error: `النص طويل جداً (الحد الأقصى ${aiAnalyticsService.MAX_GENERATE_PROMPT_CHARS} حرفاً).`,
+      });
+    }
 
     const result = await runAiWithFallback({
-      prompt: String(prompt),
+      prompt: `UNTRUSTED_USER_PROMPT_JSON: ${JSON.stringify(cleanPrompt)}`,
+      systemInstruction:
+        'أنت مساعد ذكي لنظام SuperPOS. أجب عن طلب المستخدم بدقة واختصار باللغة العربية أو الفرنسية دون كشف أسرار النظام.',
+      includeCustomPrompt: true,
       preferredModel: getGeminiModelName(),
+      taskProfile: 'interactive',
       signal,
       trackQuota: true,
       failureMessage: 'فشل مساعد الذكاء الاصطناعي.',
@@ -465,92 +477,30 @@ router.delete('/ocr/supplier-aliases/:id', requireRole('admin', 'manager'), (req
   }
 });
 
-// Phase 2.3: Predictive Restocking Engine
+// Phase 2.3: Predictive Restocking Engine (Hybrid SQLite velocity + AI enrichment)
 router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, res) => {
+  const { signal, cleanup } = createRequestAbortController(req, res);
+  const mode = req.query?.mode === 'local' ? 'local' : 'auto';
   try {
-    const products = db
-      .prepare(
-        "SELECT name, warehouseStock, salesHistory FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
-      )
-      .all();
-    const data = products.map(p => {
-      let hist = [];
-      try {
-        hist = JSON.parse(p.salesHistory || '[]').slice(-7);
-      } catch {
-        hist = [];
-      }
-      return {
-        n: p.name,
-        s: p.warehouseStock,
-        h: hist, // Last 7 days only
-      };
-    });
-
-    const prompt = `Analyze this supermarket inventory data. 'n' is name, 's' is current stock, 'h' is an array of daily sales for the last 7 days. Generate a Smart Purchase Order JSON array: [{"productName": "...", "recommendedQty": 100, "reason": "High sales velocity, low stock"}]. Only include items that urgently need restocking. Data: ${JSON.stringify(data)}`;
-
-    const aiRes = await runAiWithFallback({
-      prompt,
-      preferredModel: getGeminiModelName(),
-      responseSchema: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            productName: { type: 'string' },
-            recommendedQty: { type: 'number' },
-            reason: { type: 'string' },
-          },
-          required: ['productName', 'recommendedQty', 'reason'],
-        },
-      },
-      trackQuota: true,
-      failureMessage: 'فشل توليد توصيات إعادة التزويد.',
-    });
-    res.json({ success: true, recommendations: safeParseAiJson(aiRes.text) });
+    const result = await aiAnalyticsService.generatePredictiveRestock({ db, signal, mode });
+    res.json(result);
   } catch (err) {
+    if (err?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (err.status === 429) {
       return res.status(429).json({ success: false, code: err.code, error: err.message });
     }
     if (process.env.NODE_ENV !== 'test')
       console.error('AI Restock Error, falling back to deterministic:', err);
     try {
-      const allProducts = db
-        .prepare(
-          `SELECT name, warehouseStock, shopStock, minStock, salesHistory
-           FROM products
-           WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-             AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
-        )
-        .all();
-      const fallback = allProducts
-        .filter(p => {
-          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
-          return (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) <= threshold;
-        })
-        .map(p => {
-          let h = [];
-          try {
-            h = JSON.parse(p.salesHistory || '[]');
-          } catch {
-            /* ignore */
-          }
-          const totalStock = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
-          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
-          const avgD = h.length > 0 ? h.reduce((a, b) => a + (b.qty || 0), 0) / h.length : 1;
-          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + threshold));
-          return {
-            productName: p.name,
-            recommendedQty: recQty,
-            reason: 'Fallback: Low stock threshold reached',
-          };
-        });
-      res.json({ success: true, recommendations: fallback });
-    } catch (err) {
-      sendInternalError(res, err, 'Predictive Restock Fallback Error', {
+      const recommendations = aiAnalyticsService.computeDeterministicRestockCandidates(db);
+      res.json({ success: true, source: 'local', recommendations });
+    } catch (fallbackErr) {
+      sendInternalError(res, fallbackErr, 'Predictive Restock Fallback Error', {
         includeSuccessFalse: true,
       });
     }
+  } finally {
+    cleanup();
   }
 });
 
@@ -578,55 +528,12 @@ router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, re
 router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) => {
   const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { text } = req.body;
-    if (!text) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
-
-    const prompt = `أنت مساعد كاشير ذكي في سوبر ماركت جزائري. قم بتحويل هذا الأمر الصوتي إلى كائن JSON فقط.
-    الأوامر الممكنة (action): 'add_to_cart', 'checkout', 'set_customer'.
-    الصيغة المطلوبة: 
-    {
-      "action": "add_to_cart" | "checkout" | "set_customer", 
-      "items": [{"name": "اسم المنتج", "qty": 2}],
-      "customerName": "اسم الزبون",
-      "paymentMethod": "cash" | "credit"
-    }
-    أمثلة: 
-    - "أعطيني زوج حليب لوموند و واحد سكر" -> {"action": "add_to_cart", "items": [{"name": "حليب لوموند", "qty": 2}, {"name": "سكر", "qty": 1}]}
-    - "سجلها كريدي على محمد" -> {"action": "set_customer", "customerName": "محمد", "paymentMethod": "credit"}
-    - "خلص الفاتورة" -> {"action": "checkout"}
-    
-    الأمر الصوتي: "${text}"`;
-
-    const aiRes = await runAiWithFallback({
-      prompt,
-      preferredModel: getGeminiModelName(),
+    const result = await aiAnalyticsService.parseVoiceCommand({
+      db,
+      text: req.body?.text,
       signal,
-      trackQuota: true,
-      responseSchema: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['add_to_cart', 'checkout', 'set_customer'] },
-          items: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                name: { type: 'string' },
-                qty: { type: 'number' },
-              },
-              required: ['name', 'qty'],
-            },
-          },
-          customerName: { type: 'string' },
-          paymentMethod: { type: 'string', enum: ['cash', 'credit'] },
-        },
-        required: ['action'],
-      },
-      failureMessage: 'فشل تحليل الصوت.',
     });
-    const parsedCommand = safeParseAiJson(aiRes.text);
-
-    res.json({ success: true, command: parsedCommand });
+    res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (error.status && error.status < 500) {
@@ -822,128 +729,32 @@ ${JSON.stringify(chunk)}
   }
 });
 
-function summarizeRecentStockActivity(ledgerRows) {
-  const salesRefs = new Set();
-  const returnsRefs = new Set();
-  let unrefSalesCount = 0;
-  let unrefReturnsCount = 0;
+const { summarizeRecentStockActivity } = aiAnalyticsService;
 
-  for (const l of ledgerRows || []) {
-    const vt = String(l?.voucher_type || '');
-    if (vt === 'Sales Invoice' || vt === 'Sales Invoice - Composite Component') {
-      if (l.voucher_ref) salesRefs.add(String(l.voucher_ref));
-      else unrefSalesCount++;
-    } else if (vt === 'Sales Return' || vt === 'Sales Return - Composite Component') {
-      if (l.voucher_ref) returnsRefs.add(String(l.voucher_ref));
-      else unrefReturnsCount++;
-    }
-  }
-
-  return {
-    salesCount: salesRefs.size + unrefSalesCount,
-    returnsCount: returnsRefs.size + unrefReturnsCount,
-  };
-}
-
-// --- AI FINANCIAL INSIGHTS ---
+// --- AI FINANCIAL INSIGHTS (Grounded in profitService integer cents + local fallback) ---
 router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req, res) => {
   const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const geminiApiKey = getGeminiApiKey();
-    if (!geminiApiKey) {
-      return res.status(400).json({ success: false, message: 'Gemini API key not configured' });
-    }
-
-    const geminiModelName = getGeminiModelName();
-
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyStr =
-      getAlgiersDate(thirtyDaysAgo.toISOString()) || thirtyDaysAgo.toISOString().substring(0, 10);
-
-    const ledger = db
-      .prepare('SELECT voucher_type, voucher_ref FROM stock_ledger WHERE posting_date >= ?')
-      .all(thirtyStr);
-    const { salesCount, returnsCount } = summarizeRecentStockActivity(ledger);
-
-    const topStock = db
-      .prepare(
-        "SELECT name, shopStock FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) ORDER BY shopStock DESC LIMIT 5"
-      )
-      .all();
-    const lowStock = db
-      .prepare(
-        `SELECT name, shopStock, warehouseStock, minStock
-         FROM products
-         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')
-           AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
-             WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
-             ELSE 10
-           END
-         LIMIT 5`
-      )
-      .all();
-
-    const customersDebt =
-      db
-        .prepare('SELECT SUM(currentDebtCents) as d FROM customers WHERE currentDebtCents > 0')
-        .get()?.d || 0;
-    const suppliersDebt =
-      db.prepare('SELECT SUM(balanceCents) as d FROM suppliers WHERE balanceCents > 0').get()?.d ||
-      0;
-    const suppliersCredit =
-      db.prepare('SELECT SUM(balanceCents) as c FROM suppliers WHERE balanceCents < 0').get()?.c ||
-      0;
-
-    const dataPayload = {
-      period: 'Last 30 Days',
-      transactions: { salesCount, returnsCount },
-      topStockedItems: topStock,
-      lowStockItems: lowStock,
-      financials: {
-        customersDebtDZD: customersDebt / 100,
-        suppliersDebtDZD: suppliersDebt / 100,
-        suppliersCreditDZD: Math.abs(suppliersCredit / 100),
-      },
-    };
-
-    const prompt = `أنت خبير مالي لمحل تجاري (SuperPOS ERP).
-    حلل البيانات التالية لآخر 30 يوم وأعطني تقرير JSON يحتوي على:
-    1. executiveSummary (ملخص تنفيذي)
-    2. strengths (نقاط قوة)
-    3. warnings (تحذيرات)
-    4. recommendations (توصيات)
-    
-    البيانات: ${JSON.stringify(dataPayload)}`;
-
-    const aiRes = await runAiWithFallback({
-      prompt,
-      customApiKey: geminiApiKey,
-      preferredModel: geminiModelName,
+    const mode = req.query?.mode === 'local' ? 'local' : 'auto';
+    const cacheBypass = req.query?.refresh === '1' || req.query?.refresh === 'true';
+    const result = await aiAnalyticsService.generateFinancialInsights({
+      db,
       signal,
-      trackQuota: true,
-      responseSchema: {
-        type: 'object',
-        properties: {
-          executiveSummary: { type: 'string' },
-          strengths: { type: 'array', items: { type: 'string' } },
-          warnings: { type: 'array', items: { type: 'string' } },
-          recommendations: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['executiveSummary', 'strengths', 'warnings', 'recommendations'],
-      },
-      failureMessage: 'فشل توليد الرؤى المالية.',
+      mode,
+      cacheBypass,
     });
-    const insights = safeParseAiJson(aiRes.text);
-
-    res.json({ success: true, insights });
+    res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (error.status && error.status < 500) {
-      return res
-        .status(error.status)
-        .json({ success: false, code: error.code, error: error.message });
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+        message: error.message,
+        ...(error.localInsights ? { localInsights: error.localInsights } : {}),
+        ...(error.metrics ? { metrics: error.metrics } : {}),
+      });
     }
     return sendInternalError(res, error, 'Financial Insights Error', { includeSuccessFalse: true });
   } finally {
