@@ -5,15 +5,11 @@ const path = require('path');
 const fs = require('fs');
 
 const { db } = require('../db');
-const {
-  getGeminiModelName,
-  getGeminiApiKey,
-  safeParseAiJson,
-  runAiWithFallback,
-} = require('../services/aiService');
+const { getGeminiModelName, getGeminiApiKey, runAiWithFallback } = require('../services/aiService');
 const { uploadsDir } = require('../config/paths');
 const ocrService = require('../services/ocrService');
 const aiAnalyticsService = require('../services/aiAnalyticsService');
+const aiCatalogService = require('../services/aiCatalogService');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { logAudit } = require('../services/auditService');
 const {
@@ -44,7 +40,7 @@ const INLINE_SAFE_ATTACHMENT_MIMES = new Set([
 ]);
 
 // Image upload/fetch handlers extracted to aiImageRoutes.js
-router.use(createAiImageRouter({ db, requireRole, io }));
+router.use(createAiImageRouter({ db, requireRole, io, logAudit }));
 
 // ==========================================
 // Route Handlers
@@ -547,184 +543,56 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
   }
 });
 
-// --- BULK AUTO CATEGORIZE WITH AI ---
-let isBulkCategorizing = false;
-
+// --- BULK AUTO CATEGORIZE WITH AI (Batched 25/req, Delta-Sync updated_at + Audit) ---
 router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), async (req, res) => {
   const geminiApiKey = getGeminiApiKey();
   if (!geminiApiKey) {
-    return res
-      .status(400)
-      .json({ success: false, message: 'Gemini API key not configured — set it in Settings' });
+    return res.status(400).json({
+      success: false,
+      error: 'مفتاح Gemini API غير مهيأ — يرجى إعداده في الإعدادات.',
+      message: 'Gemini API key not configured — set it in Settings',
+    });
   }
 
-  if (isBulkCategorizing) {
-    return res
-      .status(400)
-      .json({ success: false, message: 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.' });
+  if (aiCatalogService.getIsBulkCategorizing()) {
+    return res.status(400).json({
+      success: false,
+      error: 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.',
+      message: 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.',
+    });
   }
 
   try {
-    const productsToCategorize = db
-      .prepare(
-        `
-      SELECT id, name 
-      FROM products 
-      WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-        AND (
-          category IS NULL 
-          OR category = '' 
-          OR category = 'أخرى'
-        )
-    `
-      )
-      .all();
+    const productsToCategorize = aiCatalogService.listUncategorizedProducts(db);
 
     if (productsToCategorize.length === 0) {
       return res.json({ success: true, message: 'جميع المنتجات تمتلك تصنيفاً بالفعل!', total: 0 });
     }
 
-    // Acknowledge the request immediately
+    const started = aiCatalogService.startBulkAutoCategorizeBackground({
+      db,
+      io,
+      actor: req.user?.username || req.user?.fullName || 'system',
+      ip: req.ip,
+      products: productsToCategorize,
+    });
+
+    if (!started) {
+      return res.status(400).json({
+        success: false,
+        error: 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.',
+        message: 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.',
+      });
+    }
+
     res.json({
       success: true,
       message: 'بدأت عملية التصنيف الذكي في الخلفية.',
       total: productsToCategorize.length,
     });
-
-    isBulkCategorizing = true;
-
-    // Process in background
-    (async () => {
-      try {
-        const CHUNK_SIZE = 40;
-        let currentProcessed = 0;
-        const total = productsToCategorize.length;
-        const categorizedIds = [];
-
-        for (let i = 0; i < total; i += CHUNK_SIZE) {
-          const chunk = productsToCategorize.slice(i, i + CHUNK_SIZE);
-
-          const prompt = `أنت مساعد خبير في تصنيف منتجات السوبرماركت (ERP System).
-لديك قائمة بالمنتجات التالية. يرجى تصنيف كل منتج إلى قسم رئيسي معياري وقصير من بين الخيارات التالية فقط:
-- "مواد أساسية" (للسكر، الزيت، السميد، الدقيق، البقوليات وغيرها)
-- "ألبان" (للحليب، الجبن، الياغورت، الزبدة وغيرها)
-- "مشروبات" (العصائر، المياه المعدنية، المشروبات الغازية وغيرها)
-- "قهوة وشاي" (البن، الشاي، النسكافيه وغيرها)
-- "حلويات" (البسكويت، الشوكولاتة، الكيك وغيرها)
-- "منظفات" (مساحيق الغسيل، الصابون، الشامبو، ورق التواليت وغيرها)
-إذا لم يطابق المنتج أي من هذه الأقسام الستة بدقة، صنفه كـ "مواد أساسية" أو "حلويات" حسب طبيعته الغذائية الأكثر قرباً.
-
-المنتجات:
-${JSON.stringify(chunk)}
-
-يجب أن يكون الرد عبارة عن مصفوفة JSON فقط بالشكل التالي:
-[{"id": 1, "category": "ألبان"}, {"id": 2, "category": "مشروبات"}]
-مهم جداً: لا تكتب أي نص آخر خارج الـ JSON.`;
-
-          try {
-            const geminiApiKey = getGeminiApiKey();
-            const geminiModelName = getGeminiModelName();
-
-            if (!geminiApiKey) {
-              throw new Error('API Key is missing. Please configure it in settings.');
-            }
-
-            const aiRes = await runAiWithFallback({
-              prompt,
-              customApiKey: geminiApiKey,
-              preferredModel: geminiModelName,
-              trackQuota: true,
-              responseSchema: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'number' },
-                    category: { type: 'string' },
-                  },
-                  required: ['id', 'category'],
-                },
-              },
-              failureMessage: 'فشل التصنيف الذكي بالذكاء الاصطناعي.',
-            });
-            const categorizedData = safeParseAiJson(aiRes.text);
-
-            const updateStmt = db.prepare('UPDATE products SET category = ? WHERE id = ?');
-
-            const handledIdsInChunk = new Set();
-            db.transaction(() => {
-              for (const item of categorizedData) {
-                if (item.category && item.id) {
-                  updateStmt.run(item.category, item.id);
-                  categorizedIds.push(item.id);
-                  handledIdsInChunk.add(item.id);
-                  currentProcessed++;
-                  io.emit('bulk_categorize_progress', {
-                    current: currentProcessed,
-                    total: total,
-                    productId: item.id,
-                    productName: chunk.find(p => p.id === item.id)?.name || '',
-                    category: item.category,
-                    status: 'success',
-                  });
-                }
-              }
-            })();
-            for (const prod of chunk) {
-              if (!handledIdsInChunk.has(prod.id)) {
-                currentProcessed++;
-                io.emit('bulk_categorize_progress', {
-                  current: currentProcessed,
-                  total: total,
-                  productId: prod.id,
-                  productName: prod.name,
-                  status: 'failed',
-                });
-              }
-            }
-          } catch (chunkError) {
-            if (process.env.NODE_ENV !== 'test')
-              console.error('Error processing chunk:', chunkError);
-            // Notify failure for this chunk
-            for (const prod of chunk) {
-              currentProcessed++;
-              io.emit('bulk_categorize_progress', {
-                current: currentProcessed,
-                total: total,
-                productId: prod.id,
-                productName: prod.name,
-                status: 'failed',
-              });
-            }
-          }
-
-          // Wait 2 seconds between chunks to avoid rate limiting
-          await new Promise(r => setTimeout(r, 2000));
-        }
-
-        // Notify complete via compact delta (never full table dump)
-        if (categorizedIds.length > 0) {
-          const uniqueIds = [...new Set(categorizedIds)];
-          if (uniqueIds.length <= 200) {
-            const placeholders = uniqueIds.map(() => '?').join(', ');
-            const changed = db
-              .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
-              .all(...uniqueIds);
-            if (changed.length > 0) io.emit('products_delta', changed);
-          } else {
-            io.emit('products_updated', { refresh: true });
-          }
-        }
-      } catch (err) {
-        if (process.env.NODE_ENV !== 'test')
-          console.error('Background bulk categorize error:', err);
-      } finally {
-        isBulkCategorizing = false;
-      }
-    })();
   } catch (error) {
     if (!res.headersSent) {
-      sendInternalError(res, error, 'Bulk Auto Categorize Error');
+      sendInternalError(res, error, 'Bulk Auto Categorize Error', { includeSuccessFalse: true });
     }
   }
 });
