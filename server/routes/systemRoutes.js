@@ -272,9 +272,15 @@ router.post('/backup', requireRole('admin'), async (req, res) => {
 router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => {
   try {
     const usage = getAiUsage();
-    res.json({ success: true, count: usage.count, limit: usage.limit, date: usage.date });
+    res.json({
+      success: true,
+      count: usage.count,
+      limit: usage.limit,
+      date: usage.date,
+      tokensUsed: usage.tokensUsed ?? 0,
+    });
   } catch {
-    res.json({ success: false, count: 0, limit: 1500 });
+    res.json({ success: false, count: 0, limit: 1500, tokensUsed: 0 });
   }
 });
 

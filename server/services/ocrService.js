@@ -17,6 +17,7 @@ const {
   RETIRED_OR_INVALID_MODELS,
   getGeminiModelName,
   getValidFallbackModels,
+  computeAiCacheHash,
   isNonRetriableAiError,
   safeParseAiJson,
   runAiWithFallback,
@@ -213,6 +214,7 @@ async function runVisionWithFallback({
   failureMessage,
   signal,
   resolution = 'high',
+  useCache = true,
 }) {
   const rawEntries = Array.isArray(images) && images.length > 0 ? images : image ? [image] : [];
 
@@ -266,20 +268,37 @@ async function runVisionWithFallback({
     };
   });
 
+  const preferredModel =
+    typeof getGeminiModelName === 'function' ? getGeminiModelName() : undefined;
+  const taskProfile = mediaParts.length > 1 ? 'ocr_multipage' : 'ocr_single';
+  const cacheKey =
+    useCache !== false
+      ? `ocr:v1:${computeAiCacheHash([
+          preferredModel || '',
+          prompt,
+          ...parsedEntries.map(e => e.buffer),
+        ])}`
+      : undefined;
+
   const aiResponse = await runAiWithFallback({
     prompt,
     mediaParts,
     responseSchema,
     customApiKey: apiKey,
-    preferredModel: typeof getGeminiModelName === 'function' ? getGeminiModelName() : undefined,
+    preferredModel,
+    taskProfile,
+    temperature: 0.1,
     signal,
     trackQuota: true,
+    cacheKey,
+    cacheTtlSeconds: 86400,
     failureMessage: failureMessage || 'فشل الذكاء الاصطناعي في معالجة الصورة عبر جميع النماذج.',
   });
 
   return {
     text: aiResponse.text,
     usedModel: aiResponse.usedModel,
+    cached: Boolean(aiResponse.cached),
     result: aiResponse.interaction,
   };
 }
