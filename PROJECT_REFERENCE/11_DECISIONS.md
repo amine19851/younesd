@@ -1395,3 +1395,38 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Zero changes to financial ledger math, integer-cents invariants, idempotency keys, stock guards, or SQLite schema migrations.
 - Existing `wave3PosPerfOffline.test.tsx` and `posCheckoutUnificationWave13b.test.tsx` assertions are explicitly updated to reflect `Cart-First Focus` and dual `posEnterCheckoutMode` contracts without deleting or skipping any test.
+
+---
+
+## ADR-IMPORT-CUST-SUP-01 — Legacy Algerian Spreadsheet Ingestion, Expanded Customer/Supplier Column Mapping, and Atomic Supplier Bulk Import (IMP-W1 & IMP-W2)
+
+- **Date:** `2026-12-22`
+- **Status:** `Accepted (Owner approved import_center_customers_suppliers_master_plan.md)`
+- **Amends:** Sequences Import Center waves `IMP-W1 -> IMP-W2` immediately after `PR #446` (`ADR-POS-CART-FOCUS-01` Wave 3) and ahead of POS Studio Layout Wave 4 and AI Engine waves (`AGENTS.md` Hard Rule 9).
+- **Scope:** `src/modules/Settings/utils/importPreviewHelpers.ts`, `src/modules/Settings/utils/importFileParser.ts`, `src/modules/Settings/components/ImportColumnMapper.tsx`, `src/modules/Settings/components/ImportPreviewSection.tsx`, `src/modules/Settings/pages/ImportCenterSettings.tsx`, `src/modules/Settings/utils/importXlsxTemplate.ts`, `src/modules/Settings/utils/importErrorReport.ts`, `server/services/importService.js`, `server/routes/importRoutes.js`, `server/migrations/0059_suppliers_import_batch_support.sql`, `server/services/supplierOpeningBalanceService.js`, `src/modules/Purchases/Suppliers/index.tsx`.
+
+### Context (measured against real shop exports: `323` customer rows & `98` supplier rows)
+
+1. **Customer Import Blockers (`IMP-W1`):**
+   - Real shop customer spreadsheet headers (`المبيعات | تاريخ الإنشاء | الرمز | اللقب | رقم الهاتف | كريدي | تاريخ الدفع | زبون/مورد`) fail auto-mapping because `CUSTOMER_IMPORT_FIELDS` lacks Algerian retail headers (`اللقب` for name, `كريدي` for opening debt).
+   - `ImportColumnMapper.tsx` auto-collapses (`isExpanded = false`) whenever the single required field (`name`) is matched, hiding optional dropdowns (`phone`, `debt`, `address`, `creditLimit`) and blocking column inspection; `ImportPreviewSection.tsx` also lacks inline row editing for customers.
+   - Excel custom number format `#,##0.00 "دج";"دج "-#,##0.00` produces IEEE-754 negative-zero residue (`دج -0.00`, `-0.005 < val < 0`) on `40+` zero-balance rows (failing `debt < 0`), currency-suffixed text cells (`"6,920.00 دج"`) fail `parseLocalizedNumber`, sub-dinar rounding dust (`0.01 دج`) inflates to `1.00 دج` via `ceilToDinarCents`, placeholder phones (`"0"`) trigger false duplicate collisions, and counter placeholder row `VENTE COMPTOIR` pollutes imported customer directories.
+2. **Missing Bulk Supplier Import & Accounting Tri-Source Alignment (`IMP-W2`):**
+   - Import Center supports only `products | customers`; `import_batches` (`0047_import_batch_tracking.sql`) enforces `CHECK (entity_type IN ('products', 'customers'))`; and `Suppliers/index.tsx:423` checks `['payment', 'return', 'opening']` while omitting `'opening_balance'`.
+   - Real shop supplier spreadsheet (`98` rows) carries both `الدين الاولي` and `الدين الحالي` (where `الدين الحالي` is authoritative, e.g. `ZAKI: 1,772,482.40 دج` vs `886,001.20 دج`), `32` negative-balance rows, `57` zero/dust rows, `8` positive-debt rows, and placeholder phone `"0"` on `inconnu`.
+
+### Decision (Binding 2-Wave Execution Prior to POS Wave 4)
+
+1. **Wave `IMP-W1` (`feat/import-customers-ux-and-legacy-formats`):**
+   - Expand `CUSTOMER_IMPORT_FIELDS` aliases (`اللقب`, `كريدي`, `الدين الحالي`, etc.), strip Arabic/Latin currency tokens (`دج`, `د.ج`, `دينار`, `DZD`, `DA`) and bidi markers in `parseLocalizedNumber`, normalize sub-half-centime float residue (`-0.005 < debt < 0` -> `0`) on client and server, and sanitize placeholder phone tokens (`"0"`, `"00"`, `"-"`, `"بدون"`) to `""`.
+   - Default `ImportColumnMapper` to expanded (`isExpanded = true`) on non-product tabs (`customers` / `suppliers`) while preserving collapsed-when-complete behavior on `products`, and enable inline preview row editing (`name`, `phone`, `address`, `debt`, `creditLimit`) plus total opening-debt summary for customers.
+   - Provide two default-on (`true`), 1-click toggleable preview cleanups per owner sign-off: (`a`) zeroing positive sub-dinar rounding dust (`0 < debt < 1` DZD -> `0`), and (`b`) excluding counter placeholder accounts (`VENTE COMPTOIR` / `زبون عابر`).
+2. **Wave `IMP-W2` (`feat/import-suppliers-and-opening-ledger`):**
+   - Add forward-only migration `0059_suppliers_import_batch_support.sql` expanding `import_batches.entity_type` to `('products', 'customers', 'suppliers')` and adding `suppliers.import_batch_id`.
+   - Implement `supplierOpeningBalanceService.js`, `executeSuppliersImport`, and `POST /api/import/suppliers` (`admin`/`manager`, `lockDateGuard`, idempotent chunks) writing `suppliers.balanceCents`, `documents` (`type = 'opening_balance'`), and balanced integer-cents `ledger` entries (`OpeningBalanceEquity` DR / `AccountsPayable` CR) atomically in one SQLite transaction, while rejecting negative supplier balances (`< 0` after `-0.00` float-dust normalization) per owner policy (`"عادي لا نقبلها هنا"`).
+   - Fix `Suppliers/index.tsx:423` to include `'opening_balance'` alongside `'opening'`, and add the `استيراد الموردين` tab, `.xlsx`/CSV templates, duplicate checks, and inline preview editing in Import Center.
+
+### Consequences
+
+- Unblocks immediate ingestion of the shop's `323`-customer and `98`-supplier spreadsheets with 100% Sealed Ledger, `balanceCents`, and Supplier Statement parity.
+- Zero changes to `server/money.js` or `server/services/ledger.service.js`.

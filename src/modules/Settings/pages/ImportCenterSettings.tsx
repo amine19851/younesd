@@ -89,6 +89,8 @@ export default function ImportCenterSettings() {
   const [mergeMultiBarcode, setMergeMultiBarcode] = useState<boolean>(false);
   const [zeroNegativeStock, setZeroNegativeStock] = useState<boolean>(false);
   const [autoKiloForFractional, setAutoKiloForFractional] = useState<boolean>(false);
+  const [zeroSubDinarDebt, setZeroSubDinarDebt] = useState<boolean>(true);
+  const [excludePlaceholderCustomers, setExcludePlaceholderCustomers] = useState<boolean>(true);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
@@ -143,18 +145,22 @@ export default function ImportCenterSettings() {
         mergeMultiBarcode,
         zeroNegativeStock,
         autoKiloForFractional,
+        zeroSubDinarDebt,
+        excludePlaceholderCustomers,
         existingBarcodeSet,
         existingPhoneSet,
       }),
     [
       activeTab,
       autoKiloForFractional,
+      excludePlaceholderCustomers,
       existingBarcodeSet,
       existingPhoneSet,
       mergeMultiBarcode,
       previewData,
       roundTo5,
       zeroNegativeStock,
+      zeroSubDinarDebt,
     ]
   );
 
@@ -303,6 +309,8 @@ export default function ImportCenterSettings() {
     setMergeMultiBarcode(false);
     setZeroNegativeStock(false);
     setAutoKiloForFractional(false);
+    setZeroSubDinarDebt(true);
+    setExcludePlaceholderCustomers(true);
     setPreviewData([]);
     setStatusFilter('all');
     setCurrentPage(1);
@@ -329,6 +337,8 @@ export default function ImportCenterSettings() {
     setMergeMultiBarcode(false);
     setZeroNegativeStock(false);
     setAutoKiloForFractional(false);
+    setZeroSubDinarDebt(true);
+    setExcludePlaceholderCustomers(true);
     setImportErrors([]);
     setReportErrorEntries([]);
     setOfflineErrorMessage(null);
@@ -401,6 +411,8 @@ export default function ImportCenterSettings() {
     setMergeMultiBarcode(false);
     setZeroNegativeStock(false);
     setAutoKiloForFractional(false);
+    setZeroSubDinarDebt(true);
+    setExcludePlaceholderCustomers(true);
     setStatusFilter('all');
     setCurrentPage(1);
     setImportBatchId('');
@@ -517,6 +529,14 @@ export default function ImportCenterSettings() {
         activeTab === 'products' && mergeMultiBarcode
           ? validRows.filter(r => (r.sourceRowNumbers?.length ?? 1) > 1).length
           : 0;
+      const subDinarZeroedForAudit =
+        activeTab === 'customers' && zeroSubDinarDebt
+          ? validRows.filter(r => r.subDinarDebtZeroed).length
+          : 0;
+      const excludedPlaceholdersForAudit =
+        activeTab === 'customers' && excludePlaceholderCustomers
+          ? evaluatedDataset.stats.placeholderCustomerRowCount
+          : 0;
       const importMeta = file
         ? {
             fileName: file.name,
@@ -524,6 +544,10 @@ export default function ImportCenterSettings() {
             totalRows: validRows.length,
             ...(zeroedCountForAudit > 0 ? { negativeZeroedCount: zeroedCountForAudit } : {}),
             ...(mergedGroupsForAudit > 0 ? { mergedMultiBarcodeGroups: mergedGroupsForAudit } : {}),
+            ...(subDinarZeroedForAudit > 0 ? { subDinarZeroedCount: subDinarZeroedForAudit } : {}),
+            ...(excludedPlaceholdersForAudit > 0
+              ? { excludedPlaceholderCount: excludedPlaceholdersForAudit }
+              : {}),
           }
         : undefined;
 
@@ -713,15 +737,28 @@ export default function ImportCenterSettings() {
         .filter(r => !collapsedRowNumSet.has(r.row))
         .map(r => {
           if (r.row !== primaryRowNum) return r;
+          if (activeTab !== 'products') {
+            const { debt: _oldDebt, creditLimit: _oldCreditLimit, ...restCust } = r;
+            const cleanPhone = patch.phone ?? r.phone ?? '';
+            return {
+              ...restCust,
+              name: patch.name,
+              barcode: cleanPhone,
+              phone: cleanPhone,
+              address: patch.address ?? r.address ?? '',
+              ...(patch.debt !== undefined ? { debt: patch.debt } : {}),
+              ...(patch.creditLimit !== undefined ? { creditLimit: patch.creditLimit } : {}),
+            };
+          }
           const { cost: _oldCost, stock: _oldStock, warehouseStock: _oldWarehouse, ...rest } = r;
           return {
             ...rest,
             name: patch.name,
-            barcode: patch.barcode,
-            additionalBarcodes: patch.additionalBarcodes,
-            price: patch.price,
-            unitType: patch.unitType,
-            isScale: patch.isScale,
+            barcode: patch.barcode ?? r.barcode,
+            additionalBarcodes: patch.additionalBarcodes ?? r.additionalBarcodes,
+            price: patch.price ?? r.price,
+            unitType: patch.unitType ?? r.unitType,
+            isScale: patch.isScale ?? r.isScale,
             ...(patch.cost !== undefined ? { cost: patch.cost } : {}),
             ...(patch.stock !== undefined ? { stock: patch.stock } : {}),
             ...(patch.warehouseStock !== undefined ? { warehouseStock: patch.warehouseStock } : {}),
@@ -1050,6 +1087,16 @@ export default function ImportCenterSettings() {
               autoKiloForFractional={autoKiloForFractional}
               onAutoKiloForFractionalChange={nextVal => {
                 setAutoKiloForFractional(nextVal);
+                setCurrentPage(1);
+              }}
+              zeroSubDinarDebt={zeroSubDinarDebt}
+              onZeroSubDinarDebtChange={nextVal => {
+                setZeroSubDinarDebt(nextVal);
+                setCurrentPage(1);
+              }}
+              excludePlaceholderCustomers={excludePlaceholderCustomers}
+              onExcludePlaceholderCustomersChange={nextVal => {
+                setExcludePlaceholderCustomers(nextVal);
                 setCurrentPage(1);
               }}
               onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}

@@ -37,7 +37,7 @@ export default function ImportColumnMapper({
       descriptors.some(descriptor => descriptor.required && !autoColumnMapping[descriptor.field]),
     [autoColumnMapping, descriptors]
   );
-  const isExpanded = expandedOverride ?? hasInitialMissingRequired;
+  const isExpanded = expandedOverride ?? (activeTab !== 'products' || hasInitialMissingRequired);
   const headerLabelByKey = useMemo(
     () => new Map(detectedHeaders.map(header => [header.key, header.label])),
     [detectedHeaders]
@@ -114,7 +114,9 @@ export default function ImportColumnMapper({
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              طابق أعمدة ملف المورد مع حقول SuperPOS لإعادة قراءة المعاينة دون تعديل الملف الأصلي.
+              {activeTab === 'products'
+                ? 'طابق أعمدة ملف المنتجات مع حقول SuperPOS لإعادة قراءة المعاينة دون تعديل الملف الأصلي.'
+                : 'اختر من القوائم المنسدلة أدناه العمود المقابل لكل حقل لإعادة قراءة المعاينة فوراً دون تعديل الملف الأصلي.'}
             </p>
           </div>
         </div>
@@ -144,7 +146,7 @@ export default function ImportColumnMapper({
             ) : (
               <>
                 <ChevronDown className="w-3.5 h-3.5" />
-                تعديل الربط
+                إظهار قوائم ربط الأعمدة
               </>
             )}
           </button>
@@ -177,7 +179,7 @@ export default function ImportColumnMapper({
                   htmlFor={selectId}
                   className="flex items-center justify-between gap-1 text-xs font-bold text-slate-700 dark:text-slate-200"
                 >
-                  <span>{descriptor.labelAr}</span>
+                  <span>حقل: {descriptor.labelAr}</span>
                   <span
                     className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                       descriptor.required
@@ -199,7 +201,9 @@ export default function ImportColumnMapper({
                       ? 'border-rose-400 dark:border-rose-600'
                       : isDuplicateTarget
                         ? 'border-amber-400 dark:border-amber-600'
-                        : 'border-slate-300 dark:border-slate-600'
+                        : selectedKey
+                          ? 'border-emerald-400 dark:border-emerald-600'
+                          : 'border-slate-300 dark:border-slate-600'
                   }`}
                 >
                   <option value="">-- غير مربوط --</option>

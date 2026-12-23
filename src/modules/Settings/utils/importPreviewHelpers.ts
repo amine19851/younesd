@@ -17,6 +17,50 @@ export function stripImportControlChars(raw: unknown): string {
   return out;
 }
 
+const PLACEHOLDER_PHONE_PATTERN = /^(?:0{1,4}|[-_./\\]+|بدون|لا\s*يوجد|none|null|n\/a)$/i;
+
+/**
+ * Strips invisible bidi markers and clears legacy placeholder phone tokens (such as "0" or "-")
+ * exported by older Algerian retail programs so they do not trigger false duplicate-phone errors.
+ */
+export function sanitizeImportedPhone(raw: unknown): string {
+  const cleaned = stripImportControlChars(raw)
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim();
+  if (!cleaned) return '';
+  if (PLACEHOLDER_PHONE_PATTERN.test(cleaned)) return '';
+  return cleaned;
+}
+
+const PLACEHOLDER_PARTY_NAMES = new Set([
+  'vente comptoir',
+  'client comptoir',
+  'comptoir',
+  'client passager',
+  'client divers',
+  'زبون عابر',
+  'زبون عادي',
+  'مبيعات الطاولة',
+]);
+
+/**
+ * Detects generic walk-in counter accounts (e.g. "VENTE COMPTOIR") exported from legacy POS tools.
+ */
+export function isPlaceholderCustomerName(rawName: unknown): boolean {
+  const norm = stripImportControlChars(rawName).replace(/\s+/g, ' ').trim().toLowerCase();
+  return norm.length > 0 && PLACEHOLDER_PARTY_NAMES.has(norm);
+}
+
+/**
+ * Normalizes IEEE-754 negative-zero residue (e.g. -0.00001 formatted as "دج -0.00" in Excel)
+ * where rounded integer centimes equal 0, while preserving genuine negative centime values (<= -0.01).
+ */
+export function normalizeDebtFloatZeroDust(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  if (value > -0.005 && value < 0.005) return 0;
+  return Object.is(value, -0) ? 0 : value;
+}
+
 export function parseAdditionalBarcodesList(raw: unknown, primaryBarcode = ''): string[] {
   const cleanPrimary = stripImportControlChars(primaryBarcode).trim();
   let parts: unknown[] = [];
