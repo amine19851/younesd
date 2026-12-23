@@ -246,4 +246,30 @@ describe('AiSettings Component', () => {
     });
     expect(apiFetch).toHaveBeenCalledWith('/api/ocr/supplier-aliases/22', { method: 'DELETE' });
   });
+
+  it('saves updated geminiTemperature and geminiPrompt when modified', async () => {
+    const saveMock = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveMock });
+
+    await renderComponent();
+
+    fireEvent.change(screen.getByTestId('gemini-temperature-slider'), {
+      target: { value: '0.6' },
+    });
+    fireEvent.change(screen.getByTestId('gemini-prompt-textarea'), {
+      target: { value: 'اختصر التحليل في نقاط عملية' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('save-ai-settings-btn'));
+    });
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledWith({
+        geminiModel: 'gemini-4-hydrogen',
+        geminiTemperature: 0.6,
+        geminiPrompt: 'اختصر التحليل في نقاط عملية',
+      });
+    });
+  });
 });

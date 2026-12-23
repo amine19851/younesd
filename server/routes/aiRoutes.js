@@ -184,12 +184,18 @@ function handleOcrRouteError(res, error, fallbackMessage) {
 router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, res) => {
   const { signal, cleanup } = createRequestAbortController(req, res);
   try {
-    const { image, images, mimeType } = req.body;
+    const { image, images, mimeType, supplierId } = req.body;
     if (!image && (!Array.isArray(images) || images.length === 0)) {
       return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
     }
 
-    const result = await ocrService.scanSupplierInvoice({ image, images, mimeType, signal });
+    const result = await ocrService.scanSupplierInvoice({
+      image,
+      images,
+      mimeType,
+      supplierId,
+      signal,
+    });
     return res.json(result);
   } catch (error) {
     return handleOcrRouteError(res, error, 'فشل الذكاء الاصطناعي في تحليل الفاتورة.');

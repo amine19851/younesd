@@ -100,7 +100,7 @@ describe('ReportsPage Smoke Test', () => {
     expect(errorElements.length).toBeGreaterThan(0);
   });
 
-  it('hides AI Insights tab from the UI (REPORTS-FIX-1)', () => {
+  it('shows AI Insights tab and switches to it cleanly (ADR-PRE-RELEASE-POLISH-01)', async () => {
     vi.spyOn(useReportHook, 'useReport').mockReturnValue({
       data: null,
       isLoading: false,
@@ -109,8 +109,8 @@ describe('ReportsPage Smoke Test', () => {
     });
 
     render(<ReportsPage />);
-    const aiTabButton = screen.queryByRole('button', { name: /التحليلات الذكية/i });
-    expect(aiTabButton).toBeNull();
+    const aiTabButton = screen.getByRole('button', { name: /التحليلات الذكية/i });
+    expect(aiTabButton).toBeDefined();
   });
 
   it('switches to Invoices tab', async () => {

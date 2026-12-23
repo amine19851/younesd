@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
-import { ProductsAPI } from '../../../../api/client';
+import { AppError, ProductsAPI } from '../../../../api/client';
 import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 
@@ -116,8 +116,18 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
         }
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'فشل الاتصال بالسيرفر');
-      setIsStarted(false);
+      const msg =
+        err instanceof AppError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'فشل الاتصال بالسيرفر';
+      if (msg.includes('قيد التشغيل بالفعل')) {
+        setError(null);
+      } else {
+        setError(msg);
+        setIsStarted(false);
+      }
     }
   };
 

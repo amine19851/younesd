@@ -154,11 +154,17 @@ function getGeminiTemperature(defaultTemp = undefined) {
   return defaultTemp;
 }
 
+const LEGACY_POISONED_GEMINI_PROMPT =
+  'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.';
+
 function getGeminiSystemPrompt() {
   try {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiPrompt');
-    if (row?.value && typeof row.value === 'string' && row.value.trim().length > 0) {
-      return row.value.trim().slice(0, 2000);
+    if (row?.value && typeof row.value === 'string') {
+      const clean = row.value.trim();
+      if (clean.length > 0 && clean !== LEGACY_POISONED_GEMINI_PROMPT) {
+        return clean.slice(0, 2000);
+      }
     }
   } catch {
     /* ignore missing prompt setting */
@@ -236,6 +242,14 @@ function setCachedAiResponse({ cacheKey, promptHash, responseText, modelUsed, to
       safeTokens,
       nowUnix
     );
+    // Prune stale or invalidated cache entries older than 7 days to prevent unbounded table growth
+    try {
+      db.prepare("DELETE FROM ai_prompt_cache WHERE status = 'ملغى' OR cached_at_unix < ?").run(
+        nowUnix - 7 * 86400
+      );
+    } catch {
+      /* non-fatal cache maintenance */
+    }
     return true;
   } catch {
     return false;

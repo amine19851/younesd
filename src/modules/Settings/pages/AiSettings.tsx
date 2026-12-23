@@ -110,6 +110,21 @@ function normalizeUiModelId(rawModel: unknown): string {
   return clean;
 }
 
+const LEGACY_POISONED_GEMINI_PROMPT =
+  'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.';
+
+function normalizeUiPrompt(rawPrompt: unknown): string {
+  const clean = typeof rawPrompt === 'string' ? rawPrompt.trim() : '';
+  if (!clean || clean === LEGACY_POISONED_GEMINI_PROMPT) return '';
+  return clean;
+}
+
+function normalizeUiTemperature(rawTemp: unknown): number {
+  const parsed = Number(rawTemp);
+  if (!Number.isFinite(parsed)) return 0.2;
+  return Number(Math.min(1, Math.max(0, parsed)).toFixed(1));
+}
+
 export default function AiSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
@@ -119,9 +134,14 @@ export default function AiSettings() {
   const secrets = (settings._secrets as Record<string, boolean> | undefined) || {};
   const isKeyConfigured = Boolean(secrets.geminiApiKey_set || secrets.geminiApiKey_env_set);
 
+  const initialTemperature = normalizeUiTemperature(settings.geminiTemperature);
+  const initialPrompt = normalizeUiPrompt(settings.geminiPrompt);
+
   const [form, setForm] = useState({
     geminiApiKey: '',
     geminiModel: normalizeUiModelId(settings.geminiModel),
+    geminiTemperature: initialTemperature,
+    geminiPrompt: initialPrompt,
   });
 
   const [showKey, setShowKey] = useState(false);
@@ -293,6 +313,12 @@ export default function AiSettings() {
 
     if (form.geminiApiKey.trim()) {
       payload.geminiApiKey = form.geminiApiKey.trim();
+    }
+    if (form.geminiTemperature !== initialTemperature) {
+      payload.geminiTemperature = form.geminiTemperature;
+    }
+    if (form.geminiPrompt.trim() !== initialPrompt) {
+      payload.geminiPrompt = form.geminiPrompt.trim();
     }
 
     const res = await saveSettings(payload);
@@ -472,6 +498,67 @@ export default function AiSettings() {
             </div>
           </div>
 
+          {/* Advanced Tuning: Temperature & Custom Instructions */}
+          <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="gemini-temperature-slider"
+                  className="text-sm font-bold text-slate-700 dark:text-slate-200"
+                >
+                  درجة حرارة النموذج (Temperature)
+                </label>
+                <span
+                  data-testid="gemini-temperature-value"
+                  className="text-xs font-mono font-black px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                >
+                  {form.geminiTemperature.toFixed(1)}
+                </span>
+              </div>
+              <input
+                id="gemini-temperature-slider"
+                data-testid="gemini-temperature-slider"
+                type="range"
+                min={0}
+                max={1}
+                step={0.1}
+                disabled={!canEdit}
+                value={form.geminiTemperature}
+                onChange={e =>
+                  setForm(prev => ({
+                    ...prev,
+                    geminiTemperature: Number(parseFloat(e.target.value).toFixed(1)),
+                  }))
+                }
+                className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600 disabled:opacity-50"
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                قيمة منخفضة (0.1 – 0.3) موصى بها لدقة الأرقام والفواتير؛ قيمة أعلى (0.5 – 0.8)
+                لصياغة تحليلية أكثر مرونة.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="gemini-prompt-textarea"
+                className="text-sm font-bold text-slate-700 dark:text-slate-200 block"
+              >
+                تعليمات مخصصة للمساعد المالي (اختياري)
+              </label>
+              <textarea
+                id="gemini-prompt-textarea"
+                data-testid="gemini-prompt-textarea"
+                rows={2}
+                maxLength={2000}
+                disabled={!canEdit}
+                value={form.geminiPrompt}
+                onChange={e => setForm(prev => ({ ...prev, geminiPrompt: e.target.value }))}
+                placeholder="مثال: ركّز في تقاريرك على هوامش ربح المشروبات والمواد الأساسية بالدارجة الجزائرية المختصرة..."
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 disabled:opacity-50"
+              />
+            </div>
+          </div>
+
           {/* Test Connection Banner */}
           {testResult && (
             <div
@@ -637,19 +724,19 @@ export default function AiSettings() {
             <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-2 leading-relaxed">
               <li className="flex items-start gap-2">
                 <span className="text-emerald-500 font-bold">✓</span>
-                مسح واستخراج فواتير المشتريات من الصور و PDF وربطها بالمخزون.
+                مسح واستخراج فواتير المشتريات والمصاريف وملصقات المنتجات وسندات الدفع.
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-emerald-500 font-bold">✓</span>
-                رصد تواريخ نهاية الصلاحية على عبوات المنتجات للحد من التالف.
+                التصنيف التلقائي الجماعي للمنتجات غير المصنفة مع مزامنة فورية للهاتف.
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-emerald-500 font-bold">✓</span>
-                التعرف الصوتي على طلبات البيع للكاشير بالدارجة والعربية.
+                التحليلات المالية الذكية ورادار إعادة التزويد التنبؤي من تبويب التقارير.
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-emerald-500 font-bold">✓</span>
-                المساعد المالي الذكي والإجابة عن مؤشرات الأداء عبر تطبيق الهاتف.
+                الأوامر الصوتية للكاشير بالدارجة والعربية ومساعد مؤشرات الهاتف.
               </li>
             </ul>
           </div>

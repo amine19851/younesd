@@ -436,6 +436,26 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
           }
         }
       }
+      if (key === 'geminiTemperature') {
+        const temp = Number(value);
+        if (typeof value === 'boolean' || !Number.isFinite(temp) || temp < 0 || temp > 1) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_GEMINI_TEMPERATURE',
+            error: 'درجة حرارة النموذج يجب أن تكون رقماً بين 0.0 و 1.0',
+          });
+        }
+      }
+      if (key === 'geminiPrompt') {
+        const strPrompt = value === null || value === undefined ? '' : String(value);
+        if (strPrompt.length > 2000) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_GEMINI_PROMPT',
+            error: 'التعليمات المخصصة للذكاء الاصطناعي لا يمكن أن تتجاوز 2000 حرف',
+          });
+        }
+      }
       if (key === 'lockDate') {
         const str = value === null || value === undefined ? '' : String(value).trim();
         if (str !== '') {
@@ -543,25 +563,6 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
         }
 
         let storedValue;
-        if (key === 'returnWindowHours') {
-          const hours = Number(value);
-          if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
-            return res.status(400).json({
-              success: false,
-              code: 'INVALID_RETURN_WINDOW',
-              error: 'نافذة سماح المرتجعات يجب أن تكون عدداً صحيحاً بين 1 و 8760 ساعة',
-            });
-          }
-        }
-        if (key === 'quickReturnMaxCashDzd') {
-          if (!isValidQuickReturnMaxCashDzd(value)) {
-            return res.status(400).json({
-              success: false,
-              code: 'INVALID_SETTING_VALUE',
-              error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
-            });
-          }
-        }
         if (key === 'lockDate') {
           storedValue = value === null || value === undefined ? '' : String(value).trim();
         } else if (key === 'negativeStockMode') {
@@ -706,9 +707,13 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
     const errMsg =
       status === 401 || status === 403
         ? 'مفتاح API غير صالح أو لا يملك صلاحية الوصول.'
-        : error?.code === 'AI_TIMEOUT'
-          ? 'انتهت مهلة الاتصال بخدمة Gemini.'
-          : String(error?.message || 'فشل الاتصال بخدمة Gemini');
+        : status === 429
+          ? 'تم تجاوز الحد المسموح للاستخدام (Rate Limit). يرجى المحاولة لاحقاً.'
+          : error?.code === 'AI_TIMEOUT'
+            ? 'انتهت مهلة الاتصال بخدمة Gemini.'
+            : status >= 500
+              ? 'خدمة Gemini غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.'
+              : 'تعذر الاتصال بخدمة Gemini. تحقق من الإنترنت ومفتاح API.';
     res.json({ success: false, message: 'فشل الاتصال: ' + errMsg });
   } finally {
     res.off('close', abortIfClosed);

@@ -92,6 +92,7 @@ export interface AppSettings {
   geminiApiKey: string;
   geminiModel: string;
   geminiTemperature: number;
+  geminiPrompt: string;
 
   // Secondary / Optional
   defaultMinStock: number;
@@ -157,6 +158,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
   geminiTemperature: 0.2,
+  geminiPrompt: '',
   scaleWeightPrefixes: '20,21,24,25,26,27,28,29',
   scalePricePrefixes: '22,23',
   scaleValidateChecksum: false,
@@ -200,6 +202,7 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'printerIp',
   'lockDate',
   'geminiModel',
+  'geminiPrompt',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
   'offsiteBackupDir',
@@ -264,6 +267,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'geminiApiKey',
   'geminiModel',
   'geminiTemperature',
+  'geminiPrompt',
   'tvaEnabled',
   'tvaMode',
   'loyaltyEnabled',
@@ -308,9 +312,6 @@ const NUMBER_KEYS = new Set([
   'loyaltyMinRedeemPoints',
   'returnWindowHours',
   'quickReturnMaxCashDzd',
-  'enableWarehouse',
-  'mobileAllowExpectedStock',
-  'mobileAllowStockLookup',
   'negativeStockMaxCap',
 ]);
 

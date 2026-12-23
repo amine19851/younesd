@@ -442,7 +442,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-expense', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 45000,
+      timeoutMs: 65000,
       retries: 0,
     }),
 
@@ -461,7 +461,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-product-label', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 45000,
+      timeoutMs: 65000,
       retries: 0,
     }),
 
@@ -480,7 +480,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-payment-slip', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 45000,
+      timeoutMs: 65000,
       retries: 0,
     }),
 
