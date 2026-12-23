@@ -87,6 +87,7 @@ describe('CartPanel UX Enhancements', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
   it('prompts cashier with confirm dialog before clearing cart with multiple items', async () => {
@@ -174,14 +175,28 @@ describe('CartPanel UX Enhancements', () => {
     fireEvent.click(screen.getByTestId('cart-expand-toggle'));
     expect(onToggleExpand).toHaveBeenCalledTimes(1);
 
-    // Compact checkout button & unified payment/action bar remain accessible
+    // Compact checkout button (38px / 13px Studio spec) & unified payment/action bar remain accessible
     const checkoutBtn = screen.getByTestId('checkout-btn');
-    expect(checkoutBtn.className).toContain('h-10');
+    expect(checkoutBtn.className).toContain('h-[38px]');
+    expect(checkoutBtn.className).toContain('text-[13px]');
     expect(screen.getByTestId('payment-method-cash')).toBeInTheDocument();
     expect(screen.getByTestId('payment-method-credit')).toBeInTheDocument();
     expect(screen.getByTestId('payment-method-detailed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تعليق السلة الحالية (F8)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'إضافة خصم على الفاتورة (F6)' })).toBeInTheDocument();
+  });
+
+  it('hides internal total strip when hideTotalStrip is true and keeps balanced row typography (15px name / 14px line total)', () => {
+    const { rerender } = render(<CartPanel {...defaultProps} />);
+    expect(screen.getByTestId('cart-total-strip')).toBeInTheDocument();
+
+    rerender(<CartPanel {...defaultProps} hideTotalStrip={true} />);
+    expect(screen.queryByTestId('cart-total-strip')).not.toBeInTheDocument();
+
+    const itemNameEl = screen.getByText('قهوة سريعة التحضير');
+    expect(itemNameEl.className).toContain('text-[15px]');
+    const lineTotalEl = screen.getByText(/900[.,]00/);
+    expect(lineTotalEl.className).toContain('text-[14px]');
   });
 
   it('auto-scrolls back to top when a new item is prepended while scrolled down', () => {

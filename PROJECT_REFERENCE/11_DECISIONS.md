@@ -1430,3 +1430,37 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Unblocks immediate ingestion of the shop's `323`-customer and `98`-supplier spreadsheets with 100% Sealed Ledger, `balanceCents`, and Supplier Statement parity.
 - Zero changes to `server/money.js` or `server/services/ledger.service.js`.
+
+---
+
+## ADR-POS-STUDIO-LAYOUT-01 — SuperPOS Studio Layout, Left-Pane Giant Total Display (`68px`), `420px` Cart, Balanced Row Typography, and 3-Column Product Grid (Wave 4)
+
+- **Date:** `2026-12-23`
+- **Status:** `Accepted (Owner approved pos_studio_layout_upgrade_plan.md with line-total balancing)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (recorded prior to modifying POS layout defaults and updating Wave 11 / `CartPanel` layout assertions).
+- **Scope:** `src/modules/Sales/POS/components/PosGiantTotalBanner.tsx`, `src/modules/Sales/POS/components/CartPanel.tsx`, `src/modules/Sales/POS/components/ProductGrid.tsx`, `src/modules/Sales/POS/index.tsx`, and POS unit tests (`PosGiantTotalBanner.test.tsx`, `posModernizationWave11.test.tsx`, `CartPanel.test.tsx`).
+
+### Context
+
+Following interactive layout design review (`pos_total_display_design_studio.html`), the owner approved a supermarket-grade desktop POS workspace separating the high-visibility customer/cashier total display into the upper-left pane above the product search and catalog while making the right cart pane cleaner and higher-capacity.
+
+### Decision
+
+1. **Left-Pane Giant Total Display (`PosGiantTotalBanner.tsx`):**
+   - Mounted directly below `pos-top-bar` and above `ProductGrid` (`pos-grid-pane`).
+   - Styling: `obsidian-emerald` dark digital banner (`rose` accent in return mode), `split` layout, subtle decimals (`54%` scale, reduced opacity), `tabular-nums`, `dir="ltr"`, **Auto-Fit** scaling (`68px` up to 6 integer digits e.g. `12 000.00`..`999 999.00`, stepping smoothly to `58px`/`50px` for millions so numbers never wrap), no checkout button inside the banner.
+   - Displays live `computeCartPayableSummary` net total, discount/promotion/`+TVA` badges, item/piece counts, and the `lastTouchedItem` (name + qty × unit price) or calm barcode-ready prompt when cart is empty.
+2. **Right Cart Pane (`CartPanel.tsx` & `POS/index.tsx`):**
+   - Default `cartWidth` = `420px` (`380px` on viewports `<= 1150px`; saved user resizer override preserved in `localStorage`).
+   - `CartPanel` accepts `hideTotalStrip?: boolean` (default `false` so standalone `CartPanel` renders/tests such as `cartPanelPriceUnits.test.tsx` remain intact; `POS/index.tsx` passes `hideTotalStrip={true}`).
+   - `CartItemRow` uses `15px` item name, `12px` unit price, **`14px` line total** (owner-approved visual balance), zebra striping, and `h-[38px] text-[13px]` primary checkout button.
+   - Bottom keyboard shortcuts strip (`pos-shortcuts-bar`) defaults to **hidden** (`false`), retaining the top-bar `<Keyboard />` toggle button.
+3. **Synchronized 3-Column Product Grid (`ProductGrid.tsx`):**
+   - Synchronize `3` columns (`>= 640px`, `2` columns `< 640px`) across CSS (`grid-cols-2 sm:grid-cols-3`), `@tanstack/react-virtual` `gridColumnCount`, and keyboard `getColumnsCount()`.
+4. **Explicit Test Updates:**
+   - Update `posModernizationWave11.test.tsx` and `CartPanel.test.tsx` assertions to enforce the new approved layout contract (`420px`, hidden-by-default shortcuts bar, `h-[38px]` checkout button, `grid-cols-2 sm:grid-cols-3`) and add `PosGiantTotalBanner.test.tsx`.
+
+### Consequences
+
+- Zero changes to financial ledger math, server routes, SQLite migrations, or `mobile/`.
+- `Cart-First Focus`, barcode `CR+LF` cooldown, `AZERTY` protection, and `Enter` checkout modes (`PR #445`–`PR #446`) remain fully intact.

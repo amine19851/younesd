@@ -35,6 +35,7 @@ import type {
 } from '../../../shared/types';
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
+import { PosGiantTotalBanner } from './components/PosGiantTotalBanner';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { QuickPaymentModal } from '../Customers/components/QuickPaymentModal';
@@ -183,12 +184,14 @@ export default function POSModule({
   const { isOnline, pendingOps } = useServerConnection();
 
   const [activeCartItemId, setActiveCartItemId] = useState<string | null>(null);
+  const [lastTouchedCartItemId, setLastTouchedCartItemId] = useState<string | null>(null);
+  const [lastTouchedPulseKey, setLastTouchedPulseKey] = useState(0);
   const lastCartItemIdRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
   const cartPanelRef = useRef<HTMLDivElement | null>(null);
   const lastBarcodeScanAtRef = useRef<number>(0);
 
-  // Sync activeCartItemId with cart changes
+  // Sync activeCartItemId & lastTouchedCartItemId with cart changes
   useEffect(() => {
     if (cartLogic.cart.length > 0) {
       const currentFirstItem = cartLogic.cart[0];
@@ -196,9 +199,11 @@ export default function POSModule({
         return;
       }
       const currentFirstId = currentFirstItem.cartItemId;
-      // If a new item was prepended to the cart, make it the active item
+      // If a new item was prepended to the cart, make it the active & last-touched item
       if (lastCartItemIdRef.current !== currentFirstId) {
         setActiveCartItemId(currentFirstId);
+        setLastTouchedCartItemId(currentFirstId);
+        setLastTouchedPulseKey(prev => prev + 1);
         lastCartItemIdRef.current = currentFirstId;
       } else {
         // If the currently active item was deleted/removed from the cart, default to first item
@@ -213,9 +218,19 @@ export default function POSModule({
       }
     } else {
       setActiveCartItemId(null);
+      setLastTouchedCartItemId(null);
       lastCartItemIdRef.current = null;
     }
   }, [cartLogic.cart, activeCartItemId]);
+
+  const lastTouchedItem = useMemo<CartItem | null>(() => {
+    if (cartLogic.cart.length === 0) return null;
+    if (lastTouchedCartItemId) {
+      const found = cartLogic.cart.find((i: CartItem) => i.cartItemId === lastTouchedCartItemId);
+      if (found) return found;
+    }
+    return cartLogic.cart[0] ?? null;
+  }, [cartLogic.cart, lastTouchedCartItemId]);
 
   // منطق السحب والتمدد (Resizer Logic)
   const [cartWidth, setCartWidth] = useState(() => {
@@ -234,11 +249,10 @@ export default function POSModule({
     } catch {
       // ignore
     }
-    if (typeof window !== 'undefined' && window.innerWidth > 0) {
-      if (window.innerWidth <= 1150) return 380;
-      if (window.innerWidth <= 1400) return 430;
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 1150) {
+      return 380;
     }
-    return 480; // العرض الافتراضي المريح للشاشات الكبيرة
+    return 420; // العرض الافتراضي المعتمد في استوديو SuperPOS
   });
   const [isDragging, setIsDragging] = useState(false);
   const [isCartExpanded, setIsCartExpanded] = useState(false);
@@ -246,11 +260,11 @@ export default function POSModule({
   const [isShortcutsBarVisible, setIsShortcutsBarVisible] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('pos_shortcuts_bar_visible');
-      if (saved === 'false') return false;
+      if (saved === 'true') return true;
     } catch {
       // ignore storage errors
     }
-    return true;
+    return false;
   });
 
   const handleToggleShortcutsBar = useCallback(() => {
@@ -275,7 +289,7 @@ export default function POSModule({
         setCartWidth(expandedW);
         return true;
       }
-      const restoreW = savedWidthBeforeExpandRef.current ?? 430;
+      const restoreW = savedWidthBeforeExpandRef.current ?? 420;
       savedWidthBeforeExpandRef.current = null;
       setCartWidth(restoreW);
       return false;
@@ -515,6 +529,8 @@ export default function POSModule({
       }
 
       cartLogic.updateQty(cartItemId, newQty);
+      setLastTouchedCartItemId(cartItemId);
+      setLastTouchedPulseKey(prev => prev + 1);
     },
     [negativeStockPolicy, cartLogic, products]
   );
@@ -1070,6 +1086,8 @@ export default function POSModule({
 
       if (existingItem && !isScale) {
         setActiveCartItemId(existingItem.cartItemId);
+        setLastTouchedCartItemId(existingItem.cartItemId);
+        setLastTouchedPulseKey(prev => prev + 1);
       }
     },
     [negativeStockPolicy, cartLogic, products]
@@ -1171,6 +1189,7 @@ export default function POSModule({
             oversoldItems={oversoldItems}
             requirePinForNegativeStock={negativeStockPolicy.requirePin}
             cartPanelRef={cartPanelRef}
+            hideTotalStrip={true}
           />
         </div>
 
@@ -1396,6 +1415,18 @@ export default function POSModule({
               </span>
             </div>
           )}
+
+          {/* ── شاشة المجموع الكلي العملاقة (Studio Left-Pane Obsidian-Emerald 68px) ── */}
+          <PosGiantTotalBanner
+            cart={cartLogic.cart}
+            total={cartLogic.total}
+            globalDiscount={cartLogic.globalDiscount}
+            promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
+            taxPolicy={taxPolicy}
+            isReturnMode={cartLogic.isReturnMode}
+            lastTouchedItem={lastTouchedItem}
+            lastTouchedPulseKey={lastTouchedPulseKey}
+          />
 
           {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
           <div
