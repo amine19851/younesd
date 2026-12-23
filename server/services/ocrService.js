@@ -535,7 +535,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
     if (
       prod.metadata &&
       typeof prod.metadata === 'string' &&
-      prod.metadata.includes('additionalBarcodes')
+      (prod.metadata.includes('additionalBarcodes') || prod.metadata.includes('packTiers'))
     ) {
       try {
         const meta = JSON.parse(prod.metadata);
@@ -544,6 +544,14 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
             const cleanExtra = String(extra || '').trim();
             if (cleanExtra && !barcodeMap.has(cleanExtra)) {
               barcodeMap.set(cleanExtra, prod);
+            }
+          }
+        }
+        if (Array.isArray(meta?.packTiers)) {
+          for (const tier of meta.packTiers) {
+            const cleanTier = String(tier?.barcode || '').trim();
+            if (cleanTier && !barcodeMap.has(cleanTier)) {
+              barcodeMap.set(cleanTier, prod);
             }
           }
         }

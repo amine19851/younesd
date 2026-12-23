@@ -386,14 +386,14 @@ function executeProductsImport(
       const errorDetails = [];
       const createdProducts = [];
       const seenBarcodes = new Set();
-      // Preload existing store barcodes once (eliminates N+1 json_each full-table scans per row)
+      // Preload existing store barcodes once (parity with findProductByBarcode: barcode, wholesaleBarcode, additionalBarcodes, packTiers)
       const existingStoreBarcodes = new Set();
       try {
         const existingRows = db
           .prepare(
             `SELECT barcode, wholesaleBarcode${hasProductMetadataCol ? ', metadata' : ''}
              FROM products
-             WHERE status IS NULL OR status NOT IN ('deleted', 'archived')`
+             WHERE status IS NULL OR status != 'deleted'`
           )
           .all();
         for (const r of existingRows) {
@@ -402,13 +402,22 @@ function executeProductsImport(
           if (
             r.metadata &&
             typeof r.metadata === 'string' &&
-            r.metadata.includes('additionalBarcodes')
+            (r.metadata.includes('additionalBarcodes') || r.metadata.includes('packTiers'))
           ) {
             try {
               const meta = JSON.parse(r.metadata);
               if (Array.isArray(meta?.additionalBarcodes)) {
                 for (const extra of meta.additionalBarcodes) {
-                  if (extra) existingStoreBarcodes.add(String(extra).trim());
+                  if (typeof extra === 'string' && extra.trim()) {
+                    existingStoreBarcodes.add(extra.trim());
+                  }
+                }
+              }
+              if (Array.isArray(meta?.packTiers)) {
+                for (const tier of meta.packTiers) {
+                  if (tier && typeof tier.barcode === 'string' && tier.barcode.trim()) {
+                    existingStoreBarcodes.add(tier.barcode.trim());
+                  }
                 }
               }
             } catch {
@@ -417,7 +426,7 @@ function executeProductsImport(
           }
         }
       } catch {
-        /* fallback handled by findProductByBarcode if needed */
+        /* fallback handled below if needed */
       }
       let totalImportValueCents = 0;
       let adjustmentDocId = null;
