@@ -29,6 +29,7 @@ export interface ScannedItem {
   timestamp: string;
   isSynced: boolean;
   deadLetterReason?: string;
+  supersedesEventId?: string;
   sessionId?: string | null;
   location?: 'shop' | 'warehouse';
   rawBarcode?: string;
@@ -59,7 +60,8 @@ export interface GhostItemRecord {
   countedQuantity?: number;
   imageBase64?: string;
   notes?: string;
-  status: 'pending' | 'synced' | 'resolved';
+  status: 'pending' | 'synced' | 'resolved' | 'failed';
+  deadLetterReason?: string;
   createdAt: number;
 }
 
@@ -143,6 +145,7 @@ function enqueueInventoryCountToOutbox(item: ScannedItem): void {
       counted: item.quantity,
       ...(item.sessionId ? { sessionId: item.sessionId } : {}),
       ...(item.location ? { location: item.location } : {}),
+      ...(item.supersedesEventId ? { supersedesEventId: item.supersedesEventId } : {}),
       ...(item.rawBarcode ? { rawBarcode: item.rawBarcode } : {}),
       ...(item.unitResolved !== undefined ? { unitResolved: item.unitResolved } : {}),
       ...(item.packLabel ? { packLabel: item.packLabel } : {}),
@@ -221,6 +224,7 @@ interface InventoryState {
     notes?: string;
   }) => GhostItemRecord;
   markGhostItemsSynced: (ids: string[]) => void;
+  markGhostItemFailed: (id: string, reason?: string) => void;
   updateQuantity: (id: string, newQuantity: number) => void;
   setQuantityExact: (id: string, newQuantity: number) => void;
   removeItem: (id: string) => void;
@@ -229,6 +233,7 @@ interface InventoryState {
   markItemDeadLetter: (id: string, reason: string) => void;
   retryDeadLetterItem: (id: string) => void;
   clearSyncedItems: () => void;
+  resetAllLocalInventoryState: () => void;
   hydrateFromSqlite: () => Promise<void>;
 }
 
@@ -379,6 +384,7 @@ export const useInventoryStore = create<InventoryState>()(
             changedItem = {
               ...item,
               id: resultingId,
+              supersedesEventId: item.isSynced ? item.id : item.supersedesEventId,
               quantity: nextQty,
               timestamp: new Date().toISOString(),
               isSynced: false,
@@ -473,10 +479,22 @@ export const useInventoryStore = create<InventoryState>()(
           const idSet = new Set(ids);
           const nextGhosts = state.ghostItems.map(g => {
             if (!idSet.has(g.id)) return g;
-            const { imageBase64: _cleared, ...rest } = g;
+            const { imageBase64: _cleared, deadLetterReason: _clearedReason, ...rest } = g;
             return { ...rest, status: 'synced' as const };
           });
           void markGhostItemsSyncedSqlite(ids).catch(() => {});
+          return { ghostItems: nextGhosts };
+        }),
+
+      markGhostItemFailed: (id, reason) =>
+        set(state => {
+          const cleanReason = reason?.trim() || 'فشل رفع الصنف المجهول بعد استنفاد المحاولات';
+          const nextGhosts = state.ghostItems.map(g =>
+            g.id === id ? { ...g, status: 'failed' as const, deadLetterReason: cleanReason } : g
+          );
+          const updated = nextGhosts.find(g => g.id === id);
+          if (updated) mirrorSingleGhostToSqlite(updated);
+          void markOutboxEventDeadLetter(id, cleanReason).catch(() => {});
           return { ghostItems: nextGhosts };
         }),
 
@@ -497,6 +515,7 @@ export const useInventoryStore = create<InventoryState>()(
               changedItem = {
                 ...item,
                 id: createInventoryEventId(),
+                supersedesEventId: item.isSynced ? item.id : item.supersedesEventId,
                 quantity: cleanQty,
                 timestamp: new Date().toISOString(),
                 isSynced: false,
@@ -528,6 +547,7 @@ export const useInventoryStore = create<InventoryState>()(
               changedItem = {
                 ...item,
                 id: createInventoryEventId(),
+                supersedesEventId: item.isSynced ? item.id : item.supersedesEventId,
                 quantity: cleanQty,
                 timestamp: new Date().toISOString(),
                 isSynced: false,
@@ -556,7 +576,9 @@ export const useInventoryStore = create<InventoryState>()(
       markAsSynced: ids =>
         set(state => {
           const nextItems = state.scannedItems.map(item =>
-            ids.includes(item.id) ? { ...item, isSynced: true, deadLetterReason: undefined } : item
+            ids.includes(item.id)
+              ? { ...item, isSynced: true, deadLetterReason: undefined, supersedesEventId: undefined }
+              : item
           );
           mirrorItemsToSqlite(nextItems);
           return { scannedItems: nextItems };
@@ -573,6 +595,7 @@ export const useInventoryStore = create<InventoryState>()(
               const rotated: ScannedItem = {
                 ...item,
                 id: createInventoryEventId(),
+                supersedesEventId: item.id,
                 isSynced: false,
                 deadLetterReason: undefined,
                 timestamp: new Date().toISOString(),
@@ -580,7 +603,12 @@ export const useInventoryStore = create<InventoryState>()(
               rotatedItems.push(rotated);
               return rotated;
             }
-            return { ...item, isSynced: true, deadLetterReason: undefined };
+            return {
+              ...item,
+              isSynced: true,
+              deadLetterReason: undefined,
+              supersedesEventId: undefined,
+            };
           });
           mirrorItemsToSqlite(nextItems);
           rotatedItems.forEach(enqueueInventoryCountToOutbox);
@@ -627,6 +655,15 @@ export const useInventoryStore = create<InventoryState>()(
           mirrorItemsToSqlite(nextItems);
           mirrorGhostItemsToSqlite(nextGhosts);
           return { scannedItems: nextItems, ghostItems: nextGhosts };
+        }),
+
+      resetAllLocalInventoryState: () =>
+        set({
+          scannedItems: [],
+          sessions: [],
+          activeSessionId: null,
+          ghostItems: [],
+          lastUndoSnapshot: null,
         }),
 
       hydrateFromSqlite: async () => {

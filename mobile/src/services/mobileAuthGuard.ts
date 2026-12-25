@@ -90,8 +90,9 @@ export function classifyMobileAuthFailure(
     return {
       handled: true,
       authCode: code,
-      status: 'invalid',
-      message: 'هذا الجهاز غير مسجل في الخادم — يرجى مسح رمز الاقتران من الحاسوب.',
+      status: 'revoked',
+      message:
+        'هذا الجهاز غير مسجل في الخادم (ربما تمت إعادة تهيئة الحاسوب للانطلاق) — يرجى إعادة مسح رمز الاقتران من الحاسوب.',
     };
   }
 

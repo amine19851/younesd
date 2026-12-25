@@ -25,6 +25,13 @@ export interface MobileScaleConfig {
   enableWarehouse?: boolean;
 }
 
+export interface MobileEpochMismatchState {
+  previousEpoch: string | null;
+  serverEpoch: string;
+  pendingCount: number;
+  detectedAt: number;
+}
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 interface SettingsState {
@@ -32,6 +39,8 @@ interface SettingsState {
   apiToken: string | null;
   deviceId: string | null;
   serverFingerprint: string | null;
+  dbEpoch: string | null;
+  epochMismatch: MobileEpochMismatchState | null;
   scaleConfig: MobileScaleConfig | null;
   themePreference: ThemePreference;
   hapticsEnabled: boolean;
@@ -43,6 +52,7 @@ interface SettingsState {
   setThemePreference: (pref: ThemePreference) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setAuthError: (error: MobileAuthErrorState | null) => void;
+  setEpochMismatch: (mismatch: MobileEpochMismatchState | null) => void;
   handleDeviceRevokedAuthError: (error: MobileAuthErrorState) => void;
   ensureUniqueDeviceId: () => string;
   clearSettings: () => void;
@@ -103,6 +113,8 @@ export const useSettingsStore = create<SettingsState>()(
       apiToken: null,
       deviceId: null,
       serverFingerprint: null,
+      dbEpoch: null,
+      epochMismatch: null,
       scaleConfig: null,
       themePreference: 'system',
       hapticsEnabled: true,
@@ -146,6 +158,10 @@ export const useSettingsStore = create<SettingsState>()(
         set({ authError: error });
       },
 
+      setEpochMismatch: mismatch => {
+        set({ epochMismatch: mismatch });
+      },
+
       handleDeviceRevokedAuthError: error => {
         // Clear revoked credentials from Keystore/memory while preserving serverUrl, deviceId & unsynced scans
         void clearSecureToken();
@@ -167,6 +183,8 @@ export const useSettingsStore = create<SettingsState>()(
           apiToken: null,
           deviceId: null,
           serverFingerprint: null,
+          dbEpoch: null,
+          epochMismatch: null,
           scaleConfig: null,
           securePersistWarning: null,
           authError: null,
@@ -206,6 +224,7 @@ export const useSettingsStore = create<SettingsState>()(
         serverUrl: state.serverUrl,
         deviceId: state.deviceId,
         serverFingerprint: state.serverFingerprint,
+        dbEpoch: state.dbEpoch,
         scaleConfig: state.scaleConfig,
         themePreference: state.themePreference,
         hapticsEnabled: state.hapticsEnabled,

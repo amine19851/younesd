@@ -12,7 +12,9 @@ import {
   type MobileResolvedBarcode,
   type MobileScaleOptions,
 } from '../utils/scaleBarcode';
-import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { fetchJsonWithTimeout } from '../utils/fetchWithTimeout';
+import { discoverMovedLanServer } from '../services/lanDiscovery';
+import { reconcileMobileDbEpoch } from '../services/mobileEpochGuard';
 import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 import {
   clearMobileAuthFailure,
@@ -54,6 +56,7 @@ const MAX_CHECKPOINT_AGE_MS = 6 * 60 * 60 * 1000;
 export interface PullCatalogOptions {
   fullSync?: boolean;
   restartFromZero?: boolean;
+  autoDiscoverLan?: boolean;
 }
 
 export interface PullCatalogResult {
@@ -102,6 +105,7 @@ interface CatalogState {
   searchCatalog: (query: string, limit?: number) => Promise<CatalogProduct[]>;
   hydrateFromSqlite: () => Promise<void>;
   cancelCatalogSync: () => void;
+  resetLocalCatalogState: () => void;
   pullCatalog: (
     serverUrl: string,
     apiToken: string,
@@ -581,6 +585,21 @@ export const useCatalogStore = create<CatalogState>()(
         }
       },
 
+      resetLocalCatalogState: () => {
+        set({
+          productsByBarcode: {},
+          catalogProductCount: 0,
+          catalogBarcodeCount: 0,
+          lastUpdated: null,
+          syncCursorSince: null,
+          syncCursorLastId: null,
+          lastSyncMode: null,
+          hasResumableCheckpoint: false,
+          syncProgress: null,
+          isLoading: false,
+        });
+      },
+
       pullCatalog: async (serverUrl, apiToken, deviceId, options) => {
         if (!serverUrl || !apiToken) {
           return { success: false, count: 0, error: 'الخادم أو رمز المصادقة غير مضبوط' };
@@ -674,6 +693,7 @@ export const useCatalogStore = create<CatalogState>()(
           set({ isLoading: true });
           updateProgress('fetching', syncedCount, totalCount);
 
+          let pagesWritten = 0;
           try {
             const baseUrl = serverUrl.replace(/\/+$/, '');
             const authHeaders = buildMobileAuthHeaders({ apiToken, deviceId });
@@ -685,7 +705,6 @@ export const useCatalogStore = create<CatalogState>()(
             let latestServerTime = '';
             let maxReturnedSince = resumableCheckpoint?.since ?? '';
             let maxReturnedLastId: number | null = resumableCheckpoint?.lastId ?? null;
-            let pagesWritten = 0;
             const MAX_PAGES = 400; // supports up to 200,000 products at 500/page
 
             for (let page = 0; page < MAX_PAGES; page++) {
@@ -726,35 +745,11 @@ export const useCatalogStore = create<CatalogState>()(
               }
 
               const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
-              const res = await fetchWithTimeout(
-                endpoint,
-                { method: 'GET', headers: authHeaders, signal: abortController.signal },
-                20_000
-              );
-
-              if (!res.ok) {
-                const errBody = (await res.json?.().catch(() => null)) as {
-                  code?: string;
-                  error?: string;
-                } | null;
-                const authFail = handleMobileAuthHttpFailure(res.status, errBody);
-                set({
-                  isLoading: false,
-                  hasResumableCheckpoint: !isDelta && sqliteAvailable && pagesWritten > 0,
-                });
-                updateProgress('error', syncedCount, totalCount);
-                return {
-                  success: false,
-                  count: syncedCount,
-                  error: authFail.handled
-                    ? authFail.message
-                    : `فشل السحب من الخادم (HTTP ${res.status})`,
-                };
-              }
-              clearMobileAuthFailure();
-
-              const body = (await res.json().catch(() => null)) as {
+              const { ok: resOk, status: resStatus, data: body } = await fetchJsonWithTimeout<{
+                code?: string;
+                error?: string;
                 serverTime?: string;
+                dbEpoch?: string;
                 totalCount?: number;
                 hasMore?: boolean;
                 nextCursor?: { since?: string; lastId?: string | number };
@@ -766,7 +761,53 @@ export const useCatalogStore = create<CatalogState>()(
                   deletedIds?: Array<string | number>;
                   deletedBarcodes?: string[];
                 };
-              } | null;
+              }>(
+                endpoint,
+                { method: 'GET', headers: authHeaders, signal: abortController.signal },
+                20_000
+              );
+
+              if (!resOk) {
+                const authFail = handleMobileAuthHttpFailure(resStatus, body);
+                set({
+                  isLoading: false,
+                  hasResumableCheckpoint: !isDelta && sqliteAvailable && pagesWritten > 0,
+                });
+                updateProgress('error', syncedCount, totalCount);
+                return {
+                  success: false,
+                  count: syncedCount,
+                  error: authFail.handled
+                    ? authFail.message
+                    : `فشل السحب من الخادم (HTTP ${resStatus})`,
+                };
+              }
+              clearMobileAuthFailure();
+
+              if (page === 0 && typeof body?.dbEpoch === 'string' && body.dbEpoch.trim()) {
+                const epochOutcome = await reconcileMobileDbEpoch(body.dbEpoch).catch(
+                  () => 'ignored'
+                );
+                if (epochOutcome === 'quarantined') {
+                  set({ isLoading: false });
+                  updateProgress('paused', syncedCount, totalCount);
+                  return {
+                    success: false,
+                    count: syncedCount,
+                    error:
+                      'تم تصفير قاعدة بيانات الحاسوب للانطلاق — يرجى تأكيد مسح بيانات التجربة من الهاتف أولاً.',
+                  };
+                }
+                if (epochOutcome === 'auto_purged' && isDelta) {
+                  // Restart cleanly as a full sync now that stale delta cursor & catalog were wiped
+                  set({ isLoading: false });
+                  return get().pullCatalog(serverUrl, apiToken, deviceId, {
+                    fullSync: true,
+                    restartFromZero: true,
+                    autoDiscoverLan: false,
+                  });
+                }
+              }
 
               if (typeof body?.serverTime === 'string' && body.serverTime.trim()) {
                 latestServerTime = body.serverTime.trim();
@@ -1021,6 +1062,22 @@ export const useCatalogStore = create<CatalogState>()(
             const isCancelled =
               abortController.signal.aborted ||
               (err instanceof Error && err.name === 'AbortError');
+            // Auto-heal moved DHCP LAN IP even when outbox is empty!
+            if (!isCancelled && options?.autoDiscoverLan !== false && pagesWritten === 0) {
+              const discovery = await discoverMovedLanServer({
+                previousServerUrl: serverUrl,
+                apiToken,
+                deviceId,
+              }).catch(() => ({ found: false, probedCount: 0, serverUrl: undefined }));
+              if (discovery.found && discovery.serverUrl) {
+                activeCatalogPullPromise = null;
+                activeCatalogPullMode = null;
+                return get().pullCatalog(discovery.serverUrl, apiToken, deviceId, {
+                  ...options,
+                  autoDiscoverLan: false,
+                });
+              }
+            }
             const latestCheckpoint = isMobileDatabaseDriverRegistered()
               ? await getCatalogSyncCheckpointSqlite().catch(() => null)
               : null;

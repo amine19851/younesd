@@ -40,9 +40,11 @@ export {
   computeOutboxBackoffMs,
   enqueueOutboxEvent,
   listPendingOutboxBatch,
+  getRetryBlockedOutboxIds,
   markOutboxEventsSynced,
   deletePendingOutboxEvents,
   markOutboxEventsRetry,
+  markOutboxEventsRetryDetailed,
   markOutboxEventDeadLetter,
   retryDeadLetterOutboxEvent,
   listDeadLetterOutboxEvents,
@@ -59,6 +61,7 @@ export {
   saveGhostItemsToSqlite,
   loadGhostItemsFromSqlite,
   migrateLegacyAsyncInventoryToSqlite,
+  type OutboxEntityType,
   type OutboxEventStatus,
   type OutboxEventRecord,
   type OutboxEnqueueInput,
@@ -67,6 +70,7 @@ export {
   type PersistedAuditSessionRow,
   type PersistedGhostItemRow,
 } from './outboxRepository';
+export { wipeAllMobileSqliteData } from './wipeMobileDatabase';
 export {
   savePoCacheSqlite,
   loadPoCacheSqlite,

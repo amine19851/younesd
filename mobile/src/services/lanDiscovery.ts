@@ -160,21 +160,17 @@ export async function discoverMovedLanServer(params?: {
           serverFingerprint?: string;
         } | null;
         if (body?.verified !== true) return;
-        if (
-          expectedFingerprint &&
-          typeof body.serverFingerprint === 'string' &&
-          body.serverFingerprint.trim() &&
-          body.serverFingerprint.trim() !== expectedFingerprint
-        ) {
+        const returnedFp =
+          typeof body.serverFingerprint === 'string' ? body.serverFingerprint.trim() : '';
+        // Strict identity verification: when expectedFingerprint is known, refuse hosts that
+        // omit or mismatch serverFingerprint to prevent cross-shop LAN hijacking.
+        if (expectedFingerprint && (!returnedFp || returnedFp !== expectedFingerprint)) {
           return;
         }
         if (!winner) {
           winner = {
             serverUrl: candidateUrl,
-            serverFingerprint:
-              typeof body.serverFingerprint === 'string'
-                ? body.serverFingerprint.trim()
-                : expectedFingerprint || undefined,
+            serverFingerprint: returnedFp || expectedFingerprint || undefined,
           };
           // Immediately cancel all remaining dead-host probes instead of waiting for timeouts
           sweepAbort.abort();

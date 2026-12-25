@@ -389,7 +389,10 @@ export default function SettingsScreen() {
         }).catch(() => null);
         const pullRes = await useCatalogStore
           .getState()
-          .pullCatalog(parsedQr.serverUrl, exRes.token, finalDevId, { fullSync: true });
+          .pullCatalog(parsedQr.serverUrl, exRes.token, finalDevId, {
+            fullSync: true,
+            restartFromZero: true,
+          });
         await fetchMobilePurchaseOrders().catch(() => null);
         await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
         triggerHaptic('success');
@@ -444,7 +447,10 @@ export default function SettingsScreen() {
         }).catch(() => null);
         const pullRes = await useCatalogStore
           .getState()
-          .pullCatalog(parsedQr.serverUrl, parsedQr.token, parsedQr.deviceId, { fullSync: true });
+          .pullCatalog(parsedQr.serverUrl, parsedQr.token, parsedQr.deviceId, {
+            fullSync: true,
+            restartFromZero: true,
+          });
         await fetchMobilePurchaseOrders().catch(() => null);
         await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
         triggerHaptic('success');

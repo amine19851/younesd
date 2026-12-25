@@ -9,6 +9,7 @@ const { applyApprovedMobileCount } = require('../services/mobileCountApprovalSer
 const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('../services/auditLog.service');
 const { toCents } = require('../money');
+const { getOrCreateDbEpoch } = require('../services/goLiveResetService');
 const AppError = require('../errors/AppError');
 const { extractIdempotencyKey } = require('../idempotency');
 const { formatAlgiersDateKey } = require('../utils/time');
@@ -160,6 +161,7 @@ router.get('/verify', mobileDeviceAuthLimiter, (req, res) => {
       success: true,
       verified: true,
       serverFingerprint: getServerFingerprint(),
+      dbEpoch: getOrCreateDbEpoch(db),
       device: auth.device,
     });
   } catch (error) {
@@ -187,6 +189,7 @@ router.get('/config', mobileDeviceAuthLimiter, (req, res) => {
     }
     return res.json({
       success: true,
+      dbEpoch: getOrCreateDbEpoch(db),
       config: getMobileClientConfig(db),
     });
   } catch (error) {
@@ -307,6 +310,7 @@ router.post('/pair/exchange', mobilePairExchangeLimiter, (req, res) => {
     return res.json({
       success: true,
       serverFingerprint: getServerFingerprint(),
+      dbEpoch: getOrCreateDbEpoch(db),
       ...result,
     });
   } catch (error) {
@@ -443,7 +447,12 @@ router.post(
           // non-fatal if socket not running
         }
       }
-      res.json({ success: true, received: events.length, inserted: insertedCount });
+      res.json({
+        success: true,
+        received: events.length,
+        inserted: insertedCount,
+        dbEpoch: getOrCreateDbEpoch(db),
+      });
     } catch (error) {
       sendInternalError(res, error, 'POST /mobile/push');
     }
@@ -1602,6 +1611,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       success: true,
       timestamp: Math.floor(Date.now() / 1000),
       serverTime,
+      dbEpoch: getOrCreateDbEpoch(db),
       ...(totalCount !== undefined ? { totalCount } : {}),
       count: products.length,
       hasMore,

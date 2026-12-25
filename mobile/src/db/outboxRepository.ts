@@ -120,30 +120,82 @@ export async function enqueueOutboxEvent(input: OutboxEnqueueInput): Promise<boo
   return true;
 }
 
+export type OutboxEntityType =
+  | 'inventory_count'
+  | 'audit_session'
+  | 'ghost_item'
+  | 'receiving'
+  | 'transfer'
+  | 'product_edit';
+
 export async function listPendingOutboxBatch(
   limit = 500,
   nowMs = Date.now(),
-  options?: { ignoreBackoff?: boolean }
+  options?: { ignoreBackoff?: boolean; entityTypes?: OutboxEntityType[] }
 ): Promise<OutboxEventRecord[]> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return [];
   const safeLimit = Math.max(1, Math.min(Math.floor(limit), 500));
+  const types = Array.isArray(options?.entityTypes) && options.entityTypes.length > 0
+    ? options.entityTypes
+    : null;
+  const typeClause = types
+    ? ` AND entity_type IN (${types.map(() => '?').join(', ')})`
+    : '';
+  const typeParams: Array<string | number> = types ? [...types] : [];
+
   if (options?.ignoreBackoff) {
     return driver.getAllAsync<OutboxEventRecord>(
       `SELECT * FROM sync_outbox
-        WHERE status = 'pending'
+        WHERE status = 'pending'${typeClause}
         ORDER BY created_at ASC, event_id ASC
         LIMIT ?`,
-      [safeLimit]
+      [...typeParams, safeLimit]
     );
   }
   return driver.getAllAsync<OutboxEventRecord>(
     `SELECT * FROM sync_outbox
-      WHERE status = 'pending' AND next_retry_at <= ?
+      WHERE status = 'pending' AND next_retry_at <= ?${typeClause}
       ORDER BY created_at ASC, event_id ASC
       LIMIT ?`,
-    [nowMs, safeLimit]
+    [nowMs, ...typeParams, safeLimit]
   );
+}
+
+/**
+ * Returns event_ids currently delayed by exponential backoff (`next_retry_at > nowMs`) or
+ * already quarantined in `dead_letter`, so in-memory scannedItems & image ghosts respect
+ * retry scheduling and permanent dead-letter isolation.
+ */
+export async function getRetryBlockedOutboxIds(
+  nowMs = Date.now(),
+  options?: { ignoreBackoff?: boolean }
+): Promise<{ backoffIds: Set<string>; deadLetterIds: Map<string, string> }> {
+  const backoffIds = new Set<string>();
+  const deadLetterIds = new Map<string, string>();
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return { backoffIds, deadLetterIds };
+
+  const rows = await driver.getAllAsync<{
+    event_id: string;
+    status: string;
+    next_retry_at: number;
+    last_error: string | null;
+  }>(
+    `SELECT event_id, status, next_retry_at, last_error
+       FROM sync_outbox
+      WHERE status = 'dead_letter' OR (status = 'pending' AND next_retry_at > ?)`,
+    [nowMs]
+  );
+
+  for (const r of rows) {
+    if (r.status === 'dead_letter') {
+      deadLetterIds.set(r.event_id, r.last_error || 'تم عزل الحدث بعد تكرار فشل الرفع');
+    } else if (!options?.ignoreBackoff && Number(r.next_retry_at) > nowMs) {
+      backoffIds.add(r.event_id);
+    }
+  }
+  return { backoffIds, deadLetterIds };
 }
 
 export async function markOutboxEventsSynced(eventIds: string[]): Promise<boolean> {
@@ -189,16 +241,17 @@ export async function deletePendingOutboxEvents(eventIds: string[]): Promise<boo
   return true;
 }
 
-export async function markOutboxEventsRetry(
+export async function markOutboxEventsRetryDetailed(
   eventIds: string[],
   errorMessage: string,
   nowMs = Date.now(),
   options?: { isPermanentClientError?: boolean }
-): Promise<boolean> {
-  if (eventIds.length === 0) return true;
+): Promise<{ ok: boolean; deadLetteredIds: string[] }> {
+  if (eventIds.length === 0) return { ok: true, deadLetteredIds: [] };
   const driver = await ensureMobileDatabaseReady();
-  if (!driver) return false;
+  if (!driver) return { ok: false, deadLetteredIds: [] };
 
+  const deadLetteredIds: string[] = [];
   await driver.withExclusiveTransactionAsync(async tx => {
     for (const id of eventIds) {
       const existing = await tx.getFirstAsync<{ retry_count: number }>(
@@ -217,6 +270,7 @@ export async function markOutboxEventsRetry(
             WHERE event_id = ? AND status = 'pending'`,
           [nextRetryCount, errorMessage, nowMs, id]
         );
+        deadLetteredIds.push(id);
         continue;
       }
       const delayMs = computeOutboxBackoffMs(nextRetryCount - 1);
@@ -232,7 +286,20 @@ export async function markOutboxEventsRetry(
       );
     }
   });
-  return true;
+  if (deadLetteredIds.length > 0) {
+    bumpOutboxRevision();
+  }
+  return { ok: true, deadLetteredIds };
+}
+
+export async function markOutboxEventsRetry(
+  eventIds: string[],
+  errorMessage: string,
+  nowMs = Date.now(),
+  options?: { isPermanentClientError?: boolean }
+): Promise<boolean> {
+  const res = await markOutboxEventsRetryDetailed(eventIds, errorMessage, nowMs, options);
+  return res.ok;
 }
 
 export async function markOutboxEventDeadLetter(
