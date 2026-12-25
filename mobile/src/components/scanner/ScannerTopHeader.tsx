@@ -25,8 +25,12 @@ interface ScannerTopHeaderProps {
   onSyncNow: () => void;
   onOpenSettings: () => void;
   livePosTerminals?: ActivePosTerminalInfo[];
+  selectedTerminalId?: string | null;
+  onSelectTerminal?: (terminalId: string) => void;
   isCheckingPosTerminals?: boolean;
   onRefreshPosTerminals?: () => void;
+  scanSoundEnabled?: boolean;
+  onToggleScanSound?: () => void;
 }
 
 export function ScannerTopHeader({
@@ -45,11 +49,19 @@ export function ScannerTopHeader({
   onSyncNow,
   onOpenSettings,
   livePosTerminals = [],
+  selectedTerminalId = null,
+  onSelectTerminal,
   isCheckingPosTerminals = false,
   onRefreshPosTerminals,
+  scanSoundEnabled = true,
+  onToggleScanSound,
 }: ScannerTopHeaderProps) {
   const palette = useAppPalette();
-  const readyTerminal = livePosTerminals.find(t => t.ready && !t.modalBlocking);
+  const readyTerminals = livePosTerminals.filter(t => t.ready && !t.modalBlocking);
+  const readyTerminal =
+    (selectedTerminalId
+      ? readyTerminals.find(t => t.terminalId === selectedTerminalId)
+      : undefined) ?? readyTerminals[0];
   const blockedTerminal = livePosTerminals.find(t => t.ready && t.modalBlocking);
 
   return (
@@ -73,19 +85,45 @@ export function ScannerTopHeader({
           />
         </View>
 
-        {pendingCount > 0 ? (
-          <AppButton
-            label={`مزامنة (${pendingCount})`}
-            icon="sync"
-            variant="primary"
-            compact
-            loading={isPushing}
-            onPress={onSyncNow}
-            style={styles.syncBtn}
-          />
-        ) : (
-          <StatusBadge label="متزامن" tone="neutral" icon="cloudDone" />
-        )}
+        <View style={[styles.rightActions, { flexDirection: RTL_ROW }]}>
+          {onToggleScanSound ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={scanSoundEnabled ? 'كتم صوت المسح' : 'تفعيل صوت المسح'}
+              onPress={() => {
+                triggerHaptic('selection');
+                onToggleScanSound();
+              }}
+              style={[
+                styles.soundBtn,
+                {
+                  backgroundColor: scanSoundEnabled ? palette.primarySoftBg : palette.surfaceMuted,
+                  borderColor: scanSoundEnabled ? palette.primarySoftBorder : palette.border,
+                },
+              ]}
+            >
+              <AppIcon
+                name={scanSoundEnabled ? 'volumeOn' : 'volumeOff'}
+                size={18}
+                color={scanSoundEnabled ? palette.primary : palette.textMuted}
+              />
+            </Pressable>
+          ) : null}
+
+          {pendingCount > 0 ? (
+            <AppButton
+              label={`مزامنة (${pendingCount})`}
+              icon="sync"
+              variant="primary"
+              compact
+              loading={isPushing}
+              onPress={onSyncNow}
+              style={styles.syncBtn}
+            />
+          ) : (
+            <StatusBadge label="متزامن" tone="neutral" icon="cloudDone" />
+          )}
+        </View>
       </View>
 
       {/* Auth Warning Banner */}
@@ -293,6 +331,40 @@ export function ScannerTopHeader({
           />
         </Pressable>
       )}
+      {scanMode === 'live' && livePosTerminals.length > 1 && onSelectTerminal ? (
+        <View style={[styles.terminalRow, { flexDirection: RTL_ROW }]}>
+          {livePosTerminals.map(term => {
+            const isSelected = (readyTerminal?.terminalId ?? selectedTerminalId) === term.terminalId;
+            return (
+              <Pressable
+                key={term.terminalId}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  onSelectTerminal(term.terminalId);
+                }}
+                style={[
+                  styles.terminalChip,
+                  {
+                    backgroundColor: isSelected ? palette.primarySoftBg : palette.surfaceMuted,
+                    borderColor: isSelected ? palette.primary : palette.border,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="micro"
+                  style={{
+                    color: isSelected ? palette.primarySoftText : palette.textSecondary,
+                    fontWeight: isSelected ? '700' : '500',
+                  }}
+                  numberOfLines={1}
+                >
+                  {term.username || term.terminalId}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -315,9 +387,34 @@ const styles = StyleSheet.create({
     gap: Space.xs,
     flex: 1,
   },
+  rightActions: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  soundBtn: {
+    width: TouchTarget.min,
+    height: TouchTarget.min,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   syncBtn: {
-    minHeight: 38,
+    minHeight: TouchTarget.min,
     paddingHorizontal: 12,
+  },
+  terminalRow: {
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  terminalChip: {
+    minHeight: 34,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   authBanner: {
     paddingHorizontal: 10,

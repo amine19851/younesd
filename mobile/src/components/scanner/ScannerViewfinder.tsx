@@ -50,6 +50,8 @@ interface ScannerViewfinderProps {
   onToggleTorch: () => void;
   scanPaused: boolean;
   onTogglePause: () => void;
+  isThermalStandby?: boolean;
+  onWakeCamera?: () => void;
   reticleFlash: ReticleFlash;
   onBarcodeScanned?: (event: { type: string; data: string }) => void;
   onRequestPermission: () => void;
@@ -72,6 +74,8 @@ export function ScannerViewfinder({
   onToggleTorch,
   scanPaused,
   onTogglePause,
+  isThermalStandby = false,
+  onWakeCamera,
   reticleFlash,
   onBarcodeScanned,
   onRequestPermission,
@@ -192,6 +196,34 @@ export function ScannerViewfinder({
           barcodeScannerSettings={BARCODE_SCANNER_SETTINGS}
           style={StyleSheet.absoluteFill}
         />
+      ) : isThermalStandby ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="إيقاظ الكاميرا من وضع التوفير"
+          onPress={() => {
+            triggerHaptic('selection');
+            onWakeCamera?.();
+          }}
+          style={[StyleSheet.absoluteFill, styles.pausedPlaceholder]}
+        >
+          <AppIcon name="camera" size={40} color="#818cf8" />
+          <AppText variant="section" align="center" style={{ color: '#e2e8f0' }}>
+            وضع توفير البطارية — اضغط لتشغيل الكاميرا
+          </AppText>
+          <AppText variant="caption" align="center" style={{ color: '#94a3b8' }}>
+            أُغلقت العدسة تلقائياً بعد 60 ثانية من السكون لحماية الهاتف (الماسح السلكي/بلوتوث ما زال
+            نشطاً)
+          </AppText>
+          <AppButton
+            label="إيقاظ الكاميرا الآن"
+            icon="play"
+            variant="primary"
+            onPress={() => {
+              triggerHaptic('selection');
+              onWakeCamera?.();
+            }}
+          />
+        </Pressable>
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.pausedPlaceholder]}>
           <AppIcon name="pause" size={36} color="#94a3b8" />

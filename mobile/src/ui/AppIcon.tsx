@@ -59,6 +59,8 @@ const ICON_MAP = {
   info: { ios: 'info.circle.fill', android: 'info', code: 59534 },
   cloudOff: { ios: 'icloud.slash', android: 'cloud_off', code: 58049 },
   cloudDone: { ios: 'checkmark.icloud', android: 'cloud_done', code: 58047 },
+  volumeOn: { ios: 'speaker.wave.2.fill', android: 'volume_up', code: 57424 },
+  volumeOff: { ios: 'speaker.slash.fill', android: 'volume_off', code: 57423 },
 } as const;
 
 export type AppIconName = keyof typeof ICON_MAP;
