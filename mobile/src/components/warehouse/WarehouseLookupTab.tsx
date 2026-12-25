@@ -3,7 +3,16 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import type { CatalogProduct } from '@/store/catalogStore';
-import { AppButton, AppCard, AppIcon, AppInput, AppText, EmptyState, StatusBadge } from '@/ui';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  EmptyState,
+  SkeletonBlock,
+  StatusBadge,
+} from '@/ui';
 import { formatDzdCents } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 
@@ -11,6 +20,7 @@ interface WarehouseLookupTabProps {
   query: string;
   onChangeQuery: (val: string) => void;
   results: CatalogProduct[];
+  isSearching?: boolean;
   selectedProduct: CatalogProduct | null;
   unknownScannedCode: string | null;
   showStock: boolean;
@@ -25,6 +35,7 @@ export function WarehouseLookupTab({
   query,
   onChangeQuery,
   results,
+  isSearching = false,
   selectedProduct,
   unknownScannedCode,
   showStock,
@@ -43,6 +54,7 @@ export function WarehouseLookupTab({
           value={query}
           onChangeText={onChangeQuery}
           icon="search"
+          clearable
           placeholder="ابحث باسم الصنف أو الباركود..."
           containerStyle={styles.flexOne}
         />
@@ -158,7 +170,13 @@ export function WarehouseLookupTab({
         </AppCard>
       ) : null}
 
-      {results.length > 0 ? (
+      {isSearching ? (
+        <View style={styles.resultsWrap}>
+          <SkeletonBlock height={56} radius={Radii.md} />
+          <SkeletonBlock height={56} radius={Radii.md} />
+          <SkeletonBlock height={56} radius={Radii.md} />
+        </View>
+      ) : results.length > 0 ? (
         <View style={styles.resultsWrap}>
           <AppText variant="captionBold" tone="muted">
             نتائج البحث ({results.length})
@@ -188,6 +206,14 @@ export function WarehouseLookupTab({
             </Pressable>
           ))}
         </View>
+      ) : query.trim().length > 0 && !selectedProduct && !unknownScannedCode ? (
+        <EmptyState
+          icon="search"
+          title="لا توجد نتائج مطابقة"
+          description={`لم يُعثر على أي صنف يطابق "${query.trim()}" في الكتالوج المحلي.`}
+          actionLabel="مسح بالكاميرا"
+          onAction={onOpenCamera}
+        />
       ) : !selectedProduct && !unknownScannedCode ? (
         <EmptyState
           icon="search"

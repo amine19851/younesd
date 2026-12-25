@@ -1002,6 +1002,16 @@ export const useCatalogStore = create<CatalogState>()(
                       }
                     }
                   }
+                  // Keep in-memory hot map bounded after cumulative Delta Syncs on mega-catalogs
+                  if (Object.keys(nextMap).length > CATALOG_IN_MEMORY_CAP * 2) {
+                    const boundedSlice = await loadCatalogProductsSliceSqlite(
+                      CATALOG_IN_MEMORY_CAP,
+                      0
+                    ).catch(() => null);
+                    if (boundedSlice) {
+                      nextMap = buildProductBarcodeMap(boundedSlice, {});
+                    }
+                  }
                 }
                 const stats = await getCatalogStatsSqlite();
                 const fallbackCounts = computeCatalogCounts(nextMap);

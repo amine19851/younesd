@@ -4,7 +4,17 @@ import { Radii, Space, TouchTarget } from '@/constants/typography';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import type { CatalogProduct } from '@/store/catalogStore';
 import type { AuditSessionRecord } from '@/store/inventoryStore';
-import { AppButton, AppCard, AppIcon, AppInput, AppText, BottomSheet, SegmentedControl, StatusBadge } from '@/ui';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  BottomSheet,
+  SegmentedControl,
+  SkeletonBlock,
+  StatusBadge,
+} from '@/ui';
 import { formatDzdCents } from '@/utils/money';
 import { RTL_ROW } from '@/utils/rtl';
 
@@ -31,6 +41,7 @@ interface ManualSearchSheetProps {
   manualQty: string;
   onChangeManualQty: (val: string) => void;
   searchResults: CatalogProduct[];
+  isSearching?: boolean;
   currency: string;
   onPickCatalogProduct: (prod: CatalogProduct) => void;
   onSubmit: () => void;
@@ -45,6 +56,7 @@ export function ManualSearchSheet({
   manualQty,
   onChangeManualQty,
   searchResults,
+  isSearching = false,
   currency,
   onPickCatalogProduct,
   onSubmit,
@@ -73,13 +85,19 @@ export function ManualSearchSheet({
       <AppInput
         label="الباركود أو اسم المنتج"
         icon="search"
+        clearable
         value={manualBarcode}
         onChangeText={onChangeManualBarcode}
         placeholder="مثال: 613000123456 أو حليب..."
         autoFocus
       />
 
-      {searchResults.length > 0 ? (
+      {isSearching ? (
+        <View style={styles.resultsList}>
+          <SkeletonBlock height={48} radius={Radii.md} />
+          <SkeletonBlock height={48} radius={Radii.md} />
+        </View>
+      ) : searchResults.length > 0 ? (
         <View style={styles.resultsList}>
           {searchResults.map((prod, idx) => (
             <Pressable
@@ -108,6 +126,10 @@ export function ManualSearchSheet({
             </Pressable>
           ))}
         </View>
+      ) : manualBarcode.trim().length >= 2 ? (
+        <AppText variant="caption" tone="muted">
+          لا توجد نتائج مطابقة في الكتالوج — يمكنك تسجيل الباركود مباشرة.
+        </AppText>
       ) : null}
 
       {scanMode === 'audit' ? (

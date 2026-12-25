@@ -67,6 +67,7 @@ export default function ScannerScreen() {
   const [manualBarcode, setManualBarcode] = useState('');
   const [manualQty, setManualQty] = useState('1');
   const [manualSearchResults, setManualSearchResults] = useState<CatalogProduct[]>([]);
+  const [resolvedManualQuery, setResolvedManualQuery] = useState('');
 
   const [showSessionSheet, setShowSessionSheet] = useState(false);
   const [newSessionName, setNewSessionName] = useState('');
@@ -218,15 +219,28 @@ export default function ScannerScreen() {
     if (!showManualSheet || term.length < 2) {
       return;
     }
-    void searchCatalog(term, 10)
-      .then(rows => {
-        if (!cancelled) setManualSearchResults(rows);
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      void searchCatalog(term, 10)
+        .then(rows => {
+          if (!cancelled) {
+            setManualSearchResults(rows);
+            setResolvedManualQuery(term);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setResolvedManualQuery(term);
+        });
+    }, 180);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [manualBarcode, showManualSheet, searchCatalog]);
+
+  const isSearchingManual =
+    showManualSheet &&
+    manualBarcode.trim().length >= 2 &&
+    resolvedManualQuery !== manualBarcode.trim();
 
   const resolveWithStoreScale = useCallback(
     (barcode: string) =>
@@ -340,7 +354,10 @@ export default function ScannerScreen() {
               }).catch(() => null);
               const pullRes = await useCatalogStore
                 .getState()
-                .pullCatalog(parsedQr.serverUrl, exRes.token, devId, { fullSync: true });
+                .pullCatalog(parsedQr.serverUrl, exRes.token, devId, {
+                  fullSync: true,
+                  restartFromZero: true,
+                });
               await fetchMobilePurchaseOrders().catch(() => null);
               await fetchMobileExpiringBatches({ days: 90, location: 'all' }).catch(() => null);
               flashReticle('success');
@@ -563,7 +580,19 @@ export default function ScannerScreen() {
         showMobileToast({ message: 'أدخل رقماً صحيحاً أو عشرياً موجباً.', tone: 'danger' });
         return;
       }
-      const resolved = resolveWithStoreScale(clean);
+      const resolved =
+        resolveWithStoreScale(clean) ??
+        (await useCatalogStore.getState().resolveScannedBarcodeAsync(
+          clean,
+          scaleConfig
+            ? {
+                weightPrefixes: scaleConfig.weightPrefixes,
+                pricePrefixes: scaleConfig.pricePrefixes,
+                validateChecksum: scaleConfig.validateChecksum,
+                priceDivisor: scaleConfig.priceDivisor,
+              }
+            : undefined
+        ));
       const catalogProd = resolved?.product;
       const canonicalBarcode = catalogProd?.barcode || clean;
       const packMultiplier = resolved?.packLabel && resolved.qty > 1 ? resolved.qty : 1;
@@ -868,6 +897,7 @@ export default function ScannerScreen() {
         manualQty={manualQty}
         onChangeManualQty={setManualQty}
         searchResults={manualSearchResults}
+        isSearching={isSearchingManual}
         currency={scaleConfig?.currency || 'DZD'}
         onPickCatalogProduct={prod => {
           setManualBarcode(prod.barcode || '');

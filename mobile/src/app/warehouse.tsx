@@ -44,7 +44,7 @@ import {
   buildReceivingOutboxEvent,
   buildTransferOutboxEvent,
   filterExpiringBatchesLocal,
-  resolveWarehouseScanToBaseUnits,
+  resolveWarehouseScanToBaseUnitsAsync,
   type WarehouseReceivingLineInput,
 } from '@/utils/warehouseOps';
 
@@ -80,6 +80,7 @@ export default function WarehouseScreen() {
   // 1. Lookup + Edit Request state
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupResults, setLookupResults] = useState<CatalogProduct[]>([]);
+  const [resolvedLookupQuery, setResolvedLookupQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
   const [unknownScannedCode, setUnknownScannedCode] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -158,22 +159,32 @@ export default function WarehouseScreen() {
     }, [refreshOutboxCount])
   );
 
-  // Lookup Search
+  // Lookup Search (debounced 180ms; loading state derived from the last resolved query)
   useEffect(() => {
     let active = true;
     const trimmed = lookupQuery.trim();
     if (!trimmed) {
       return;
     }
-    void searchProducts(trimmed, 25)
-      .then(rows => {
-        if (active) setLookupResults(rows);
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      void searchProducts(trimmed, 25)
+        .then(rows => {
+          if (active) {
+            setLookupResults(rows);
+            setResolvedLookupQuery(trimmed);
+          }
+        })
+        .catch(() => {
+          if (active) setResolvedLookupQuery(trimmed);
+        });
+    }, 180);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [lookupQuery, searchProducts]);
+
+  const isSearchingLookup = lookupQuery.trim() !== '' && resolvedLookupQuery !== lookupQuery.trim();
 
   const visibleLookupResults = lookupQuery.trim() ? lookupResults : [];
 
@@ -226,10 +237,10 @@ export default function WarehouseScreen() {
     }
   };
 
-  const handleLookupCode = (rawCode: string) => {
-    const res = resolveWarehouseScanToBaseUnits(
+  const handleLookupCode = async (rawCode: string) => {
+    const res = await resolveWarehouseScanToBaseUnitsAsync(
       rawCode,
-      useCatalogStore.getState().productsByBarcode,
+      useCatalogStore.getState().resolveScannedBarcodeAsync,
       scaleConfig ?? undefined,
       { allowPriceScale: true }
     );
@@ -310,10 +321,13 @@ export default function WarehouseScreen() {
     }
   };
 
-  const handleAddReceivingCode = (rawCode: string, explicitQtyOverride?: number): boolean => {
-    const res = resolveWarehouseScanToBaseUnits(
+  const handleAddReceivingCode = async (
+    rawCode: string,
+    explicitQtyOverride?: number
+  ): Promise<boolean> => {
+    const res = await resolveWarehouseScanToBaseUnitsAsync(
       rawCode,
-      useCatalogStore.getState().productsByBarcode,
+      useCatalogStore.getState().resolveScannedBarcodeAsync,
       scaleConfig ?? undefined,
       { allowPriceScale: false }
     );
@@ -444,10 +458,10 @@ export default function WarehouseScreen() {
     }
   };
 
-  const handlePickTransferCode = (rawCode: string, explicitPackUnits?: number) => {
-    const res = resolveWarehouseScanToBaseUnits(
+  const handlePickTransferCode = async (rawCode: string, explicitPackUnits?: number) => {
+    const res = await resolveWarehouseScanToBaseUnitsAsync(
       rawCode,
-      useCatalogStore.getState().productsByBarcode,
+      useCatalogStore.getState().resolveScannedBarcodeAsync,
       scaleConfig ?? undefined,
       { allowPriceScale: false }
     );
@@ -463,8 +477,10 @@ export default function WarehouseScreen() {
   };
 
   const handleSubmitTransfer = async () => {
+    const trimmedInput = trfBarcodeInput.trim();
     const targetProduct =
-      trfProduct || useCatalogStore.getState().productsByBarcode[trfBarcodeInput.trim()];
+      trfProduct ||
+      (trimmedInput ? await useCatalogStore.getState().findProductAsync(trimmedInput) : undefined);
     const cleanBc = (targetProduct?.barcode || trfBarcodeInput).trim();
     const qty = parseManualQuantity(trfQtyInput, 0);
     if (!cleanBc || !qty || qty <= 0) {
@@ -567,15 +583,15 @@ export default function WarehouseScreen() {
 
     if (cameraPurpose === 'lookup') {
       setCameraModalOpen(false);
-      handleLookupCode(clean);
+      void handleLookupCode(clean);
     } else if (cameraPurpose === 'receiving') {
-      handleAddReceivingCode(clean);
+      void handleAddReceivingCode(clean);
       if (!continuousReceiving) {
         setCameraModalOpen(false);
       }
     } else {
       setCameraModalOpen(false);
-      handlePickTransferCode(clean);
+      void handlePickTransferCode(clean);
     }
   };
 
@@ -645,6 +661,7 @@ export default function WarehouseScreen() {
           query={lookupQuery}
           onChangeQuery={setLookupQuery}
           results={visibleLookupResults}
+          isSearching={isSearchingLookup}
           selectedProduct={selectedProduct}
           unknownScannedCode={unknownScannedCode}
           showStock={showStockToUser}
@@ -694,7 +711,7 @@ export default function WarehouseScreen() {
               showMobileToast({ tone: 'warning', message: 'أدخل باركود الصنف أو امسحه أولاً.' });
               return;
             }
-            handleAddReceivingCode(recvBarcodeInput);
+            void handleAddReceivingCode(recvBarcodeInput);
           }}
           onAdjustLineQty={handleAdjustReceivingLineQty}
           onRemoveLine={handleRemoveReceivingLine}

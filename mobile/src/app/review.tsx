@@ -88,6 +88,7 @@ export default function ReviewScreen() {
   }, [outboxRevision, scannedItems.length, ghostItems.length]);
 
   const findProduct = useCatalogStore(s => s.findProduct);
+  const findProductAsync = useCatalogStore(s => s.findProductAsync);
   const pullCatalog = useCatalogStore(s => s.pullCatalog);
   const isCatalogLoading = useCatalogStore(s => s.isLoading);
   const syncCursorSince = useCatalogStore(s => s.syncCursorSince);
@@ -105,6 +106,40 @@ export default function ReviewScreen() {
   const [submissions, setSubmissions] = useState<MobileSubmissionsResult | null>(null);
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false);
   const [isRefreshingPull, setIsRefreshingPull] = useState(false);
+  const [sqliteProductsByBarcode, setSqliteProductsByBarcode] = useState<
+    Record<string, import('../store/catalogStore').CatalogProduct>
+  >({});
+
+  // Hydrate catalog product details from SQLite for scanned items outside the 5,000-item hot RAM slice
+  useEffect(() => {
+    let active = true;
+    const missingBarcodes = Array.from(
+      new Set(
+        scannedItems
+          .map(i => i.barcode?.trim())
+          .filter(
+            (bc): bc is string =>
+              Boolean(bc) && !findProduct(bc) && !sqliteProductsByBarcode[bc]
+          )
+      )
+    ).slice(0, 60);
+    if (missingBarcodes.length === 0) return;
+    void Promise.all(
+      missingBarcodes.map(async bc => [bc, await findProductAsync(bc).catch(() => undefined)] as const)
+    ).then(entries => {
+      if (!active) return;
+      const found: Record<string, import('../store/catalogStore').CatalogProduct> = {};
+      for (const [bc, prod] of entries) {
+        if (prod) found[bc] = prod;
+      }
+      if (Object.keys(found).length > 0) {
+        setSqliteProductsByBarcode(prev => ({ ...prev, ...found }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [scannedItems, findProduct, findProductAsync, sqliteProductsByBarcode]);
 
   const refreshOfficeSubmissions = useCallback(async () => {
     if (!isConfigured) return;
@@ -436,7 +471,7 @@ export default function ReviewScreen() {
 
   const renderScannedItem = useCallback(
     ({ item }: { item: ScannedItem }) => {
-      const catalogItem = findProduct(item.barcode);
+      const catalogItem = findProduct(item.barcode) ?? sqliteProductsByBarcode[item.barcode];
       const prodName = catalogItem?.name || 'صنف غير مدرج بالكتالوج';
       const priceText =
         catalogItem?.sellPriceCents !== undefined && Number.isFinite(catalogItem.sellPriceCents)
@@ -587,6 +622,7 @@ export default function ReviewScreen() {
       openEditSheet,
       palette,
       retryDeadLetterItem,
+      sqliteProductsByBarcode,
       updateQuantity,
     ]
   );

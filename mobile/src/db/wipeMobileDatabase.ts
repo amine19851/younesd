@@ -1,4 +1,6 @@
 import { ensureMobileDatabaseReady } from './migrations';
+import { bumpOutboxRevision } from '../store/outboxUiStore';
+import { deleteOffloadedMediaFile } from '../utils/mediaFileStore';
 
 const MOBILE_DATA_TABLES = [
   'catalog_products_fts',
@@ -26,6 +28,18 @@ export async function wipeAllMobileSqliteData(): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
 
+  const mediaRefsToDelete: string[] = [];
+  for (const tbl of ['ocr_queue_local', 'ghost_items_local'] as const) {
+    const rows = await driver
+      .getAllAsync<{ image_base64: string | null }>(
+        `SELECT image_base64 FROM ${tbl} WHERE image_base64 IS NOT NULL`
+      )
+      .catch(() => []);
+    for (const r of rows) {
+      if (r.image_base64) mediaRefsToDelete.push(r.image_base64);
+    }
+  }
+
   await driver.withExclusiveTransactionAsync(async tx => {
     for (const table of MOBILE_DATA_TABLES) {
       try {
@@ -35,5 +49,16 @@ export async function wipeAllMobileSqliteData(): Promise<boolean> {
       }
     }
   });
+
+  for (const ref of mediaRefsToDelete) {
+    await deleteOffloadedMediaFile(ref);
+  }
+
+  try {
+    await driver.execAsync('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // Non-fatal on drivers that disallow PRAGMA inside certain states
+  }
+  bumpOutboxRevision();
   return true;
 }
