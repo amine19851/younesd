@@ -22,6 +22,7 @@ interface ScannerHudCardProps {
   scanMode: 'audit' | 'live';
   hasUndo: boolean;
   onAdjustDelta: (delta: number) => void;
+  onPressQuantity?: () => void;
   onUndo: () => void;
   onOpenGhostCapture: (barcode: string) => void;
   onOpenManual: () => void;
@@ -33,6 +34,7 @@ export function ScannerHudCard({
   scanMode,
   hasUndo,
   onAdjustDelta,
+  onPressQuantity,
   onUndo,
   onOpenGhostCapture,
   onOpenManual,
@@ -71,7 +73,13 @@ export function ScannerHudCard({
             </View>
 
             {activeHudItem ? (
-              <View
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تعديل الكمية يدوياً"
+                onPress={() => {
+                  triggerHaptic('selection');
+                  onPressQuantity?.();
+                }}
                 style={[
                   styles.qtyPill,
                   {
@@ -81,38 +89,47 @@ export function ScannerHudCard({
                 ]}
               >
                 <AppText variant="micro" tone="primary">
-                  العدد
+                  العدد ✎
                 </AppText>
                 <AppText variant="section" tone="primary" tabularNums>
                   {activeHudItem.quantity}
                 </AppText>
-              </View>
+              </Pressable>
             ) : null}
           </View>
 
           {scanMode === 'audit' ? (
             <View style={[styles.quickRow, { flexDirection: RTL_ROW }]}>
               {activeHudItem
-                ? [1, 5, 10].map(delta => (
-                    <Pressable
-                      key={delta}
-                      onPress={() => {
-                        triggerHaptic('light');
-                        onAdjustDelta(delta);
-                      }}
-                      style={[
-                        styles.deltaBtn,
-                        {
-                          backgroundColor: palette.surfaceMuted,
-                          borderColor: palette.borderStrong,
-                        },
-                      ]}
-                    >
-                      <AppText variant="captionBold" tabularNums>
-                        +{delta}
-                      </AppText>
-                    </Pressable>
-                  ))
+                ? [-1, 1, 5, 10].map(delta => {
+                    const isNeg = delta < 0;
+                    return (
+                      <Pressable
+                        key={delta}
+                        accessibilityRole="button"
+                        accessibilityLabel={isNeg ? 'إنقاص 1' : `زيادة ${delta}`}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          onAdjustDelta(delta);
+                        }}
+                        style={[
+                          styles.deltaBtn,
+                          {
+                            backgroundColor: isNeg ? palette.dangerSoftBg : palette.surfaceMuted,
+                            borderColor: isNeg ? palette.dangerSoftBorder : palette.borderStrong,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="captionBold"
+                          tabularNums
+                          style={isNeg ? { color: palette.dangerSoftText } : undefined}
+                        >
+                          {isNeg ? '−1' : `+${delta}`}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })
                 : null}
 
               {lastScanned.isUnknown ? (
@@ -210,7 +227,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   qtyPill: {
-    minWidth: 62,
+    minWidth: 64,
+    minHeight: TouchTarget.min,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: Radii.md,

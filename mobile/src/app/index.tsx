@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Camera, CameraView } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
 
 import { WelcomePairingCard } from '@/components/onboarding/WelcomePairingCard';
+import { HardwareScannerWedge } from '@/components/scanner/HardwareScannerWedge';
 import {
   ScannerHudCard,
   type LastScannedHudState,
@@ -39,9 +40,12 @@ import { useCatalogStore, type CatalogProduct } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
 import { showMobileToast } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { AppButton, AppInput, BottomSheet } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
 import { formatDzdCents, parseManualQuantity } from '@/utils/money';
 import { isPairingQrString, parseMobileQrPayload } from '@/utils/pairingQr';
+import { RTL_ROW } from '@/utils/rtl';
+import { playScanFeedbackSound } from '@/utils/scanSound';
 
 export default function ScannerScreen() {
   const router = useRouter();
@@ -60,7 +64,10 @@ export default function ScannerScreen() {
   const [isPushing, setIsPushing] = useState(false);
   const [lastScanned, setLastScanned] = useState<LastScannedHudState | null>(null);
   const [livePosTerminals, setLivePosTerminals] = useState<ActivePosTerminalInfo[]>([]);
+  const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
   const [isCheckingPosTerminals, setIsCheckingPosTerminals] = useState(false);
+  const [hudQtyEditOpen, setHudQtyEditOpen] = useState(false);
+  const [hudQtyEditText, setHudQtyEditText] = useState('');
 
   // Bottom sheets state
   const [showManualSheet, setShowManualSheet] = useState(false);
@@ -121,6 +128,8 @@ export default function ScannerScreen() {
   const isSettingsHydrated = useSettingsStore(s => s.isHydrated);
   const scaleConfig = useSettingsStore(s => s.scaleConfig);
   const authError = useSettingsStore(s => s.authError);
+  const scanSoundEnabled = useSettingsStore(s => s.scanSoundEnabled);
+  const setScanSoundEnabled = useSettingsStore(s => s.setScanSoundEnabled);
 
   const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
   const initialPermRequestedRef = useRef(false);
@@ -131,17 +140,20 @@ export default function ScannerScreen() {
   const anySheetOpen =
     showManualSheet ||
     showSessionSheet ||
+    hudQtyEditOpen ||
     Boolean(promptTarget) ||
     (Boolean(ghostTarget) && !ghostCameraPreviewMode);
 
   // Keep CameraView mounted while sheets open (pausing barcode processing in JS instead)
   // so Android Camera2 & MLKit BarcodeScanner are not torn down/re-allocated on every scan.
-  // Hardware camera unmounts cleanly on tab blur, backgrounding, onboarding, or explicit pause.
-  const { cameraActive } = useActiveCamera({
-    enabled: !showOnboarding && !scanPaused,
-    keepAwakeTag: 'younespos-scanner-audit',
-    onDeactivate: resetTorch,
-  });
+  // Hardware camera unmounts cleanly on tab blur, backgrounding, onboarding, 60s idle, or explicit pause.
+  const { cameraActive, isScreenFocused, isThermalStandby, wakeCamera, recordCameraActivity } =
+    useActiveCamera({
+      enabled: !showOnboarding && !scanPaused,
+      idleTimeoutMs: 60_000,
+      keepAwakeTag: 'younespos-scanner-audit',
+      onDeactivate: resetTorch,
+    });
 
   const activeSession = useMemo(
     () => (activeSessionId ? (sessions.find(s => s.id === activeSessionId) ?? null) : null),
@@ -269,6 +281,11 @@ export default function ScannerScreen() {
     [showAssistedExpected, effectiveLocation]
   );
 
+  const selectedTerminalRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedTerminalRef.current = selectedTerminalId;
+  }, [selectedTerminalId]);
+
   const drainLiveQueue = useCallback(async () => {
     if (liveDrainingRef.current) return;
     liveDrainingRef.current = true;
@@ -279,6 +296,7 @@ export default function ScannerScreen() {
         const res = await sendLiveBarcodeScan(nextCode, {
           autoDiscoverLan: true,
           requireActivePos: true,
+          ...(selectedTerminalRef.current ? { terminalId: selectedTerminalRef.current } : {}),
         });
         if (res.productName) {
           setLastScanned(prev => ({
@@ -289,14 +307,17 @@ export default function ScannerScreen() {
         }
         if (!res.ok) {
           flashReticle('error');
+          playScanFeedbackSound('error');
           triggerHaptic('error');
           showMobileToast({ message: res.message, tone: 'danger' });
         } else if (res.found === false) {
           flashReticle('ghost');
+          playScanFeedbackSound('warning');
           triggerHaptic('warning');
           showMobileToast({ message: res.message, tone: 'warning' });
         } else {
           flashReticle('success');
+          playScanFeedbackSound('success');
           triggerHaptic('success');
           showMobileToast({ message: res.message, tone: 'success', durationMs: 1800 });
         }
@@ -317,9 +338,10 @@ export default function ScannerScreen() {
             !i.isSynced &&
             !i.deadLetterReason &&
             i.barcode === canonicalBarcode &&
-            (i.sessionId ?? null) === activeSessionIdVal
+            (i.sessionId ?? null) === activeSessionIdVal &&
+            (i.location ?? 'shop') === effectiveLocation
         )?.id,
-    [activeSessionIdVal]
+    [activeSessionIdVal, effectiveLocation]
   );
 
   const processBarcode = useCallback(
@@ -472,15 +494,18 @@ export default function ScannerScreen() {
       });
 
       flashReticle(catalogProd ? 'success' : 'ghost');
+      playScanFeedbackSound(catalogProd ? 'success' : 'warning');
       triggerHaptic(catalogProd ? 'success' : 'warning');
-      const qtyLabel = resolved?.isScale ? `${addedQty} كغ` : `+${addedQty}`;
-      showMobileToast({
-        message: catalogProd
-          ? `تم تسجيل: ${prodName} (${qtyLabel})`
-          : `صنف غير معرّف (${cleanBarcode}) — أضيف (${qtyLabel})`,
-        tone: catalogProd ? 'success' : 'warning',
-        durationMs: 2000,
-      });
+      // Silence repetitive success toasts during rapid continuous accumulate scanning;
+      // HUD card + green reticle flash + audio/haptic confirm found items immediately.
+      if (!catalogProd) {
+        const qtyLabel = resolved?.isScale ? `${addedQty} كغ` : `+${addedQty}`;
+        showMobileToast({
+          message: `صنف غير معرّف (${cleanBarcode}) — أضيف (${qtyLabel})`,
+          tone: 'warning',
+          durationMs: 2200,
+        });
+      }
     },
     [
       activeSession?.id,
@@ -513,9 +538,11 @@ export default function ScannerScreen() {
       lastAnyTimeRef.current = now;
       lastBarcodeRef.current = cleanBarcode;
       lastSameTimeRef.current = now;
+      recordCameraActivity();
 
       void processBarcode(cleanBarcode).catch(() => {
         flashReticle('error');
+        playScanFeedbackSound('error');
       });
     },
     [
@@ -525,9 +552,52 @@ export default function ScannerScreen() {
       ghostCameraPreviewMode,
       isCatalogHydrated,
       processBarcode,
+      recordCameraActivity,
       scanPaused,
     ]
   );
+
+  const handleHardwareWedgeScan = useCallback(
+    (code: string) => {
+      if (anySheetOpen || ghostCameraPreviewMode || showOnboarding) return;
+      const clean = code.trim();
+      if (!clean) return;
+      if (!isCatalogHydrated && !isPairingQrString(clean)) return;
+      recordCameraActivity();
+      void processBarcode(clean).catch(() => {
+        flashReticle('error');
+        playScanFeedbackSound('error');
+      });
+    },
+    [
+      anySheetOpen,
+      flashReticle,
+      ghostCameraPreviewMode,
+      isCatalogHydrated,
+      processBarcode,
+      recordCameraActivity,
+      showOnboarding,
+    ]
+  );
+
+  const handleOpenHudQtyEdit = () => {
+    if (!activeHudItem) return;
+    setHudQtyEditText(String(activeHudItem.quantity));
+    setHudQtyEditOpen(true);
+  };
+
+  const handleConfirmHudQtyEdit = () => {
+    if (!activeHudItem) return;
+    const parsed = parseManualQuantity(hudQtyEditText, activeHudItem.quantity);
+    if (parsed === null || parsed < 0) {
+      showMobileToast({ message: 'أدخل رقماً صحيحاً أو عشرياً موجباً.', tone: 'danger' });
+      return;
+    }
+    setQuantityExact(activeHudItem.id, parsed);
+    playScanFeedbackSound('success');
+    triggerHaptic('success');
+    setHudQtyEditOpen(false);
+  };
 
   const confirmPromptQty = () => {
     if (!promptTarget) return;
@@ -848,8 +918,17 @@ export default function ScannerScreen() {
         onSyncNow={() => void handleSyncNow()}
         onOpenSettings={() => router.push('/settings')}
         livePosTerminals={livePosTerminals}
+        selectedTerminalId={selectedTerminalId}
+        onSelectTerminal={setSelectedTerminalId}
         isCheckingPosTerminals={isCheckingPosTerminals}
         onRefreshPosTerminals={() => void refreshLivePosTerminals()}
+        scanSoundEnabled={scanSoundEnabled}
+        onToggleScanSound={() => setScanSoundEnabled(!scanSoundEnabled)}
+      />
+
+      <HardwareScannerWedge
+        enabled={isScreenFocused && !anySheetOpen && !ghostCameraPreviewMode && !showOnboarding}
+        onScan={handleHardwareWedgeScan}
       />
 
       <ScannerViewfinder
@@ -863,6 +942,8 @@ export default function ScannerScreen() {
         onToggleTorch={() => setTorchEnabled(prev => !prev)}
         scanPaused={scanPaused}
         onTogglePause={() => setScanPaused(prev => !prev)}
+        isThermalStandby={isThermalStandby}
+        onWakeCamera={wakeCamera}
         reticleFlash={reticleFlash}
         onBarcodeScanned={handleBarCodeScanned}
         onRequestPermission={() => void requestCameraPermission()}
@@ -878,6 +959,7 @@ export default function ScannerScreen() {
             scanMode={scanMode}
             hasUndo={Boolean(lastUndoSnapshot)}
             onAdjustDelta={handleHudDelta}
+            onPressQuantity={handleOpenHudQtyEdit}
             onUndo={handleHudUndo}
             onOpenGhostCapture={openGhostSheetForBarcode}
             onOpenManual={() => setShowManualSheet(true)}
@@ -954,6 +1036,41 @@ export default function ScannerScreen() {
         }}
         onSave={handleSaveGhostItem}
       />
+      <BottomSheet
+        visible={hudQtyEditOpen}
+        onClose={() => setHudQtyEditOpen(false)}
+        title="تعديل الكمية مباشرة"
+        subtitle={lastScanned?.name || activeHudItem?.barcode || ''}
+        footer={
+          <View style={[styles.qtyEditFooter, { flexDirection: RTL_ROW }]}>
+            <AppButton
+              label="إلغاء"
+              variant="secondary"
+              onPress={() => setHudQtyEditOpen(false)}
+              style={styles.flexOne}
+            />
+            <AppButton
+              label="حفظ الكمية"
+              icon="check"
+              variant="primary"
+              onPress={handleConfirmHudQtyEdit}
+              style={styles.flexTwo}
+            />
+          </View>
+        }
+      >
+        <AppInput
+          label="الكمية الإجمالية الجديدة"
+          value={hudQtyEditText}
+          onChangeText={setHudQtyEditText}
+          keyboardType="decimal-pad"
+          ltr
+          mono
+          autoFocus
+          selectTextOnFocus
+          placeholder="0"
+        />
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -961,5 +1078,14 @@ export default function ScannerScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  qtyEditFooter: {
+    gap: 10,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  flexTwo: {
+    flex: 2,
   },
 });

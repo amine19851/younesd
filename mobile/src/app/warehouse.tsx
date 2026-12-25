@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Camera } from 'expo-camera';
+import { HardwareScannerWedge } from '@/components/scanner/HardwareScannerWedge';
 import { ProductEditRequestSheet } from '@/components/warehouse/ProductEditRequestSheet';
 import { WarehouseCameraModal } from '@/components/warehouse/WarehouseCameraModal';
 import { WarehouseLookupTab } from '@/components/warehouse/WarehouseLookupTab';
@@ -37,6 +38,7 @@ import { showMobileToast, useOutboxUiStore } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { AppButton, AppText, SegmentedControl, StatusBadge } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { playScanFeedbackSound } from '@/utils/scanSound';
 import { parseManualQuantity } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 import {
@@ -67,7 +69,7 @@ export default function WarehouseScreen() {
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [torchEnabled, setTorchEnabled] = useState(false);
   const resetTorch = useCallback(() => setTorchEnabled(false), []);
-  const { cameraActive } = useActiveCamera({
+  const { cameraActive, isScreenFocused } = useActiveCamera({
     enabled: cameraModalOpen,
     keepAwakeTag: 'younespos-warehouse-ops',
     onDeactivate: resetTorch,
@@ -247,11 +249,13 @@ export default function WarehouseScreen() {
     if (res.ok) {
       setSelectedProduct(res.product);
       setUnknownScannedCode(null);
+      playScanFeedbackSound('success');
       triggerHaptic('success');
     } else {
       setSelectedProduct(null);
       setUnknownScannedCode(rawCode.trim());
       setLookupQuery(rawCode.trim());
+      playScanFeedbackSound('warning');
       triggerHaptic('warning');
     }
   };
@@ -332,6 +336,7 @@ export default function WarehouseScreen() {
       { allowPriceScale: false }
     );
     if (!res.ok) {
+      playScanFeedbackSound('warning');
       triggerHaptic('warning');
       showMobileToast({ tone: 'warning', message: res.message });
       return false;
@@ -388,6 +393,7 @@ export default function WarehouseScreen() {
     setRecvQtyInput('1');
     setRecvBatchInput('');
     setRecvExpiryInput('');
+    playScanFeedbackSound('success');
     triggerHaptic('success');
     showMobileToast({
       tone: 'success',
@@ -749,6 +755,11 @@ export default function WarehouseScreen() {
           onRefresh={() => void handleRefreshExpiring()}
         />
       ) : null}
+
+      <HardwareScannerWedge
+        enabled={isScreenFocused && cameraModalOpen && !editModalOpen}
+        onScan={handleCameraBarcodeScanned}
+      />
 
       <WarehouseCameraModal
         visible={cameraModalOpen}
