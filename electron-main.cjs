@@ -10,7 +10,10 @@ const {
   getOrCreateDesktopJwtSecret,
   getOrCreateDesktopAuditChainKey,
 } = require('./electron-secret-helper.cjs');
-const { assertAdminIpcSession } = require('./electron-ipc-auth-helper.cjs');
+const {
+  assertAdminIpcSession,
+  readSessionCookieFromEvent,
+} = require('./electron-ipc-auth-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
@@ -872,6 +875,262 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
           fs.unlinkSync(decryptedTempPath);
         } catch {
           /* ignore */
+        }
+      }
+    }
+  });
+
+  ipcMain.handle('database:golive-reset', async (event, payload = {}) => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    const adminSession = await requireAdminIpcSession(event, 'database:golive-reset');
+
+    const mode = typeof payload?.mode === 'string' ? payload.mode.trim() : '';
+    const allowedModes = new Set(['operational_reset', 'clean_slate_keep_setup', 'factory_wipe']);
+    if (!allowedModes.has(mode)) {
+      throw new Error('INVALID_RESET_MODE: وضع التصفير المحدد غير صالح');
+    }
+
+    const confirmationPhrase =
+      typeof payload?.confirmationPhrase === 'string' ? payload.confirmationPhrase.trim() : '';
+    if (confirmationPhrase !== 'تأكيد الانطلاق') {
+      throw new Error('INVALID_CONFIRMATION_PHRASE: عبارة التأكيد غير مطابقة');
+    }
+
+    const pin = typeof payload?.pin === 'string' ? payload.pin.trim() : '';
+    if (!pin) {
+      throw new Error('PIN_REQUIRED: يجب إدخال الرمز السري (PIN) للمدير');
+    }
+
+    // 1. Verify Admin PIN + lock state + open shifts against live backend BEFORE stopping it
+    const cookieValue = await readSessionCookieFromEvent(event, BACKEND_PORT);
+    if (!cookieValue) {
+      throw new Error('IPC_ADMIN_SESSION_REQUIRED: جلسة المدير غير صالحة');
+    }
+
+    const verifyPinRes = await new Promise((resolve, reject) => {
+      const bodyStr = JSON.stringify({ pin });
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: BACKEND_PORT,
+          path: '/api/system/golive-reset/verify-pin',
+          method: 'POST',
+          headers: {
+            Cookie: `session_token=${cookieValue}`,
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(bodyStr),
+            Accept: 'application/json',
+          },
+          timeout: 8000,
+        },
+        res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            let parsed = null;
+            try {
+              parsed = raw ? JSON.parse(raw) : null;
+            } catch {
+              parsed = null;
+            }
+            resolve({ status: res.statusCode || 0, body: parsed });
+          });
+        }
+      );
+      req.on('timeout', () => req.destroy(new Error('انتهت مهلة التحقق من الرمز السري للمدير')));
+      req.on('error', err => reject(err));
+      req.write(bodyStr);
+      req.end();
+    });
+
+    if (verifyPinRes.status !== 200 || !verifyPinRes.body?.verified) {
+      appendDesktopSecurityEvent('golive_reset_pin_rejected', {
+        mode,
+        status: verifyPinRes.status,
+        code: verifyPinRes.body?.code || 'PIN_VERIFY_FAILED',
+      });
+      throw new Error(
+        verifyPinRes.body?.error || 'فشل التحقق من الرمز السري للمدير أو أن التصفير مقفل'
+      );
+    }
+
+    const { nodeExecutable, serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+    const helperScript = path.join(resolvedServerDir, 'scripts', 'run-golive-reset.js');
+    const serverDir = path.join(__dirname, 'server');
+    const userDataDir = path.join(app.getPath('userData'), 'data');
+    const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+    const targetDb = path.join(dbDir, 'database.sqlite');
+    const backupsDir = path.join(dbDir, 'backups');
+    const targetUploadsRoot =
+      app.isPackaged || dbDir !== serverDir
+        ? path.join(dbDir, 'uploads')
+        : path.join(__dirname, 'public', 'uploads');
+
+    const stagingDbPath = path.join(
+      os.tmpdir(),
+      `superpos-golive-staging-${Date.now()}-${process.pid}.sqlite`
+    );
+
+    const helperEnv = { ...process.env };
+    if (app.isPackaged) {
+      const secretOpts =
+        safeStorage && typeof safeStorage.isEncryptionAvailable === 'function'
+          ? { safeStorage }
+          : undefined;
+      helperEnv.AUDIT_CHAIN_KEY = getOrCreateDesktopAuditChainKey(
+        app.getPath('userData'),
+        secretOpts
+      );
+    }
+
+    const runGoLiveHelper = helperPayload => {
+      try {
+        const stdout = execFileSync(nodeExecutable, [helperScript], {
+          input: JSON.stringify(helperPayload),
+          env: helperEnv,
+          encoding: 'utf8',
+          timeout: 60000,
+        });
+        const lines = String(stdout || '')
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean);
+        return JSON.parse(lines[lines.length - 1] || '{}');
+      } catch (err) {
+        const stderrText = err?.stderr ? String(err.stderr).trim() : '';
+        try {
+          const parsedErr = JSON.parse(stderrText.split(/\r?\n/).filter(Boolean).pop() || '{}');
+          if (parsedErr?.error) {
+            throw new Error(
+              parsedErr.code ? `${parsedErr.code}: ${parsedErr.error}` : parsedErr.error
+            );
+          }
+        } catch (nested) {
+          if (nested && nested.message && nested !== err && !stderrText.startsWith('{')) {
+            /* fall through */
+          } else if (nested && nested.message) {
+            throw nested;
+          }
+        }
+        throw new Error(
+          `تعذر تجهيز قاعدة البيانات النظيفة: ${err && err.message ? err.message : String(err)}`
+        );
+      }
+    };
+
+    // 2. Gracefully stop backend so backup + fresh DB build + swap are 100% atomic with zero writers
+    await stopBackendGracefully();
+
+    let prepareResult = null;
+    let safetyBackup = null;
+    let swapped = false;
+    try {
+      prepareResult = runGoLiveHelper({
+        action: 'prepare',
+        sourceDbPath: targetDb,
+        stagingDbPath,
+        backupsDir,
+        uploadsDir: targetUploadsRoot,
+        mode,
+        options: payload.options || {},
+        actor: adminSession.fullName || 'admin',
+        actorId: adminSession.id ?? null,
+      });
+
+      if (!prepareResult || !prepareResult.ok) {
+        throw new Error(prepareResult?.error || 'فشل إنشاء قاعدة البيانات النظيفة');
+      }
+
+      // 3. Create pre-swap rollback snapshot & atomically replace live DB
+      safetyBackup = createPreRestoreSafetySnapshot(targetDb, dbDir);
+      try {
+        fs.copyFileSync(stagingDbPath, targetDb);
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+          } catch {
+            /* ignore */
+          }
+        }
+        verifySqliteFileWithNode(targetDb, { checkForeignKeys: true });
+        swapped = true;
+      } catch (swapErr) {
+        restorePreRestoreSafetySnapshot(safetyBackup, targetDb);
+        throw swapErr;
+      }
+
+      // 4. Clean up uploads (and optional old test backups in factory_wipe mode)
+      let cleanupResult = null;
+      try {
+        cleanupResult = runGoLiveHelper({
+          action: 'post-swap-cleanup',
+          uploadsDir: targetUploadsRoot,
+          backupsDir,
+          keepBackupPath: prepareResult.backupPath,
+          mode,
+          keepProducts: mode === 'operational_reset' && payload?.options?.keepProducts !== false,
+          keptImageNames: prepareResult.keptImageNames || [],
+          deleteOldBackups: Boolean(payload?.options?.deleteOldBackups),
+        });
+      } catch {
+        /* non-fatal post-swap media cleanup */
+      }
+
+      // 5. Restart backend on the fresh DB and clear cached renderer storage
+      startBackend();
+      const ready = await waitForServer(BACKEND_PORT, 120, { shouldAbort: hasBackendExited });
+      if (!ready) {
+        throw new Error('تعذر إعادة تشغيل الخادم بعد التصفير');
+      }
+
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.webContents?.session &&
+        typeof mainWindow.webContents.session.clearStorageData === 'function'
+      ) {
+        try {
+          await mainWindow.webContents.session.clearStorageData({
+            storages: ['serviceworkers', 'cachestorage'],
+          });
+        } catch {
+          /* non-fatal */
+        }
+      }
+
+      appendDesktopSecurityEvent('database_golive_reset', {
+        mode,
+        dbEpoch: prepareResult.dbEpoch,
+        backupFileName: prepareResult.backupFileName,
+      });
+
+      return {
+        success: true,
+        mode,
+        dbEpoch: prepareResult.dbEpoch,
+        preResetBackupPath: prepareResult.backupPath,
+        preResetBackupFile: prepareResult.backupFileName,
+        preservedCounts: prepareResult.preservedCounts,
+        cleanup: cleanupResult,
+      };
+    } catch (err) {
+      if (!swapped) {
+        // Ensure backend comes back up cleanly if reset failed before swap
+        try {
+          startBackend();
+          await waitForServer(BACKEND_PORT, 80, { shouldAbort: hasBackendExited });
+        } catch {
+          /* best effort recovery */
+        }
+      }
+      throw err;
+    } finally {
+      for (const suffix of ['', '-wal', '-shm']) {
+        try {
+          if (fs.existsSync(stagingDbPath + suffix)) fs.unlinkSync(stagingDbPath + suffix);
+        } catch {
+          /* ignore staging cleanup */
         }
       }
     }

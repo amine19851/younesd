@@ -1522,3 +1522,32 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Unblocks a clean, fast, fully visible, and smoke-verified Windows `.exe` installer for shop deployment with zero regression to financial invariants or mobile field testing.
+
+---
+
+## ADR-GOLIVE-RESET-01 — Atomic Fresh-DB Go-Live & Factory Reset with `db_epoch` Guard and Production Lock (`GL-W1`..`GL-W2`)
+
+- **Date:** `2026-12-25`
+- **Status:** `Accepted (Owner approved golive_factory_reset_master_study.md with recommended Option A across all 3 decisions)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (recorded prior to adding atomic database replacement IPC, Go-Live Reset engine, and `db_epoch` multi-terminal outbox protection).
+- **Scope:**
+  - `GL-W1`: `server/services/goLiveResetService.js`, `server/scripts/run-golive-reset.js`, `server/routes/systemRoutes.js`, `server/index.js`, `server/services/auditLog.service.js`, `electron-main.cjs`, `preload.js`, `electron-builder.yml`, `src/db/wipeClientState.ts`, `src/App.tsx`, `src/hooks/useRealtimeSync.ts`, `src/api/client.ts`.
+  - `GL-W2`: `src/modules/Settings/components/GoLiveResetSection.tsx`, `src/modules/Settings/pages/BackupSettings.tsx`, unit/UI tests, and rebuilt Windows `.exe`.
+
+### Context
+
+1. While fresh installs of `SuperPOS-Setup-1.1.1.exe` start with a clean SQLite database, shop deployments routinely undergo days of training/testing (test sales, shifts, returns, OCR uploads, mobile pairing) prior to actual Go-Live.
+2. Direct `DELETE FROM ...` statements against the live SQLite database are incompatible with the append-only `audit_log` triggers (`0050_audit_log.sql`) and ledger immutability rules, and leave orphaned `uploads/`, fragmented pages, and stale client `Dexie` / `Outbox` queues that can replay test sales into the clean production database.
+3. `mobile/` remains frozen; clearing `mobile_devices` automatically revokes test-phase mobile tokens via existing `v1.3.3` auth guards.
+
+### Decision
+
+1. **Build-Fresh-DB & Atomic Swap Architecture:** Build a brand-new SQLite database in staging via `runMigrations()`, carry over only explicitly selected setup/catalog tables per chosen mode (`operational_reset`, `clean_slate_keep_setup`, `factory_wipe`), sign Genesis row `#1` (`SYSTEM_GOLIVE_RESET`) in `audit_log` with `AUDIT_CHAIN_KEY`, verify `integrity_check` + `foreign_key_check` + `verifyChain()`, always create a verified pre-reset safety backup (`pre-golive-reset-*.db` + companions) first, and atomically swap with rollback on failure.
+2. **Three Owner-Approved Modes & Backup Safety:** Support all 3 modes (defaulting to `operational_reset`); always preserve the fresh pre-reset safety backup, with an opt-in unchecked option in `factory_wipe` to prune older test backups.
+3. **Five-Gate Security & Production Lock:** Restrict to active `admin` owner session + Admin PIN re-verification + zero open shifts + literal Arabic confirmation phrase (`تأكيد الانطلاق`) + 5-second cooldown; provide both manual permanent lock (`golive_reset_locked`) and automatic lock once active sales exist across `> 7` distinct calendar days.
+4. **Multi-Terminal `db_epoch` Guard:** Persist a fresh UUID `system_db_epoch` in `settings`, expose it on authorized/loopback `/api/health` responses, and wipe all 16 Dexie tables (including `outbox` & `heldCarts`) + operational `localStorage` keys immediately on any client detecting an epoch mismatch before `flushOutbox()` can fire.
+5. **Packaging Hygiene:** Exclude `!server/seed.js` from `electron-builder.yml`.
+
+### Consequences
+
+- Enables one-click, auditable, reversible Go-Live transitions in the shop with zero risk of corrupting the sealed audit chain, replaying stale test sales from offline queues, or accidentally wiping a live production shop after launch.

@@ -151,5 +151,6 @@ async function assertAdminIpcSession(
 
 module.exports = {
   extractRoleName,
+  readSessionCookieFromEvent,
   assertAdminIpcSession,
 };

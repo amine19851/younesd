@@ -205,12 +205,19 @@ function buildHealthPayload(req) {
   } catch {
     ledger = 'unknown';
   }
+  let dbEpoch = null;
+  try {
+    dbEpoch = require('./services/goLiveResetService').getOrCreateDbEpoch(db);
+  } catch {
+    dbEpoch = null;
+  }
   return {
     status: 'ok',
     time: Date.now(),
     ...(serverTime ? { serverTime } : {}),
     ledger,
     version: process.env.APP_VERSION || rootPkg.version || '1.1.0',
+    ...(dbEpoch ? { dbEpoch } : {}),
   };
 }
 
@@ -336,6 +343,7 @@ const { db } = require('./db');
   db.transaction(() => {
     for (const s of defaults) stmt.run(s.key, s.value);
   })();
+  require('./services/goLiveResetService').getOrCreateDbEpoch(db);
 }
 
 console.log('✅ Database Engine & Backup System Ready.');

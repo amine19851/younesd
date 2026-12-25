@@ -683,13 +683,72 @@ export type PreUpdateCheckResponse = {
   serverReadyForUpdate: boolean;
 };
 
+export type GoLiveResetMode = 'operational_reset' | 'clean_slate_keep_setup' | 'factory_wipe';
+
+export interface GoLiveResetStatusResponse {
+  success: boolean;
+  counts: {
+    salesCount: number;
+    documentsCount: number;
+    ledgerCount: number;
+    shiftsCount: number;
+    openShiftsCount: number;
+    productsCount: number;
+    customersCount: number;
+    suppliersCount: number;
+    mobileDevicesCount: number;
+    expensesCount: number;
+    supplierInvoicesCount: number;
+    purchaseOrdersCount: number;
+  };
+  distinctSaleDays: number;
+  autoLockThresholdDays: number;
+  manualLocked: boolean;
+  autoLocked: boolean;
+  isLocked: boolean;
+  lockReason: 'manual' | 'auto_production_days' | null;
+  lockedAt: string | null;
+  lockedBy: string | null;
+  dbEpoch: string | null;
+  confirmationPhrase: string;
+}
+
 export const SystemAPI = {
   health: (options?: ApiFetchOptions) =>
-    apiFetch<{ ok?: boolean; serverTime?: string }>('/api/health', {
+    apiFetch<{ ok?: boolean; status?: string; serverTime?: string; dbEpoch?: string }>(
+      '/api/health',
+      {
+        retries: 0,
+        timeoutMs: 2000,
+        skipAuthLogout: true,
+        ...options,
+      }
+    ),
+  getGoLiveResetStatus: () =>
+    apiFetch<GoLiveResetStatusResponse>('/api/system/golive-reset/status', {
       retries: 0,
-      timeoutMs: 2000,
-      skipAuthLogout: true,
-      ...options,
+      timeoutMs: 10000,
+    }),
+  verifyGoLiveResetPin: (pin: string) =>
+    apiFetch<{
+      success: boolean;
+      verified: boolean;
+      actor?: { id: number; fullName: string; role: string };
+      dbEpoch?: string | null;
+      error?: string;
+      code?: string;
+    }>('/api/system/golive-reset/verify-pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+      retries: 0,
+      timeoutMs: 10000,
+    }),
+  lockGoLiveReset: (pin: string) =>
+    apiFetch<GoLiveResetStatusResponse>('/api/system/golive-reset/lock', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+      retries: 0,
+      timeoutMs: 10000,
     }),
   getBackupStatus: () =>
     apiFetch<BackupStatus>('/api/system/backup-status', { retries: 0, timeoutMs: 5000 }),

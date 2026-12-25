@@ -25,6 +25,7 @@ files:
   - '!server/logs/**'
   - '!server/coverage/**'
   - '!server/.vitest-cache/**'
+  - '!server/seed.js'
   - 'electron-main.cjs'
   - 'preload.js'
   - 'electron-db-helper.cjs'

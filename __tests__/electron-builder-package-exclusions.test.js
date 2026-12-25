@@ -32,6 +32,7 @@ describe('electron-builder package payload exclusions', () => {
       '!server/logs/**',
       '!server/coverage/**',
       '!server/.vitest-cache/**',
+      '!server/seed.js',
     ];
 
     for (const exclusion of exclusions) {
