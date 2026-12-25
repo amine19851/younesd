@@ -82,15 +82,18 @@ function appendAudit(db, entry) {
 
   const payloadJson = stablePayload(entry.payload);
   const prevHash = lastHash(db);
-  const hash = computeKeyedHash({
-    prevHash,
-    at,
-    actorId,
-    action,
-    entity: entry.entity,
-    entityId: entry.entityId,
-    payloadJson,
-  });
+  const hash = computeKeyedHash(
+    {
+      prevHash,
+      at,
+      actorId,
+      action,
+      entity: entry.entity,
+      entityId: entry.entityId,
+      payloadJson,
+    },
+    entry.chainKey || AUDIT_CHAIN_KEY
+  );
 
   const info = db
     .prepare(

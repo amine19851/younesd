@@ -10,6 +10,8 @@ import { parseSettings } from '../modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from '../db/reconcile';
 import { db } from '../db/database';
 import { flushOutbox } from '../db/outbox';
+import { reconcileServerDbEpoch } from '../db/wipeClientState';
+import { syncEngine } from '../core/sync/syncEngine';
 import {
   getApiBase,
   getApiToken,
@@ -306,9 +308,18 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const requestOpts: ApiFetchOptions = { headers, retries: 0, skipAuthLogout: true };
 
         if (lastSyncCursor) {
+          const hCheck = await safeOptionalRequest(SystemAPI.health(requestOpts));
+          const epochOutcome = await reconcileServerDbEpoch(hCheck?.dbEpoch, {
+            onBeforeWipe: () => syncEngine.stop(),
+          });
+          if (epochOutcome === 'reset') return;
           await runDeltaSyncCatchup(headers);
         } else {
           const hData = await safeOptionalRequest(SystemAPI.health(requestOpts));
+          const epochOutcome = await reconcileServerDbEpoch(hData?.dbEpoch, {
+            onBeforeWipe: () => syncEngine.stop(),
+          });
+          if (epochOutcome === 'reset') return;
           lastSyncCursor =
             hData?.serverTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
         }
@@ -367,13 +378,23 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       }
     });
 
-    // Reconnection Self-Healing + Outbox Flush
+    // Reconnection Self-Healing + Outbox Flush (verify dbEpoch BEFORE flushing outbox!)
     socket.io.on('reconnect', async () => {
       try {
-        void flushOutbox();
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
         const requestOpts: ApiFetchOptions = { headers, retries: 0, skipAuthLogout: true };
+
+        const preFlushHealth = await safeOptionalRequest(SystemAPI.health(requestOpts));
+        const epochOutcome = await reconcileServerDbEpoch(preFlushHealth?.dbEpoch, {
+          onBeforeWipe: () => syncEngine.stop(),
+        });
+        if (epochOutcome === 'reset') {
+          toast('تمت إعادة تهيئة قاعدة البيانات — يرجى تسجيل الدخول من جديد', { icon: '🔄' });
+          return;
+        }
+
+        void flushOutbox();
 
         const refreshedSettings = await safeOptionalRequest(SettingsAPI.getAll(requestOpts));
         if (refreshedSettings?.success && refreshedSettings?.settings) {

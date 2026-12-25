@@ -41,6 +41,11 @@ const {
 } = require('../services/negativeStockPolicyService');
 const { backupsDir, dbDir } = require('../config/paths');
 const { readRecentServerErrors } = require('../utils/errorLogger');
+const {
+  getGoLiveResetStatus,
+  verifyAdminResetPin,
+  lockGoLiveReset,
+} = require('../services/goLiveResetService');
 
 let _io = null;
 const setIo = instance => {
@@ -1380,6 +1385,85 @@ router.get('/system/logs/export', requireRole('admin'), (req, res) => {
     });
   } catch (error) {
     sendInternalError(res, error, 'GET /system/logs/export', { includeSuccessFalse: true });
+  }
+});
+
+router.get('/system/golive-reset/status', requireRole('admin'), (req, res) => {
+  try {
+    const status = getGoLiveResetStatus(db);
+    res.json({ success: true, ...status });
+  } catch (error) {
+    sendInternalError(res, error, 'GET /system/golive-reset/status', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
+router.post('/system/golive-reset/verify-pin', requireRole('admin'), async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
+    const verification = await verifyAdminResetPin(db, userId, pin);
+    if (!verification.ok) {
+      return res.status(verification.status || 401).json({
+        success: false,
+        code: verification.code,
+        error: verification.error,
+      });
+    }
+    const status = getGoLiveResetStatus(db);
+    if (status.counts.openShiftsCount > 0) {
+      return res.status(409).json({
+        success: false,
+        code: 'OPEN_SHIFT_EXISTS',
+        error: 'توجد وردية مفتوحة حالياً — يجب إغلاق الوردية قبل متابعة التصفير.',
+      });
+    }
+    if (status.isLocked) {
+      return res.status(403).json({
+        success: false,
+        code: 'GOLIVE_RESET_LOCKED',
+        error:
+          status.lockReason === 'auto_production_days'
+            ? `أداة التصفير مقفلة تلقائياً لوجود مبيعات عبر ${status.distinctSaleDays} أيام مختلفة.`
+            : 'أداة التصفير مقفلة نهائياً بعد انطلاق المحل.',
+      });
+    }
+    return res.json({
+      success: true,
+      verified: true,
+      actor: verification.actor,
+      dbEpoch: status.dbEpoch,
+    });
+  } catch (error) {
+    sendInternalError(res, error, 'POST /system/golive-reset/verify-pin', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
+router.post('/system/golive-reset/lock', requireRole('admin'), async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
+    const verification = await verifyAdminResetPin(db, userId, pin);
+    if (!verification.ok) {
+      return res.status(verification.status || 401).json({
+        success: false,
+        code: verification.code,
+        error: verification.error,
+      });
+    }
+    const updated = lockGoLiveReset(db, {
+      actor: verification.actor.fullName || req.user?.username || 'admin',
+      actorId: verification.actor.id,
+      ip: req.ip,
+    });
+    return res.json({ success: true, ...updated });
+  } catch (error) {
+    sendInternalError(res, error, 'POST /system/golive-reset/lock', {
+      includeSuccessFalse: true,
+    });
   }
 });
 

@@ -9,7 +9,7 @@ import { ErrorBoundary } from './core/errors/ErrorBoundary';
 import { ModuleErrorBoundary } from './core/errors/ModuleErrorBoundary';
 import { POSErrorBoundary } from './modules/Sales/POS/components/POSErrorBoundary';
 import toast from 'react-hot-toast';
-import { CustomersAPI, ProductsAPI, getApiBase, apiFetch } from './api/client';
+import { CustomersAPI, ProductsAPI, SystemAPI, getApiBase, apiFetch } from './api/client';
 
 // استيراد المكونات الأساسية (التي يجب تحميلها فوراً)
 import PinLogin from './components/PinLogin';
@@ -47,6 +47,7 @@ import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
 import { db } from './db/database';
 import { syncEngine } from './core/sync/syncEngine';
 import { migrateLegacyQueue, resumeBlockedItems } from './db/outbox';
+import { reconcileServerDbEpoch } from './db/wipeClientState';
 
 // Suppress Recharts ResizeObserver / dimension warnings that spam the console
 const originalWarn = console.warn;
@@ -327,13 +328,32 @@ function App() {
   // تشغيل المزامنة اللحظية
   useRealtimeSync(effectiveIp, !!user && !user.mustChangeCredentials);
 
-  // تشغيل محرك المزامنة الخلفي
+  // تشغيل محرك المزامنة الخلفي بعد التحقق من تطابق جيل قاعدة البيانات (dbEpoch)
   useEffect(() => {
     if (!user || user.mustChangeCredentials) return;
 
-    void resumeBlockedItems();
-    syncEngine.start(10000); // كل 10 ثواني
-    return () => syncEngine.stop();
+    let cancelled = false;
+    const bootSync = async () => {
+      try {
+        const health = await SystemAPI.health({ retries: 0, timeoutMs: 2500 }).catch(() => null);
+        if (cancelled) return;
+        const epochOutcome = await reconcileServerDbEpoch(health?.dbEpoch, {
+          onBeforeWipe: () => syncEngine.stop(),
+        });
+        if (cancelled || epochOutcome === 'reset') return;
+      } catch {
+        /* offline boot proceeds normally */
+      }
+      if (cancelled) return;
+      void resumeBlockedItems();
+      syncEngine.start(10000); // كل 10 ثواني
+    };
+
+    void bootSync();
+    return () => {
+      cancelled = true;
+      syncEngine.stop();
+    };
   }, [user]);
 
   // تشغيل ترحيل البيانات مرة واحدة، ثم تحميل البيانات من القاعدة
