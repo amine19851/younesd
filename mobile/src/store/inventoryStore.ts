@@ -59,7 +59,8 @@ export interface GhostItemRecord {
   countedQuantity?: number;
   imageBase64?: string;
   notes?: string;
-  status: 'pending' | 'synced' | 'resolved';
+  status: 'pending' | 'synced' | 'resolved' | 'failed';
+  deadLetterReason?: string;
   createdAt: number;
 }
 
@@ -221,6 +222,7 @@ interface InventoryState {
     notes?: string;
   }) => GhostItemRecord;
   markGhostItemsSynced: (ids: string[]) => void;
+  markGhostItemFailed: (id: string, reason?: string) => void;
   updateQuantity: (id: string, newQuantity: number) => void;
   setQuantityExact: (id: string, newQuantity: number) => void;
   removeItem: (id: string) => void;
@@ -229,6 +231,7 @@ interface InventoryState {
   markItemDeadLetter: (id: string, reason: string) => void;
   retryDeadLetterItem: (id: string) => void;
   clearSyncedItems: () => void;
+  resetAllLocalInventoryState: () => void;
   hydrateFromSqlite: () => Promise<void>;
 }
 
@@ -473,10 +476,22 @@ export const useInventoryStore = create<InventoryState>()(
           const idSet = new Set(ids);
           const nextGhosts = state.ghostItems.map(g => {
             if (!idSet.has(g.id)) return g;
-            const { imageBase64: _cleared, ...rest } = g;
+            const { imageBase64: _cleared, deadLetterReason: _clearedReason, ...rest } = g;
             return { ...rest, status: 'synced' as const };
           });
           void markGhostItemsSyncedSqlite(ids).catch(() => {});
+          return { ghostItems: nextGhosts };
+        }),
+
+      markGhostItemFailed: (id, reason) =>
+        set(state => {
+          const cleanReason = reason?.trim() || 'فشل رفع الصنف المجهول بعد استنفاد المحاولات';
+          const nextGhosts = state.ghostItems.map(g =>
+            g.id === id ? { ...g, status: 'failed' as const, deadLetterReason: cleanReason } : g
+          );
+          const updated = nextGhosts.find(g => g.id === id);
+          if (updated) mirrorSingleGhostToSqlite(updated);
+          void markOutboxEventDeadLetter(id, cleanReason).catch(() => {});
           return { ghostItems: nextGhosts };
         }),
 
@@ -627,6 +642,15 @@ export const useInventoryStore = create<InventoryState>()(
           mirrorItemsToSqlite(nextItems);
           mirrorGhostItemsToSqlite(nextGhosts);
           return { scannedItems: nextItems, ghostItems: nextGhosts };
+        }),
+
+      resetAllLocalInventoryState: () =>
+        set({
+          scannedItems: [],
+          sessions: [],
+          activeSessionId: null,
+          ghostItems: [],
+          lastUndoSnapshot: null,
         }),
 
       hydrateFromSqlite: async () => {

@@ -57,16 +57,60 @@ function emitMobileCountsSocket(payload, eventName = 'mobile_counts_updated') {
   }
 }
 
+function productMatchesBarcode(product, rawBarcode) {
+  if (!product || !rawBarcode) return false;
+  const clean = String(rawBarcode).trim();
+  if (!clean) return false;
+  if (product.barcode && String(product.barcode).trim() === clean) return true;
+  if (product.wholesaleBarcode && String(product.wholesaleBarcode).trim() === clean) return true;
+  if (product.metadata) {
+    try {
+      const meta =
+        typeof product.metadata === 'string' ? JSON.parse(product.metadata) : product.metadata;
+      if (
+        Array.isArray(meta?.additionalBarcodes) &&
+        meta.additionalBarcodes.some(b => String(b || '').trim() === clean)
+      ) {
+        return true;
+      }
+      if (
+        Array.isArray(meta?.packTiers) &&
+        meta.packTiers.some(t => String(t?.barcode || '').trim() === clean)
+      ) {
+        return true;
+      }
+    } catch {
+      /* ignore malformed metadata */
+    }
+  }
+  return false;
+}
+
 function resolveProductForMobileEvent(dbInstance, { productId, barcode }) {
+  const cleanBarcode =
+    typeof barcode === 'string' && barcode.trim()
+      ? barcode.trim()
+      : barcode !== undefined && barcode !== null
+        ? String(barcode).trim()
+        : '';
+
   if (productId !== undefined && productId !== null && productId !== '') {
     const numId = Number(productId);
     if (Number.isInteger(numId) && numId > 0) {
-      const byId = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(numId);
-      if (byId) return byId;
+      const byId = dbInstance
+        .prepare("SELECT * FROM products WHERE id = ? AND (status IS NULL OR status != 'deleted')")
+        .get(numId);
+      if (byId) {
+        // Guard against post-Go-Live productId remapping collision: when both productId and barcode
+        // are provided, require barcode parity before trusting numeric ID alone.
+        if (!cleanBarcode || productMatchesBarcode(byId, cleanBarcode)) {
+          return byId;
+        }
+      }
     }
   }
-  if (barcode) {
-    return findProductByBarcode(dbInstance, barcode);
+  if (cleanBarcode) {
+    return findProductByBarcode(dbInstance, cleanBarcode);
   }
   return null;
 }
@@ -587,6 +631,46 @@ function processInventoryCountEvent(event, payload, eventCreatedAt) {
 
   if (hasColumn(db, 'pending_mobile_counts', 'baseline_stock')) {
     if (hasSessionCols) {
+      // Deduplicate rapid in-flight re-scans for the same free-count (session_id IS NULL)
+      // on the same device + barcode + location while still pending review.
+      const existingFreePending = db
+        .prepare(
+          `SELECT id FROM pending_mobile_counts
+            WHERE session_id IS NULL
+              AND device_id = ?
+              AND barcode = ?
+              AND COALESCE(location, 'shop') = ?
+              AND status = 'pending'
+            ORDER BY id DESC
+            LIMIT 1`
+        )
+        .get(event.device_id, canonicalBarcode, location);
+      if (existingFreePending) {
+        db.prepare(
+          `UPDATE pending_mobile_counts
+              SET event_id = ?,
+                  counted_quantity = ?,
+                  baseline_stock = ?,
+                  baseline_ledger_id = ?,
+                  scan_mode = ?,
+                  raw_barcode = ?,
+                  note = COALESCE(?, note),
+                  updated_at = ?
+            WHERE id = ? AND status = 'pending'`
+        ).run(
+          event.event_id,
+          finalCounted,
+          baselineStock,
+          baselineLedgerId,
+          scanMode,
+          rawBarcode,
+          note,
+          nowSec,
+          existingFreePending.id
+        );
+        return;
+      }
+
       db.prepare(
         `INSERT OR IGNORE INTO pending_mobile_counts (
            event_id, device_id, barcode, counted_quantity, status, created_at,

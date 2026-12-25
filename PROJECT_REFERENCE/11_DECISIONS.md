@@ -1551,3 +1551,25 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Enables one-click, auditable, reversible Go-Live transitions in the shop with zero risk of corrupting the sealed audit chain, replaying stale test sales from offline queues, or accidentally wiping a live production shop after launch.
+
+---
+
+## ADR-MOBILE-V140-UPGRADE-01 — 4-Wave YounesPOS Mobile v1.4.0 (`vc9`) Upgrade: `dbEpoch` Sync Shield, SQLite >5K Lookup & Media Offload, Audio/HID Pro Scanner, Warehouse Pro UX & Signed APK Pipeline (`MOB-W1`..`MOB-W4`)
+
+- **Date:** `2026-12-25`
+- **Status:** `Accepted (Owner approved mobile_v140_world_class_audit_and_plan.md with recommended Option A across all 3 decisions)`
+- **Required by:** `AGENTS.md` Hard Rule 9 (lifts the temporary `mobile/` freeze and sequences 4 isolated waves `MOB-W1`..`MOB-W4` after `GL-W2`).
+- **Scope:**
+  - `MOB-W1`: `server/routes/mobileSyncRoutes.js`, `server/services/mobileDeviceService.js`, `server/services/mobileSyncProcessorService.js`, `mobile/src/utils/fetchWithTimeout.ts`, `mobile/src/services/mobileAuthGuard.ts`, `mobile/src/db/wipeMobileDatabase.ts`, `mobile/src/services/mobileEpochGuard.ts`, `mobile/src/store/settingsStore.ts`, `mobile/src/db/outboxRepository.ts`, `mobile/src/services/syncService.ts`, `mobile/src/services/lanDiscovery.ts`, `mobile/src/store/catalogStore.ts`, `mobile/src/store/ocrQueueStore.ts`, `mobile/src/app/_layout.tsx`, `mobile/src/app/settings.tsx`, `mobile/src/app/warehouse.tsx`.
+  - `MOB-W2`: SQLite async lookup across `warehouse.tsx`, `index.tsx`, `review.tsx` for `> 5,000` SKU catalogs; disk-file media offloading (`mediaFileStore.ts`) for OCR/ghost images; batched incremental `inventory_counts` SQLite updates; barcode suffix search alongside FTS5; hot-cache trimming; and removing unused native Expo UI packages.
+  - `MOB-W3`: Zero-dependency audio scan feedback (beep/error buzz + mute toggle), Bluetooth/USB OTG `HardwareScannerWedge`, 60s camera thermal standby + `keepAwake` race fix, `location`-aware `findLatestUnsyncedId`, `ScannerHudCard` `-1` & direct numeric edit, quieter continuous scan toasts, and Live POS terminal selection.
+  - `MOB-W4`: Warehouse camera HUD/zoom/batch lock, PO variance alerts, multi-item transfer cart, dead-letter recovery UI, `event_id` decision matching & review search, consistent RTL + `>= 44dp` touch targets, `mobile-build.yml` signed APK enforcement + `npm run test:mobile` gate, and release bump to `v1.4.0 (vc9)`.
+
+### Decision
+
+1. **Cross-Stack `dbEpoch` Quarantine & Safe Wipe:** Expose `dbEpoch` on `/api/mobile/*`, classify `DEVICE_NOT_REGISTERED` as `revoked`, verify `barcode` parity when resolving `productId` in `mobileSyncProcessorService`, and pause push + show an explicit Arabic confirmation banner on the phone whenever `dbEpoch` changes with pending local test items (auto-purging immediately when 0 items are pending).
+2. **Signed APK Release Integrity:** Remove the `app-release-unsigned.apk` fallback from `.github/workflows/mobile-build.yml`, verify APK signature with `apksigner` / `jarsigner` (using `GitHub Secrets` Release Keystore when configured or a deterministic signing config), and run mobile unit tests + `mobile-audit-gate` before publishing.
+
+### Consequences
+
+- Unifies Desktop Go-Live Reset (`GL-W1/W2`) with Mobile (`v1.4.0`) so test-phase scans can never contaminate live shop databases, eliminates low-RAM Android OOM/timeout bottlenecks, and delivers Zebra/Odoo-class scanning and warehouse ergonomics.

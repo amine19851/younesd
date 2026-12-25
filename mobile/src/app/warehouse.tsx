@@ -208,7 +208,7 @@ export default function WarehouseScreen() {
       return;
     }
     setIsSyncingOutbox(true);
-    const res = await pushUnsyncedItems({ ignoreBackoff: true });
+    const res = await pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true });
     setIsSyncingOutbox(false);
     await refreshOutboxCount();
     if (res.ok) {

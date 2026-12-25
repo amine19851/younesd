@@ -3,6 +3,7 @@ const { AUDIT_CHAIN_KEY } = require('../config/env');
 const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
 const { logAudit } = require('./auditService');
 const { appendFromActor } = require('./auditLog.service');
+const { getOrCreateDbEpoch } = require('./goLiveResetService');
 
 const ALLOWED_DRAFT_STATUSES = new Set(['pending', 'imported', 'dismissed']);
 const ALLOWED_PUSH_ENTITY_TYPES = new Set([
@@ -796,6 +797,7 @@ function getMobileClientConfig(db) {
     storeName: typeof map.storeName === 'string' ? map.storeName.trim() : '',
     currency: typeof map.currency === 'string' && map.currency.trim() ? map.currency.trim() : 'DZD',
     wholeDinarsOnly: true,
+    dbEpoch: getOrCreateDbEpoch(db),
   };
 }
 

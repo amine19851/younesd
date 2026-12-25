@@ -11,6 +11,7 @@ import {
 } from '../db';
 
 export const MAX_OCR_QUEUE_ITEMS = 10;
+export const MAX_OCR_PERMANENT_RETRIES = 3;
 export const OCR_QUEUE_STORAGE_KEY = 'younespos-ocr-queue-storage';
 
 export interface PendingOcrQueueItem {
@@ -22,6 +23,8 @@ export interface PendingOcrQueueItem {
   text?: string;
   createdAt: number;
   lastError?: string | null;
+  retryCount?: number;
+  permanentFailed?: boolean;
 }
 
 interface OcrQueueState {
@@ -34,7 +37,12 @@ interface OcrQueueState {
     idempotencyKey?: string;
   }) => { ok: boolean; item?: PendingOcrQueueItem; error?: string };
   removeOcrDraft: (id: string) => void;
-  setOcrDraftError: (id: string, error: string | null) => void;
+  setOcrDraftError: (
+    id: string,
+    error: string | null,
+    options?: { permanentClientError?: boolean }
+  ) => void;
+  resetOcrDraftForRetry: (id: string) => void;
   clearOcrQueue: () => void;
   hydrateFromSqlite: () => Promise<void>;
 }
@@ -79,13 +87,34 @@ export const useOcrQueueStore = create<OcrQueueState>()(
         void deleteOcrQueueItemSqlite(id).catch(() => false);
       },
 
-      setOcrDraftError: (id, error) => {
+      setOcrDraftError: (id, error, options) => {
         set(state => ({
-          pendingDrafts: state.pendingDrafts.map(d =>
-            d.id === id ? { ...d, lastError: error } : d
-          ),
+          pendingDrafts: state.pendingDrafts.map(d => {
+            if (d.id !== id) return d;
+            const nextRetries = options?.permanentClientError
+              ? (d.retryCount ?? 0) + 1
+              : (d.retryCount ?? 0);
+            const permanentFailed =
+              Boolean(d.permanentFailed) ||
+              (Boolean(options?.permanentClientError) && nextRetries >= MAX_OCR_PERMANENT_RETRIES);
+            return {
+              ...d,
+              lastError: error,
+              retryCount: nextRetries,
+              permanentFailed,
+            };
+          }),
         }));
         void updateOcrQueueErrorSqlite(id, error).catch(() => false);
+      },
+
+      resetOcrDraftForRetry: id => {
+        set(state => ({
+          pendingDrafts: state.pendingDrafts.map(d =>
+            d.id === id ? { ...d, lastError: null, retryCount: 0, permanentFailed: false } : d
+          ),
+        }));
+        void updateOcrQueueErrorSqlite(id, null).catch(() => false);
       },
 
       clearOcrQueue: () => {
