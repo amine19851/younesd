@@ -22,6 +22,7 @@ import { SystemAPI, type BackupStatus, type PreUpdateCheckResponse } from '../..
 import { getRecentDiagnostics } from '../../../shared/utils/diagnostics';
 import { useUnsentCount } from '../../../db/outbox';
 import { Modal } from '../../../shared/components/Modal';
+import GoLiveResetSection from '../components/GoLiveResetSection';
 import toast from 'react-hot-toast';
 
 export default function BackupSettings() {
@@ -1058,6 +1059,9 @@ export default function BackupSettings() {
           )}
         </div>
       </div>
+
+      {/* Go-Live & Factory Reset Section */}
+      <GoLiveResetSection />
 
       {/* Confirm Database Restore Modal */}
       <Modal
