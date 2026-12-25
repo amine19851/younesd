@@ -361,6 +361,7 @@ async function executeSinglePushAttempt(options?: {
                   counted: item.quantity,
                   ...(item.sessionId ? { sessionId: item.sessionId } : {}),
                   ...(item.location ? { location: item.location } : {}),
+                  ...(item.supersedesEventId ? { supersedesEventId: item.supersedesEventId } : {}),
                   ...(item.rawBarcode ? { rawBarcode: item.rawBarcode } : {}),
                   ...(item.unitResolved !== undefined ? { unitResolved: item.unitResolved } : {}),
                   ...(item.packLabel ? { packLabel: item.packLabel } : {}),

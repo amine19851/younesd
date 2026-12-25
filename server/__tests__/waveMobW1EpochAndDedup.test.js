@@ -153,26 +153,34 @@ describe('Wave MOB-W1 — Server dbEpoch Propagation, Barcode-ProductId Guard & 
     db.prepare('DELETE FROM pending_mobile_product_edits WHERE event_id = ?').run(evId);
   });
 
-  it('3. Deduplicates pending free-count rows (session_id IS NULL) for same device, barcode, and location', () => {
+  it('3. Deduplicates rotated free-count replacements (supersedesEventId) while preserving distinct locations', () => {
     const dev = registerTestDevice('dedup');
     const ev1 = `mobw1-free-1-${Date.now()}`;
     const ev2 = `mobw1-free-2-${Date.now()}`;
     const evWh = `mobw1-free-wh-${Date.now()}`;
     createdEventIds.push(ev1, ev2, evWh);
 
-    const insertEv = (id, qty, location) =>
+    const insertEv = (id, qty, location, supersedesEventId) =>
       db
         .prepare(
           `INSERT INTO sync_events (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status)
            VALUES (?, ?, 'inventory_count', '613777888999', 'INSERT', ?, CAST(strftime('%s', 'now') AS INTEGER), 'pending')`
         )
-        .run(id, dev.deviceId, JSON.stringify({ counted: qty, location }));
+        .run(
+          id,
+          dev.deviceId,
+          JSON.stringify({
+            counted: qty,
+            location,
+            ...(supersedesEventId ? { supersedesEventId } : {}),
+          })
+        );
 
     insertEv(ev1, 5, 'shop');
     let locked = fetchAndLockPendingEvents(20).filter(e => e.event_id === ev1);
     processSyncEvent(locked[0]);
 
-    insertEv(ev2, 9, 'shop');
+    insertEv(ev2, 9, 'shop', ev1);
     insertEv(evWh, 14, 'warehouse');
     locked = fetchAndLockPendingEvents(20).filter(e => e.event_id === ev2 || e.event_id === evWh);
     for (const ev of locked) {

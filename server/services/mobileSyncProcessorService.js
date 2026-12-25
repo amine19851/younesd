@@ -630,45 +630,62 @@ function processInventoryCountEvent(event, payload, eventCreatedAt) {
   }
 
   if (hasColumn(db, 'pending_mobile_counts', 'baseline_stock')) {
+    const supersedesEventId =
+      typeof payload.supersedesEventId === 'string' && payload.supersedesEventId.trim()
+        ? payload.supersedesEventId.trim().slice(0, 128)
+        : null;
     if (hasSessionCols) {
-      // Deduplicate rapid in-flight re-scans for the same free-count (session_id IS NULL)
-      // on the same device + barcode + location while still pending review.
-      const existingFreePending = db
-        .prepare(
-          `SELECT id FROM pending_mobile_counts
-            WHERE session_id IS NULL
-              AND device_id = ?
-              AND barcode = ?
-              AND COALESCE(location, 'shop') = ?
-              AND status = 'pending'
-            ORDER BY id DESC
-            LIMIT 1`
-        )
-        .get(event.device_id, canonicalBarcode, location);
-      if (existingFreePending) {
-        db.prepare(
-          `UPDATE pending_mobile_counts
-              SET event_id = ?,
-                  counted_quantity = ?,
-                  baseline_stock = ?,
-                  baseline_ledger_id = ?,
-                  scan_mode = ?,
-                  raw_barcode = ?,
-                  note = COALESCE(?, note),
-                  updated_at = ?
-            WHERE id = ? AND status = 'pending'`
-        ).run(
-          event.event_id,
-          finalCounted,
-          baselineStock,
-          baselineLedgerId,
-          scanMode,
-          rawBarcode,
-          note,
-          nowSec,
-          existingFreePending.id
-        );
-        return;
+      if (supersedesEventId) {
+        // Deduplicate in-flight/post-sync rotated replacement counts explicitly marked with
+        // supersedesEventId so edited free counts update in place without overwriting independent scans.
+        const existingFreePending =
+          db
+            .prepare(
+              `SELECT id FROM pending_mobile_counts
+                WHERE session_id IS NULL
+                  AND device_id = ?
+                  AND event_id = ?
+                  AND status = 'pending'
+                LIMIT 1`
+            )
+            .get(event.device_id, supersedesEventId) ||
+          db
+            .prepare(
+              `SELECT id FROM pending_mobile_counts
+                WHERE session_id IS NULL
+                  AND device_id = ?
+                  AND barcode = ?
+                  AND COALESCE(location, 'shop') = ?
+                  AND status = 'pending'
+                ORDER BY id DESC
+                LIMIT 1`
+            )
+            .get(event.device_id, canonicalBarcode, location);
+        if (existingFreePending) {
+          db.prepare(
+            `UPDATE pending_mobile_counts
+                SET event_id = ?,
+                    counted_quantity = ?,
+                    baseline_stock = ?,
+                    baseline_ledger_id = ?,
+                    scan_mode = ?,
+                    raw_barcode = ?,
+                    note = COALESCE(?, note),
+                    updated_at = ?
+              WHERE id = ? AND status = 'pending'`
+          ).run(
+            event.event_id,
+            finalCounted,
+            baselineStock,
+            baselineLedgerId,
+            scanMode,
+            rawBarcode,
+            note,
+            nowSec,
+            existingFreePending.id
+          );
+          return;
+        }
       }
 
       db.prepare(
