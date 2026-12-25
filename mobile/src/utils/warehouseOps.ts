@@ -159,6 +159,62 @@ export function resolveWarehouseScanToBaseUnits(
   };
 }
 
+/**
+ * Async variant that resolves against both hot RAM and the full indexed SQLite catalog
+ * (`> 5,000` SKUs), preserving the exact same scale/pack/price-scale guards.
+ */
+export async function resolveWarehouseScanToBaseUnitsAsync(
+  rawBarcode: string,
+  resolveAsync: (
+    barcode: string,
+    options?: MobileScaleOptions
+  ) => Promise<ReturnType<typeof resolveMobileScannedBarcode>>,
+  options?: MobileScaleOptions,
+  policy: { allowPriceScale?: boolean } = {}
+): Promise<WarehouseScanResolution> {
+  const clean = (rawBarcode || '').trim();
+  if (!clean) {
+    return { ok: false, code: 'PRODUCT_NOT_FOUND', message: 'الباركود فارغ' };
+  }
+
+  if (policy.allowPriceScale === false && /^\d{13}$/.test(clean)) {
+    const prefix = clean.slice(0, 2);
+    const pricePrefixes = options?.pricePrefixes?.length
+      ? options.pricePrefixes
+      : DEFAULT_PRICE_PREFIXES;
+    if (pricePrefixes.includes(prefix)) {
+      return {
+        ok: false,
+        code: 'PRICE_SCALE_FORBIDDEN_IN_RECEIVING',
+        message: 'باركود الميزان السعري غير مسموح في استلام المورد — أدخل الكمية أو الوزن يدوياً',
+      };
+    }
+  }
+
+  const resolved = await resolveAsync(clean, options);
+  if (!resolved) {
+    return {
+      ok: false,
+      code: 'PRODUCT_NOT_FOUND',
+      message: `الباركود "${clean}" غير مسجل في الكتالوج المحلي`,
+    };
+  }
+
+  const unitsLabel =
+    resolved.packLabel && resolved.qty > 1
+      ? `${resolved.qty} وحدة (${resolved.packLabel})`
+      : resolved.packLabel || `${resolved.qty} وحدة`;
+
+  return {
+    ok: true,
+    product: resolved.product,
+    baseUnitsQty: resolved.qty,
+    unitResolved: true,
+    isScale: resolved.isScale,
+    packLabel: unitsLabel,
+  };
+}
+
 export function buildReceivingOutboxEvent(input: {
   eventId: string;
   poId?: string | null;

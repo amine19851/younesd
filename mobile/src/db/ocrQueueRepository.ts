@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureMobileDatabaseReady } from './migrations';
+import {
+  deleteOffloadedMediaFile,
+  offloadBase64ToMediaFile,
+} from '../utils/mediaFileStore';
 
 export interface PersistedOcrQueueRow {
   id: string;
@@ -24,6 +28,9 @@ export async function upsertOcrQueueItemSqlite(row: {
 }): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const persistedImage = row.imageBase64
+    ? await offloadBase64ToMediaFile(row.imageBase64, `ocr_${row.id}`)
+    : null;
   await driver.runAsync(
     `INSERT INTO ocr_queue_local (
        id, idempotency_key, mode, image_base64, mime_type, invoice_text, created_at, last_error
@@ -39,7 +46,7 @@ export async function upsertOcrQueueItemSqlite(row: {
       row.id,
       row.idempotencyKey,
       row.mode,
-      row.imageBase64 ?? null,
+      persistedImage,
       row.mimeType ?? null,
       row.text ?? null,
       row.createdAt,
@@ -52,7 +59,16 @@ export async function upsertOcrQueueItemSqlite(row: {
 export async function deleteOcrQueueItemSqlite(id: string): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const existing = await driver
+    .getFirstAsync<{ image_base64: string | null }>(
+      `SELECT image_base64 FROM ocr_queue_local WHERE id = ?`,
+      [id]
+    )
+    .catch(() => null);
   await driver.runAsync(`DELETE FROM ocr_queue_local WHERE id = ?`, [id]);
+  if (existing?.image_base64) {
+    await deleteOffloadedMediaFile(existing.image_base64);
+  }
   return true;
 }
 
@@ -69,7 +85,17 @@ export async function updateOcrQueueErrorSqlite(
 export async function clearOcrQueueSqlite(): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const existingRows = await driver
+    .getAllAsync<{ image_base64: string | null }>(
+      `SELECT image_base64 FROM ocr_queue_local WHERE image_base64 IS NOT NULL`
+    )
+    .catch(() => []);
   await driver.runAsync(`DELETE FROM ocr_queue_local`);
+  for (const row of existingRows) {
+    if (row.image_base64) {
+      await deleteOffloadedMediaFile(row.image_base64);
+    }
+  }
   return true;
 }
 

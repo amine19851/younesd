@@ -812,6 +812,7 @@ export async function searchCatalogProductsSqlite(
       .filter((p): p is MobileCatalogProductLike => p !== null);
   }
 
+  const mergedById = new Map<string, MobileCatalogProductLike>();
   const ftsQuery = buildFtsMatchQuery(clean);
   if (ftsQuery) {
     try {
@@ -824,31 +825,53 @@ export async function searchCatalogProductsSqlite(
           LIMIT ?`,
         [ftsQuery, safeLimit]
       );
-      if (ftsRows.length > 0) {
-        return ftsRows
-          .map(r => parseRawProduct(r.raw_json))
-          .filter((p): p is MobileCatalogProductLike => p !== null);
+      for (const r of ftsRows) {
+        const parsed = parseRawProduct(r.raw_json);
+        if (parsed && !mergedById.has(String(parsed.id))) {
+          mergedById.set(String(parsed.id), parsed);
+        }
       }
     } catch {
       // Fallback to escaped LIKE search when query syntax is incompatible with FTS5
     }
   }
 
-  const like = `%${escapeLikePattern(clean)}%`;
-  const likeRows = await driver.getAllAsync<{ raw_json: string }>(
-    `SELECT DISTINCT p.raw_json
-       FROM catalog_products p
-       LEFT JOIN catalog_barcodes b ON b.product_id = p.id
-      WHERE p.name LIKE ? ESCAPE '\\'
-         OR p.barcode LIKE ? ESCAPE '\\'
-         OR b.barcode LIKE ? ESCAPE '\\'
-      ORDER BY p.name ASC
-      LIMIT ?`,
-    [like, like, like, safeLimit]
-  );
-  return likeRows
-    .map(r => parseRawProduct(r.raw_json))
-    .filter((p): p is MobileCatalogProductLike => p !== null);
+  // For numeric suffix searches (e.g. last 3-8 digits of an EAN barcode), FTS5 prefix-only
+  // tokenization misses trailing digits — merge exact/suffix LIKE matches alongside FTS5 hits.
+  const isBarcodeSuffixCandidate = /^\d{3,8}$/.test(clean);
+  if (mergedById.size === 0 || (isBarcodeSuffixCandidate && mergedById.size < safeLimit)) {
+    const like = `%${escapeLikePattern(clean)}%`;
+    const remaining = Math.max(1, safeLimit - mergedById.size);
+    const likeRows = await driver.getAllAsync<{ raw_json: string }>(
+      isBarcodeSuffixCandidate
+        ? `SELECT DISTINCT p.raw_json
+             FROM catalog_products p
+             LEFT JOIN catalog_barcodes b ON b.product_id = p.id
+            WHERE p.barcode LIKE ? ESCAPE '\\'
+               OR b.barcode LIKE ? ESCAPE '\\'
+               OR p.name LIKE ? ESCAPE '\\'
+            ORDER BY p.name ASC
+            LIMIT ?`
+        : `SELECT DISTINCT p.raw_json
+             FROM catalog_products p
+             LEFT JOIN catalog_barcodes b ON b.product_id = p.id
+            WHERE p.name LIKE ? ESCAPE '\\'
+               OR p.barcode LIKE ? ESCAPE '\\'
+               OR b.barcode LIKE ? ESCAPE '\\'
+            ORDER BY p.name ASC
+            LIMIT ?`,
+      [like, like, like, remaining + mergedById.size]
+    );
+    for (const r of likeRows) {
+      if (mergedById.size >= safeLimit) break;
+      const parsed = parseRawProduct(r.raw_json);
+      if (parsed && !mergedById.has(String(parsed.id))) {
+        mergedById.set(String(parsed.id), parsed);
+      }
+    }
+  }
+
+  return Array.from(mergedById.values()).slice(0, safeLimit);
 }
 
 export async function loadCatalogProductsSliceSqlite(
@@ -960,6 +983,17 @@ export async function migrateLegacyAsyncCatalogToSqlite(keys: {
       }
     }
   } catch {
+    // Corrupt legacy AsyncStorage shard/JSON — mark migration completed & remove unreadable keys
+    // so cold boot never enters an infinite parse-failure loop.
+    await driver
+      .runAsync(
+        'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        [META_KEY_LEGACY_MIGRATED, '1']
+      )
+      .catch(() => {});
+    for (const key of keysToDelete) {
+      await AsyncStorage.removeItem(key).catch(() => {});
+    }
     return { migrated: false, productCount: 0 };
   }
 

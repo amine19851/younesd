@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureMobileDatabaseReady } from './migrations';
 import { bumpOutboxRevision } from '../store/outboxUiStore';
+import {
+  deleteOffloadedMediaFile,
+  offloadBase64ToMediaFile,
+} from '../utils/mediaFileStore';
 
 export type OutboxEventStatus = 'pending' | 'synced' | 'dead_letter';
 
@@ -458,6 +462,9 @@ export async function upsertGhostItemSqlite(g: {
 }): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const persistedImage = g.imageBase64
+    ? await offloadBase64ToMediaFile(g.imageBase64, `ghost_${g.id}`)
+    : null;
   await driver.runAsync(
     `INSERT INTO ghost_items_local
        (id, barcode, session_id, suggested_name, suggested_price_cents, counted_quantity, image_base64, notes, status, created_at)
@@ -478,7 +485,7 @@ export async function upsertGhostItemSqlite(g: {
       g.suggestedName ?? null,
       typeof g.suggestedPriceCents === 'number' ? Math.round(g.suggestedPriceCents) : null,
       typeof g.countedQuantity === 'number' ? Number(g.countedQuantity.toFixed(3)) : null,
-      g.imageBase64 ?? null,
+      persistedImage,
       g.notes ?? null,
       g.status || 'pending',
       Math.floor(g.createdAt),
@@ -491,14 +498,27 @@ export async function markGhostItemsSyncedSqlite(ids: string[]): Promise<boolean
   if (ids.length === 0) return true;
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const toDeleteFiles: string[] = [];
   await driver.withExclusiveTransactionAsync(async tx => {
     for (const id of ids) {
+      const existing = await tx
+        .getFirstAsync<{ image_base64: string | null }>(
+          'SELECT image_base64 FROM ghost_items_local WHERE id = ?',
+          [id]
+        )
+        .catch(() => null);
+      if (existing?.image_base64) {
+        toDeleteFiles.push(existing.image_base64);
+      }
       await tx.runAsync(
         `UPDATE ghost_items_local SET status = 'synced', image_base64 = NULL WHERE id = ?`,
         [id]
       );
     }
   });
+  for (const ref of toDeleteFiles) {
+    await deleteOffloadedMediaFile(ref);
+  }
   return true;
 }
 
@@ -521,20 +541,64 @@ export async function syncInventoryCountsToSqlite(
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
   await driver.withExclusiveTransactionAsync(async tx => {
-    await tx.runAsync('DELETE FROM inventory_counts');
+    if (items.length === 0) {
+      await tx.runAsync('DELETE FROM inventory_counts');
+      return;
+    }
+
+    const existingRows = await tx.getAllAsync<{
+      id: string;
+      quantity: number;
+      is_synced: number;
+      dead_letter_reason: string | null;
+      timestamp: string;
+    }>('SELECT id, quantity, is_synced, dead_letter_reason, timestamp FROM inventory_counts');
+    const existingById = new Map(existingRows.map(r => [r.id, r]));
+    const nextIds = new Set(items.map(i => i.id));
+
+    for (const oldRow of existingRows) {
+      if (!nextIds.has(oldRow.id)) {
+        await tx.runAsync('DELETE FROM inventory_counts WHERE id = ?', [oldRow.id]);
+      }
+    }
+
     for (const item of items) {
+      const prev = existingById.get(item.id);
+      const nextSynced = item.isSynced ? 1 : 0;
+      const nextDead = item.deadLetterReason ?? null;
+      if (
+        prev &&
+        Math.abs(Number(prev.quantity) - Number(item.quantity)) < 1e-6 &&
+        prev.is_synced === nextSynced &&
+        (prev.dead_letter_reason ?? null) === nextDead &&
+        prev.timestamp === item.timestamp
+      ) {
+        continue;
+      }
       await tx.runAsync(
         `INSERT INTO inventory_counts
            (id, session_id, barcode, quantity, timestamp, is_synced, dead_letter_reason, raw_barcode, note, location, unit_resolved, pack_label)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           session_id = excluded.session_id,
+           barcode = excluded.barcode,
+           quantity = excluded.quantity,
+           timestamp = excluded.timestamp,
+           is_synced = excluded.is_synced,
+           dead_letter_reason = excluded.dead_letter_reason,
+           raw_barcode = excluded.raw_barcode,
+           note = excluded.note,
+           location = excluded.location,
+           unit_resolved = excluded.unit_resolved,
+           pack_label = excluded.pack_label`,
         [
           item.id,
           item.sessionId ?? null,
           item.barcode,
           item.quantity,
           item.timestamp,
-          item.isSynced ? 1 : 0,
-          item.deadLetterReason ?? null,
+          nextSynced,
+          nextDead,
           item.rawBarcode ?? null,
           item.note ?? null,
           item.location === 'warehouse' ? 'warehouse' : 'shop',
@@ -612,9 +676,17 @@ export async function saveGhostItemsToSqlite(
 ): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
+  const prepared = await Promise.all(
+    items.map(async g => ({
+      ...g,
+      persistedImage: g.imageBase64
+        ? await offloadBase64ToMediaFile(g.imageBase64, `ghost_${g.id}`)
+        : null,
+    }))
+  );
   await driver.withExclusiveTransactionAsync(async tx => {
     await tx.runAsync('DELETE FROM ghost_items_local');
-    for (const g of items) {
+    for (const g of prepared) {
       await tx.runAsync(
         `INSERT INTO ghost_items_local
            (id, barcode, session_id, suggested_name, suggested_price_cents, counted_quantity, image_base64, notes, status, created_at)
@@ -626,7 +698,7 @@ export async function saveGhostItemsToSqlite(
           g.suggestedName ?? null,
           typeof g.suggestedPriceCents === 'number' ? Math.round(g.suggestedPriceCents) : null,
           typeof g.countedQuantity === 'number' ? Number(g.countedQuantity.toFixed(3)) : null,
-          g.imageBase64 ?? null,
+          g.persistedImage,
           g.notes ?? null,
           g.status || 'pending',
           Math.floor(g.createdAt),

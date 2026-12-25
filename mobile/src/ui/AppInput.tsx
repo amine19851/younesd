@@ -23,6 +23,7 @@ interface AppInputProps extends TextInputProps {
   ltr?: boolean;
   mono?: boolean;
   allowToggleSecret?: boolean;
+  clearable?: boolean;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -34,11 +35,14 @@ export function AppInput({
   ltr = false,
   mono = false,
   allowToggleSecret = false,
+  clearable = false,
   secureTextEntry,
   containerStyle,
   style,
   onFocus,
   onBlur,
+  value,
+  onChangeText,
   ...rest
 }: AppInputProps) {
   const palette = useAppPalette();
@@ -73,6 +77,8 @@ export function AppInput({
         <TextInput
           placeholderTextColor={palette.textMuted}
           secureTextEntry={effectiveSecure}
+          value={value}
+          onChangeText={onChangeText}
           onFocus={e => {
             setFocused(true);
             onFocus?.(e);
@@ -93,6 +99,16 @@ export function AppInput({
           ]}
           {...rest}
         />
+        {clearable && typeof value === 'string' && value.length > 0 && onChangeText ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="مسح النص"
+            onPress={() => onChangeText('')}
+            style={styles.eyeBtn}
+          >
+            <AppIcon name="close" size={18} color={palette.textMuted} />
+          </Pressable>
+        ) : null}
         {allowToggleSecret && secureTextEntry ? (
           <Pressable
             accessibilityRole="button"
@@ -142,8 +158,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   eyeBtn: {
-    width: 36,
-    height: 36,
+    width: TouchTarget.min,
+    height: TouchTarget.min,
     alignItems: 'center',
     justifyContent: 'center',
   },
