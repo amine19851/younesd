@@ -283,6 +283,8 @@ export interface ReceiptPayments {
 }
 
 export interface ReceiptData {
+  documentType?: 'sale' | 'return' | 'exchange';
+  refundMethod?: 'cash' | 'credit' | 'bank' | 'exchange';
   invoiceNumber: string;
   date?: string | Date;
   cashierName?: string;
@@ -367,9 +369,31 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
 
   builder.separator('-', cols);
 
+  if (receipt.documentType === 'return') {
+    builder
+      .align('center')
+      .bold(true)
+      .line('وصل إرجاع مبيعات / BON DE RETOUR')
+      .bold(false)
+      .separator('-', cols);
+  } else if (receipt.documentType === 'exchange') {
+    builder
+      .align('center')
+      .bold(true)
+      .line("وصل استبدال مبيعات / BON D'ECHANGE")
+      .bold(false)
+      .separator('-', cols);
+  }
+
   // 5. Invoice Metadata
   builder.align('left');
-  builder.keyValue('Facture / فاتورة:', receipt.invoiceNumber, cols);
+  const docLabel =
+    receipt.documentType === 'return'
+      ? 'Bon Retour / وصل إرجاع:'
+      : receipt.documentType === 'exchange'
+        ? 'Echange / استبدال:'
+        : 'Facture / فاتورة:';
+  builder.keyValue(docLabel, receipt.invoiceNumber, cols);
 
   const saleDate = receipt.date ? new Date(receipt.date) : new Date();
   const dateStr = saleDate.toLocaleString('fr-DZ', {
@@ -473,10 +497,16 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
   }
 
   // Total in bold & double height
+  const totalLabel =
+    receipt.documentType === 'return'
+      ? 'TOTAL RETOUR / إجمالي المرتجع:'
+      : receipt.documentType === 'exchange'
+        ? 'SOLDE NET / الصافي:'
+        : 'NET A PAYER / المجموع:';
   builder
     .bold(true)
     .size('double-height')
-    .keyValue('NET A PAYER / المجموع:', formatReceiptMoney(receipt.totalCents, currency), cols)
+    .keyValue(totalLabel, formatReceiptMoney(receipt.totalCents, currency), cols)
     .size('normal')
     .bold(false);
 
@@ -484,15 +514,28 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
   if (receipt.payments) {
     builder.separator('-', cols);
     const { cashCents = 0, cardCents = 0, creditCents = 0, changeCents = 0 } = receipt.payments;
+    const isReturnDoc = receipt.documentType === 'return';
 
     if (cashCents > 0) {
-      builder.keyValue('Especes / نقداً:', formatReceiptMoney(cashCents, currency), cols);
+      builder.keyValue(
+        isReturnDoc ? 'Rembourse Especes / رد نقدي:' : 'Especes / نقداً:',
+        formatReceiptMoney(cashCents, currency),
+        cols
+      );
     }
     if (cardCents > 0) {
-      builder.keyValue('Carte / بطاقة:', formatReceiptMoney(cardCents, currency), cols);
+      builder.keyValue(
+        isReturnDoc ? 'Rembourse Carte / رد بنكي:' : 'Carte / بطاقة:',
+        formatReceiptMoney(cardCents, currency),
+        cols
+      );
     }
     if (creditCents > 0) {
-      builder.keyValue('Credit / آجل:', formatReceiptMoney(creditCents, currency), cols);
+      builder.keyValue(
+        isReturnDoc ? 'Avoir Client / رصيد الزبون:' : 'Credit / آجل:',
+        formatReceiptMoney(creditCents, currency),
+        cols
+      );
     }
     if (changeCents > 0) {
       builder.keyValue('Rendu / الباقي:', formatReceiptMoney(changeCents, currency), cols);

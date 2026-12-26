@@ -143,6 +143,7 @@ export interface CheckoutModalProps {
   promotionDiscountDzd?: number;
   appliedPromotions?: AppliedPromotion[];
   requirePinForVoid?: boolean;
+  quickReturnMaxCashDzd?: number;
   canOverrideCreditLimit?: boolean;
   oversoldItems?: CartOversoldItem[];
   requirePinForNegativeStock?: boolean;
@@ -174,6 +175,7 @@ export const CheckoutModal = ({
   promotionDiscountDzd = 0,
   appliedPromotions = [],
   requirePinForVoid = false,
+  quickReturnMaxCashDzd = 2000,
   canOverrideCreditLimit = false,
   oversoldItems = [],
   requirePinForNegativeStock = false,
@@ -382,8 +384,18 @@ export const CheckoutModal = ({
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
   const hasOversoldItems = !isNetReturn && oversoldItems.length > 0;
   const requiresNegativeStockPin = Boolean(hasOversoldItems && requirePinForNegativeStock);
+  const requiresQuickReturnCapPin = Boolean(
+    isNetReturn &&
+    !canOverrideCreditLimit &&
+    paymentMethod !== 'credit' &&
+    quickReturnMaxCashDzd > 0 &&
+    Math.abs(total) > quickReturnMaxCashDzd
+  );
+  const showReturnSupervisorPin = Boolean(
+    isNetReturn && (requirePinForVoid || requiresQuickReturnCapPin || Boolean(supervisorPinError))
+  );
   const isOfflineBlockedForNegativePin = Boolean(requiresNegativeStockPin && isOnline === false);
-  const isPinMissingForReturn = Boolean(isNetReturn && requirePinForVoid && !supervisorPin.trim());
+  const isPinMissingForReturn = Boolean(showReturnSupervisorPin && !supervisorPin.trim());
   const isPinMissingForNegativeStock = Boolean(requiresNegativeStockPin && !supervisorPin.trim());
   const isConfirmDisabled =
     isCreditDisabled ||
@@ -622,13 +634,23 @@ export const CheckoutModal = ({
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
-                    {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
+                    {isNetReturn
+                      ? 'تأكيد المرتجع السريع'
+                      : total === 0
+                        ? 'تسديد ديون الزبون'
+                        : 'إتمام الدفع'}
                   </h2>
                   <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mt-1 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-                    {total === 0
-                      ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
-                      : 'اختر طريقة الدفع وأدخل المبلغ لإتمام العملية'}
+                    <span
+                      className={`w-2 h-2 rounded-full animate-pulse ${
+                        isNetReturn ? 'bg-rose-500' : 'bg-indigo-500'
+                      }`}
+                    />
+                    {isNetReturn
+                      ? 'اختر طريقة الاسترداد وأكّد العملية لإرجاع المخزون وتسوية الصندوق'
+                      : total === 0
+                        ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
+                        : 'اختر طريقة الدفع وأدخل المبلغ لإتمام العملية'}
                   </p>
                 </div>
                 <button
@@ -727,6 +749,69 @@ export const CheckoutModal = ({
                   </div>
                 )}
               </div>
+
+              {/* Return Refund Methods */}
+              {isNetReturn && (
+                <div className="flex flex-col gap-2 mb-4">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="checkout-return-cash"
+                      onClick={() => setPaymentMethod('cash')}
+                      className={`relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all duration-200 ${
+                        paymentMethod !== 'credit'
+                          ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40 shadow-md scale-[1.01]'
+                          : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                      }`}
+                    >
+                      <div
+                        className={`p-2 rounded-lg mb-1.5 ${
+                          paymentMethod !== 'credit'
+                            ? 'bg-gradient-to-br from-rose-500 to-red-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                        }`}
+                      >
+                        <Banknote size={20} strokeWidth={2.5} />
+                      </div>
+                      <span className="font-black text-xs sm:text-sm text-slate-800 dark:text-slate-100">
+                        رد نقدي من الدرج
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="checkout-return-credit"
+                      onClick={() => setPaymentMethod('credit')}
+                      className={`relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all duration-200 ${
+                        paymentMethod === 'credit'
+                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 shadow-md scale-[1.01]'
+                          : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                      }`}
+                    >
+                      <div
+                        className={`p-2 rounded-lg mb-1.5 ${
+                          paymentMethod === 'credit'
+                            ? 'bg-gradient-to-br from-amber-400 to-amber-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                        }`}
+                      >
+                        <BookOpen size={20} strokeWidth={2.5} />
+                      </div>
+                      <span className="font-black text-xs sm:text-sm text-slate-800 dark:text-slate-100">
+                        رصيد / خصم دين الزبون
+                      </span>
+                    </button>
+                  </div>
+                  {paymentMethod === 'credit' && !hasCustomer && (
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-xl text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-2"
+                    >
+                      <AlertCircle size={16} className="shrink-0" />
+                      <span>يرجى اختيار الزبون أعلاه لإضافة المرتجع إلى حسابه.</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Payment Methods */}
               {total > 0 && (
@@ -1325,7 +1410,7 @@ export const CheckoutModal = ({
 
               {/* Action Buttons (Pinned Sticky Footer) */}
               <div className="relative z-10 p-3.5 sm:p-4 bg-slate-900/98 backdrop-blur-md border-t border-white/10 flex flex-col gap-2 shrink-0 mt-auto shadow-2xl">
-                {((isNetReturn && requirePinForVoid) || requiresNegativeStockPin) && (
+                {(showReturnSupervisorPin || requiresNegativeStockPin) && (
                   <div className="flex flex-col gap-1">
                     <label
                       htmlFor="checkout-supervisor-pin-input"
@@ -1398,7 +1483,11 @@ export const CheckoutModal = ({
                         }
                       />
                       <span>
-                        {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
+                        {isNetReturn
+                          ? 'تأكيد المرتجع وطباعة وصل الإرجاع'
+                          : total === 0
+                            ? 'تأكيد عملية التسديد'
+                            : 'إتمام العملية وطباعة الفاتورة'}
                       </span>
                     </>
                   )}

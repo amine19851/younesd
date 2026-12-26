@@ -254,6 +254,20 @@ export const PosAPI = {
   checkout: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/checkout', { method: 'POST', body: JSON.stringify(body) }),
 
+  quickReturn: (body: Record<string, unknown>) =>
+    apiFetch<{
+      success?: boolean;
+      duplicate?: boolean;
+      document?: Record<string, unknown>;
+      products?: unknown[];
+      forcedCreditOverride?: boolean;
+      remainingRefundableCents?: number;
+    }>('/api/returns/quick', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      retries: 0,
+    }),
+
   heartbeat: () => apiFetch<unknown>('/api/heartbeat'),
   getIp: () => apiFetch<{ ip: string }>('/api/ip'),
 

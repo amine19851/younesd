@@ -190,7 +190,48 @@ export function useCheckoutSubmit({
         }
       }
 
-      const storePolicySettings = useStore.getState()?.settings;
+      const storePolicySettings = useStore.getState()?.settings as
+        Record<string, unknown> | undefined;
+      const requirePinForVoidPolicy =
+        storePolicySettings?.requirePinForVoid === true ||
+        storePolicySettings?.requirePinForVoid === 'true' ||
+        storePolicySettings?.requirePinForVoid === '1';
+      const rawQuickReturnMaxCash = Number(storePolicySettings?.quickReturnMaxCashDzd ?? 2000);
+      const quickReturnSingleCapDzd =
+        rawQuickReturnMaxCash === -1
+          ? 50000
+          : Number.isFinite(rawQuickReturnMaxCash) && rawQuickReturnMaxCash > 0
+            ? rawQuickReturnMaxCash
+            : 2000;
+      const cashierExceedsQuickReturnCap =
+        isNetReturn &&
+        !isManagerOrAdmin &&
+        cartLogic.paymentMethod !== 'credit' &&
+        Math.abs(netSaleTarget) > quickReturnSingleCapDzd;
+      const needsReturnSupervisorPin =
+        isNetReturn && (requirePinForVoidPolicy || cashierExceedsQuickReturnCap);
+
+      if (needsReturnSupervisorPin && !isTrainingMode) {
+        const offlineNow =
+          isOnline === false || (typeof navigator !== 'undefined' && navigator.onLine === false);
+        if (offlineNow) {
+          posSounds.playError();
+          notify.error(
+            'يتطلب تأكيد المرتجع برمز المشرف اتصالاً مباشراً بالخادم ولا يمكن إتمامه أوفلاين'
+          );
+          return;
+        }
+        if (!supervisorPin || !supervisorPin.trim()) {
+          posSounds.playError();
+          const msg = requirePinForVoidPolicy
+            ? 'يتطلب تأكيد المرتجع إدخال رمز المشرف (PIN)'
+            : `قيمة المرتجع النقدي تتجاوز الحد المسموح للكاشير (${quickReturnSingleCapDzd} دج) وتتطلب رمز المشرف (PIN)`;
+          onSupervisorPinError?.(msg);
+          setIsCheckoutOpen(true);
+          return;
+        }
+      }
+
       const negPolicy = resolveNegativeStockPolicy(storePolicySettings);
       let needsOnlineSupervisorPin = false;
       if (!isNetReturn && !isDebtSettlement && negPolicy.requirePin) {
@@ -342,41 +383,111 @@ export function useCheckoutSubmit({
         productRollbacks,
       };
 
+      let effectiveRefundMethod: 'cash' | 'credit' | 'bank' =
+        cartLogic.paymentMethod === 'credit' ? 'credit' : 'cash';
+      let authoritativeProducts: Product[] | null = null;
+
+      const isTransientOfflineError = (err: unknown): boolean => {
+        if (!err || typeof err !== 'object') return false;
+        const rec = err as { status?: unknown; name?: unknown; message?: unknown };
+        if (typeof rec.status === 'number' && rec.status === 0) return true;
+        if (
+          rec.name === 'TypeError' &&
+          typeof rec.message === 'string' &&
+          /fetch|network|offline/i.test(rec.message)
+        ) {
+          return true;
+        }
+        return false;
+      };
+
       try {
         const idempotencyKey = cartSessionId || crypto.randomUUID();
         if (isNetReturn) {
-          await enqueue({
-            endpoint: '/api/returns/quick',
-            method: 'POST',
-            payload: {
-              clientDocId: newDocId,
-              cart: cartLogic.cart.map((i: CartItem) => ({
-                id: i.id,
-                qty: Math.abs(Number(i.qty) || 0),
-                isScale: i.isScale,
-                isWholesale: i.isWholesale,
-                isSemiWholesale: i.isSemiWholesale,
-                isManualPrice: Boolean(i.isManualPrice),
-                unitType: i.unitType,
-                ...(i.packBarcode
-                  ? { packBarcode: i.packBarcode, packLabel: i.packLabel, packUnits: i.packUnits }
-                  : {}),
-                price: i.price,
-                priceCents: Math.round((i.price || 0) * 100),
-              })),
-              refundMethod: cartLogic.paymentMethod === 'credit' ? 'credit' : 'cash',
-              paymentMethod: cartLogic.paymentMethod,
-              customerId: selectedCustomer?.id ?? null,
-              idempotencyKey,
-              clientTotal: Math.abs(netSaleTarget),
-              clientTotalCents: toCents(Math.abs(netSaleTarget)),
-              globalDiscount: cartLogic.globalDiscount || 0,
-              globalDiscountCents: toCents(cartLogic.globalDiscount || 0),
-              ...(supervisorPin ? { supervisorPin } : {}),
-            },
+          const quickReturnPayload: Record<string, unknown> = {
+            clientDocId: newDocId,
+            cart: cartLogic.cart.map((i: CartItem) => ({
+              id: i.id,
+              qty: Math.abs(Number(i.qty) || 0),
+              isScale: i.isScale,
+              isWholesale: i.isWholesale,
+              isSemiWholesale: i.isSemiWholesale,
+              isManualPrice: Boolean(i.isManualPrice),
+              unitType: i.unitType,
+              ...(i.packBarcode
+                ? { packBarcode: i.packBarcode, packLabel: i.packLabel, packUnits: i.packUnits }
+                : {}),
+              price: i.price,
+              priceCents: Math.round((i.price || 0) * 100),
+            })),
+            refundMethod: cartLogic.paymentMethod === 'credit' ? 'credit' : 'cash',
+            paymentMethod: cartLogic.paymentMethod,
+            customerId: selectedCustomer?.id ?? null,
             idempotencyKey,
-            rollback: optimisticRollback,
-          });
+            clientTotal: Math.abs(netSaleTarget),
+            clientTotalCents: toCents(Math.abs(netSaleTarget)),
+            globalDiscount: cartLogic.globalDiscount || 0,
+            globalDiscountCents: toCents(cartLogic.globalDiscount || 0),
+            ...(supervisorPin?.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+          };
+
+          const canCallDirectQuickReturn =
+            isOnline !== false &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+            typeof PosAPI.quickReturn === 'function';
+
+          if (canCallDirectQuickReturn) {
+            try {
+              const directRes = await PosAPI.quickReturn(quickReturnPayload);
+              onSupervisorPinError?.(null);
+              newDoc.pendingSync = false;
+              if (directRes?.document) {
+                const srvDoc = directRes.document as Partial<ErpDocument> & {
+                  metadata?: Record<string, unknown>;
+                };
+                if (srvDoc.id) newDoc.id = String(srvDoc.id);
+                if (srvDoc.details !== undefined) newDoc.details = srvDoc.details;
+                if (srvDoc.metadata && typeof srvDoc.metadata === 'object') {
+                  newDoc.metadata = srvDoc.metadata;
+                  const srvMethod = String(srvDoc.metadata.refundMethod || '').toLowerCase();
+                  if (srvMethod === 'credit' || srvMethod === 'bank' || srvMethod === 'cash') {
+                    effectiveRefundMethod = srvMethod;
+                  }
+                  if (srvDoc.metadata.forcedCreditOverride) {
+                    notify.info(
+                      'تم خصم قيمة المرتجع من دين الزبون القائم تلقائياً بدلاً من الرد النقدي'
+                    );
+                  }
+                }
+              }
+              if (Array.isArray(directRes?.products) && directRes.products.length > 0) {
+                authoritativeProducts = directRes.products as Product[];
+              }
+              entries.forEach(entry => {
+                entry.pendingSync = false;
+              });
+            } catch (quickErr) {
+              if (!needsReturnSupervisorPin && isTransientOfflineError(quickErr)) {
+                await enqueue({
+                  endpoint: '/api/returns/quick',
+                  method: 'POST',
+                  payload: quickReturnPayload,
+                  idempotencyKey,
+                  rollback: optimisticRollback,
+                });
+              } else {
+                throw quickErr;
+              }
+            }
+          } else {
+            await enqueue({
+              endpoint: '/api/returns/quick',
+              method: 'POST',
+              payload: quickReturnPayload,
+              idempotencyKey,
+              rollback: optimisticRollback,
+            });
+          }
         } else {
           const checkoutPayload: Record<string, unknown> = {
             clientDocId: newDocId,
@@ -450,7 +561,7 @@ export function useCheckoutSubmit({
         setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
         setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
 
-        changedProducts.forEach(nextProd => {
+        (authoritativeProducts || changedProducts).forEach(nextProd => {
           upsertProduct(nextProd);
         });
 
@@ -514,7 +625,9 @@ export function useCheckoutSubmit({
         const receiptDiscountCents = orderSummary.totalDiscountCents;
 
         const receiptData: ReceiptData = {
-          invoiceNumber: newDocId,
+          documentType: isNetReturn ? 'return' : 'sale',
+          ...(isNetReturn ? { refundMethod: effectiveRefundMethod } : {}),
+          invoiceNumber: newDoc.id || newDocId,
           date: new Date(now),
           cashierName,
           customerName: selectedCustomer?.name,
@@ -524,12 +637,19 @@ export function useCheckoutSubmit({
           discountCents: receiptDiscountCents,
           ...(receiptTaxCents > 0 ? { taxCents: receiptTaxCents, taxPercent: receiptTaxRate } : {}),
           totalCents: finalCents,
-          payments: {
-            cashCents: toCents(advancePayment || 0),
-            cardCents: toCents(cardPaid || 0),
-            creditCents: toCents(newDebtFromSale || 0),
-            changeCents: toCents(mathResult.changeDue || 0),
-          },
+          payments: isNetReturn
+            ? {
+                cashCents: effectiveRefundMethod === 'cash' ? finalCents : 0,
+                cardCents: effectiveRefundMethod === 'bank' ? finalCents : 0,
+                creditCents: effectiveRefundMethod === 'credit' ? finalCents : 0,
+                changeCents: 0,
+              }
+            : {
+                cashCents: toCents(advancePayment || 0),
+                cardCents: toCents(cardPaid || 0),
+                creditCents: toCents(newDebtFromSale || 0),
+                changeCents: toCents(mathResult.changeDue || 0),
+              },
           remainingDebtCents: selectedCustomer
             ? toCents((selectedCustomer.debt || 0) + newDebtFromSale)
             : undefined,
@@ -559,6 +679,10 @@ export function useCheckoutSubmit({
           );
         }
 
+        const shouldOpenCashDrawer =
+          storeSettings.autoOpenDrawer !== false &&
+          ((advancePayment || 0) > 0 || (isNetReturn && effectiveRefundMethod === 'cash'));
+
         if (shouldPrint) {
           void printerService
             .printReceipt(receiptData, storeSettings as unknown as PrinterConfig)
@@ -570,7 +694,7 @@ export function useCheckoutSubmit({
             .catch(() => {
               notify.error('تعذرت طباعة الفاتورة');
             });
-        } else if (storeSettings.autoOpenDrawer !== false && (advancePayment || 0) > 0) {
+        } else if (shouldOpenCashDrawer) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }
 
@@ -641,10 +765,15 @@ export function useCheckoutSubmit({
             )
           );
         } else if (
+          apiErr?.code === 'VOID_PIN_REQUIRED' ||
           apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
-          apiErr?.code === 'INVALID_SUPERVISOR_PIN'
+          apiErr?.code === 'INVALID_SUPERVISOR_PIN' ||
+          apiErr?.code === 'RETURN_PRICE_EXCEEDS_CATALOG'
         ) {
-          notify.error('رمز المشرف (PIN) مطلوب أو غير صحيح لإتمام المرتجع');
+          const msg = String(apiErr.error || 'رمز المشرف (PIN) مطلوب أو غير صحيح لإتمام المرتجع');
+          onSupervisorPinError?.(msg);
+          notify.error(msg);
+          setIsCheckoutOpen(true);
         } else {
           notify.error('فشل إتمام العملية. حاول مرة أخرى.');
         }

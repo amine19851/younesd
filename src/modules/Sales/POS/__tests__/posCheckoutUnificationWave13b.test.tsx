@@ -319,12 +319,13 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     fireEvent.click(screen.getByTestId('checkout-btn'));
     expect(onOpenCheckout).toHaveBeenCalledTimes(2);
 
-    // Return mode hides quick payment bar and confirms return cleanly
+    // Return mode shows cash/credit refund selectors (hiding sale quick payment bar) and confirms return cleanly
     rerender(<CartPanel {...baseProps} isReturnMode={true} />);
     expect(screen.queryByTestId('payment-method-cash')).not.toBeInTheDocument();
+    expect(screen.getByTestId('return-refund-cash')).toBeInTheDocument();
+    expect(screen.getByTestId('return-refund-credit')).toBeInTheDocument();
     expect(screen.getByTestId('checkout-btn')).toHaveTextContent('إتمام الإرجاع');
     fireEvent.click(screen.getByTestId('checkout-btn'));
-    expect(setPaymentMethod).toHaveBeenCalledWith('cash');
     expect(onConfirmSale).toHaveBeenCalledTimes(3);
   });
 });

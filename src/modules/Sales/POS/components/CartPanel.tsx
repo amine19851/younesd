@@ -551,13 +551,16 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     // Single dominant action label aligned identically with Enter shortcut behavior
     const primaryAction = (() => {
       if (isReturnMode) {
+        const isCreditReturn = paymentMethod === 'credit';
         return {
-          label: 'إتمام الإرجاع',
+          label: isCreditReturn ? 'إتمام الإرجاع (حساب الزبون)' : 'إتمام الإرجاع',
           shortcutHint: '↵ Enter',
           icon: RotateCcw,
           color: 'from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-red-500/20',
           onClick: () => {
-            setPaymentMethod('cash');
+            if (paymentMethod === 'split') {
+              setPaymentMethod('cash');
+            }
             onConfirmSale();
           },
         };
@@ -983,7 +986,48 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
 
         {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
         <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
-          {!isReturnMode && (
+          {isReturnMode ? (
+            <div
+              role="group"
+              aria-label="اختيار طريقة الاسترداد"
+              className="flex items-center gap-1 flex-1 min-w-0"
+            >
+              <button
+                type="button"
+                data-testid="return-refund-cash"
+                aria-pressed={paymentMethod !== 'credit'}
+                onClick={() => setPaymentMethod('cash')}
+                className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                  paymentMethod !== 'credit'
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-400'
+                }`}
+              >
+                <Banknote size={12} className="shrink-0" />
+                <span>رد نقدي</span>
+              </button>
+              <button
+                type="button"
+                data-testid="return-refund-credit"
+                aria-pressed={paymentMethod === 'credit'}
+                onClick={() => {
+                  setPaymentMethod('credit');
+                  if (!selectedCustomer) {
+                    notify.info('اختر الزبون لإضافة قيمة المرتجع لرصيده أو خصمها من دينه');
+                    onOpenCustomerSelect();
+                  }
+                }}
+                className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                  paymentMethod === 'credit'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-400'
+                }`}
+              >
+                <Wallet size={12} className="shrink-0" />
+                <span>رصيد/دين الزبون</span>
+              </button>
+            </div>
+          ) : (
             <div
               role="group"
               aria-label="اختيار طريقة الدفع السريع"
@@ -1037,9 +1081,9 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             </div>
           )}
 
-          {!isReturnMode && <div className="w-px h-5 bg-slate-300 dark:bg-slate-700 shrink-0" />}
+          <div className="w-px h-5 bg-slate-300 dark:bg-slate-700 shrink-0" />
 
-          <div className={`flex items-center gap-1 shrink-0 ${isReturnMode ? 'flex-1' : ''}`}>
+          <div className="flex items-center gap-1 shrink-0">
             {globalDiscount > 0 ? (
               <button
                 onClick={() => setGlobalDiscount(0)}

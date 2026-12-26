@@ -272,7 +272,9 @@ export function usePOSKeyboardShortcuts({
           e.preventDefault();
           const enterMode = enterCheckoutModeRef?.current ?? 'instant';
           if (cartLogicRef.current?.isReturnMode) {
-            cartLogicRef.current.setPaymentMethod?.('cash');
+            if (cartLogicRef.current.paymentMethod === 'split') {
+              cartLogicRef.current.setPaymentMethod?.('cash');
+            }
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
           } else if (requiresCheckoutModalRef?.current || enterMode === 'two_step') {
             setIsCheckoutOpen(true);
