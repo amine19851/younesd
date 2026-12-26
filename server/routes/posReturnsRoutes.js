@@ -64,6 +64,8 @@ const {
   calculateProportionalReturnTaxCents,
 } = require('../services/taxService');
 const { safeJsonParse, parseDocJsonFields, enforceVoidPinPolicy } = require('./posRouteHelpers');
+const { verifySupervisorPin } = require('../services/auth.service');
+const { postLedgerEntry } = require('../services/ledger.service');
 
 const QUICK_RETURN_DEFAULT_SINGLE_DZD = 2000;
 const QUICK_RETURN_DEFAULT_DAILY_DZD = 6000;
@@ -530,16 +532,70 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
   // ==========================================
   router.post(
     '/returns',
-    requireRole('admin', 'manager'),
+    requireRole('admin', 'manager', 'cashier'),
     lockDateGuard,
     validateReturn,
-    (req, res) => {
-      let { originalDocId, items, refundMethod, paymentMethod, reason, idempotencyKey } = req.body;
+    asyncHandler(async (req, res) => {
+      let {
+        originalDocId,
+        items,
+        refundMethod,
+        paymentMethod,
+        reason,
+        idempotencyKey,
+        restockDisposition,
+      } = req.body;
       if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
       if (!originalDocId) return res.status(400).json({ error: 'originalDocId required' });
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'items array required' });
       }
+
+      const actorRole =
+        typeof req.user?.role === 'string'
+          ? req.user.role.trim().toLowerCase()
+          : String(req.user?.role?.name || '')
+              .trim()
+              .toLowerCase();
+      const isActorPrivileged = actorRole === 'admin' || actorRole === 'manager';
+      let verifiedSupervisor = null;
+      const suppliedPin = req.body?.supervisorPin || req.body?.pin;
+
+      if (!isActorPrivileged) {
+        const pinRes = await verifySupervisorPin(db, suppliedPin);
+        if (!pinRes.ok) {
+          if (pinRes.code === 'VOID_PIN_REQUIRED') {
+            return res.status(403).json({
+              success: false,
+              code: 'VOID_PIN_REQUIRED',
+              error: 'يتطلب المرتجع الرسمي من حساب الكاشير إدخال رمز المشرف (PIN)',
+            });
+          }
+          return res.status(401).json({
+            success: false,
+            code: 'INVALID_SUPERVISOR_PIN',
+            error: 'رمز المشرف غير صحيح',
+          });
+        }
+        verifiedSupervisor = { ...pinRes.supervisor, role: 'manager' };
+      } else if (typeof suppliedPin === 'string' && suppliedPin.trim()) {
+        const pinRes = await verifySupervisorPin(db, suppliedPin);
+        if (pinRes.ok) {
+          verifiedSupervisor = { ...pinRes.supervisor, role: 'manager' };
+        }
+      }
+
+      const rawDisp =
+        typeof restockDisposition === 'string' ? restockDisposition.trim().toLowerCase() : '';
+      const reasonNorm = String(reason || '')
+        .trim()
+        .toLowerCase();
+      const resolvedDisposition =
+        rawDisp === 'restock' || rawDisp === 'damaged'
+          ? rawDisp
+          : reasonNorm === 'damaged' || reasonNorm === 'expired'
+            ? 'damaged'
+            : 'restock';
 
       const seen = db
         .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
@@ -589,7 +645,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           // P1-6: whoever created the sale cannot approve its own refund. The guard
           // runs before the first write, so a rejection leaves no partial row.
           const approval = assertDistinctApprover({
-            actor: req.user,
+            actor: verifiedSupervisor || req.user,
             creatorId: origDoc.cashier_user_id ?? origMetadata?.userId ?? null,
             action: 'cash refund',
           });
@@ -784,7 +840,9 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                   const tax = acctTotals.get('TaxPayable');
                   const cash = acctTotals.get('Cash');
                   const ar = acctTotals.get('AccountsReceivable');
-                  const settle = cash || ar;
+                  const bank = acctTotals.get('Bank');
+                  const exg = acctTotals.get('ExchangeClearing');
+                  const settle = cash || ar || bank || exg;
                   const srPlusTaxDebit = (sr?.debitCents || 0) + (tax?.debitCents || 0);
                   if (
                     srPlusTaxDebit !== docRefundCents ||
@@ -795,7 +853,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                   }
                 }
                 const cogsT = acctTotals.get('COGS');
-                const invT = acctTotals.get('Inventory');
+                const invT = acctTotals.get('Inventory') || acctTotals.get('scrap_expense');
                 if (Boolean(cogsT) !== Boolean(invT)) {
                   reversalProven = false;
                 } else if (docLineCogsCents > 0 && (!cogsT || !invT || cogsT.creditCents <= 0)) {
@@ -893,6 +951,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               docLineCogsCents,
               docItemQtyByProduct,
               returnItems: d.items,
+              restockDisposition: d.restockDisposition === 'damaged' ? 'damaged' : 'restock',
             });
           }
 
@@ -1123,7 +1182,9 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             }
 
             const cogsRows = rLedger.filter(row => row.account === 'COGS');
-            const invRows = rLedger.filter(row => row.account === 'Inventory');
+            const invRows = rLedger.filter(
+              row => row.account === 'Inventory' || row.account === 'scrap_expense'
+            );
             let docCogsCreditCents = 0;
             for (const row of cogsRows) {
               const dCents = readMoneyCents(row, 'debitCents', 'debit');
@@ -1195,40 +1256,42 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               throw err;
             }
 
-            const prStockRows = getRetStockAllStmt.all(pr.id);
-            if (prStockRows.length === 0) {
-              const err = new Error('Missing prior return stock movement entries');
-              err.code = 'AMBIGUOUS_RETURN_COGS';
-              throw err;
-            }
-            const prStockByProd = new Map();
-            for (const sRow of prStockRows) {
-              const q = Number(sRow.qty_change);
-              if (!Number.isFinite(q) || q <= 0 || sRow.location !== 'shop') {
-                const err = new Error('Invalid prior return stock movement entry');
+            if (pr.restockDisposition !== 'damaged') {
+              const prStockRows = getRetStockAllStmt.all(pr.id);
+              if (prStockRows.length === 0) {
+                const err = new Error('Missing prior return stock movement entries');
                 err.code = 'AMBIGUOUS_RETURN_COGS';
                 throw err;
               }
-              const pk = String(sRow.product_id);
-              prStockByProd.set(pk, (prStockByProd.get(pk) || 0) + q);
-            }
-            const expectedPrStockByProd = buildExpectedReturnStockByProduct(db, {
-              origDocId: originalDocId,
-              origItems,
-              returnItems: pr.returnItems || [],
-              getProductStmt: getProdForStockCheckStmt,
-            });
-            if (prStockByProd.size !== expectedPrStockByProd.size) {
-              const err = new Error('Incomplete prior return stock movement product entries');
-              err.code = 'AMBIGUOUS_RETURN_COGS';
-              throw err;
-            }
-            for (const [pk, expectedQty] of expectedPrStockByProd.entries()) {
-              const recordedStockQty = prStockByProd.get(pk) || 0;
-              if (Math.abs(recordedStockQty - expectedQty) > EPS) {
-                const err = new Error('Mismatched prior return stock movement quantity');
+              const prStockByProd = new Map();
+              for (const sRow of prStockRows) {
+                const q = Number(sRow.qty_change);
+                if (!Number.isFinite(q) || q <= 0 || sRow.location !== 'shop') {
+                  const err = new Error('Invalid prior return stock movement entry');
+                  err.code = 'AMBIGUOUS_RETURN_COGS';
+                  throw err;
+                }
+                const pk = String(sRow.product_id);
+                prStockByProd.set(pk, (prStockByProd.get(pk) || 0) + q);
+              }
+              const expectedPrStockByProd = buildExpectedReturnStockByProduct(db, {
+                origDocId: originalDocId,
+                origItems,
+                returnItems: pr.returnItems || [],
+                getProductStmt: getProdForStockCheckStmt,
+              });
+              if (prStockByProd.size !== expectedPrStockByProd.size) {
+                const err = new Error('Incomplete prior return stock movement product entries');
                 err.code = 'AMBIGUOUS_RETURN_COGS';
                 throw err;
+              }
+              for (const [pk, expectedQty] of expectedPrStockByProd.entries()) {
+                const recordedStockQty = prStockByProd.get(pk) || 0;
+                if (Math.abs(recordedStockQty - expectedQty) > EPS) {
+                  const err = new Error('Mismatched prior return stock movement quantity');
+                  err.code = 'AMBIGUOUS_RETURN_COGS';
+                  throw err;
+                }
               }
             }
           }
@@ -1539,7 +1602,11 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               }
             );
 
-            if (isComposite) {
+            if (resolvedDisposition === 'damaged') {
+              // Damaged/unsellable returned merchandise: do NOT re-enter sellable shopStock,
+              // do NOT restore FEFO batches, and do NOT record positive shop stock_ledger rows.
+              upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
+            } else if (isComposite) {
               upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
               resolvedComponents.forEach(comp => {
                 const subProd = getProductStmt.get(comp.productId);
@@ -1679,33 +1746,57 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           }
 
           if (cogsAmount > 0) {
-            insertLedger.run(
-              `LED-${ledUid}-INV`,
-              nowStr,
-              'Inventory',
-              cogsAmount,
-              0,
-              cogsCents,
-              0,
-              'تكلفة إرجاع مبيعات',
-              docId
-            );
-            insertLedger.run(
-              `LED-${ledUid}-COGS`,
-              nowStr,
-              'COGS',
-              0,
-              cogsAmount,
-              0,
-              cogsCents,
-              'تكلفة إرجاع مبيعات',
-              docId
-            );
+            if (resolvedDisposition === 'damaged') {
+              postLedgerEntry(
+                db,
+                [
+                  {
+                    account: 'scrap_expense',
+                    debitCents: cogsCents,
+                    creditCents: 0,
+                    description: 'إتلاف بضاعة مرتجعة تالفة (غير قابلة للبيع)',
+                    documentRef: docId,
+                  },
+                  {
+                    account: 'COGS',
+                    debitCents: 0,
+                    creditCents: cogsCents,
+                    description: 'عكس تكلفة بضاعة مرتجعة تالفة',
+                    documentRef: docId,
+                  },
+                ],
+                nowStr
+              );
+            } else {
+              insertLedger.run(
+                `LED-${ledUid}-INV`,
+                nowStr,
+                'Inventory',
+                cogsAmount,
+                0,
+                cogsCents,
+                0,
+                'تكلفة إرجاع مبيعات',
+                docId
+              );
+              insertLedger.run(
+                `LED-${ledUid}-COGS`,
+                nowStr,
+                'COGS',
+                0,
+                cogsAmount,
+                0,
+                cogsCents,
+                'تكلفة إرجاع مبيعات',
+                docId
+              );
+            }
           }
 
           const docDetails = {
             originalDocId,
             reason: reason || 'إرجاع مبيعات',
+            restockDisposition: resolvedDisposition,
             items: returnDetails,
             ...(returnTaxCents > 0
               ? { taxAmountCents: returnTaxCents, taxAmount: returnTaxAmount }
@@ -1715,6 +1806,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           const returnMetadata = {
             ...safeJsonParse(origDoc.metadata, {}),
             refundMethod: creditAccount === 'AccountsReceivable' ? 'credit' : normalizedMethod,
+            restockDisposition: resolvedDisposition,
             forcedCreditOverride: Boolean(forcedCreditOverride),
           };
           delete returnMetadata.shiftId;
@@ -1744,8 +1836,9 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             metadata: returnMetadata,
           };
 
-          // P1-6: the approver of this reversal is the acting user, and it is only
-          // recorded once the guard above has accepted the separation of duties.
+          // P1-6: the approver of this reversal is the verified supervisor (when a cashier
+          // acted with supervisor PIN) or the acting privileged user.
+          const approverIdToStamp = verifiedSupervisor ? verifiedSupervisor.id : verifiedActorId;
           const stampApproverId = hasColumn(db, 'documents', 'approver_id');
           db.prepare(
             `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id${
@@ -1762,7 +1855,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             JSON.stringify(resultDoc.metadata),
             idempotencyKey,
             verifiedActorId,
-            ...(stampApproverId ? [verifiedActorId] : [])
+            ...(stampApproverId ? [approverIdToStamp] : [])
           );
 
           if (stockUpdates.length > 0) {
@@ -1957,7 +2050,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         }
         return sendInternalError(res, error, 'Return Error', { includeSuccessFalse: true });
       }
-    }
+    })
   );
 
   // ==========================================

@@ -8,7 +8,9 @@ export type ReturnLineDraft = {
   price: number; // unit selling price in original sale
 };
 
-export type RefundMethod = 'cash' | 'credit';
+export type RefundMethod = 'cash' | 'credit' | 'bank';
+
+export type RestockDisposition = 'restock' | 'damaged';
 
 export type ReturnReason = 'damaged' | 'customer_change' | 'expired' | 'wrong_item' | 'other';
 
@@ -26,6 +28,8 @@ export type SubmitReturnPayload = {
   items: Array<{ productId: number; returnQty: number }>;
   refundMethod: RefundMethod;
   reason?: string;
+  restockDisposition?: RestockDisposition;
+  supervisorPin?: string;
   idempotencyKey: string;
 };
 
@@ -40,6 +44,7 @@ export type ReturnResult = {
     details: {
       originalDocId?: string;
       reason?: string;
+      restockDisposition?: RestockDisposition;
       items?: Array<{
         name: string;
         productId?: number;
@@ -50,6 +55,7 @@ export type ReturnResult = {
     };
     metadata?: {
       refundMethod?: RefundMethod;
+      restockDisposition?: RestockDisposition;
       customerId?: string;
       customerName?: string;
       forcedCreditOverride?: boolean;
@@ -69,6 +75,7 @@ export type ReturnHistoryItem = {
   customerName?: string;
   customerId?: string;
   refundMethod: RefundMethod;
+  restockDisposition?: RestockDisposition;
   reason?: string;
   itemsCount: number;
   items: Array<{
@@ -102,4 +109,6 @@ export type EligibleSaleSummary = {
   itemsCount: number;
   isExpired: boolean;
   hoursRemaining: number;
+  shiftId?: string;
+  hasPriorReturns?: boolean;
 };

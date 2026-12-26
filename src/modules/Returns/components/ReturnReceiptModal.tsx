@@ -1,8 +1,20 @@
 import React from 'react';
-import { Printer, RotateCcw, CheckCircle2, Wallet, UserCheck, Package } from 'lucide-react';
+import {
+  Printer,
+  RotateCcw,
+  CheckCircle2,
+  Wallet,
+  UserCheck,
+  Package,
+  CreditCard,
+} from 'lucide-react';
 import { Modal } from '../../../shared/components/Modal';
 import { formatDZD } from '../../../shared/utils/format';
-import type { RefundMethod } from '../types';
+import { printerService, type PrinterConfig } from '../../../core/hardware/printerService';
+import { toCents } from '../../../core/financial/money';
+import { useStore } from '../../../store/useStore';
+import { notify } from '../../../shared/notify';
+import type { RefundMethod, RestockDisposition } from '../types';
 
 export interface ReturnReceiptData {
   id: string;
@@ -11,6 +23,7 @@ export interface ReturnReceiptData {
   amount: number;
   customerName?: string;
   refundMethod: RefundMethod;
+  restockDisposition?: RestockDisposition;
   reason?: string;
   items: Array<{
     name: string;
@@ -39,12 +52,59 @@ export const ReturnReceiptModal: React.FC<ReturnReceiptModalProps> = ({
     window.print();
   };
 
+  const handleThermalPrint = async () => {
+    const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+    const currentUser = (
+      useStore.getState() as unknown as { currentUser?: { fullName?: string; username?: string } }
+    ).currentUser;
+    const totalCents = toCents(Math.abs(receiptData.amount || 0));
+    const res = await printerService.printReceipt(
+      {
+        documentType: 'return',
+        refundMethod: receiptData.refundMethod,
+        invoiceNumber: receiptData.id,
+        date: new Date(),
+        cashierName: currentUser?.fullName || currentUser?.username || 'النظام',
+        customerName: receiptData.customerName,
+        items: receiptData.items.map(it => ({
+          name: it.name,
+          quantity: -Math.abs(it.returnQty),
+          unitPriceCents: toCents(it.refundPrice || 0),
+          totalCents: -toCents(Math.abs(it.lineRefund || 0)),
+        })),
+        subtotalCents: totalCents,
+        discountCents: 0,
+        totalCents,
+        payments: {
+          cashCents: receiptData.refundMethod === 'cash' ? totalCents : 0,
+          cardCents: receiptData.refundMethod === 'bank' ? totalCents : 0,
+          creditCents: receiptData.refundMethod === 'credit' ? totalCents : 0,
+          changeCents: 0,
+        },
+      },
+      storeSettings as unknown as PrinterConfig
+    );
+    if (res && !res.success) {
+      notify.error(res.error || 'تعذرت الطباعة الحرارية لوصل الإرجاع');
+    } else {
+      notify.success('تم إرسال وصل الإرجاع للطابعة الحرارية 80mm');
+    }
+  };
+
   const getRefundBadge = () => {
     if (receiptData.refundMethod === 'credit') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
           <UserCheck className="w-3.5 h-3.5" />
           خصم من حساب وديون الزبون (Credit)
+        </span>
+      );
+    }
+    if (receiptData.refundMethod === 'bank') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+          <CreditCard className="w-3.5 h-3.5" />
+          استرداد بطاقة / بنك (Bank)
         </span>
       );
     }
@@ -126,11 +186,18 @@ export const ReturnReceiptModal: React.FC<ReturnReceiptModalProps> = ({
               <div className="mt-1">{getRefundBadge()}</div>
             </div>
             {receiptData.reason && (
-              <div className="col-span-2">
-                <span className="text-slate-400 block text-[11px] font-bold">سبب الإرجاع:</span>
-                <span className="font-bold text-slate-700 dark:text-slate-300">
-                  {receiptData.reason}
-                </span>
+              <div className="col-span-2 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-400 block text-[11px] font-bold">سبب الإرجاع:</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    {receiptData.reason}
+                  </span>
+                </div>
+                {receiptData.restockDisposition === 'damaged' && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200">
+                    تالف / إتلاف (بدون إعادة للمخزون)
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -225,6 +292,15 @@ export const ReturnReceiptModal: React.FC<ReturnReceiptModalProps> = ({
             className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             إغلاق
+          </button>
+          <button
+            type="button"
+            data-testid="print-thermal-return-btn"
+            onClick={handleThermalPrint}
+            className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm transition-colors flex items-center justify-center gap-1.5"
+          >
+            <Printer className="w-4 h-4" />
+            <span>طباعة حرارية 80mm</span>
           </button>
           <button
             type="button"

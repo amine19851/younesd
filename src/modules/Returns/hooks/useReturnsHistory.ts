@@ -1,23 +1,30 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { DocumentsAPI } from '../../../api/client';
 import type { ErpDocument } from '../../../shared/types';
-import { parseSaleTimestampUtc } from './useReturn';
+import { parseSaleTimestampUtc, resolveReturnWindowHours } from './useReturn';
+import { useStore, type AppState } from '../../../store/useStore';
 import type {
   ReturnHistoryItem,
   ReturnsHistoryFilter,
   ReturnsSummaryStats,
   EligibleSaleSummary,
   RefundMethod,
+  RestockDisposition,
 } from '../types';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const ONE_DAY_MS = 24 * HOUR_MS;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
 const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
 
 export function useReturnsHistory() {
+  const rawWindowHours = useStore(
+    (state: AppState) => (state.settings as Record<string, unknown> | undefined)?.returnWindowHours
+  );
+  const returnWindowHours = resolveReturnWindowHours(rawWindowHours);
   const [history, setHistory] = useState<ReturnHistoryItem[]>([]);
   const [eligibleSales, setEligibleSales] = useState<EligibleSaleSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -44,8 +51,20 @@ export function useReturnsHistory() {
       setError(null);
 
       try {
-        const allDocs = (await DocumentsAPI.getAll()) as ErpDocument[];
+        const [rawReturns, rawSales] = await Promise.all([
+          DocumentsAPI.getAll({ type: 'return', limit: 300 }),
+          DocumentsAPI.getAll({ type: 'sale', limit: 300 }),
+        ]);
         if (isCancelled) return;
+
+        const dedupeById = (docs: ErpDocument[]) => {
+          const seen = new Set<string>();
+          return docs.filter(d => {
+            if (!d?.id || seen.has(d.id)) return false;
+            seen.add(d.id);
+            return true;
+          });
+        };
 
         const now = Date.now();
         setLastFetchedAt(now);
@@ -59,7 +78,7 @@ export function useReturnsHistory() {
 
         // 1) Parse active customer returns (exclude cancelled returns and supplier returns)
         const parsedReturns: ReturnHistoryItem[] = [];
-        const returnDocs = allDocs.filter(
+        const returnDocs = dedupeById(Array.isArray(rawReturns) ? rawReturns : []).filter(
           d => d.type === 'return' && d.status !== 'cancelled' && d.status !== 'ملغاة'
         );
 
@@ -125,6 +144,11 @@ export function useReturnsHistory() {
                 ? String(metaObj.customerId)
                 : undefined,
             refundMethod: (metaObj.refundMethod as RefundMethod) || 'cash',
+            restockDisposition:
+              detailsObj.restockDisposition === 'damaged' ||
+              metaObj.restockDisposition === 'damaged'
+                ? ('damaged' as RestockDisposition)
+                : ('restock' as RestockDisposition),
             reason: typeof detailsObj.reason === 'string' ? detailsObj.reason : undefined,
             itemsCount: totalItemsCount,
             items,
@@ -134,8 +158,10 @@ export function useReturnsHistory() {
         parsedReturns.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setHistory(parsedReturns);
 
-        // 2) Parse eligible sales (within last 24h, not cancelled)
-        const salesDocs = allDocs.filter(
+        // 2) Parse eligible sales (within configured return window, not cancelled)
+        const windowMs = returnWindowHours * HOUR_MS;
+        const visibilityMs = Math.max(48 * HOUR_MS, windowMs);
+        const salesDocs = dedupeById(Array.isArray(rawSales) ? rawSales : []).filter(
           d => d.type === 'sale' && d.status !== 'cancelled' && d.status !== 'ملغاة'
         );
         const eligible: EligibleSaleSummary[] = [];
@@ -143,8 +169,8 @@ export function useReturnsHistory() {
         for (const s of salesDocs) {
           const saleTime = parseSaleTimestampUtc(s.date);
           const diff = now - saleTime;
-          const isExpired = isNaN(saleTime) || saleTime <= 0 || diff > ONE_DAY_MS;
-          const hoursRemaining = Math.max(0, Math.round((ONE_DAY_MS - diff) / (60 * 60 * 1000)));
+          const isExpired = isNaN(saleTime) || saleTime <= 0 || diff > windowMs;
+          const hoursRemaining = Math.max(0, Math.round((windowMs - diff) / HOUR_MS));
 
           let detailsObj: Record<string, unknown> = {};
           if (typeof s.details === 'string') {
@@ -172,8 +198,8 @@ export function useReturnsHistory() {
 
           const cart = Array.isArray(detailsObj.cart) ? detailsObj.cart : [];
 
-          // Only include if sale has items and was within last 48 hours for visibility
-          if (cart.length > 0 && diff <= 48 * 60 * 60 * 1000) {
+          // Only include if sale has items and is within the visibility window
+          if (cart.length > 0 && diff <= visibilityMs) {
             eligible.push({
               id: s.id,
               date: s.date,
@@ -211,7 +237,7 @@ export function useReturnsHistory() {
     return () => {
       isCancelled = true;
     };
-  }, [refreshToken]);
+  }, [refreshToken, returnWindowHours]);
 
   // Statistics
   const summaryStats: ReturnsSummaryStats = useMemo(() => {
