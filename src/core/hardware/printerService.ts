@@ -268,6 +268,13 @@ export class PrinterService {
                 ? '<div style="margin-bottom:4px;"><img src="/uploads/logo.png" style="max-height:48px;max-width:140px;object-fit:contain;margin:0 auto;" onerror="this.style.display=\'none\'" /></div>'
                 : ''
             }
+            ${
+              receipt.documentType === 'return'
+                ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">وصل إرجاع مبيعات / BON DE RETOUR</div>'
+                : receipt.documentType === 'exchange'
+                  ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">وصل استبدال مبيعات / BON D\'ÉCHANGE</div>'
+                  : ''
+            }
             <div style="font-size:16px;font-weight:900;">${escapeHtml(config.storeName || 'SuperPOS')}</div>
             ${config.storeAddress ? `<div style="font-size:11px;">${escapeHtml(config.storeAddress)}</div>` : ''}
             ${config.storePhone ? `<div style="font-size:11px;">${escapeHtml(config.storePhone)}</div>` : ''}
@@ -299,12 +306,17 @@ export class PrinterService {
                 : ''
             }
             <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;margin-top:2px;">
-              <span>الإجمالي:</span>
+              <span>${receipt.documentType === 'return' ? 'إجمالي المرتجع:' : receipt.documentType === 'exchange' ? 'الصافي:' : 'الإجمالي:'}</span>
               <span>${escapeHtml(formatReceiptMoney(receipt.totalCents, currency))}</span>
             </div>
             ${
               (receipt.payments?.cashCents ?? 0) > 0
-                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>المدفوع نقداً:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cashCents ?? 0, currency))}</span></div>`
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${receipt.documentType === 'return' ? 'المبلغ المسترد نقداً:' : 'المدفوع نقداً:'}</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cashCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+            ${
+              (receipt.payments?.creditCents ?? 0) > 0 && receipt.documentType === 'return'
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>المضاف لرصيد/حساب الزبون:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.creditCents ?? 0, currency))}</span></div>`
                 : ''
             }
             ${
@@ -611,6 +623,17 @@ export class PrinterService {
 
     // Store Name
     ctx.textAlign = 'center';
+    if (receipt.documentType === 'return') {
+      ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 26);
+      ctx.fillText('وصل إرجاع مبيعات / BON DE RETOUR', width / 2, y + 5);
+      y += 34;
+    } else if (receipt.documentType === 'exchange') {
+      ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 26);
+      ctx.fillText("وصل استبدال مبيعات / BON D'ÉCHANGE", width / 2, y + 5);
+      y += 34;
+    }
     ctx.font = is58mm
       ? 'bold 20px Tahoma, Arial, sans-serif'
       : 'bold 24px Tahoma, Arial, sans-serif';
@@ -740,7 +763,15 @@ export class PrinterService {
       ? 'bold 16px Tahoma, Arial, sans-serif'
       : 'bold 18px Tahoma, Arial, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('المجموع النهائي:', width - paddingX, y);
+    ctx.fillText(
+      receipt.documentType === 'return'
+        ? 'إجمالي المرتجع:'
+        : receipt.documentType === 'exchange'
+          ? 'الصافي النهائي:'
+          : 'المجموع النهائي:',
+      width - paddingX,
+      y
+    );
     ctx.textAlign = 'left';
     ctx.fillText(formatReceiptMoney(receipt.totalCents, currency), paddingX, y);
     y += is58mm ? 26 : 30;

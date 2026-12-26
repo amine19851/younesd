@@ -1611,6 +1611,13 @@ export default function POSModule({
         requirePinForVoid={Boolean(
           (storeSettings as Record<string, unknown> | undefined)?.requirePinForVoid
         )}
+        quickReturnMaxCashDzd={(() => {
+          const raw = Number(
+            (storeSettings as Record<string, unknown> | undefined)?.quickReturnMaxCashDzd ?? 2000
+          );
+          if (raw === -1) return 50000;
+          return Number.isFinite(raw) && raw > 0 ? raw : 2000;
+        })()}
         canOverrideCreditLimit={
           currentUser?.role?.name === 'admin' || currentUser?.role?.name === 'manager'
         }

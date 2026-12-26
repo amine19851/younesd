@@ -55,7 +55,8 @@ describe('CheckoutModal', () => {
   it('renders with net return (total < 0)', () => {
     const customProps: any = { ...defaultProps, total: -100, paymentMethod: 'cash' };
     render(<CheckoutModal {...customProps} />);
-    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
+    expect(screen.getByTestId('checkout-return-cash')).toBeDefined();
+    expect(screen.getByText('تأكيد المرتجع وطباعة وصل الإرجاع')).toBeDefined();
   });
 
   it('renders with net return credit', () => {
@@ -67,7 +68,8 @@ describe('CheckoutModal', () => {
       selectedCustomer: { id: '1', name: 'Zob', debt: 0, creditBalance: 50 },
     };
     render(<CheckoutModal {...customProps} />);
-    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
+    expect(screen.getByTestId('checkout-return-credit')).toBeDefined();
+    expect(screen.getByText('تأكيد المرتجع وطباعة وصل الإرجاع')).toBeDefined();
   });
 
   it('renders with exact cash', async () => {
