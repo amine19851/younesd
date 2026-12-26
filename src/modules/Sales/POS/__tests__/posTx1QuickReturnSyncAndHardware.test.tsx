@@ -287,6 +287,8 @@ describe('Wave POS-TX-1 — Synchronous Quick Return, Refund Method Selection & 
         onOpenCheckout={vi.fn()}
         onConfirmSale={onConfirmSale}
         onOpenHold={vi.fn()}
+        onOpenCashflow={vi.fn()}
+        itemCount={1}
         clearCart={vi.fn()}
         removeFromCart={vi.fn()}
         updateQty={vi.fn()}
