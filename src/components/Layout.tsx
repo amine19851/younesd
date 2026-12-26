@@ -32,6 +32,7 @@ import { UnsentSalesBadge } from './UnsentSalesBadge';
 import { LogoutWarningModal } from './LogoutWarningModal';
 import { OutboxManagerModal } from './OutboxManagerModal';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard';
+import { notify } from '../shared/notify';
 import type { AppNotification } from '../shared/types/notifications';
 
 const menuItems = [
@@ -167,14 +168,29 @@ export default function Layout({
       }
     };
     refreshMobileBadges();
-    window.addEventListener('phone_scan_ocr_invoice', refreshMobileBadges);
+    const handlePhoneOcrArrived = (event: Event) => {
+      refreshMobileBadges();
+      const detail = (
+        event as CustomEvent<{ meta?: { supplierName?: string }; products?: unknown[] } | undefined>
+      ).detail;
+      const supName =
+        typeof detail?.meta?.supplierName === 'string' ? detail.meta.supplierName.trim() : '';
+      const count = Array.isArray(detail?.products) ? detail.products.length : 0;
+      const msg = supName
+        ? `وصلت فاتورة OCR جديدة من الهاتف (${supName}${count > 0 ? ` — ${count} صنف` : ''})، جاهزة للمراجعة في أوامر الشراء.`
+        : `وصلت فاتورة OCR جديدة من الهاتف${count > 0 ? ` (${count} صنف)` : ''}، جاهزة للمراجعة في أوامر الشراء.`;
+      notify.info(msg);
+    };
+    window.addEventListener('phone_scan_ocr_invoice', handlePhoneOcrArrived);
+    window.addEventListener('mobile-ocr-drafts-updated', refreshMobileBadges);
     window.addEventListener('mobile-po-receipts-updated', refreshMobileBadges);
     window.addEventListener('mobile-transfers-updated', refreshMobileBadges);
     window.addEventListener('mobile-product-edits-updated', refreshMobileBadges);
     window.addEventListener('mobile-counts-updated', refreshMobileBadges);
     return () => {
       isMounted = false;
-      window.removeEventListener('phone_scan_ocr_invoice', refreshMobileBadges);
+      window.removeEventListener('phone_scan_ocr_invoice', handlePhoneOcrArrived);
+      window.removeEventListener('mobile-ocr-drafts-updated', refreshMobileBadges);
       window.removeEventListener('mobile-po-receipts-updated', refreshMobileBadges);
       window.removeEventListener('mobile-transfers-updated', refreshMobileBadges);
       window.removeEventListener('mobile-product-edits-updated', refreshMobileBadges);

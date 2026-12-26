@@ -126,7 +126,37 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
         ? req.body.mimeType.trim()
         : 'image/jpeg';
 
-    if (!text && !imageBase64) {
+    const maxPages = ocrService.MAX_OCR_PAGES || 5;
+    const rawImages = Array.isArray(req.body?.images) ? req.body.images : [];
+    const normalizedPages = [];
+    if (rawImages.length > 0) {
+      if (rawImages.length > maxPages) {
+        return res.status(400).json({
+          success: false,
+          error: `الحد الأقصى لعدد الصفحات في العملية الواحدة هو ${maxPages} صفحات.`,
+        });
+      }
+      for (const entry of rawImages) {
+        if (typeof entry === 'string' && entry.trim()) {
+          normalizedPages.push({ image: entry.trim(), mimeType });
+        } else if (
+          entry &&
+          typeof entry === 'object' &&
+          typeof entry.image === 'string' &&
+          entry.image.trim()
+        ) {
+          const pageMime =
+            typeof entry.mimeType === 'string' && entry.mimeType.trim()
+              ? entry.mimeType.trim()
+              : mimeType;
+          normalizedPages.push({ image: entry.image.trim(), mimeType: pageMime });
+        }
+      }
+    } else if (imageBase64) {
+      normalizedPages.push({ image: imageBase64, mimeType });
+    }
+
+    if (!text && normalizedPages.length === 0) {
       return res.status(400).json({ success: false, error: 'No text or image provided' });
     }
 
@@ -137,37 +167,48 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
       typeof rawExplicitIdemKey === 'string' && rawExplicitIdemKey.trim()
         ? rawExplicitIdemKey.trim().slice(0, 128)
         : '';
-    const resolvedIdemKey =
-      explicitIdemKey ||
-      `auto:${crypto
-        .createHash('sha256')
-        .update(`${deviceId || ''}|${userId || ''}|${mimeType}|${text}|${imageBase64}`)
-        .digest('hex')}`;
+    const autoHash = crypto.createHash('sha256');
+    autoHash.update(`${deviceId || ''}|${userId || ''}|${mimeType}|${text}`);
+    for (const p of normalizedPages) {
+      autoHash.update(`|${p.mimeType}|${p.image}`);
+    }
+    const resolvedIdemKey = explicitIdemKey || `auto:${autoHash.digest('hex')}`;
 
     const existingDraft = findExistingOcrDraftByIdempotencyKey(db, resolvedIdemKey, {
       maxAgeSec: explicitIdemKey ? null : 300,
     });
     if (existingDraft) {
-      const emitPayload = { ...existingDraft.payload, draftId: existingDraft.id };
+      const existingAttachments = ocrService.getDocumentAttachments(
+        'ocr_draft',
+        String(existingDraft.id)
+      );
+      const emitPayload = {
+        ...existingDraft.payload,
+        draftId: existingDraft.id,
+        attachments: existingAttachments,
+      };
       return res.json({
         success: true,
         draftId: existingDraft.id,
         duplicate: true,
+        attachments: existingAttachments,
         items: emitPayload,
       });
     }
 
-    const enrichedDraft = imageBase64
-      ? await ocrService.scanSupplierInvoice({
-          image: imageBase64,
-          mimeType,
-          supplierId: req.body?.supplierId,
-          signal: controller.signal,
-        })
-      : await ocrService.scanSupplierInvoiceText({
-          text,
-          signal: controller.signal,
-        });
+    const enrichedDraft =
+      normalizedPages.length > 0
+        ? await ocrService.scanSupplierInvoice({
+            ...(normalizedPages.length > 1 ? { images: normalizedPages } : {}),
+            image: normalizedPages[0].image,
+            mimeType: normalizedPages[0].mimeType,
+            supplierId: req.body?.supplierId,
+            signal: controller.signal,
+          })
+        : await ocrService.scanSupplierInvoiceText({
+            text,
+            signal: controller.signal,
+          });
     if (!enrichedDraft?.success) {
       return res.status(422).json({
         success: false,
@@ -189,10 +230,33 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
       payload,
       idempotencyKey: resolvedIdemKey,
     });
-    const emitPayload = draftId ? { ...payload, draftId } : payload;
+
+    if (draftId && normalizedPages.length > 0) {
+      for (const page of normalizedPages) {
+        try {
+          ocrService.saveDocumentAttachment({
+            entityType: 'ocr_draft',
+            entityId: String(draftId),
+            imageBase64: page.image,
+            mimeType: page.mimeType,
+          });
+        } catch (attErr) {
+          if (process.env.NODE_ENV !== 'test') {
+            console.warn('Non-fatal phone OCR attachment save failure:', attErr?.message || attErr);
+          }
+        }
+      }
+    }
+
+    const attachments = draftId
+      ? ocrService.getDocumentAttachments('ocr_draft', String(draftId))
+      : [];
+    const emitPayload = draftId
+      ? { ...payload, draftId, attachments }
+      : { ...payload, attachments };
 
     io.emit('phone_scan_ocr_invoice', emitPayload);
-    res.json({ success: true, draftId, items: emitPayload });
+    res.json({ success: true, draftId, attachments, items: emitPayload });
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
     if (error.status && error.status < 500) {
@@ -302,7 +366,10 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
 router.get('/phone/ocr-drafts', requireRole('admin', 'manager'), (req, res) => {
   try {
     const status = typeof req.query?.status === 'string' ? req.query.status : 'pending';
-    const drafts = listPendingOcrDrafts(db, status);
+    const drafts = listPendingOcrDrafts(db, status).map(d => ({
+      ...d,
+      attachments: ocrService.getDocumentAttachments('ocr_draft', String(d.id)),
+    }));
     return res.json({ success: true, drafts });
   } catch (err) {
     return sendInternalError(res, err, 'GET /phone/ocr-drafts', { includeSuccessFalse: true });
@@ -316,7 +383,43 @@ router.post('/phone/ocr-drafts/:id/status', requireRole('admin', 'manager'), (re
     if (!result.ok) {
       return res.status(result.status).json({ success: false, error: result.error });
     }
-    return res.json({ success: true, id: result.id, status: result.status });
+    let attachmentsPromoted = 0;
+    if (status === 'imported') {
+      const targetEntityType =
+        typeof req.body?.entityType === 'string' ? req.body.entityType.trim() : '';
+      const targetEntityId =
+        req.body?.entityId !== undefined && req.body?.entityId !== null
+          ? String(req.body.entityId).trim()
+          : '';
+      if (targetEntityType && targetEntityId) {
+        try {
+          const promoted = ocrService.promoteOcrDraftAttachments(
+            result.id,
+            targetEntityType,
+            targetEntityId
+          );
+          attachmentsPromoted = promoted.movedCount;
+        } catch (attErr) {
+          if (process.env.NODE_ENV !== 'test') {
+            console.warn('Non-fatal OCR attachment promotion error:', attErr?.message || attErr);
+          }
+        }
+      }
+    } else if (status === 'dismissed') {
+      try {
+        ocrService.deleteEntityAttachments('ocr_draft', String(result.id));
+      } catch (attErr) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('Non-fatal OCR attachment cleanup error:', attErr?.message || attErr);
+        }
+      }
+    }
+    return res.json({
+      success: true,
+      id: result.id,
+      status: result.status,
+      attachmentsPromoted,
+    });
   } catch (err) {
     return sendInternalError(res, err, 'POST /phone/ocr-drafts/:id/status', {
       includeSuccessFalse: true,

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Camera,
   Sparkles,
@@ -14,6 +14,8 @@ import {
   Layers,
   ArrowRight,
   SlidersHorizontal,
+  Paperclip,
+  Eye,
 } from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { notify } from '../../../../shared/notify';
@@ -28,6 +30,11 @@ import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes'
 import type { Product } from '../../../../shared/types';
 import type { OcrInvoiceProduct } from '../../../../store/storeTypes';
 
+export interface OcrDraftConsumedPromotion {
+  entityType: 'supplier_invoice' | 'purchase_order';
+  entityId: string;
+}
+
 export interface InvoiceOCRModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -35,7 +42,7 @@ export interface InvoiceOCRModalProps {
   products: Product[];
   onOrderCreated?: (order: PurchaseOrder) => void;
   initialPhoneDraft?: ScanResponseData | null;
-  onDraftConsumed?: () => void;
+  onDraftConsumed?: (promotion?: OcrDraftConsumedPromotion) => void;
 }
 
 export interface ReviewItem {
@@ -97,6 +104,13 @@ export interface ScanResponseData {
     suggestedRetailPrice?: number;
     isNew?: boolean;
   }>;
+  draftId?: number;
+  attachments?: Array<{
+    id: string;
+    file_path: string;
+    mime_type: string;
+    file_size?: number;
+  }>;
   error?: string;
   details?: string;
 }
@@ -133,13 +147,19 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   const [duplicateInvoiceWarning, setDuplicateInvoiceWarning] = useState<string | null>(null);
   const [filterIssuesOnly, setFilterIssuesOnly] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [phoneDraftAttachments, setPhoneDraftAttachments] = useState<
+    Array<{ id: string; file_path: string; mime_type: string; file_size?: number }>
+  >([]);
+  const appliedDraftRef = useRef<ScanResponseData | null>(null);
 
   // إعادة ضبط الحالة عند إغلاق النافذة
   const handleClose = () => {
     if (isSubmitting) return;
+    appliedDraftRef.current = null;
     setStep('upload');
     setPreviewImage(null);
     setPreviewImages([]);
+    setPhoneDraftAttachments([]);
     setExtractedSupplierName('');
     setItems([]);
     setDiscountAmount(0);
@@ -149,6 +169,26 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
     setDuplicateInvoiceWarning(null);
     setFilterIssuesOnly(false);
     onClose();
+  };
+
+  const handleViewPhoneAttachment = async (attId: string) => {
+    try {
+      const clientMod = await import('../../../../api/client');
+      const base = typeof clientMod.getApiBase === 'function' ? clientMod.getApiBase() : '';
+      const token = typeof clientMod.getApiToken === 'function' ? clientMod.getApiToken() : null;
+      const url = `${base}/api/ocr/attachments/${encodeURIComponent(attId)}/file`;
+      const res = await fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      window.open(objectUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } catch {
+      notify.error('تعذر فتح صورة الوصل المرفقة من الهاتف.');
+    }
   };
 
   const applyScanResponse = useCallback(
@@ -272,16 +312,27 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   );
 
   useEffect(() => {
-    if (isOpen && initialPhoneDraft && initialPhoneDraft.products) {
+    if (!isOpen) {
+      appliedDraftRef.current = null;
+      return;
+    }
+    if (
+      initialPhoneDraft &&
+      initialPhoneDraft.products &&
+      appliedDraftRef.current !== initialPhoneDraft
+    ) {
+      appliedDraftRef.current = initialPhoneDraft;
       try {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         applyScanResponse(initialPhoneDraft);
+        setPhoneDraftAttachments(
+          Array.isArray(initialPhoneDraft.attachments) ? initialPhoneDraft.attachments : []
+        );
       } catch {
         // ignore invalid phone draft
       }
-      onDraftConsumed?.();
     }
-  }, [isOpen, initialPhoneDraft, applyScanResponse, onDraftConsumed]);
+  }, [isOpen, initialPhoneDraft, applyScanResponse]);
 
   useEffect(() => {
     if (
@@ -649,6 +700,15 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
 
       notify.success('تم استلام وصل الشراء وتحديث أرصدة المخزون والأسعار بنجاح!');
 
+      // اعتماد مسودة الهاتف وترقية صورها المؤرشفة فقط بعد نجاح الحفظ الفعلي
+      if (appliedDraftRef.current && onDraftConsumed) {
+        onDraftConsumed(
+          attachmentEntityId
+            ? { entityType: attachmentEntityType, entityId: String(attachmentEntityId) }
+            : undefined
+        );
+      }
+
       // إشعار المكون الأب بأمر الشراء الجديد باستخدام الطلبية المستلمة مباشرة لتفادي الإغلاق المتقادم (Stale Closure)
       if (onOrderCreated) {
         const latestPo = ocrResult?.newPO ?? useStore.getState().purchaseOrders[0];
@@ -844,6 +904,33 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* مرفقات صور الوصل المؤرشفة من الهاتف إن وُجدت */}
+            {phoneDraftAttachments.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3 text-xs text-indigo-900 dark:text-indigo-200">
+                <div className="flex items-center gap-2 font-bold">
+                  <Paperclip className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    صور الوصل الملتقطة من الهاتف ({phoneDraftAttachments.length}{' '}
+                    {phoneDraftAttachments.length === 1 ? 'صفحة' : 'صفحات'}) — ستُربط تلقائياً
+                    بالفاتورة عند الاعتماد
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {phoneDraftAttachments.map((att, idx) => (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => void handleViewPhoneAttachment(att.id)}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>عرض صفحة {idx + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* تنبيه تكرار رقم الفاتورة لنفس المورد إن وُجد */}
             {duplicateInvoiceWarning && (
