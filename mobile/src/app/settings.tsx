@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   Share,
   StyleSheet,
@@ -118,10 +119,13 @@ export default function SettingsScreen() {
 
   // QR Pairing Scanner Modal (keeps `cameraActive` contract checked by mobileWaveM2WarehouseAndFefo.test.ts)
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [qrTorchEnabled, setQrTorchEnabled] = useState(false);
+  const resetQrTorch = useCallback(() => setQrTorchEnabled(false), []);
   const qrLockRef = useRef(false);
   const { cameraActive } = useActiveCamera({
     enabled: isQrScannerOpen,
     keepAwakeTag: 'younespos-qr-pairing',
+    onDeactivate: resetQrTorch,
   });
 
   const getPendingUnsyncedTotal = async (): Promise<number> => {
@@ -867,18 +871,44 @@ export default function SettingsScreen() {
             <AppText variant="section" tone="inverse" style={styles.flexOne}>
               امسح رمز QR من شاشة الحاسوب
             </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={qrTorchEnabled ? 'إيقاف الفلاش' : 'تشغيل الفلاش'}
+              onPress={() => {
+                triggerHaptic('light');
+                setQrTorchEnabled(v => !v);
+              }}
+              style={[
+                styles.qrTorchBtn,
+                {
+                  backgroundColor: qrTorchEnabled
+                    ? 'rgba(250, 204, 21, 0.25)'
+                    : 'rgba(255, 255, 255, 0.14)',
+                },
+              ]}
+            >
+              <AppIcon
+                name={qrTorchEnabled ? 'flashOn' : 'flashOff'}
+                size={20}
+                color={qrTorchEnabled ? '#fde047' : '#ffffff'}
+              />
+            </Pressable>
             <AppButton
               label="إغلاق"
               icon="close"
               variant="danger"
               compact
-              onPress={() => setIsQrScannerOpen(false)}
+              onPress={() => {
+                setQrTorchEnabled(false);
+                setIsQrScannerOpen(false);
+              }}
             />
           </View>
           <View style={styles.qrCamBox}>
             {cameraActive ? (
               <CameraView
                 facing="back"
+                enableTorch={qrTorchEnabled}
                 onBarcodeScanned={handleQrScanned}
                 barcodeScannerSettings={QR_BARCODE_SCANNER_SETTINGS}
                 style={StyleSheet.absoluteFill}
@@ -959,6 +989,15 @@ const styles = StyleSheet.create({
     padding: Space.md,
     alignItems: 'center',
     gap: Space.sm,
+  },
+  qrTorchBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   qrCamBox: {
     flex: 1,

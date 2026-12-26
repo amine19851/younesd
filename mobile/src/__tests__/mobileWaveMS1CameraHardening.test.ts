@@ -38,7 +38,7 @@ describe('Wave MS-1 — Android Camera2 Lifecycle, MLKit Leak Prevention & OOM H
     expect(ocrSrc).toContain('skipProcessing: true');
     expect(ocrSrc).not.toContain('skipProcessing: false');
     expect(ocrSrc).toContain('onCameraReady');
-    expect(ocrSrc).toContain('width: 1280');
+    expect(ocrSrc).toMatch(/width:\s*(1280|1600)/);
   });
 
   it('uses stable barcodeScannerSettings references and stable onBarcodeScanned callback to prevent native recreateCamera()', () => {

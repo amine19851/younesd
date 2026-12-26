@@ -42,11 +42,22 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Install root devDependencies for mobile Vitest runner
+        working-directory: .
+        run: npm ci
+
       - name: Install mobile dependencies
         run: npm ci
 
       - name: Typecheck mobile TypeScript
         run: npx tsc --noEmit
+
+      - name: Run mobile unit tests
+        run: npm test
+
+      - name: Run mobile dependency audit gate
+        working-directory: .
+        run: node scripts/mobile-audit-gate.mjs
 
       - name: Generate native Android project (expo prebuild)
         run: npx expo prebuild --platform android --clean --no-install
@@ -61,23 +72,64 @@ jobs:
           grep -q 'reactNativeArchitectures=arm64-v8a,armeabi-v7a' android/gradle.properties
           echo "Manifest and Android ABI properties verified successfully."
 
-      - name: Build Android APK
+      - name: Build and sign Android APK
         working-directory: mobile/android
         env:
           VARIANT: ${{ github.event.inputs.build_variant || 'release' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           chmod +x gradlew
+          BUILD_TOOLS_DIR="$(ls -d "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"/build-tools/* | sort -V | tail -n 1)"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          test -x "$ZIPALIGN"
+          test -x "$APKSIGNER"
+
           if [ "$VARIANT" = "debug" ]; then
             ./gradlew assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk ../YounesPOS.apk
           else
             ./gradlew assembleRelease --no-daemon --stacktrace
-            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-              cp app/build/outputs/apk/release/app-release.apk ../YounesPOS.apk
+            RAW_APK="app/build/outputs/apk/release/app-release.apk"
+            if [ ! -f "$RAW_APK" ]; then
+              RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            fi
+            test -f "$RAW_APK"
+
+            ALIGNED_APK="../YounesPOS-aligned.apk"
+            "$ZIPALIGN" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+
+            if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+              echo "Signing release APK with repository Release Keystore secret..."
+              KEYSTORE_FILE="$(mktemp)"
+              trap 'rm -f "$KEYSTORE_FILE" "$ALIGNED_APK"' EXIT
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE_FILE" \
+                --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+                --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                --key-pass "env:ANDROID_KEY_PASSWORD" \
+                --out ../YounesPOS.apk \
+                "$ALIGNED_APK"
             else
-              cp app/build/outputs/apk/release/app-release-unsigned.apk ../YounesPOS.apk
+              echo "Signing release APK with deterministic bundled shop keystore (android/app/debug.keystore)..."
+              trap 'rm -f "$ALIGNED_APK"' EXIT
+              test -f app/debug.keystore
+              "$APKSIGNER" sign \
+                --ks app/debug.keystore \
+                --ks-pass pass:android \
+                --ks-key-alias androiddebugkey \
+                --key-pass pass:android \
+                --out ../YounesPOS.apk \
+                "$ALIGNED_APK"
             fi
           fi
+
+          "$APKSIGNER" verify --verbose ../YounesPOS.apk
           ls -lh ../YounesPOS.apk
 
       - name: Upload YounesPOS.apk Artifact

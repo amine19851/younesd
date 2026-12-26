@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -38,6 +39,8 @@ import {
 import { triggerHaptic } from '@/utils/haptics';
 import { RTL_ROW } from '@/utils/rtl';
 
+const MAX_OCR_CAPTURE_PAGES = 5;
+
 export default function MobileOcrScreen() {
   const palette = useAppPalette();
   const cameraRef = useRef<CameraView | null>(null);
@@ -47,8 +50,8 @@ export default function MobileOcrScreen() {
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [invoiceText, setInvoiceText] = useState('');
-  const [previewUri, setPreviewUri] = useState<string | null>(null);
-  const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
+  const [capturedPages, setCapturedPages] = useState<Array<{ uri: string; base64: string }>>([]);
+  const [isAddingExtraPage, setIsAddingExtraPage] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [stageLabel, setStageLabel] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<{
@@ -58,18 +61,24 @@ export default function MobileOcrScreen() {
     supplierName?: string;
     productCount?: number;
     productsPreview?: PhoneOcrExtractedLine[];
+    duplicateInvoiceWarning?: string;
+    itemsSumMismatch?: boolean;
   } | null>(null);
 
   const authError = useSettingsStore(s => s.authError);
   const pendingDrafts = useOcrQueueStore(s => s.pendingDrafts);
   const enqueueOcrDraft = useOcrQueueStore(s => s.enqueueOcrDraft);
   const removeOcrDraft = useOcrQueueStore(s => s.removeOcrDraft);
+  const resetOcrDraftForRetry = useOcrQueueStore(s => s.resetOcrDraftForRetry);
   const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
   const initialPermRequestedRef = useRef(false);
 
+  const showingPreview = capturedPages.length > 0 && !isAddingExtraPage;
+  const latestPreviewUri = capturedPages[capturedPages.length - 1]?.uri ?? null;
+
   const resetTorch = useCallback(() => setTorchEnabled(false), []);
   const { cameraActive } = useActiveCamera({
-    enabled: mode === 'camera' && !previewUri,
+    enabled: mode === 'camera' && !showingPreview,
     keepAwakeTag: 'younespos-ocr-invoice',
     onDeactivate: resetTorch,
   });
@@ -117,8 +126,8 @@ export default function MobileOcrScreen() {
   };
 
   const compressInvoiceImage = async (uri: string): Promise<{ uri: string; base64: string }> => {
-    const manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1280 } }], {
-      compress: 0.68,
+    const manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], {
+      compress: 0.78,
       format: ImageManipulator.SaveFormat.JPEG,
       base64: true,
     });
@@ -130,14 +139,21 @@ export default function MobileOcrScreen() {
 
   const handleCapturePreview = async () => {
     if (!cameraRef.current || !effectiveCameraReady || isProcessing) return;
+    if (capturedPages.length >= MAX_OCR_CAPTURE_PAGES) {
+      showMobileToast({
+        message: `الحد الأقصى للفاتورة الواحدة هو ${MAX_OCR_CAPTURE_PAGES} صفحات.`,
+        tone: 'warning',
+      });
+      return;
+    }
     setIsProcessing(true);
     setStageLabel('1/2 جاري التقاط وتحسين وضوح الفاتورة...');
     setLastResult(null);
     try {
       // skipProcessing: true avoids double 48MP Bitmap decode/rotate in Android Java Heap (OOM);
-      // ImageManipulator then performs single-pass EXIF-aware downscale to 1280px.
+      // ImageManipulator then performs single-pass EXIF-aware downscale to 1600px.
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.82,
+        quality: 0.85,
         skipProcessing: true,
       });
       if (!photo?.uri) {
@@ -145,10 +161,13 @@ export default function MobileOcrScreen() {
         return;
       }
       const compressed = await compressInvoiceImage(photo.uri);
-      setPreviewUri(compressed.uri);
-      setCompressedBase64(compressed.base64);
+      setCapturedPages(prev => [...prev, compressed]);
+      setIsAddingExtraPage(false);
       triggerHaptic('success');
-      showMobileToast({ message: 'تم التقاط الفاتورة — راجعها ثم اضغط إرسال', tone: 'info' });
+      showMobileToast({
+        message: `تم التقاط الصفحة (${capturedPages.length + 1}/${MAX_OCR_CAPTURE_PAGES}) — راجعها أو أضف صفحة أخرى`,
+        tone: 'info',
+      });
     } catch (err) {
       setLastResult({
         ok: false,
@@ -162,6 +181,13 @@ export default function MobileOcrScreen() {
 
   const handlePickFromGallery = async () => {
     if (isProcessing) return;
+    if (capturedPages.length >= MAX_OCR_CAPTURE_PAGES) {
+      showMobileToast({
+        message: `الحد الأقصى للفاتورة الواحدة هو ${MAX_OCR_CAPTURE_PAGES} صفحات.`,
+        tone: 'warning',
+      });
+      return;
+    }
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -176,8 +202,8 @@ export default function MobileOcrScreen() {
       setIsProcessing(true);
       setStageLabel('جاري ضغط صورة الفاتورة المختارة...');
       const compressed = await compressInvoiceImage(picked.assets[0].uri);
-      setPreviewUri(compressed.uri);
-      setCompressedBase64(compressed.base64);
+      setCapturedPages(prev => [...prev, compressed]);
+      setIsAddingExtraPage(false);
       setLastResult(null);
       triggerHaptic('success');
     } catch (err) {
@@ -189,6 +215,25 @@ export default function MobileOcrScreen() {
       setStageLabel(null);
       setIsProcessing(false);
     }
+  };
+
+  const confirmDiscardQueueDraft = (draftId: string) => {
+    Alert.alert(
+      'حذف فاتورة من الطابور',
+      'هل أنت متأكد من حذف هذه الفاتورة المعلّقة نهائياً قبل إرسالها للحاسوب؟',
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'حذف',
+          style: 'destructive',
+          onPress: () => {
+            removeOcrDraft(draftId);
+            triggerHaptic('warning');
+            showMobileToast({ message: 'تم حذف الفاتورة من الطابور.', tone: 'info' });
+          },
+        },
+      ]
+    );
   };
 
   const handleFlushQueuedOcr = async () => {
@@ -234,20 +279,23 @@ export default function MobileOcrScreen() {
   };
 
   const handleSendCompressedImage = async () => {
-    if (!compressedBase64 || isProcessing) return;
+    if (capturedPages.length === 0 || isProcessing) return;
+    const allBase64 = capturedPages.map(p => p.base64);
+    const firstBase64 = allBase64[0]!;
     if (!isOnline) {
       const queued = enqueueOcrDraft({
         mode: 'image',
-        imageBase64: compressedBase64,
+        imageBase64: firstBase64,
+        ...(allBase64.length > 1 ? { imagesBase64: allBase64 } : {}),
         mimeType: 'image/jpeg',
       });
       if (queued.ok) {
         triggerHaptic('success');
-        setPreviewUri(null);
-        setCompressedBase64(null);
+        setCapturedPages([]);
+        setIsAddingExtraPage(false);
         setLastResult({
           ok: true,
-          message: 'تم حفظ الفاتورة في طابور الإرسال التلقائي — ستُرفع للحاسوب فور عودة Wi-Fi.',
+          message: `تم حفظ الفاتورة (${allBase64.length} صفحة) في طابور الإرسال التلقائي — ستُرفع للحاسوب فور عودة Wi-Fi.`,
         });
         showMobileToast({
           message: 'حُفظت الفاتورة في طابور الأوفلاين — يمكنك تصوير الفاتورة التالية الآن',
@@ -260,11 +308,17 @@ export default function MobileOcrScreen() {
       return;
     }
     setIsProcessing(true);
-    setStageLabel('2/2 جاري إرسال الفاتورة واستخراج الأصناف بالذكاء الاصطناعي...');
+    setStageLabel(
+      allBase64.length > 1
+        ? `2/2 جاري إرسال وتحليل ${allBase64.length} صفحات للفاتورة بالذكاء الاصطناعي...`
+        : '2/2 جاري إرسال الفاتورة واستخراج الأصناف بالذكاء الاصطناعي...'
+    );
     setLastResult(null);
     try {
       const res = await sendPhoneOcrInvoice({
-        imageBase64: compressedBase64,
+        ...(allBase64.length > 1
+          ? { images: allBase64.map(img => ({ image: img, mimeType: 'image/jpeg' })) }
+          : { imageBase64: firstBase64 }),
         mimeType: 'image/jpeg',
         autoDiscoverLan: true,
       });
@@ -276,21 +330,24 @@ export default function MobileOcrScreen() {
           supplierName: res.supplierName,
           productCount: res.productCount,
           productsPreview: res.productsPreview,
+          duplicateInvoiceWarning: res.duplicateInvoiceWarning,
+          itemsSumMismatch: res.itemsSumMismatch,
         });
         triggerHaptic('success');
         showMobileToast({ message: 'تم تحليل الفاتورة وإرسالها للحاسوب بنجاح', tone: 'success' });
-        setPreviewUri(null);
-        setCompressedBase64(null);
+        setCapturedPages([]);
+        setIsAddingExtraPage(false);
       } else if (res.networkFailure) {
         const queued = enqueueOcrDraft({
           mode: 'image',
-          imageBase64: compressedBase64,
+          imageBase64: firstBase64,
+          ...(allBase64.length > 1 ? { imagesBase64: allBase64 } : {}),
           mimeType: 'image/jpeg',
         });
         triggerHaptic('warning');
         if (queued.ok) {
-          setPreviewUri(null);
-          setCompressedBase64(null);
+          setCapturedPages([]);
+          setIsAddingExtraPage(false);
           setLastResult({
             ok: false,
             message: 'تعذر الوصول للخادم الآن — تم حفظ الفاتورة في طابور الأوفلاين لإرسالها تلقائياً.',
@@ -426,28 +483,74 @@ export default function MobileOcrScreen() {
                 <AppText variant="captionBold" style={{ color: palette.amberSoftText }}>
                   طابور الأوفلاين: {pendingDrafts.length} فاتورة بانتظار الإرسال
                 </AppText>
-                {pendingDrafts[0]?.lastError ? (
-                  <AppText variant="micro" tone="muted" numberOfLines={1}>
-                    آخر محاولة: {pendingDrafts[0].lastError}
-                  </AppText>
-                ) : null}
               </View>
               <AppButton
-                label="إرسال الآن"
+                label="إرسال الكل"
                 icon="sync"
                 variant="primary"
                 compact
                 loading={isProcessing}
                 onPress={() => void handleFlushQueuedOcr()}
               />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="حذف أقدم فاتورة من الطابور"
-                onPress={() => removeOcrDraft(pendingDrafts[0].id)}
-                style={styles.queueDiscardBtn}
-              >
-                <AppIcon name="close" size={16} color={palette.amberSoftText} />
-              </Pressable>
+            </View>
+            <View style={styles.queueDraftsList}>
+              {pendingDrafts.map((draft, idx) => (
+                <View
+                  key={draft.id}
+                  style={[
+                    styles.queueDraftItem,
+                    {
+                      flexDirection: RTL_ROW,
+                      borderColor: draft.permanentFailed
+                        ? palette.dangerSoftBorder
+                        : palette.amberSoftBorder,
+                      backgroundColor: palette.surface,
+                    },
+                  ]}
+                >
+                  <View style={styles.flexOne}>
+                    <AppText variant="micro" numberOfLines={1}>
+                      #{idx + 1} •{' '}
+                      {draft.mode === 'text'
+                        ? 'فاتورة نصية'
+                        : draft.imagesBase64 && draft.imagesBase64.length > 1
+                          ? `فاتورة مصوّرة (${draft.imagesBase64.length} صفحات)`
+                          : 'فاتورة مصوّرة'}
+                    </AppText>
+                    {draft.lastError ? (
+                      <AppText
+                        variant="micro"
+                        tone={draft.permanentFailed ? 'danger' : 'muted'}
+                        numberOfLines={1}
+                      >
+                        {draft.permanentFailed ? 'توقف: ' : ''}
+                        {draft.lastError}
+                      </AppText>
+                    ) : null}
+                  </View>
+                  {draft.permanentFailed ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="إعادة محاولة إرسال الفاتورة"
+                      onPress={() => {
+                        resetOcrDraftForRetry(draft.id);
+                        void handleFlushQueuedOcr();
+                      }}
+                      style={styles.queueActionBtn}
+                    >
+                      <AppIcon name="refresh" size={18} color={palette.primary} />
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="حذف الفاتورة من الطابور"
+                    onPress={() => confirmDiscardQueueDraft(draft.id)}
+                    style={styles.queueActionBtn}
+                  >
+                    <AppIcon name="delete" size={18} color={palette.danger} />
+                  </Pressable>
+                </View>
+              ))}
             </View>
           </AppCard>
         ) : null}
@@ -462,6 +565,16 @@ export default function MobileOcrScreen() {
             >
               {lastResult.message}
             </AppText>
+            {lastResult.duplicateInvoiceWarning ? (
+              <StatusBadge label={lastResult.duplicateInvoiceWarning} tone="danger" icon="warning" />
+            ) : null}
+            {lastResult.itemsSumMismatch ? (
+              <StatusBadge
+                label="تنبيه: يوجد فرق حسابي بين مجموع الأسطر والإجمالي — راجعها على الحاسوب"
+                tone="amber"
+                icon="warning"
+              />
+            ) : null}
             {lastResult.ok && lastResult.productsPreview && lastResult.productsPreview.length > 0 ? (
               <View style={styles.previewLinesWrap}>
                 {lastResult.productsPreview.map((line, idx) => (
@@ -469,6 +582,12 @@ export default function MobileOcrScreen() {
                     <AppText variant="micro" numberOfLines={1} style={styles.flexOne}>
                       • {line.name}
                     </AppText>
+                    {line.matchType ? (
+                      <StatusBadge
+                        label={line.matchType === 'new' ? 'جديد' : 'مطابق'}
+                        tone={line.matchType === 'new' ? 'amber' : 'sky'}
+                      />
+                    ) : null}
                     {line.quantity !== undefined ? (
                       <StatusBadge label={`×${line.quantity}`} tone="primary" />
                     ) : null}
@@ -485,27 +604,66 @@ export default function MobileOcrScreen() {
 
       {mode === 'camera' ? (
         <View style={styles.cameraArea}>
-          {previewUri ? (
+          {showingPreview && latestPreviewUri ? (
             <View style={styles.previewWrap}>
               <Image
-                source={{ uri: previewUri }}
+                source={{ uri: latestPreviewUri }}
                 style={styles.previewImg}
                 resizeMode="contain"
               />
+              {capturedPages.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={[styles.pagesStrip, { backgroundColor: palette.surface }]}
+                  contentContainerStyle={[styles.pagesStripContent, { flexDirection: RTL_ROW }]}
+                >
+                  {capturedPages.map((pg, idx) => (
+                    <View key={`${pg.uri}-${idx}`} style={styles.pageThumbWrap}>
+                      <Image source={{ uri: pg.uri }} style={styles.pageThumbImg} />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`حذف الصفحة ${idx + 1}`}
+                        onPress={() =>
+                          setCapturedPages(prev => prev.filter((_, i) => i !== idx))
+                        }
+                        style={styles.pageThumbRemove}
+                      >
+                        <AppIcon name="close" size={14} color="#ffffff" />
+                      </Pressable>
+                    </View>
+                  ))}
+                  {capturedPages.length < MAX_OCR_CAPTURE_PAGES ? (
+                    <AppButton
+                      label={`+ صفحة (${capturedPages.length}/${MAX_OCR_CAPTURE_PAGES})`}
+                      icon="camera"
+                      variant="soft"
+                      compact
+                      onPress={() => setIsAddingExtraPage(true)}
+                    />
+                  ) : null}
+                </ScrollView>
+              ) : null}
               <View style={[styles.previewDock, { flexDirection: RTL_ROW, backgroundColor: palette.surface, borderTopColor: palette.border }]}>
                 <AppButton
-                  label="إعادة التصوير"
+                  label="مسح الكل"
                   icon="refresh"
                   variant="secondary"
                   disabled={isProcessing}
                   onPress={() => {
-                    setPreviewUri(null);
-                    setCompressedBase64(null);
+                    setCapturedPages([]);
+                    setIsAddingExtraPage(false);
                   }}
                   style={styles.flexOne}
                 />
                 <AppButton
-                  label={isOnline ? 'إرسال وتحليل' : 'حفظ في الطابور'}
+                  label={
+                    isOnline
+                      ? capturedPages.length > 1
+                        ? `إرسال (${capturedPages.length} صفحات)`
+                        : 'إرسال وتحليل'
+                      : 'حفظ في الطابور'
+                  }
                   icon="check"
                   variant="primary"
                   loading={isProcessing}
@@ -658,8 +816,53 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  queueDiscardBtn: {
-    padding: 6,
+  queueDraftsList: {
+    gap: 6,
+  },
+  queueDraftItem: {
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.sm,
+    borderWidth: 1,
+  },
+  queueActionBtn: {
+    width: TouchTarget.min,
+    height: TouchTarget.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pagesStrip: {
+    maxHeight: 80,
+  },
+  pagesStripContent: {
+    paddingHorizontal: Space.md,
+    paddingVertical: 8,
+    alignItems: 'center',
+    gap: 10,
+  },
+  pageThumbWrap: {
+    width: 54,
+    height: 62,
+    borderRadius: Radii.sm,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  pageThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  pageThumbRemove: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(220, 38, 38, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   previewLinesWrap: {
     marginTop: 4,

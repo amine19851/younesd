@@ -40,9 +40,12 @@ import Constants from 'expo-constants';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-// Allow native RTL layouts; individual screens use explicit RTL_ROW/RTL_ALIGN rules to avoid double-flipping.
+// Enforce native Arabic RTL layout consistently across Android & iOS.
 try {
   I18nManager.allowRTL(true);
+  if (!I18nManager.isRTL) {
+    I18nManager.forceRTL(true);
+  }
 } catch {
   // ignore in non-native environments
 }
@@ -221,8 +224,8 @@ export default function TabLayout() {
     };
 
     const uninstallCrashShield = installGlobalCrashShield({
-      version: Constants.expoConfig?.version ?? '1.3.3',
-      buildCode: Constants.expoConfig?.android?.versionCode ?? 8,
+      version: Constants.expoConfig?.version ?? '1.4.0',
+      buildCode: Constants.expoConfig?.android?.versionCode ?? 9,
     });
 
     const stopNetworkMonitor = startMobileNetworkMonitor({

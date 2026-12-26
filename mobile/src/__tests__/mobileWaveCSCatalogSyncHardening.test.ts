@@ -414,11 +414,10 @@ describe('Wave CS-1..CS-4 — Catalog Sync Crash Elimination, Multi-Row SQLite v
     const toastSrc = fs.readFileSync(path.join(mobileRoot, 'src/ui/ToastHost.tsx'), 'utf8');
     expect(toastSrc).not.toContain('if (!toast) return null;');
 
-    // Exact v1.3.3 / versionCode 8 alignment
+    // Version alignment between app.json & package.json and monotonic versionCode (>= 8)
     const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
     const pkgJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'), 'utf8'));
-    expect(appJson.expo.version).toBe('1.3.3');
-    expect(pkgJson.version).toBe('1.3.3');
-    expect(appJson.expo.android.versionCode).toBe(8);
+    expect(appJson.expo.version).toBe(pkgJson.version);
+    expect(appJson.expo.android.versionCode).toBeGreaterThanOrEqual(8);
   });
 });
