@@ -3,7 +3,7 @@ const router = express.Router();
 const os = require('os');
 const net = require('net');
 const crypto = require('crypto');
-const { resolveDownloadableApkPath } = require('../utils/apkDownload');
+const { getDownloadableApkMeta } = require('../utils/apkDownload');
 const { getServerFingerprint } = require('../services/mobileDeviceService');
 const dbModule = require('../db');
 const { db } = dbModule;
@@ -232,7 +232,11 @@ function getNetworkInfoPayload(terminalId = 'term_1') {
   const candidates = collectLanIpCandidates();
   const port = Number(process.env.PORT || 3000);
   const boundHost = process.env.HOST || '0.0.0.0';
-  const apkAvailable = Boolean(resolveDownloadableApkPath());
+  const apkMetaRaw = getDownloadableApkMeta();
+  const apkAvailable = Boolean(apkMetaRaw.available);
+  const apkMeta = apkAvailable
+    ? { sizeBytes: apkMetaRaw.sizeBytes, updatedAt: apkMetaRaw.updatedAt }
+    : null;
   const firewallHint =
     process.platform === 'win32' && boundHost !== '127.0.0.1'
       ? `إذا تعذّر اتصال الهاتف رغم تفعيل Wi-Fi، تأكد أن شبكة Windows مضبوطة كشبكة خاصة (Private) وأن جدار الحماية يسمح بالمنفذ ${port}.`
@@ -244,6 +248,7 @@ function getNetworkInfoPayload(terminalId = 'term_1') {
     boundHost,
     allowLan,
     apkAvailable,
+    apkMeta,
     serverFingerprint: getServerFingerprint(),
     firewallHint,
     displayPairToken: computeDisplayPairToken(terminalId),

@@ -757,6 +757,30 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     return filePaths[0];
   });
 
+  ipcMain.handle('dialog:attach-mobile-apk', async event => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    await requireAdminIpcSession(event, 'dialog:attach-mobile-apk');
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختر ملف تطبيق الهاتف YounesPOS.apk لإرفاقه بالخادم',
+      filters: [{ name: 'Android Package (*.apk)', extensions: ['apk'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths || filePaths.length === 0) {
+      return { success: false, cancelled: true };
+    }
+    const { serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+    const candidateUtil = path.join(resolvedServerDir, 'utils', 'apkDownload.js');
+    const apkUtilPath = fs.existsSync(candidateUtil)
+      ? candidateUtil
+      : path.join(__dirname, 'server', 'utils', 'apkDownload.js');
+    const { installUserMobileApkFile } = require(apkUtilPath);
+    const installed = installUserMobileApkFile(filePaths[0], app.getPath('userData'));
+    appendDesktopSecurityEvent('mobile_apk_attached', {
+      sizeBytes: installed.sizeBytes,
+    });
+    return installed;
+  });
+
   ipcMain.handle('database:restore', async (event, backupFilePath, options = {}) => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
     await requireAdminIpcSession(event, 'database:restore');
@@ -1325,6 +1349,8 @@ function startBackend() {
   const childEnv = {
     ...process.env,
     DATABASE_DIR: dbDir,
+    SUPERPOS_USER_DATA_DIR: app.getPath('userData'),
+    SUPERPOS_RESOURCES_PATH: process.resourcesPath || '',
     PORT: String(BACKEND_PORT),
     HOST: resolveBackendHost(),
     NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
