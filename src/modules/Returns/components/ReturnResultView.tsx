@@ -170,11 +170,12 @@ export function ReturnResultView({
               <button
                 type="button"
                 data-testid="print-thermal-return-btn"
+                title="طباعة حرارية 80mm"
                 onClick={handleThermalPrint}
                 className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 text-xs"
               >
                 <Printer className="w-4 h-4" />
-                <span>طباعة حرارية 80mm</span>
+                <span>تذكرة حرارية 80mm</span>
               </button>
               <button
                 type="button"

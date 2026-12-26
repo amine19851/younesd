@@ -47,7 +47,7 @@ export function ReturnsScreen({
   const [showEligibleDropdown, setShowEligibleDropdown] = useState(false);
 
   const r = useReturn();
-  const historyHook = useReturnsHistory();
+  const historyHook = useReturnsHistory(isOpen);
 
   if (!isOpen) return null;
 

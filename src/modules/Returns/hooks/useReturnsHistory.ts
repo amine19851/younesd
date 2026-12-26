@@ -20,14 +20,14 @@ const ONE_DAY_MS = 24 * HOUR_MS;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
 const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
 
-export function useReturnsHistory() {
+export function useReturnsHistory(enabled = true) {
   const rawWindowHours = useStore(
     (state: AppState) => (state.settings as Record<string, unknown> | undefined)?.returnWindowHours
   );
   const returnWindowHours = resolveReturnWindowHours(rawWindowHours);
   const [history, setHistory] = useState<ReturnHistoryItem[]>([]);
   const [eligibleSales, setEligibleSales] = useState<EligibleSaleSummary[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<string | null>(null);
   const [lastFetchedAt, setLastFetchedAt] = useState<number>(0);
   const [todayIsoDate, setTodayIsoDate] = useState<string>('');
@@ -42,6 +42,7 @@ export function useReturnsHistory() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let isCancelled = false;
 
     // Run fetch in a microtask to avoid calling setState synchronously in the effect body
@@ -237,7 +238,7 @@ export function useReturnsHistory() {
     return () => {
       isCancelled = true;
     };
-  }, [refreshToken, returnWindowHours]);
+  }, [enabled, refreshToken, returnWindowHours]);
 
   // Statistics
   const summaryStats: ReturnsSummaryStats = useMemo(() => {
