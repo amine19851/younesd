@@ -8,6 +8,7 @@ import {
   RefreshCcw,
   ShieldCheck,
   Smartphone,
+  Upload,
   Wifi,
   X,
 } from 'lucide-react';
@@ -26,6 +27,10 @@ interface NetworkInfoPayload {
   boundHost?: string;
   allowLan?: boolean;
   apkAvailable?: boolean;
+  apkMeta?: {
+    sizeBytes?: number | null;
+    updatedAt?: string | null;
+  } | null;
   lanSelfProbeOk?: boolean | null;
   firewallHint?: string | null;
 }
@@ -58,6 +63,7 @@ export function MobileQuickPairModal({
   const [netInfo, setNetInfo] = useState<NetworkInfoPayload | null>(null);
   const [selectedIp, setSelectedIp] = useState<string>('');
   const [isEnablingLan, setIsEnablingLan] = useState(false);
+  const [isAttachingApk, setIsAttachingApk] = useState(false);
 
   const [deviceName, setDeviceName] = useState('هاتف الجرد والمستودع');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -164,6 +170,74 @@ export function MobileQuickPairModal({
       }
     ).electron?.setNetworkConfig
   );
+
+  const hasElectronApkAttach = Boolean(
+    isAdmin &&
+    typeof window !== 'undefined' &&
+    (
+      window as unknown as {
+        electron?: { attachMobileApk?: unknown };
+      }
+    ).electron?.attachMobileApk
+  );
+
+  const handleAttachApk = async () => {
+    const electronApi = (
+      window as unknown as {
+        electron?: {
+          attachMobileApk?: () => Promise<{
+            success?: boolean;
+            cancelled?: boolean;
+            sizeBytes?: number;
+            updatedAt?: string;
+          }>;
+        };
+      }
+    ).electron;
+    if (!electronApi || typeof electronApi.attachMobileApk !== 'function' || isAttachingApk) {
+      return;
+    }
+    setIsAttachingApk(true);
+    try {
+      const res = await electronApi.attachMobileApk();
+      if (res?.cancelled) {
+        return;
+      }
+      if (res?.success) {
+        notify.success('تم إرفاق حزمة YounesPOS.apk وحفظها بشكل دائم على الخادم بنجاح');
+        await fetchNetwork();
+      } else {
+        notify.error('تعذر إرفاق ملف YounesPOS.apk');
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر إرفاق ملف YounesPOS.apk — تأكد من أنه ملف أندرويد APK صالح');
+    } finally {
+      setIsAttachingApk(false);
+    }
+  };
+
+  const formattedApkSizeMb =
+    typeof netInfo?.apkMeta?.sizeBytes === 'number' && netInfo.apkMeta.sizeBytes > 0
+      ? `${(netInfo.apkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+      : null;
+
+  const formattedApkUpdatedAt = (() => {
+    const raw = netInfo?.apkMeta?.updatedAt;
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return null;
+    try {
+      return d.toLocaleDateString('ar-DZ', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return raw.slice(0, 16).replace('T', ' ');
+    }
+  })();
 
   const handleEnableLanNow = async () => {
     const electronApi = (
@@ -486,14 +560,53 @@ export function MobileQuickPairModal({
                     >
                       {apkDownloadUrl}
                     </p>
+                    {(formattedApkSizeMb || formattedApkUpdatedAt) && (
+                      <div className="w-full flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        {formattedApkSizeMb && (
+                          <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono">
+                            الحجم: {formattedApkSizeMb}
+                          </span>
+                        )}
+                        {formattedApkUpdatedAt && (
+                          <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                            آخر تحديث: {formattedApkUpdatedAt}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {hasElectronApkAttach && (
+                      <button
+                        type="button"
+                        disabled={isAttachingApk}
+                        onClick={() => void handleAttachApk()}
+                        className="w-full mt-1 py-2 px-3 rounded-xl bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <Upload size={14} />
+                        {isAttachingApk ? 'جاري تحديث الحزمة...' : 'تحديث ملف YounesPOS.apk'}
+                      </button>
+                    )}
                   </div>
                 ) : (
-                  <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                  <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
                     <p className="font-bold">حزمة YounesPOS.apk غير مرفقة في مجلد الخادم حالياً.</p>
                     <p className="text-[11px] leading-relaxed">
-                      يمكنك نقل ملف <span className="font-mono">YounesPOS.apk</span> يدوياً عبر كابل
-                      USB أو واتساب وتثبيته، ثم العودة لتبويب «إقران هاتف فوري» لربطه خلال ثوانٍ.
+                      يمكنك إرفاق ملف <span className="font-mono">YounesPOS.apk</span> مباشرة ليُحفظ
+                      بشكل دائم وينجو من تحديثات الحاسوب، أو نقله يدوياً عبر كابل USB ثم العودة
+                      لتبويب «إقران هاتف فوري».
                     </p>
+                    {hasElectronApkAttach && (
+                      <button
+                        type="button"
+                        disabled={isAttachingApk}
+                        onClick={() => void handleAttachApk()}
+                        className="w-full py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-50"
+                      >
+                        <Upload size={15} />
+                        {isAttachingApk
+                          ? 'جاري إرفاق الحزمة...'
+                          : 'اختيار ملف YounesPOS.apk وإرفاقه بالخادم'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('electron', {
   },
   selectBackupFile: () => ipcRenderer.invoke('dialog:select-backup-file'),
   selectBackupDirectory: () => ipcRenderer.invoke('dialog:select-backup-directory'),
+  attachMobileApk: () => ipcRenderer.invoke('dialog:attach-mobile-apk'),
   restoreBackup: (filePath, options) => ipcRenderer.invoke('database:restore', filePath, options),
   goliveReset: payload => ipcRenderer.invoke('database:golive-reset', payload),
   setNetworkConfig: config => ipcRenderer.invoke('system:set-network-config', config),

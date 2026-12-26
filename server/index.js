@@ -370,8 +370,17 @@ app.head('/download-app', (req, res) => {
   if (!apkPath) {
     return res.status(404).end();
   }
-  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  return res.status(200).end();
+  try {
+    const stat = fs.statSync(apkPath);
+    if (!stat.isFile()) {
+      return res.status(404).end();
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Length', String(stat.size));
+    return res.status(200).end();
+  } catch {
+    return res.status(404).end();
+  }
 });
 
 app.get('/download-app', (req, res) => {
