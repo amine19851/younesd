@@ -141,7 +141,17 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F3' && noMod) {
+      if (e.key === 'F3' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        const targetItem = getTargetItem();
+        if (targetItem && cartLogicRef.current?.toggleItemReturnSign) {
+          cartLogicRef.current.toggleItemReturnSign(targetItem.cartItemId);
+          posSounds.playRemove();
+        }
+        return;
+      }
+
+      if (e.key === 'F3' && noMod && !e.shiftKey) {
         e.preventDefault();
         cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
         posSounds.playRemove();
@@ -271,7 +281,18 @@ export function usePOSKeyboardShortcuts({
         if (currentCart.length > 0 && !isSubmittingRef.current) {
           e.preventDefault();
           const enterMode = enterCheckoutModeRef?.current ?? 'instant';
-          if (cartLogicRef.current?.isReturnMode) {
+          if (cartLogicRef.current?.isExchangeCart) {
+            if (
+              requiresCheckoutModalRef?.current ||
+              enterMode === 'two_step' ||
+              ((cartLogicRef.current.total ?? 0) > 0 &&
+                cartLogicRef.current.paymentMethod !== 'cash')
+            ) {
+              setIsCheckoutOpen(true);
+            } else {
+              handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+            }
+          } else if (cartLogicRef.current?.isReturnMode) {
             if (cartLogicRef.current.paymentMethod === 'split') {
               cartLogicRef.current.setPaymentMethod?.('cash');
             }

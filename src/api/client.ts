@@ -268,6 +268,27 @@ export const PosAPI = {
       retries: 0,
     }),
 
+  exchange: (body: Record<string, unknown>) =>
+    apiFetch<{
+      success?: boolean;
+      duplicate?: boolean;
+      exchangeGroupId?: string;
+      returnDocument?: Record<string, unknown>;
+      saleDocument?: Record<string, unknown>;
+      products?: unknown[];
+      returnTotalCents?: number;
+      saleTotalCents?: number;
+      clearingCents?: number;
+      netDiffCents?: number;
+      changeDueCents?: number;
+      forcedCreditOverride?: boolean;
+      refundMethod?: 'cash' | 'credit' | 'bank' | null;
+    }>('/api/pos/exchange', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      retries: 0,
+    }),
+
   heartbeat: () => apiFetch<unknown>('/api/heartbeat'),
   getIp: () => apiFetch<{ ip: string }>('/api/ip'),
 

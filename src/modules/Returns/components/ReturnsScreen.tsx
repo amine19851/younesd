@@ -9,6 +9,7 @@ import {
   FileText,
   List,
   RefreshCw,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useReturn } from '../hooks/useReturn';
 import { useReturnsHistory } from '../hooks/useReturnsHistory';
@@ -18,7 +19,26 @@ import { Modal } from '../../../shared/components/Modal';
 import { formatDZD } from '../../../shared/utils/format';
 import { RETURN_REASONS, type ReturnReason, type ReturnLineDraft } from '../types';
 
-export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+export interface StartPosExchangePayload {
+  originalDocId: string;
+  customerId?: string | number | null;
+  items: Array<{
+    productId: string | number;
+    name: string;
+    returnQty: number;
+    unitPrice: number;
+  }>;
+}
+
+export function ReturnsScreen({
+  isOpen,
+  onClose,
+  onStartExchange,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  onStartExchange?: (payload: StartPosExchangePayload) => void;
+}) {
   const [activeTab, setActiveTab] = useState<'new_return' | 'history'>('new_return');
   const [showEligibleDropdown, setShowEligibleDropdown] = useState(false);
 
@@ -465,7 +485,7 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
                   <button
                     type="button"
                     onClick={onClose}
@@ -473,6 +493,34 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                   >
                     إلغاء
                   </button>
+                  {onStartExchange && r.saleSummary && (
+                    <button
+                      type="button"
+                      data-testid="start-pos-exchange-btn"
+                      disabled={r.totalReturnQty <= 0 || Boolean(r.saleSummary.isExpired)}
+                      onClick={() => {
+                        const selected = r.lines
+                          .filter(l => l.qtyToReturn > 0)
+                          .map(l => ({
+                            productId: l.id,
+                            name: l.name,
+                            returnQty: l.qtyToReturn,
+                            unitPrice: l.price,
+                          }));
+                        if (selected.length === 0 || !r.saleSummary) return;
+                        onStartExchange({
+                          originalDocId: r.saleSummary.id,
+                          customerId: r.saleSummary.customerId ?? null,
+                          items: selected,
+                        });
+                        r.reset();
+                      }}
+                      className="flex-1 sm:flex-none px-4 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-black rounded-xl disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      <span>استبدال في نقطة البيع</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={!r.canSubmit || r.status === 'submitting'}

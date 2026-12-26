@@ -25,7 +25,12 @@ const {
 const dbModule = require('../db');
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { requireRole } = require('../middleware/auth');
-const { validateReturn, validateQuickReturn } = require('../middleware/validate');
+const {
+  validateReturn,
+  validateQuickReturn,
+  validatePosExchange,
+} = require('../middleware/validate');
+const { executePosExchange } = require('../services/posExchangeService');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { logAudit } = require('../services/auditService');
@@ -1066,7 +1071,11 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               row => row.account === 'SalesRevenue' || row.account === 'TaxPayable'
             );
             const settleRows = rLedger.filter(
-              row => row.account === 'Cash' || row.account === 'AccountsReceivable'
+              row =>
+                row.account === 'Cash' ||
+                row.account === 'AccountsReceivable' ||
+                row.account === 'Bank' ||
+                row.account === 'ExchangeClearing'
             );
             if (pr.docRefundCents > 0 && (srAndTaxRows.length === 0 || settleRows.length === 0)) {
               const err = new Error('Incomplete prior return revenue or settlement ledger entries');
@@ -2990,6 +2999,82 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           }
         }
         return sendInternalError(res, error, 'Quick Return Error', { includeSuccessFalse: true });
+      }
+    })
+  );
+
+  // ==========================================
+  // ⇄ الاستبدال الفوري الموحّد (Unified POS Exchange)
+  // ==========================================
+  router.post(
+    '/pos/exchange',
+    requireRole('admin', 'manager', 'cashier'),
+    lockDateGuard,
+    validatePosExchange,
+    asyncHandler(async (req, res) => {
+      try {
+        const outcome = await executePosExchange(req.body, {
+          db,
+          req,
+          io,
+          broadcastLiveTicker,
+          helpers: {
+            getReturnPolicySettings,
+            getQuickCashReturnedTodayCents,
+            computeOriginalSalePaidSummary,
+            getPriorReturnTotalsByType,
+            validateLinkedReturnPaidAndCredit,
+          },
+        });
+        return res.json(outcome);
+      } catch (error) {
+        if (error && error.code === 'SELF_APPROVAL_FORBIDDEN') {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_APPROVAL_FORBIDDEN',
+            error: error.message,
+          });
+        }
+        if (isStockLedgerError(error)) {
+          return res.status(500).json({
+            success: false,
+            error: 'فشل تسجيل حركة المخزون للاستبدال؛ تم إلغاء العملية بالكامل.',
+            code: 'LEDGER_WRITE_FAILED',
+          });
+        }
+        if (error instanceof AppError) {
+          const payload = {
+            success: false,
+            code: error.code,
+            error: error.message,
+            ...(error.details && typeof error.details === 'object' ? error.details : {}),
+          };
+          if (error.productId !== undefined) payload.productId = error.productId;
+          if (error.productName !== undefined) payload.productName = error.productName;
+          if (error.available !== undefined) payload.available = error.available;
+          if (error.requested !== undefined) payload.requested = error.requested;
+          if (error.shortfall !== undefined) payload.shortfall = error.shortfall;
+          if (error.creditLimit !== undefined) payload.creditLimit = error.creditLimit;
+          if (error.projectedDebt !== undefined) payload.projectedDebt = error.projectedDebt;
+          return res.status(error.statusCode || 400).json(payload);
+        }
+        if (error && error.code === 'INSUFFICIENT_STOCK') {
+          return res.status(409).json({
+            success: false,
+            code: 'INSUFFICIENT_STOCK',
+            error: error.message,
+            productId: error.productId,
+            productName: error.productName,
+            available: error.available,
+            requested: error.requested,
+          });
+        }
+        if (error && error.code === 'INVALID_QTY') {
+          return res
+            .status(400)
+            .json({ success: false, code: 'INVALID_QTY', error: error.message });
+        }
+        return sendInternalError(res, error, 'POS Exchange Error', { includeSuccessFalse: true });
       }
     })
   );

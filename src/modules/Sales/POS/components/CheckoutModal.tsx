@@ -22,6 +22,7 @@ import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/
 import { fromCents } from '../../../../core/financial/money';
 import type { AppliedPromotion, LoyaltyPolicy } from '../../../../api/loyaltyPromoApi';
 import type { CartOversoldItem } from '../utils/stockAvailability';
+import type { ExchangeSummary } from '../hooks/useCartLogic';
 
 /**
  * حساب مبالغ الفكة الذكية المقربة بناءً على إجمالي الفاتورة الفعلي
@@ -150,6 +151,8 @@ export interface CheckoutModalProps {
   isOnline?: boolean;
   supervisorPinError?: string | null;
   onClearSupervisorPinError?: () => void;
+  isExchangeCart?: boolean;
+  exchangeSummary?: ExchangeSummary | null;
 }
 
 export const CheckoutModal = ({
@@ -182,6 +185,8 @@ export const CheckoutModal = ({
   isOnline = true,
   supervisorPinError = null,
   onClearSupervisorPinError,
+  isExchangeCart = false,
+  exchangeSummary = null,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
@@ -269,8 +274,9 @@ export const CheckoutModal = ({
     isReturnMode: isNetReturn,
   });
   const exclusiveAddedTaxDzd = fromCents(orderSummary.exclusiveAddedTaxCents);
-  const netPayableTotal =
-    !isNetReturn && total > 0
+  const netPayableTotal = isExchangeCart
+    ? Math.abs(total)
+    : !isNetReturn && total > 0
       ? cart.length > 0
         ? fromCents(orderSummary.settledTotalCents)
         : Math.max(0, netAfterPromo - loyaltyDiscountDzd)
@@ -364,8 +370,11 @@ export const CheckoutModal = ({
     finalNet = tempCred - tempDebt;
   }
 
+  const isEqualExchange = Boolean(isExchangeCart && total === 0);
   const isCreditDisabled =
-    (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) && !hasCustomer;
+    !isEqualExchange &&
+    (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) &&
+    !hasCustomer;
   const limit = selectedCustomer?.creditLimit || 0;
   const isBlacklistedCreditPurchase = Boolean(
     !isNetReturn && hasCustomer && selectedCustomer?.blacklist && mathResult.newDebtFromSale > 0
@@ -380,7 +389,7 @@ export const CheckoutModal = ({
   const isOverLimitBlocked =
     isOverLimitPurchase && !(canOverrideCreditLimit && allowOverCreditLimit);
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
-  const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
+  const isDebtSettlementEmpty = !isExchangeCart && total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
   const hasOversoldItems = !isNetReturn && oversoldItems.length > 0;
   const requiresNegativeStockPin = Boolean(hasOversoldItems && requirePinForNegativeStock);
@@ -634,23 +643,35 @@ export const CheckoutModal = ({
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
-                    {isNetReturn
-                      ? 'تأكيد المرتجع السريع'
-                      : total === 0
-                        ? 'تسديد ديون الزبون'
-                        : 'إتمام الدفع'}
+                    {isExchangeCart
+                      ? 'تأكيد الاستبدال الموحّد'
+                      : isNetReturn
+                        ? 'تأكيد المرتجع السريع'
+                        : total === 0
+                          ? 'تسديد ديون الزبون'
+                          : 'إتمام الدفع'}
                   </h2>
                   <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mt-1 flex items-center gap-1.5">
                     <span
                       className={`w-2 h-2 rounded-full animate-pulse ${
-                        isNetReturn ? 'bg-rose-500' : 'bg-indigo-500'
+                        isExchangeCart
+                          ? 'bg-cyan-500'
+                          : isNetReturn
+                            ? 'bg-rose-500'
+                            : 'bg-indigo-500'
                       }`}
                     />
-                    {isNetReturn
-                      ? 'اختر طريقة الاسترداد وأكّد العملية لإرجاع المخزون وتسوية الصندوق'
-                      : total === 0
-                        ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
-                        : 'اختر طريقة الدفع وأدخل المبلغ لإتمام العملية'}
+                    {isExchangeCart
+                      ? total > 0
+                        ? 'مطلوب قبض فرق الاستبدال من الزبون لإصدار الفاتورتين ذرياً'
+                        : total < 0
+                          ? 'مطلوب رد فرق الاستبدال للزبون وإصدار الفاتورتين ذرياً'
+                          : 'استبدال متكافئ (0 دج) — سيتم تحديث المخزون بدون حركة صندوق'
+                      : isNetReturn
+                        ? 'اختر طريقة الاسترداد وأكّد العملية لإرجاع المخزون وتسوية الصندوق'
+                        : total === 0
+                          ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
+                          : 'اختر طريقة الدفع وأدخل المبلغ لإتمام العملية'}
                   </p>
                 </div>
                 <button
@@ -749,6 +770,41 @@ export const CheckoutModal = ({
                   </div>
                 )}
               </div>
+
+              {/* Exchange Summary Breakdown */}
+              {isExchangeCart && exchangeSummary && (
+                <div
+                  data-testid="checkout-exchange-summary"
+                  className="mb-4 grid grid-cols-3 gap-2 rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/70 dark:bg-cyan-950/40 p-2.5 text-center"
+                >
+                  <div>
+                    <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                      قيمة المرتجع
+                    </span>
+                    <span className="font-mono font-black text-sm text-rose-600 dark:text-rose-400">
+                      -{formatDZD(exchangeSummary.returnTotal)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                      قيمة البديل
+                    </span>
+                    <span className="font-mono font-black text-sm text-emerald-600 dark:text-emerald-400">
+                      +{formatDZD(exchangeSummary.saleTotal)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                      صافي الفرق
+                    </span>
+                    <span className="font-mono font-black text-sm text-cyan-700 dark:text-cyan-300">
+                      {exchangeSummary.netDiff === 0
+                        ? '0 دج'
+                        : `${exchangeSummary.netDiff > 0 ? '+' : '-'}${formatDZD(Math.abs(exchangeSummary.netDiff))}`}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Return Refund Methods */}
               {isNetReturn && (
@@ -891,7 +947,14 @@ export const CheckoutModal = ({
               )}
 
               {/* Input Section */}
-              {isSplit ? (
+              {isEqualExchange ? (
+                <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <div className="p-3 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 text-center text-xs font-bold text-cyan-800 dark:text-cyan-200">
+                    لا توجد حركة نقدية مطلوبة — صافي فرق الاستبدال يساوي 0 دج. اضغط «تأكيد
+                    الاستبدال» لإصدار الفاتورتين ذرياً.
+                  </div>
+                </div>
+              ) : isSplit ? (
                 <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2.5">
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
@@ -1483,11 +1546,13 @@ export const CheckoutModal = ({
                         }
                       />
                       <span>
-                        {isNetReturn
-                          ? 'تأكيد المرتجع وطباعة وصل الإرجاع'
-                          : total === 0
-                            ? 'تأكيد عملية التسديد'
-                            : 'إتمام العملية وطباعة الفاتورة'}
+                        {isExchangeCart
+                          ? 'تأكيد الاستبدال وطباعة وصل الاستبدال'
+                          : isNetReturn
+                            ? 'تأكيد المرتجع وطباعة وصل الإرجاع'
+                            : total === 0
+                              ? 'تأكيد عملية التسديد'
+                              : 'إتمام العملية وطباعة الفاتورة'}
                       </span>
                     </>
                   )}
