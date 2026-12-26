@@ -1184,6 +1184,11 @@ export default function POSModule({
             isReturnMode={cartLogic.isReturnMode}
             onToggleReturnMode={handleToggleReturnMode}
             toggleItemPriceMode={cartLogic.toggleItemPriceMode}
+            toggleItemReturnSign={cartLogic.toggleItemReturnSign}
+            isExchangeCart={cartLogic.isExchangeCart}
+            exchangeSummary={cartLogic.exchangeSummary}
+            linkedOriginalDocId={cartLogic.linkedOriginalDocId}
+            onClearLinkedOriginalDoc={() => cartLogic.setLinkedOriginalDocId(null)}
             onConfirmSale={handleDirectCashSale} // الدفع المباشر
             onOpenCheckout={handleOpenCheckout}
             onOpenHold={handleHoldSale}
@@ -1438,6 +1443,8 @@ export default function POSModule({
               promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
               taxPolicy={taxPolicy}
               isReturnMode={cartLogic.isReturnMode}
+              isExchangeCart={cartLogic.isExchangeCart}
+              exchangeSummary={cartLogic.exchangeSummary}
               lastTouchedItem={lastTouchedItem}
               lastTouchedPulseKey={lastTouchedPulseKey}
             />
@@ -1626,6 +1633,8 @@ export default function POSModule({
         isOnline={isOnline}
         supervisorPinError={supervisorPinError}
         onClearSupervisorPinError={() => setSupervisorPinError(null)}
+        isExchangeCart={cartLogic.isExchangeCart}
+        exchangeSummary={cartLogic.exchangeSummary}
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
@@ -1797,7 +1806,44 @@ export default function POSModule({
         isOpen={isDisplayPairModalOpen}
         onClose={() => setIsDisplayPairModalOpen(false)}
       />
-      <ReturnsScreen isOpen={isReturnsModalOpen} onClose={() => setIsReturnsModalOpen(false)} />
+      <ReturnsScreen
+        isOpen={isReturnsModalOpen}
+        onClose={() => setIsReturnsModalOpen(false)}
+        onStartExchange={payload => {
+          const resolvedItems = payload.items.map(it => {
+            const existing = products.find(p => String(p.id) === String(it.productId));
+            const fallbackProduct: Product = existing ?? {
+              id: it.productId,
+              name: it.name,
+              barcode: '',
+              buyPrice: 0,
+              sellPrice: it.unitPrice,
+              shopStock: 0,
+              warehouseStock: 0,
+              category: '',
+              minStock: 0,
+            };
+            return {
+              product: fallbackProduct,
+              returnQty: it.returnQty,
+              unitPrice: it.unitPrice,
+            };
+          });
+          cartLogic.loadExchangeReturnLines({
+            originalDocId: payload.originalDocId,
+            items: resolvedItems,
+          });
+          if (payload.customerId) {
+            setSelectedCustomerId(payload.customerId);
+          }
+          setIsReturnsModalOpen(false);
+          posSounds.playSuccess();
+          notify.info('تم نقل الأصناف المرجعة إلى السلة — امسح الأصناف البديلة الآن');
+          window.setTimeout(() => {
+            document.getElementById('pos-product-search')?.focus();
+          }, 50);
+        }}
+      />
     </div>
   );
 }

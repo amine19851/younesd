@@ -26,6 +26,7 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -36,6 +37,7 @@ import type { Customer, CartItem } from '../../../../shared/types';
 import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
 import { fromCents } from '../../../../core/financial/money';
 import type { CartOversoldItem } from '../utils/stockAvailability';
+import type { ExchangeSummary } from '../hooks/useCartLogic';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
 const CART_DENSITY_STORAGE_KEY = 'pos_cart_density';
@@ -56,6 +58,7 @@ interface CartItemRowProps {
   removeFromCart: (id: string) => void;
   updateQty: (id: string, qty: number) => void;
   toggleItemPriceMode?: (id: string) => void;
+  toggleItemReturnSign?: (id: string) => void;
   oversoldInfo?: CartOversoldItem;
 }
 
@@ -75,6 +78,7 @@ const CartItemRow = React.memo(
     removeFromCart,
     updateQty,
     toggleItemPriceMode,
+    toggleItemReturnSign,
     oversoldInfo,
   }: CartItemRowProps) => {
     return (
@@ -199,6 +203,32 @@ const CartItemRow = React.memo(
                     : item.isManualPrice
                       ? 'سعر خاص'
                       : 'تجزئة'}
+              </button>
+            )}
+            {toggleItemReturnSign && (
+              <button
+                type="button"
+                data-testid="toggle-line-return"
+                onClick={e => {
+                  e.stopPropagation();
+                  posSounds.playRemove();
+                  toggleItemReturnSign(item.cartItemId);
+                }}
+                title={
+                  isNegative
+                    ? 'تحويل هذا السطر إلى بيع (+)'
+                    : 'تحويل هذا السطر إلى إرجاع (-) [Shift+F3]'
+                }
+                aria-label={`تبديل بيع/إرجاع لـ ${item.name}`}
+                className={`px-1 rounded text-[9px] font-black transition-colors inline-flex items-center gap-0.5 ${
+                  isCompact ? 'py-0' : 'py-0.5'
+                } ${
+                  isNegative
+                    ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 hover:text-indigo-600'
+                }`}
+              >
+                <ArrowLeftRight size={9} />
               </button>
             )}
             {Boolean(item.unitsPerPack && item.unitsPerPack > 1 && !item.isScale) && (
@@ -364,6 +394,11 @@ interface CartPanelProps {
   isReturnMode: boolean;
   onToggleReturnMode?: () => void;
   toggleItemPriceMode?: (id: string) => void;
+  toggleItemReturnSign?: (id: string) => void;
+  isExchangeCart?: boolean;
+  exchangeSummary?: ExchangeSummary | null;
+  linkedOriginalDocId?: string | null;
+  onClearLinkedOriginalDoc?: () => void;
   isDiscountOpen?: boolean;
   setIsDiscountOpen?: (val: boolean) => void;
   activePriceTier?: 'retail' | 'semi_wholesale' | 'wholesale';
@@ -404,6 +439,11 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     isReturnMode,
     onToggleReturnMode,
     toggleItemPriceMode,
+    toggleItemReturnSign,
+    isExchangeCart = false,
+    exchangeSummary = null,
+    linkedOriginalDocId = null,
+    onClearLinkedOriginalDoc,
     isDiscountOpen,
     setIsDiscountOpen,
     activePriceTier,
@@ -550,6 +590,20 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
 
     // Single dominant action label aligned identically with Enter shortcut behavior
     const primaryAction = (() => {
+      if (isExchangeCart) {
+        const netDiff = exchangeSummary?.netDiff ?? total;
+        const needsModal =
+          (netDiff > 0 && (paymentMethod === 'credit' || paymentMethod === 'split')) ||
+          (netDiff < 0 && paymentMethod === 'credit' && !selectedCustomer);
+        return {
+          label: 'إتمام الاستبدال الموحّد',
+          shortcutHint: enterCheckoutMode === 'two_step' && !needsModal ? 'فوري' : '↵ Enter',
+          icon: ArrowLeftRight,
+          color:
+            'from-indigo-600 to-cyan-600 hover:from-indigo-700 hover:to-cyan-700 shadow-indigo-500/20',
+          onClick: needsModal ? onOpenCheckout : onConfirmSale,
+        };
+      }
       if (isReturnMode) {
         const isCreditReturn = paymentMethod === 'credit';
         return {
@@ -793,6 +847,32 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           </div>
         )}
 
+        {/* ── Linked Original Invoice Indicator (for formal Exchange) ── */}
+        {linkedOriginalDocId && (
+          <div
+            data-testid="cart-linked-doc-banner"
+            className="bg-cyan-50 dark:bg-cyan-950/50 border-b border-cyan-200 dark:border-cyan-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-2 text-[11px] font-bold text-cyan-800 dark:text-cyan-200"
+          >
+            <span className="truncate">
+              مرتبط بالفاتورة:{' '}
+              <span className="font-mono font-black" dir="ltr">
+                {linkedOriginalDocId}
+              </span>
+            </span>
+            {onClearLinkedOriginalDoc && (
+              <button
+                type="button"
+                onClick={onClearLinkedOriginalDoc}
+                title="فك ارتباط الفاتورة الأصلية"
+                aria-label="فك ارتباط الفاتورة الأصلية"
+                className="text-cyan-700 dark:text-cyan-300 hover:text-rose-600 p-0.5 rounded shrink-0"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        )}
+
         {/* ── ZONE 2: Ultra-Slim Table Header (22px) ─────────────────── */}
         <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
           <div className="w-5 shrink-0 text-center">#</div>
@@ -859,6 +939,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                     removeFromCart={removeFromCart}
                     updateQty={updateQty}
                     toggleItemPriceMode={toggleItemPriceMode}
+                    toggleItemReturnSign={toggleItemReturnSign}
                     oversoldInfo={oversoldByProductId.get(String(item.id))}
                   />
                 );
@@ -891,6 +972,38 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             </button>
           )}
         </div>
+
+        {isExchangeCart && exchangeSummary && (
+          <div
+            data-testid="cart-exchange-banner"
+            className="px-2.5 py-1.5 bg-cyan-50 dark:bg-cyan-950/60 border-t border-cyan-200 dark:border-cyan-800 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0 flex-wrap"
+          >
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              <span className="text-rose-700 dark:text-rose-300 font-black">
+                المرتجع: -{formatDZDPlain(exchangeSummary.returnTotal)} دج
+              </span>
+              <span className="text-slate-400">|</span>
+              <span className="text-emerald-700 dark:text-emerald-300 font-black">
+                البديل: +{formatDZDPlain(exchangeSummary.saleTotal)} دج
+              </span>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono tabular-nums ${
+                exchangeSummary.netDiff > 0
+                  ? 'bg-emerald-600 text-white'
+                  : exchangeSummary.netDiff < 0
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-cyan-700 text-white'
+              }`}
+            >
+              {exchangeSummary.netDiff > 0
+                ? `مطلوب قبض +${formatDZDPlain(exchangeSummary.netDiff)} دج`
+                : exchangeSummary.netDiff < 0
+                  ? `مطلوب رد -${formatDZDPlain(Math.abs(exchangeSummary.netDiff))} دج`
+                  : 'استبدال متكافئ 0 دج'}
+            </span>
+          </div>
+        )}
 
         {!isReturnMode && oversoldItems.length > 0 && (
           <div
@@ -986,7 +1099,27 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
 
         {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
         <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
-          {isReturnMode ? (
+          {isExchangeCart && exchangeSummary && exchangeSummary.netDiff === 0 ? (
+            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+              <span className="flex-1 h-7 px-2 rounded-lg text-[11px] font-black bg-cyan-50 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-200 border border-cyan-200 dark:border-cyan-800 flex items-center justify-center gap-1 truncate">
+                <ArrowLeftRight size={12} className="shrink-0" />
+                <span>استبدال متكافئ — بدون حركة صندوق</span>
+              </span>
+              <button
+                type="button"
+                data-testid="payment-method-detailed"
+                disabled={isEmpty}
+                onClick={onOpenCheckout}
+                aria-label="معاينة الاستبدال (F4)"
+                className="h-7 px-2 rounded-lg text-[11px] font-black border bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-violet-50 hover:text-violet-700 flex items-center gap-1 shrink-0"
+              >
+                <span>معاينة</span>
+                <kbd className="text-[9px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 px-1 rounded">
+                  F4
+                </kbd>
+              </button>
+            </div>
+          ) : isReturnMode || (isExchangeCart && exchangeSummary && exchangeSummary.netDiff < 0) ? (
             <div
               role="group"
               aria-label="اختيار طريقة الاسترداد"

@@ -6,7 +6,14 @@ export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
 import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
-import { fromCents } from '../../../../core/financial/money';
+import {
+  addCents,
+  fromCents,
+  mulCents,
+  settleTotalCents,
+  subCents,
+  toCents,
+} from '../../../../core/financial/money';
 import { evaluatePromotionsClient } from '../../../../shared/utils/promotions';
 import type { Promotion } from '../../../../api/loyaltyPromoApi';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
@@ -22,6 +29,16 @@ function sanitizeCartItem(raw: CartItem): CartItem {
   return { ...raw, ...safe } as CartItem;
 }
 
+export interface ExchangeSummary {
+  returnTotal: number;
+  saleTotal: number;
+  netDiff: number;
+  returnTotalCents: number;
+  saleTotalCents: number;
+  netDiffCents: number;
+  appliedDiscountCents: number;
+}
+
 export interface CartSnapshotV2 {
   version: 2;
   timestamp: number;
@@ -31,6 +48,7 @@ export interface CartSnapshotV2 {
   paymentMethod: PaymentMethod;
   cashReceived: number;
   cardReceived: number;
+  linkedOriginalDocId?: string | null;
 }
 
 export const PRIMARY_STORAGE_KEY = 'younespos_cart_v2';
@@ -102,6 +120,9 @@ export const useCartLogic = (
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     initialSnapshot.paymentMethod ?? 'cash'
   );
+  const [linkedOriginalDocId, setLinkedOriginalDocId] = useState<string | null>(
+    initialSnapshot.linkedOriginalDocId ?? null
+  );
   const creditMarkupPct = Number(settings.creditMarkupPct ?? 0);
 
   const cartStateRef = useRef<CartSnapshotV2>({
@@ -113,6 +134,7 @@ export const useCartLogic = (
     paymentMethod,
     cashReceived,
     cardReceived,
+    linkedOriginalDocId,
   });
 
   useEffect(() => {
@@ -125,8 +147,17 @@ export const useCartLogic = (
       paymentMethod,
       cashReceived,
       cardReceived,
+      linkedOriginalDocId,
     };
-  }, [cart, globalDiscount, isReturnMode, paymentMethod, cashReceived, cardReceived]);
+  }, [
+    cart,
+    globalDiscount,
+    isReturnMode,
+    paymentMethod,
+    cashReceived,
+    cardReceived,
+    linkedOriginalDocId,
+  ]);
 
   const flushToStorageSync = useCallback(() => {
     try {
@@ -166,6 +197,7 @@ export const useCartLogic = (
     paymentMethod,
     cashReceived,
     cardReceived,
+    linkedOriginalDocId,
     flushToStorageSync,
   ]);
 
@@ -350,6 +382,9 @@ export const useCartLogic = (
             Boolean(item.isWholesale) !== initialIsWholesale ||
             Boolean(item.isSemiWholesale) !== initialIsSemiWholesale
           ) {
+            return false;
+          }
+          if (item.qty < 0 !== actualQty < 0) {
             return false;
           }
           if ((item.packBarcode || '') !== incomingPackBarcode) {
@@ -582,6 +617,48 @@ export const useCartLogic = (
     });
   }, []);
 
+  const toggleItemReturnSign = useCallback((cartItemId: string) => {
+    setCart((prev: CartItem[]) =>
+      prev.map((item: CartItem) =>
+        item.cartItemId === cartItemId ? { ...item, qty: -item.qty } : item
+      )
+    );
+  }, []);
+
+  const loadExchangeReturnLines = useCallback(
+    (payload: {
+      originalDocId: string;
+      items: Array<{
+        product: Product;
+        returnQty: number;
+        unitPrice: number;
+      }>;
+    }) => {
+      const returnItems: CartItem[] = payload.items
+        .filter(it => Number(it.returnQty) > 0)
+        .map(it =>
+          sanitizeCartItem({
+            ...it.product,
+            cartItemId: `tmp_${uuid()}`,
+            qty: -Math.abs(Number(it.returnQty)),
+            price: Number(it.unitPrice) > 0 ? Number(it.unitPrice) : it.product.sellPrice,
+            isManualPrice: true,
+            isWholesale: false,
+            isSemiWholesale: false,
+          } as CartItem)
+        );
+      if (returnItems.length === 0) return;
+      setCart(returnItems);
+      setLinkedOriginalDocId(payload.originalDocId);
+      setIsReturnModeState(false);
+      setGlobalDiscount(0);
+      setCashReceived(0);
+      setCardReceived(0);
+      setPaymentMethod('cash');
+    },
+    []
+  );
+
   const clearCart = useCallback(() => {
     setCart([]);
     setActivePriceTier('retail');
@@ -590,6 +667,7 @@ export const useCartLogic = (
     setCardReceived(0);
     setIsReturnModeState(false);
     setPaymentMethod('cash');
+    setLinkedOriginalDocId(null);
     try {
       localStorage.removeItem(PRIMARY_STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -610,7 +688,13 @@ export const useCartLogic = (
     setCart(newCart);
   }, []);
 
-  const { subtotal, total, itemCount, changeDue, appliedDiscount } = useMemo(() => {
+  const {
+    subtotal,
+    total: rawTotal,
+    itemCount,
+    changeDue,
+    appliedDiscount: rawAppliedDiscount,
+  } = useMemo(() => {
     return calculateCartTotals(
       cart,
       globalDiscount,
@@ -619,6 +703,46 @@ export const useCartLogic = (
       paymentMethod
     );
   }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
+
+  const isExchangeCart = useMemo(
+    () => cart.some(item => item.qty < 0) && cart.some(item => item.qty > 0),
+    [cart]
+  );
+
+  const exchangeSummary = useMemo<ExchangeSummary | null>(() => {
+    if (!isExchangeCart) return null;
+    let returnCents = 0;
+    let saleCents = 0;
+    for (const item of cart) {
+      const unitCents = toCents(item.price ?? item.sellPrice ?? 0);
+      const lineCents = mulCents(unitCents, Math.abs(Number(item.qty) || 0));
+      if (item.qty < 0) {
+        returnCents = addCents(returnCents, lineCents);
+      } else if (item.qty > 0) {
+        saleCents = addCents(saleCents, lineCents);
+      }
+    }
+    const settledReturnCents = settleTotalCents(returnCents).settledTotalCents;
+    const clampedDiscountCents = Math.min(saleCents, Math.max(0, toCents(globalDiscount || 0)));
+    const settledSaleCents = settleTotalCents(
+      subCents(saleCents, clampedDiscountCents)
+    ).settledTotalCents;
+    const netDiffCents = subCents(settledSaleCents, settledReturnCents);
+    return {
+      returnTotal: fromCents(settledReturnCents),
+      saleTotal: fromCents(settledSaleCents),
+      netDiff: fromCents(netDiffCents),
+      returnTotalCents: settledReturnCents,
+      saleTotalCents: settledSaleCents,
+      netDiffCents,
+      appliedDiscountCents: clampedDiscountCents,
+    };
+  }, [isExchangeCart, cart, globalDiscount]);
+
+  const total = exchangeSummary ? exchangeSummary.netDiff : rawTotal;
+  const appliedDiscount = exchangeSummary
+    ? fromCents(exchangeSummary.appliedDiscountCents)
+    : rawAppliedDiscount;
 
   const storeName = useStore((state: AppState) => state.settings?.storeName);
 
@@ -707,6 +831,12 @@ export const useCartLogic = (
       total,
       changeDue,
       flushToStorageSync,
+      linkedOriginalDocId,
+      setLinkedOriginalDocId,
+      toggleItemReturnSign,
+      loadExchangeReturnLines,
+      isExchangeCart,
+      exchangeSummary,
     }),
     [
       cart,
@@ -733,6 +863,11 @@ export const useCartLogic = (
       total,
       changeDue,
       flushToStorageSync,
+      linkedOriginalDocId,
+      toggleItemReturnSign,
+      loadExchangeReturnLines,
+      isExchangeCart,
+      exchangeSummary,
     ]
   );
 };

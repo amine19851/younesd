@@ -277,6 +277,8 @@ const PRESERVED_RETURN_MESSAGES = new Set([
   'originalDocId required',
   'items array required',
   'cart items array required',
+  'returnCart items array required',
+  'saleCart items array required',
 ]);
 
 function rejectReturnValidation(res, parsedError) {
@@ -355,6 +357,57 @@ function validateQuickReturn(req, res, next) {
   next();
 }
 
+const ExchangeLineSchema = z
+  .object({
+    id: z.union([z.string().trim().min(1), z.number().finite()]).optional(),
+    productId: z.union([z.string().trim().min(1), z.number().finite()]).optional(),
+    barcode: z.string().trim().min(1).optional(),
+    qty: z.number().finite().optional(),
+    quantity: z.number().finite().optional(),
+    price: z.number().finite().positive().optional(),
+    priceCents: z.number().int().positive().optional(),
+  })
+  .passthrough();
+
+/** POST /api/pos/exchange body guard */
+const PosExchangeSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'idempotencyKey required' })
+      .trim()
+      .min(1, 'idempotencyKey required'),
+    returnCart: z.array(ExchangeLineSchema).min(1, 'returnCart items array required'),
+    saleCart: z.array(ExchangeLineSchema).min(1, 'saleCart items array required'),
+    originalDocId: z.string().trim().min(1).nullable().optional(),
+    customerId: z
+      .union([z.string().trim().min(1), z.number().finite()])
+      .nullable()
+      .optional(),
+    paymentMethod: z.string().nullable().optional(),
+    refundMethod: z.string().nullable().optional(),
+    amountPaid: z.number().finite().min(0).optional(),
+    amountPaidCents: z.number().int().min(0).optional(),
+    cardPaid: z.number().finite().min(0).optional(),
+    cardPaidCents: z.number().int().min(0).optional(),
+    globalDiscount: z.number().finite().min(0).optional(),
+    globalDiscountCents: z.number().int().min(0).optional(),
+    reason: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+function validatePosExchange(req, res, next) {
+  if (!req.body) {
+    return res
+      .status(400)
+      .json({ success: false, code: 'VALIDATION_ERROR', error: 'Request body is required' });
+  }
+  const parsed = PosExchangeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return rejectReturnValidation(res, parsed.error);
+  }
+  next();
+}
+
 module.exports = {
   validateCheckout,
   validateProduct,
@@ -367,4 +420,5 @@ module.exports = {
   validateAssetDispose,
   validateReturn,
   validateQuickReturn,
+  validatePosExchange,
 };
