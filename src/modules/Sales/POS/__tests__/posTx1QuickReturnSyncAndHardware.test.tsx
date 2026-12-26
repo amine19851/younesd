@@ -77,6 +77,8 @@ describe('Wave POS-TX-1 — Synchronous Quick Return, Refund Method Selection & 
     name: 'زبون اختباري',
     phone: '0550123456',
     debt: 0,
+    balance: 0,
+    lifetimeValue: 0,
     creditBalance: 0,
     creditLimit: 50000,
     loyaltyPoints: 0,
@@ -277,7 +279,6 @@ describe('Wave POS-TX-1 — Synchronous Quick Return, Refund Method Selection & 
     render(
       <CartPanel
         cart={[makeReturnCartItem(-1, 650)]}
-        products={[sampleProduct]}
         activeCartItemId="ret-line-1"
         setActiveCartItemId={vi.fn()}
         selectedCustomer={sampleCustomer}
