@@ -892,6 +892,17 @@ export type MobileDevice = {
   created_at: number | null;
 };
 
+export type OcrDraftAttachment = {
+  id: string;
+  entity_type?: string;
+  entity_id?: string;
+  file_path: string;
+  file_hash?: string;
+  mime_type: string;
+  file_size?: number;
+  created_at?: string;
+};
+
 export type PendingOcrDraft = {
   id: number;
   device_id: string | null;
@@ -903,6 +914,7 @@ export type PendingOcrDraft = {
   created_at: number;
   processed_at: number | null;
   payload: Record<string, unknown> | null;
+  attachments?: OcrDraftAttachment[];
 };
 
 export type PendingMobileReceiptItem = {
@@ -1101,12 +1113,20 @@ export const MobileAPI = {
     apiFetch<{ success: boolean; drafts: PendingOcrDraft[] }>(
       `/api/phone/ocr-drafts?status=${encodeURIComponent(status)}`
     ),
-  updateOcrDraftStatus: (id: number, status: 'imported' | 'dismissed') =>
-    apiFetch<{ success: boolean; id: number; status: string }>(
+  updateOcrDraftStatus: (
+    id: number,
+    status: 'imported' | 'dismissed',
+    promotion?: { entityType?: 'supplier_invoice' | 'purchase_order'; entityId?: string | number }
+  ) =>
+    apiFetch<{ success: boolean; id: number; status: string; attachmentsPromoted?: number }>(
       `/api/phone/ocr-drafts/${id}/status`,
       {
         method: 'POST',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          ...(promotion?.entityType ? { entityType: promotion.entityType } : {}),
+          ...(promotion?.entityId !== undefined ? { entityId: String(promotion.entityId) } : {}),
+        }),
       }
     ),
   getPendingReceipts: () =>

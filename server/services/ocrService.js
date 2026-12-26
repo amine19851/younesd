@@ -1284,6 +1284,7 @@ const ALLOWED_ATTACHMENT_ENTITY_TYPES = new Set([
   'purchase',
   'purchase_order',
   'supplier_invoice',
+  'ocr_draft',
   'expense',
   'payment',
   'customer_payment',
@@ -1548,6 +1549,74 @@ function reassignEntityAttachments(entityType, oldIds, newId) {
   return { movedCount, deduplicatedCount };
 }
 
+/**
+ * Promotes archived phone OCR draft attachments onto a finalized target entity
+ * (such as supplier_invoice or purchase_order), safely deduplicating SHA-256 hashes.
+ */
+function promoteOcrDraftAttachments(draftId, targetEntityType, targetEntityId) {
+  const cleanDraftId = String(draftId ?? '').trim();
+  const cleanTargetType = String(targetEntityType || '').trim();
+  const cleanTargetId = String(targetEntityId ?? '').trim();
+  if (
+    !cleanDraftId ||
+    !cleanTargetType ||
+    !cleanTargetId ||
+    cleanTargetType === 'ocr_draft' ||
+    !ALLOWED_ATTACHMENT_ENTITY_TYPES.has(cleanTargetType) ||
+    !hasOcrTable('document_attachments')
+  ) {
+    return { movedCount: 0, deduplicatedCount: 0 };
+  }
+
+  const existingTargetRows = db
+    .prepare(
+      'SELECT file_hash, file_path FROM document_attachments WHERE entity_type = ? AND entity_id = ?'
+    )
+    .all(cleanTargetType, cleanTargetId);
+  const targetHashes = new Map(existingTargetRows.map(r => [r.file_hash, r.file_path]));
+
+  const sourceRows = db
+    .prepare(
+      "SELECT id, file_path, file_hash FROM document_attachments WHERE entity_type = 'ocr_draft' AND entity_id = ?"
+    )
+    .all(cleanDraftId);
+
+  if (sourceRows.length === 0) {
+    return { movedCount: 0, deduplicatedCount: 0 };
+  }
+
+  let movedCount = 0;
+  let deduplicatedCount = 0;
+  const deleteStmt = db.prepare('DELETE FROM document_attachments WHERE id = ?');
+  const updateStmt = db.prepare(
+    'UPDATE document_attachments SET entity_type = ?, entity_id = ? WHERE id = ?'
+  );
+
+  const filesToUnlink = [];
+  db.transaction(() => {
+    for (const row of sourceRows) {
+      if (row.file_hash && targetHashes.has(row.file_hash)) {
+        deleteStmt.run(row.id);
+        if (targetHashes.get(row.file_hash) !== row.file_path) {
+          filesToUnlink.push(row.file_path);
+        }
+        deduplicatedCount++;
+      } else {
+        updateStmt.run(cleanTargetType, cleanTargetId, row.id);
+        if (row.file_hash) {
+          targetHashes.set(row.file_hash, row.file_path);
+        }
+        movedCount++;
+      }
+    }
+  })();
+
+  for (const fp of filesToUnlink) {
+    unlinkAttachmentFileSafe(fp);
+  }
+  return { movedCount, deduplicatedCount };
+}
+
 function listItemAliases({ search = '', limit = 100 } = {}) {
   if (!hasOcrTable('item_aliases')) return [];
   const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
@@ -1658,6 +1727,7 @@ module.exports = {
   deleteDocumentAttachment,
   deleteEntityAttachments,
   reassignEntityAttachments,
+  promoteOcrDraftAttachments,
   listItemAliases,
   deleteItemAlias,
   listSupplierAliases,

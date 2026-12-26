@@ -735,4 +735,112 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
 
     window.FileReader = originalFileReader;
   });
+
+  it('لا يستهلك مسودة الهاتف عند الإغلاق دون حفظ، ويرقّي مرفقاتها فقط بعد نجاح الاعتماد الفعلي', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-PHONE-1' },
+      newInvoice: { id: 'INV-PHONE-1' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    const onCloseMock = vi.fn();
+    const onDraftConsumedMock = vi.fn();
+    const phoneDraft = {
+      success: true,
+      draftId: 77,
+      attachments: [
+        {
+          id: 'att-phone-1',
+          file_path: 'attachments/att-phone-1.jpg',
+          mime_type: 'image/jpeg',
+          file_size: 42000,
+        },
+        {
+          id: 'att-phone-2',
+          file_path: 'attachments/att-phone-2.jpg',
+          mime_type: 'image/jpeg',
+          file_size: 38000,
+        },
+      ],
+      meta: {
+        supplierName: 'مؤسسة الوفاق لتوزيع المواد الغذائية',
+        invoiceNumber: 'BL-PHONE-77',
+        date: '2026-12-20',
+        subtotal: 600,
+        totalTTC: 600,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          qty: 1,
+          buyPrice: 600,
+          total: 600,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact' as const,
+          isNew: false,
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={onCloseMock}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={phoneDraft}
+        onDraftConsumed={onDraftConsumedMock}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('BL-PHONE-77')).toBeInTheDocument();
+      expect(screen.getByText(/صور الوصل الملتقطة من الهاتف \(2 صفحات\)/)).toBeInTheDocument();
+      expect(screen.getByText('عرض صفحة 1')).toBeInTheDocument();
+      expect(screen.getByText('عرض صفحة 2')).toBeInTheDocument();
+    });
+
+    // يجب ألا تُستهلك المسودة بمجرد الفتح أو عند الإغلاق دون حفظ
+    expect(onDraftConsumedMock).not.toHaveBeenCalled();
+
+    // إعادة الفتح بعد الإغلاق لا تستهلك المسودة أيضاً
+    rerender(
+      <InvoiceOCRModal
+        isOpen={false}
+        onClose={onCloseMock}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={null}
+        onDraftConsumed={onDraftConsumedMock}
+      />
+    );
+    expect(onDraftConsumedMock).not.toHaveBeenCalled();
+
+    rerender(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={onCloseMock}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={phoneDraft}
+        onDraftConsumed={onDraftConsumedMock}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+      expect(onDraftConsumedMock).toHaveBeenCalledTimes(1);
+      expect(onDraftConsumedMock).toHaveBeenCalledWith({
+        entityType: 'supplier_invoice',
+        entityId: 'INV-PHONE-1',
+      });
+    });
+  });
 });

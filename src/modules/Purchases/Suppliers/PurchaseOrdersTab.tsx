@@ -87,6 +87,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [phoneOcrDraft, setPhoneOcrDraft] = useState<ScanResponseData | null>(null);
   const [activeOcrDraftId, setActiveOcrDraftId] = useState<number | null>(null);
   const [pendingOcrDrafts, setPendingOcrDrafts] = useState<PendingOcrDraft[]>([]);
+  const [showAllOcrDrafts, setShowAllOcrDrafts] = useState(false);
   const [pendingMobileReceipts, setPendingMobileReceipts] = useState<PendingMobileReceipt[]>([]);
   const [receiptCostOverrides, setReceiptCostOverrides] = useState<Record<string, string>>({});
   const [receiptAllowUnlisted, setReceiptAllowUnlisted] = useState<Record<number, boolean>>({});
@@ -951,13 +952,17 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               توجد {pendingOcrDrafts.length} مسودة فاتورة OCR مرسلة من الهاتف بانتظار المراجعة
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              {pendingOcrDrafts.slice(0, 3).map(d => (
+              {(showAllOcrDrafts ? pendingOcrDrafts : pendingOcrDrafts.slice(0, 3)).map(d => (
                 <div key={d.id} className="inline-flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => {
                       if (d.payload && Array.isArray(d.payload.products)) {
-                        setPhoneOcrDraft(d.payload as unknown as ScanResponseData);
+                        setPhoneOcrDraft({
+                          ...(d.payload as unknown as ScanResponseData),
+                          draftId: d.id,
+                          attachments: Array.isArray(d.attachments) ? d.attachments : [],
+                        });
                         setActiveOcrDraftId(d.id);
                         setIsOcrModalOpen(true);
                       }
@@ -972,6 +977,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                       if (typeof MobileAPI.updateOcrDraftStatus === 'function') {
                         void MobileAPI.updateOcrDraftStatus(d.id, 'dismissed').finally(() => {
                           void refreshPendingOcrDrafts();
+                          window.dispatchEvent(new CustomEvent('mobile-ocr-drafts-updated'));
                         });
                       }
                     }}
@@ -982,6 +988,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                   </button>
                 </div>
               ))}
+              {pendingOcrDrafts.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllOcrDrafts(prev => !prev)}
+                  className="px-2.5 py-1 bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 rounded-lg font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+                >
+                  {showAllOcrDrafts ? 'عرض أقل' : `عرض الكل (${pendingOcrDrafts.length})`}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1352,11 +1367,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         suppliers={suppliers}
         products={products}
         initialPhoneDraft={phoneOcrDraft}
-        onDraftConsumed={() => {
+        onDraftConsumed={promotion => {
           if (activeOcrDraftId && typeof MobileAPI.updateOcrDraftStatus === 'function') {
-            void MobileAPI.updateOcrDraftStatus(activeOcrDraftId, 'imported').finally(() => {
-              void refreshPendingOcrDrafts();
-            });
+            void MobileAPI.updateOcrDraftStatus(activeOcrDraftId, 'imported', promotion).finally(
+              () => {
+                void refreshPendingOcrDrafts();
+                window.dispatchEvent(new CustomEvent('mobile-ocr-drafts-updated'));
+              }
+            );
           }
           setPhoneOcrDraft(null);
           setActiveOcrDraftId(null);
