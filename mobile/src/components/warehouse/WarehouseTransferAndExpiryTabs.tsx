@@ -9,13 +9,14 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { Radii, Space } from '@/constants/typography';
+import { Radii, Space, TouchTarget } from '@/constants/typography';
 import type { MobileExpiringBatchCache } from '@/db';
 import { useAppPalette } from '@/hooks/useAppPalette';
 import type { CatalogProduct } from '@/store/catalogStore';
 import {
   AppButton,
   AppCard,
+  AppIcon,
   AppInput,
   AppText,
   EmptyState,
@@ -25,6 +26,14 @@ import {
 import { triggerHaptic } from '@/utils/haptics';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 import { classifyExpiryUrgency, getTodayLocalYmd } from '@/utils/warehouseOps';
+
+export interface WarehouseTransferCartLine {
+  productId?: number | string | null;
+  barcode: string;
+  productName?: string;
+  baseUnitsQty: number;
+  batchNumber?: string;
+}
 
 interface WarehouseTransferTabProps {
   direction: 'warehouse_to_shop' | 'shop_to_warehouse';
@@ -38,6 +47,10 @@ interface WarehouseTransferTabProps {
   onChangeBatch: (v: string) => void;
   notesInput: string;
   onChangeNotes: (v: string) => void;
+  transferLines?: WarehouseTransferCartLine[];
+  onAddTransferLine?: () => void;
+  onAdjustTransferLineQty?: (index: number, delta: number) => void;
+  onRemoveTransferLine?: (index: number) => void;
   onOpenCamera: () => void;
   onSubmit: () => void;
 }
@@ -54,6 +67,10 @@ export function WarehouseTransferTab({
   onChangeBatch,
   notesInput,
   onChangeNotes,
+  transferLines = [],
+  onAddTransferLine,
+  onAdjustTransferLineQty,
+  onRemoveTransferLine,
   onOpenCamera,
   onSubmit,
 }: WarehouseTransferTabProps) {
@@ -140,8 +157,109 @@ export function WarehouseTransferTab({
             placeholder="تغذية واجهة المحل / سحب للمستودع"
           />
 
+          {onAddTransferLine ? (
+            <AppButton
+              label="إضافة الصنف إلى سلة التحويل"
+              icon="add"
+              variant="soft"
+              fullWidth
+              onPress={onAddTransferLine}
+            />
+          ) : null}
+
+          {transferLines.length > 0 ? (
+            <View style={styles.cartList}>
+              <AppText variant="captionBold" tone="primary">
+                سلة التحويل ({transferLines.length} أصناف):
+              </AppText>
+              {transferLines.map((line, index) => (
+                <View
+                  key={`${line.barcode}-${line.batchNumber || ''}-${index}`}
+                  style={[
+                    styles.cartRow,
+                    {
+                      flexDirection: RTL_ROW,
+                      backgroundColor: palette.surfaceMuted,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <View style={[styles.flexOne, { alignItems: RTL_ALIGN }]}>
+                    <AppText variant="bodyMedium" numberOfLines={1}>
+                      {line.productName || line.barcode}
+                    </AppText>
+                    <AppText variant="mono" tone="muted" numberOfLines={1}>
+                      {line.barcode}
+                      {line.batchNumber ? ` • ${line.batchNumber}` : ''}
+                    </AppText>
+                  </View>
+                  <View style={[styles.cartControls, { flexDirection: RTL_ROW }]}>
+                    {onAdjustTransferLineQty ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="زيادة كمية التحويل"
+                          onPress={() => {
+                            triggerHaptic('light');
+                            onAdjustTransferLineQty(index, 1);
+                          }}
+                          style={[
+                            styles.cartMiniBtn,
+                            { backgroundColor: palette.surface, borderColor: palette.borderStrong },
+                          ]}
+                        >
+                          <AppIcon name="add" size={16} color={palette.primary} />
+                        </Pressable>
+                        <AppText variant="bodyBold" tone="primary" tabularNums style={styles.cartQty}>
+                          {line.baseUnitsQty}
+                        </AppText>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="إنقاص كمية التحويل"
+                          onPress={() => {
+                            triggerHaptic('light');
+                            onAdjustTransferLineQty(index, -1);
+                          }}
+                          style={[
+                            styles.cartMiniBtn,
+                            { backgroundColor: palette.surface, borderColor: palette.borderStrong },
+                          ]}
+                        >
+                          <AppIcon name="remove" size={16} color={palette.text} />
+                        </Pressable>
+                      </>
+                    ) : null}
+                    {onRemoveTransferLine ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="حذف صنف من سلة التحويل"
+                        onPress={() => {
+                          triggerHaptic('warning');
+                          onRemoveTransferLine(index);
+                        }}
+                        style={[
+                          styles.cartMiniBtn,
+                          {
+                            backgroundColor: palette.dangerSoftBg,
+                            borderColor: palette.dangerSoftBorder,
+                          },
+                        ]}
+                      >
+                        <AppIcon name="delete" size={16} color={palette.danger} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           <AppButton
-            label="إرسال طلب التحويل للاعتماد"
+            label={
+              transferLines.length > 0
+                ? `إرسال طلبات التحويل (${transferLines.length} أصناف)`
+                : 'إرسال طلب التحويل للاعتماد'
+            }
             icon="transfer"
             variant="primary"
             fullWidth
@@ -421,5 +539,32 @@ const styles = StyleSheet.create({
   batchCol: {
     flex: 1,
     gap: 2,
+  },
+  cartList: {
+    gap: 8,
+  },
+  cartRow: {
+    padding: 10,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  cartControls: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  cartMiniBtn: {
+    width: TouchTarget.min,
+    height: TouchTarget.min,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cartQty: {
+    minWidth: 28,
+    textAlign: 'center',
   },
 });

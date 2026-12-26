@@ -1,11 +1,21 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { FefoDatePicker } from '@/components/FefoDatePicker';
 import { Radii, Space, TouchTarget } from '@/constants/typography';
 import type { MobilePurchaseOrderCache } from '@/db';
 import { useAppPalette } from '@/hooks/useAppPalette';
-import { AppButton, AppCard, AppIcon, AppInput, AppText, SegmentedControl, StatusBadge } from '@/ui';
+import {
+  AppButton,
+  AppCard,
+  AppIcon,
+  AppInput,
+  AppText,
+  BottomSheet,
+  SegmentedControl,
+  StatusBadge,
+} from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { parseManualQuantity } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 import type { WarehouseReceivingLineInput } from '@/utils/warehouseOps';
 
@@ -31,6 +41,10 @@ interface WarehouseReceivingTabProps {
   onOpenCamera: () => void;
   onAddLine: () => void;
   onAdjustLineQty: (index: number, delta: number) => void;
+  onUpdateLine?: (
+    index: number,
+    patch: Partial<Pick<WarehouseReceivingLineInput, 'baseUnitsQty' | 'batchNumber' | 'expiryDate'>>
+  ) => void;
   onRemoveLine: (index: number) => void;
   onSubmitReceiving: () => void;
 }
@@ -57,11 +71,64 @@ export function WarehouseReceivingTab({
   onOpenCamera,
   onAddLine,
   onAdjustLineQty,
+  onUpdateLine,
   onRemoveLine,
   onSubmitReceiving,
 }: WarehouseReceivingTabProps) {
   const palette = useAppPalette();
   const selectedPo = purchaseOrders.find(p => p.id === selectedPoId) ?? null;
+
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editQtyText, setEditQtyText] = useState('');
+  const [editBatchText, setEditBatchText] = useState('');
+  const [editExpiryText, setEditExpiryText] = useState('');
+
+  const scannedQtyByBarcode = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of receivingLines) {
+      map.set(line.barcode, Number(((map.get(line.barcode) ?? 0) + line.baseUnitsQty).toFixed(3)));
+    }
+    return map;
+  }, [receivingLines]);
+
+  const overReceivedLines = useMemo(() => {
+    if (!selectedPo) return [];
+    const list: string[] = [];
+    for (const it of selectedPo.items) {
+      if (!it.barcode) continue;
+      const scannedNow = scannedQtyByBarcode.get(it.barcode) ?? 0;
+      const totalAfter = Number(((it.receivedQty ?? 0) + scannedNow).toFixed(3));
+      if (scannedNow > 0 && totalAfter > it.qty + 1e-6) {
+        list.push(`${it.productName || it.barcode} (${totalAfter}/${it.qty})`);
+      }
+    }
+    return list;
+  }, [scannedQtyByBarcode, selectedPo]);
+
+  const openLineEditor = (index: number) => {
+    const target = receivingLines[index];
+    if (!target) return;
+    setEditingIndex(index);
+    setEditQtyText(String(target.baseUnitsQty));
+    setEditBatchText(target.batchNumber ?? '');
+    setEditExpiryText(target.expiryDate ?? '');
+  };
+
+  const commitLineEditor = () => {
+    if (editingIndex === null || !onUpdateLine) {
+      setEditingIndex(null);
+      return;
+    }
+    const parsed = parseManualQuantity(editQtyText, 0);
+    if (!parsed || parsed <= 0) return;
+    onUpdateLine(editingIndex, {
+      baseUnitsQty: parsed,
+      batchNumber: editBatchText.trim() || undefined,
+      expiryDate: editExpiryText.trim() || undefined,
+    });
+    triggerHaptic('success');
+    setEditingIndex(null);
+  };
 
   return (
     <KeyboardAvoidingView
@@ -147,31 +214,59 @@ export function WarehouseReceivingTab({
               <AppText variant="micro" tone="muted">
                 بنود أمر الشراء ({selectedPo.items.length} بنداً — اضغط لملء الباركود):
               </AppText>
-              {selectedPo.items.map((it, idx) => (
-                <Pressable
-                  key={`${it.barcode || it.productId || idx}-${idx}`}
-                  onPress={() => {
-                    if (it.barcode) onChangeRecvBarcode(it.barcode);
-                    triggerHaptic('selection');
-                  }}
-                  style={[
-                    styles.poLineRow,
-                    {
-                      flexDirection: RTL_ROW,
-                      backgroundColor: palette.surfaceMuted,
-                      borderColor: palette.border,
-                    },
-                  ]}
-                >
-                  <AppText variant="captionBold" style={styles.flexOne} numberOfLines={1}>
-                    {it.productName || it.barcode || 'صنف'}
+              {overReceivedLines.length > 0 ? (
+                <AppCard variant="danger" style={styles.overRecvCard}>
+                  <AppText variant="captionBold" style={{ color: palette.dangerSoftText }}>
+                    تنبيه تجاوز كمية أمر الشراء: {overReceivedLines.join(' • ')}
                   </AppText>
-                  <StatusBadge
-                    label={`مطلوب ${it.qty} • مستلم ${it.receivedQty ?? 0}`}
-                    tone="sky"
-                  />
-                </Pressable>
-              ))}
+                </AppCard>
+              ) : null}
+              {selectedPo.items.map((it, idx) => {
+                const scannedNow = it.barcode ? (scannedQtyByBarcode.get(it.barcode) ?? 0) : 0;
+                const totalAfter = Number(((it.receivedQty ?? 0) + scannedNow).toFixed(3));
+                const tone =
+                  totalAfter > it.qty + 1e-6
+                    ? 'danger'
+                    : Math.abs(totalAfter - it.qty) <= 1e-6
+                      ? 'emerald'
+                      : totalAfter > 0
+                        ? 'amber'
+                        : 'sky';
+                return (
+                  <Pressable
+                    key={`${it.barcode || it.productId || idx}-${idx}`}
+                    onPress={() => {
+                      if (it.barcode) onChangeRecvBarcode(it.barcode);
+                      triggerHaptic('selection');
+                    }}
+                    style={[
+                      styles.poLineRow,
+                      {
+                        flexDirection: RTL_ROW,
+                        backgroundColor: palette.surfaceMuted,
+                        borderColor:
+                          tone === 'danger'
+                            ? palette.dangerSoftBorder
+                            : tone === 'emerald'
+                              ? palette.emeraldSoftBorder
+                              : palette.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="captionBold" style={styles.flexOne} numberOfLines={1}>
+                      {it.productName || it.barcode || 'صنف'}
+                    </AppText>
+                    <StatusBadge
+                      label={
+                        scannedNow > 0
+                          ? `الآن ${totalAfter} / ${it.qty}`
+                          : `مطلوب ${it.qty} • مستلم ${it.receivedQty ?? 0}`
+                      }
+                      tone={tone}
+                    />
+                  </Pressable>
+                );
+              })}
             </View>
           ) : null}
         </AppCard>
@@ -306,23 +401,44 @@ export function WarehouseReceivingTab({
                     </Pressable>
                   </View>
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="حذف سطر الاستلام"
-                    onPress={() => {
-                      triggerHaptic('warning');
-                      onRemoveLine(index);
-                    }}
-                    style={[
-                      styles.miniBtn,
-                      {
-                        backgroundColor: palette.dangerSoftBg,
-                        borderColor: palette.dangerSoftBorder,
-                      },
-                    ]}
-                  >
-                    <AppIcon name="delete" size={18} color={palette.danger} />
-                  </Pressable>
+                  <View style={[styles.stepperGroup, { flexDirection: RTL_ROW }]}>
+                    {onUpdateLine ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="تعديل الكمية والدفعة والصلاحية"
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          openLineEditor(index);
+                        }}
+                        style={[
+                          styles.miniBtn,
+                          {
+                            backgroundColor: palette.primarySoftBg,
+                            borderColor: palette.primarySoftBorder,
+                          },
+                        ]}
+                      >
+                        <AppIcon name="edit" size={17} color={palette.primary} />
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="حذف سطر الاستلام"
+                      onPress={() => {
+                        triggerHaptic('warning');
+                        onRemoveLine(index);
+                      }}
+                      style={[
+                        styles.miniBtn,
+                        {
+                          backgroundColor: palette.dangerSoftBg,
+                          borderColor: palette.dangerSoftBorder,
+                        },
+                      ]}
+                    >
+                      <AppIcon name="delete" size={18} color={palette.danger} />
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             ))}
@@ -344,6 +460,56 @@ export function WarehouseReceivingTab({
           </AppCard>
         ) : null}
       </ScrollView>
+
+      <BottomSheet
+        visible={editingIndex !== null}
+        onClose={() => setEditingIndex(null)}
+        title="تعديل سطر الاستلام"
+        subtitle={
+          editingIndex !== null
+            ? receivingLines[editingIndex]?.productName || receivingLines[editingIndex]?.barcode
+            : undefined
+        }
+        footer={
+          <View style={[styles.rowBetween, { flexDirection: RTL_ROW }]}>
+            <AppButton
+              label="إلغاء"
+              variant="secondary"
+              onPress={() => setEditingIndex(null)}
+              style={styles.flexOne}
+            />
+            <AppButton
+              label="حفظ التعديل"
+              icon="check"
+              variant="primary"
+              onPress={commitLineEditor}
+              style={styles.flexOne}
+            />
+          </View>
+        }
+      >
+        <View style={[styles.rowBetween, { flexDirection: RTL_ROW }]}>
+          <AppInput
+            label="الكمية (وحدات)"
+            value={editQtyText}
+            onChangeText={setEditQtyText}
+            keyboardType="decimal-pad"
+            ltr
+            mono
+            containerStyle={styles.flexOne}
+          />
+          <AppInput
+            label="رقم الدفعة"
+            value={editBatchText}
+            onChangeText={setEditBatchText}
+            placeholder="اختياري"
+            ltr
+            mono
+            containerStyle={styles.flexOne}
+          />
+        </View>
+        <FefoDatePicker value={editExpiryText} onChange={setEditExpiryText} />
+      </BottomSheet>
     </KeyboardAvoidingView>
   );
 }
@@ -384,6 +550,9 @@ const styles = StyleSheet.create({
   poItemsBox: {
     gap: 6,
     marginTop: 4,
+  },
+  overRecvCard: {
+    padding: 10,
   },
   poLineRow: {
     minHeight: 42,

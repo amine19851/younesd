@@ -1,5 +1,7 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Appearance, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { getMobilePalette } from '@/constants/palette';
+import { FONT_FAMILY_ARABIC, FONT_FAMILY_MONO, Radii, TouchTarget } from '@/constants/typography';
 import { recordDiagnosticEvent } from '@/services/diagnosticLogger';
 
 interface ErrorBoundaryState {
@@ -38,14 +40,20 @@ export class AppErrorBoundary extends React.Component<
     if (!this.state.hasError) {
       return this.props.children;
     }
+    const palette = getMobilePalette(Appearance.getColorScheme() ?? 'dark');
     return (
-      <View style={styles.container}>
-        <Text style={styles.title}>حدث خطأ غير متوقع</Text>
-        <Text style={styles.subtitle}>
+      <View style={[styles.container, { backgroundColor: palette.bg }]}>
+        <Text style={[styles.title, { color: palette.text }]}>حدث خطأ غير متوقع</Text>
+        <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
           تم حفظ بيانات الجرد المعلقة محلياً بأمان. يمكنك إعادة تشغيل الشاشة الآن.
         </Text>
-        {this.state.message ? <Text style={styles.detail}>{this.state.message}</Text> : null}
-        <TouchableOpacity style={styles.button} onPress={this.handleReset}>
+        {this.state.message ? (
+          <Text style={[styles.detail, { color: palette.danger }]}>{this.state.message}</Text>
+        ) : null}
+        <TouchableOpacity
+          style={[styles.button, { backgroundColor: palette.primary }]}
+          onPress={this.handleReset}
+        >
           <Text style={styles.buttonText}>إعادة المحاولة</Text>
         </TouchableOpacity>
       </View>
@@ -56,40 +64,44 @@ export class AppErrorBoundary extends React.Component<
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f172a',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
     gap: 12,
   },
   title: {
-    color: '#f8fafc',
+    fontFamily: FONT_FAMILY_ARABIC,
     fontSize: 20,
-    fontWeight: 'bold',
+    fontWeight: '700',
     textAlign: 'center',
+    writingDirection: 'rtl',
   },
   subtitle: {
-    color: '#cbd5e1',
+    fontFamily: FONT_FAMILY_ARABIC,
     fontSize: 14,
     textAlign: 'center',
     lineHeight: 22,
+    writingDirection: 'rtl',
   },
   detail: {
-    color: '#fda4af',
+    fontFamily: FONT_FAMILY_MONO,
     fontSize: 12,
     textAlign: 'center',
-    fontFamily: 'monospace',
   },
   button: {
     marginTop: 8,
-    backgroundColor: '#4f46e5',
+    minHeight: TouchTarget.min,
+    minWidth: 160,
     paddingHorizontal: 24,
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: Radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   buttonText: {
+    fontFamily: FONT_FAMILY_ARABIC,
     color: '#ffffff',
     fontSize: 14,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
 });

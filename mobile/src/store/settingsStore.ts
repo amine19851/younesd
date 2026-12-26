@@ -45,6 +45,7 @@ interface SettingsState {
   themePreference: ThemePreference;
   hapticsEnabled: boolean;
   scanSoundEnabled: boolean;
+  skippedOnboarding: boolean;
   isHydrated: boolean;
   securePersistWarning: string | null;
   authError: MobileAuthErrorState | null;
@@ -53,6 +54,7 @@ interface SettingsState {
   setThemePreference: (pref: ThemePreference) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setScanSoundEnabled: (enabled: boolean) => void;
+  setSkippedOnboarding: (skipped: boolean) => void;
   setAuthError: (error: MobileAuthErrorState | null) => void;
   setEpochMismatch: (mismatch: MobileEpochMismatchState | null) => void;
   handleDeviceRevokedAuthError: (error: MobileAuthErrorState) => void;
@@ -121,6 +123,7 @@ export const useSettingsStore = create<SettingsState>()(
       themePreference: 'system',
       hapticsEnabled: true,
       scanSoundEnabled: true,
+      skippedOnboarding: false,
       isHydrated: false,
       securePersistWarning: null,
       authError: null,
@@ -159,6 +162,10 @@ export const useSettingsStore = create<SettingsState>()(
 
       setScanSoundEnabled: enabled => {
         set({ scanSoundEnabled: enabled });
+      },
+
+      setSkippedOnboarding: skipped => {
+        set({ skippedOnboarding: skipped });
       },
 
       setAuthError: error => {
@@ -236,6 +243,7 @@ export const useSettingsStore = create<SettingsState>()(
         themePreference: state.themePreference,
         hapticsEnabled: state.hapticsEnabled,
         scanSoundEnabled: state.scanSoundEnabled,
+        skippedOnboarding: state.skippedOnboarding,
       }),
     }
   )

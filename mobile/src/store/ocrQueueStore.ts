@@ -19,6 +19,7 @@ export interface PendingOcrQueueItem {
   idempotencyKey: string;
   mode: 'image' | 'text';
   imageBase64?: string;
+  imagesBase64?: string[];
   mimeType?: string;
   text?: string;
   createdAt: number;
@@ -32,6 +33,7 @@ interface OcrQueueState {
   enqueueOcrDraft: (input: {
     mode: 'image' | 'text';
     imageBase64?: string;
+    imagesBase64?: string[];
     mimeType?: string;
     text?: string;
     idempotencyKey?: string;
@@ -70,13 +72,22 @@ export const useOcrQueueStore = create<OcrQueueState>()(
           idempotencyKey: input.idempotencyKey || generateOcrId('idem-ocr'),
           mode: input.mode,
           ...(input.imageBase64 ? { imageBase64: input.imageBase64 } : {}),
+          ...(input.imagesBase64 && input.imagesBase64.length > 0
+            ? { imagesBase64: input.imagesBase64 }
+            : {}),
           ...(input.mimeType ? { mimeType: input.mimeType } : {}),
           ...(input.text ? { text: input.text } : {}),
           createdAt: Date.now(),
           lastError: null,
         };
         set({ pendingDrafts: [...current, item] });
-        void upsertOcrQueueItemSqlite(item).catch(() => false);
+        void upsertOcrQueueItemSqlite({
+          ...item,
+          imageBase64:
+            item.imagesBase64 && item.imagesBase64.length > 1
+              ? JSON.stringify(item.imagesBase64)
+              : item.imageBase64,
+        }).catch(() => false);
         return { ok: true, item };
       },
 

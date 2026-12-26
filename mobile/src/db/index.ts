@@ -47,6 +47,7 @@ export {
   markOutboxEventsRetryDetailed,
   markOutboxEventDeadLetter,
   retryDeadLetterOutboxEvent,
+  deleteDeadLetterOutboxEvent,
   listDeadLetterOutboxEvents,
   getOutboxStats,
   getWarehouseOutboxPendingCount,

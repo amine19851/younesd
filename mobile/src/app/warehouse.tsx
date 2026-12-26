@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Camera } from 'expo-camera';
@@ -11,18 +11,23 @@ import { WarehouseReceivingTab } from '@/components/warehouse/WarehouseReceiving
 import {
   WarehouseExpiryTab,
   WarehouseTransferTab,
+  type WarehouseTransferCartLine,
 } from '@/components/warehouse/WarehouseTransferAndExpiryTabs';
-import { Space } from '@/constants/typography';
+import { Radii, Space } from '@/constants/typography';
 import {
+  deleteDeadLetterOutboxEvent,
   enqueueOutboxEvent,
   getWarehouseOutboxPendingCount,
+  listDeadLetterOutboxEvents,
   loadExpiringBatchesCacheSqlite,
   loadPoCacheSqlite,
+  retryDeadLetterOutboxEvent,
   saveLocalProductEditDraftSqlite,
   saveLocalReceiptDraftSqlite,
   saveLocalTransferDraftSqlite,
   type MobileExpiringBatchCache,
   type MobilePurchaseOrderCache,
+  type OutboxEventRecord,
 } from '@/db';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
 import { useAppPalette } from '@/hooks/useAppPalette';
@@ -36,7 +41,7 @@ import { useCatalogStore, type CatalogProduct } from '@/store/catalogStore';
 import { createInventoryEventId, useInventoryStore } from '@/store/inventoryStore';
 import { showMobileToast, useOutboxUiStore } from '@/store/outboxUiStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { AppButton, AppText, SegmentedControl, StatusBadge } from '@/ui';
+import { AppButton, AppCard, AppText, BottomSheet, SegmentedControl, StatusBadge } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
 import { playScanFeedbackSound } from '@/utils/scanSound';
 import { parseManualQuantity } from '@/utils/money';
@@ -66,6 +71,8 @@ export default function WarehouseScreen() {
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [cameraPurpose, setCameraPurpose] = useState<'lookup' | 'receiving' | 'transfer'>('lookup');
   const [continuousReceiving, setContinuousReceiving] = useState(true);
+  const [lockBatchExpiry, setLockBatchExpiry] = useState(false);
+  const [lastCameraScanLabel, setLastCameraScanLabel] = useState<string | null>(null);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [torchEnabled, setTorchEnabled] = useState(false);
   const resetTorch = useCallback(() => setTorchEnabled(false), []);
@@ -78,6 +85,8 @@ export default function WarehouseScreen() {
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const [isSyncingOutbox, setIsSyncingOutbox] = useState(false);
   const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
+  const [deadLetterEvents, setDeadLetterEvents] = useState<OutboxEventRecord[]>([]);
+  const [deadLetterSheetOpen, setDeadLetterSheetOpen] = useState(false);
 
   // 1. Lookup + Edit Request state
   const [lookupQuery, setLookupQuery] = useState('');
@@ -114,6 +123,7 @@ export default function WarehouseScreen() {
   const [trfQtyInput, setTrfQtyInput] = useState('1');
   const [trfBatchInput, setTrfBatchInput] = useState('');
   const [trfNotesInput, setTrfNotesInput] = useState('');
+  const [transferLines, setTransferLines] = useState<WarehouseTransferCartLine[]>([]);
 
   // 4. Expiry Radar state
   const [expiringBatches, setExpiringBatches] = useState<MobileExpiringBatchCache[]>([]);
@@ -122,8 +132,12 @@ export default function WarehouseScreen() {
   const [expiryLocation, setExpiryLocation] = useState<'all' | 'shop' | 'warehouse'>('all');
 
   const refreshOutboxCount = useCallback(async () => {
-    const count = await getWarehouseOutboxPendingCount().catch(() => 0);
+    const [count, deadLetters] = await Promise.all([
+      getWarehouseOutboxPendingCount().catch(() => 0),
+      listDeadLetterOutboxEvents().catch(() => [] as OutboxEventRecord[]),
+    ]);
     setPendingOutboxCount(count);
+    setDeadLetterEvents(deadLetters);
   }, []);
 
   useEffect(() => {
@@ -391,8 +405,11 @@ export default function WarehouseScreen() {
 
     setRecvBarcodeInput('');
     setRecvQtyInput('1');
-    setRecvBatchInput('');
-    setRecvExpiryInput('');
+    if (!lockBatchExpiry) {
+      setRecvBatchInput('');
+      setRecvExpiryInput('');
+    }
+    setLastCameraScanLabel(`${res.product.name} (+${Number(qtyToAdd.toFixed(3))})`);
     playScanFeedbackSound('success');
     triggerHaptic('success');
     showMobileToast({
@@ -410,6 +427,15 @@ export default function WarehouseScreen() {
         if (nextQty <= 0) return [];
         return [{ ...line, baseUnitsQty: nextQty }];
       })
+    );
+  };
+
+  const handleUpdateReceivingLine = (
+    index: number,
+    patch: Partial<Pick<WarehouseReceivingLineInput, 'baseUnitsQty' | 'batchNumber' | 'expiryDate'>>
+  ) => {
+    setReceivingLines(prev =>
+      prev.map((line, idx) => (idx === index ? { ...line, ...patch } : line))
     );
   };
 
@@ -482,12 +508,12 @@ export default function WarehouseScreen() {
     triggerHaptic('success');
   };
 
-  const handleSubmitTransfer = async () => {
+  const handleAddTransferLine = async () => {
     const trimmedInput = trfBarcodeInput.trim();
     const targetProduct =
       trfProduct ||
       (trimmedInput ? await useCatalogStore.getState().findProductAsync(trimmedInput) : undefined);
-    const cleanBc = (targetProduct?.barcode || trfBarcodeInput).trim();
+    const cleanBc = (targetProduct?.barcode || trimmedInput).trim();
     const qty = parseManualQuantity(trfQtyInput, 0);
     if (!cleanBc || !qty || qty <= 0) {
       showMobileToast({
@@ -496,34 +522,112 @@ export default function WarehouseScreen() {
       });
       return;
     }
+    const cleanBatch = trfBatchInput.trim() || undefined;
+    setTransferLines(prev => {
+      const existingIdx = prev.findIndex(
+        l => l.barcode === cleanBc && (l.batchNumber || undefined) === cleanBatch
+      );
+      if (existingIdx >= 0) {
+        return prev.map((l, idx) =>
+          idx === existingIdx
+            ? { ...l, baseUnitsQty: Number((l.baseUnitsQty + qty).toFixed(3)) }
+            : l
+        );
+      }
+      return [
+        {
+          productId: targetProduct?.id ?? null,
+          barcode: cleanBc,
+          productName: targetProduct?.name,
+          baseUnitsQty: Number(qty.toFixed(3)),
+          ...(cleanBatch ? { batchNumber: cleanBatch } : {}),
+        },
+        ...prev,
+      ];
+    });
+    setTrfProduct(null);
+    setTrfBarcodeInput('');
+    setTrfQtyInput('1');
+    setTrfBatchInput('');
+    playScanFeedbackSound('success');
+    triggerHaptic('success');
+    showMobileToast({
+      tone: 'success',
+      message: `أُضيف إلى سلة التحويل: ${targetProduct?.name || cleanBc} (×${qty})`,
+    });
+  };
+
+  const handleAdjustTransferLineQty = (index: number, delta: number) => {
+    setTransferLines(prev =>
+      prev.flatMap((line, idx) => {
+        if (idx !== index) return [line];
+        const nextQty = Number((line.baseUnitsQty + delta).toFixed(3));
+        if (nextQty <= 0) return [];
+        return [{ ...line, baseUnitsQty: nextQty }];
+      })
+    );
+  };
+
+  const handleRemoveTransferLine = (index: number) => {
+    setTransferLines(prev => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleSubmitTransfer = async () => {
+    const trimmedInput = trfBarcodeInput.trim();
+    const linesToSubmit: WarehouseTransferCartLine[] = [...transferLines];
+    if (trimmedInput) {
+      const targetProduct =
+        trfProduct || (await useCatalogStore.getState().findProductAsync(trimmedInput));
+      const cleanBc = (targetProduct?.barcode || trimmedInput).trim();
+      const qty = parseManualQuantity(trfQtyInput, 0);
+      if (cleanBc && qty && qty > 0) {
+        linesToSubmit.unshift({
+          productId: targetProduct?.id ?? null,
+          barcode: cleanBc,
+          productName: targetProduct?.name,
+          baseUnitsQty: Number(qty.toFixed(3)),
+          ...(trfBatchInput.trim() ? { batchNumber: trfBatchInput.trim() } : {}),
+        });
+      }
+    }
+    if (linesToSubmit.length === 0) {
+      showMobileToast({
+        tone: 'warning',
+        message: 'حدد الصنف وكمية التحويل (بوحدات البيع الأساسية) أولاً.',
+      });
+      return;
+    }
     const fromLocation = transferDirection === 'warehouse_to_shop' ? 'warehouse' : 'shop';
     const toLocation = transferDirection === 'warehouse_to_shop' ? 'shop' : 'warehouse';
-    const evId = createInventoryEventId('trf');
 
     try {
-      const ev = buildTransferOutboxEvent({
-        eventId: evId,
-        productId: targetProduct?.id ?? null,
-        barcode: cleanBc,
-        fromLocation,
-        toLocation,
-        baseUnitsQty: qty,
-        batchNumber: trfBatchInput,
-        notes: trfNotesInput,
-      });
-      await enqueueOutboxEvent(ev);
-      await saveLocalTransferDraftSqlite({
-        id: evId,
-        productId: targetProduct ? Number(targetProduct.id) || null : null,
-        barcode: cleanBc,
-        productName: targetProduct?.name ?? null,
-        fromLocation,
-        toLocation,
-        requestedQty: qty,
-        batchNumber: trfBatchInput.trim() || null,
-        notes: trfNotesInput.trim() || null,
-        eventId: evId,
-      });
+      for (const line of linesToSubmit) {
+        const evId = createInventoryEventId('trf');
+        const ev = buildTransferOutboxEvent({
+          eventId: evId,
+          productId: line.productId ?? null,
+          barcode: line.barcode,
+          fromLocation,
+          toLocation,
+          baseUnitsQty: line.baseUnitsQty,
+          batchNumber: line.batchNumber ?? '',
+          notes: trfNotesInput,
+        });
+        await enqueueOutboxEvent(ev);
+        await saveLocalTransferDraftSqlite({
+          id: evId,
+          productId: line.productId ? Number(line.productId) || null : null,
+          barcode: line.barcode,
+          productName: line.productName ?? null,
+          fromLocation,
+          toLocation,
+          requestedQty: line.baseUnitsQty,
+          batchNumber: line.batchNumber ?? null,
+          notes: trfNotesInput.trim() || null,
+          eventId: evId,
+        });
+      }
+      setTransferLines([]);
       setTrfProduct(null);
       setTrfBarcodeInput('');
       setTrfQtyInput('1');
@@ -531,12 +635,17 @@ export default function WarehouseScreen() {
       setTrfNotesInput('');
       await refreshOutboxCount();
       if (isOnline && isConfigured()) {
-        void pushUnsyncedItems({ ignoreBackoff: true }).then(() => void refreshOutboxCount());
+        void pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true }).then(
+          () => void refreshOutboxCount()
+        );
       }
       triggerHaptic('success');
       showMobileToast({
         tone: 'success',
-        message: 'تم تسجيل طلب التحويل وبانتظار اعتماد المدير من الحاسوب.',
+        message:
+          linesToSubmit.length > 1
+            ? `تم تسجيل ${linesToSubmit.length} طلبات تحويل وبانتظار اعتماد المدير.`
+            : 'تم تسجيل طلب التحويل وبانتظار اعتماد المدير من الحاسوب.',
       });
     } catch (err) {
       triggerHaptic('error');
@@ -545,6 +654,43 @@ export default function WarehouseScreen() {
         message: err instanceof Error ? err.message : 'تعذر تسجيل طلب التحويل.',
       });
     }
+  };
+
+  const handleRetryDeadLetterEvent = async (ev: OutboxEventRecord) => {
+    const nextId = createInventoryEventId('retry');
+    const moved = await retryDeadLetterOutboxEvent(ev.event_id, nextId).catch(() => false);
+    if (moved) {
+      await refreshOutboxCount();
+      triggerHaptic('success');
+      showMobileToast({ tone: 'info', message: 'أُعيد الحدث إلى طابور الرفع — جاري المزامنة...' });
+      if (isOnline && isConfigured()) {
+        void pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true }).then(
+          () => void refreshOutboxCount()
+        );
+      }
+    }
+  };
+
+  const handleDeleteDeadLetterEvent = (ev: OutboxEventRecord) => {
+    Alert.alert(
+      'حذف الحدث المعزول',
+      `هل أنت متأكد من حذف الحدث (${ev.entity_type}: ${ev.entity_id}) نهائياً من الهاتف؟`,
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'حذف نهائي',
+          style: 'destructive',
+          onPress: () => {
+            void deleteDeadLetterOutboxEvent(ev.event_id)
+              .then(() => refreshOutboxCount())
+              .then(() => {
+                triggerHaptic('warning');
+                showMobileToast({ tone: 'info', message: 'تم حذف الحدث المعزول.' });
+              });
+          },
+        },
+      ]
+    );
   };
 
   const handleRefreshPurchaseOrders = async () => {
@@ -637,6 +783,11 @@ export default function WarehouseScreen() {
             {pendingOutboxCount > 0 ? (
               <StatusBadge label={`طابور: ${pendingOutboxCount}`} tone="primary" />
             ) : null}
+            {deadLetterEvents.length > 0 ? (
+              <Pressable onPress={() => setDeadLetterSheetOpen(true)}>
+                <StatusBadge label={`معزول: ${deadLetterEvents.length}`} tone="danger" />
+              </Pressable>
+            ) : null}
           </View>
         </View>
         <AppButton
@@ -720,6 +871,7 @@ export default function WarehouseScreen() {
             void handleAddReceivingCode(recvBarcodeInput);
           }}
           onAdjustLineQty={handleAdjustReceivingLineQty}
+          onUpdateLine={handleUpdateReceivingLine}
           onRemoveLine={handleRemoveReceivingLine}
           onSubmitReceiving={() => void handleSubmitReceiving()}
         />
@@ -738,6 +890,10 @@ export default function WarehouseScreen() {
           onChangeBatch={setTrfBatchInput}
           notesInput={trfNotesInput}
           onChangeNotes={setTrfNotesInput}
+          transferLines={transferLines}
+          onAddTransferLine={() => void handleAddTransferLine()}
+          onAdjustTransferLineQty={handleAdjustTransferLineQty}
+          onRemoveTransferLine={handleRemoveTransferLine}
           onOpenCamera={() => void handleOpenCamera('transfer')}
           onSubmit={() => void handleSubmitTransfer()}
         />
@@ -767,6 +923,9 @@ export default function WarehouseScreen() {
         purpose={cameraPurpose}
         continuousReceiving={continuousReceiving}
         onToggleContinuous={() => setContinuousReceiving(v => !v)}
+        lockBatchExpiry={lockBatchExpiry}
+        onToggleLockBatchExpiry={() => setLockBatchExpiry(v => !v)}
+        lastScannedLabel={lastCameraScanLabel}
         receivingLinesCount={receivingLines.length}
         torchEnabled={torchEnabled}
         onToggleTorch={() => setTorchEnabled(v => !v)}
@@ -777,6 +936,7 @@ export default function WarehouseScreen() {
       <ProductEditRequestSheet
         visible={editModalOpen}
         product={selectedProduct}
+        currency={currency}
         sellPrice={editSellPrice}
         onChangeSellPrice={setEditSellPrice}
         wholesalePrice={editWholesalePrice}
@@ -788,6 +948,48 @@ export default function WarehouseScreen() {
         onClose={() => setEditModalOpen(false)}
         onSubmit={() => void handleSubmitEditRequest()}
       />
+
+      <BottomSheet
+        visible={deadLetterSheetOpen}
+        onClose={() => setDeadLetterSheetOpen(false)}
+        title={`الأحداث المعزولة (${deadLetterEvents.length})`}
+        subtitle="عمليات تعذر رفعها تلقائياً — يمكنك إعادة المحاولة أو حذفها"
+      >
+        <ScrollView style={styles.deadLetterScroll}>
+          <View style={styles.deadLetterList}>
+            {deadLetterEvents.map(ev => (
+              <AppCard key={ev.event_id} variant="danger" style={styles.deadLetterCard}>
+                <AppText variant="bodyBold">
+                  {ev.entity_type} • {ev.entity_id}
+                </AppText>
+                {ev.last_error ? (
+                  <AppText variant="caption" style={{ color: palette.dangerSoftText }}>
+                    {ev.last_error}
+                  </AppText>
+                ) : null}
+                <View style={[styles.deadLetterActions, { flexDirection: RTL_ROW }]}>
+                  <AppButton
+                    label="إعادة المحاولة"
+                    icon="refresh"
+                    variant="primary"
+                    compact
+                    onPress={() => void handleRetryDeadLetterEvent(ev)}
+                    style={styles.flexOne}
+                  />
+                  <AppButton
+                    label="حذف"
+                    icon="delete"
+                    variant="danger"
+                    compact
+                    onPress={() => handleDeleteDeadLetterEvent(ev)}
+                    style={styles.flexOne}
+                  />
+                </View>
+              </AppCard>
+            ))}
+          </View>
+        </ScrollView>
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -795,6 +997,23 @@ export default function WarehouseScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  deadLetterScroll: {
+    maxHeight: 360,
+  },
+  deadLetterList: {
+    gap: 8,
+  },
+  deadLetterCard: {
+    padding: 12,
+    borderRadius: Radii.md,
+    gap: 8,
+  },
+  deadLetterActions: {
+    gap: 8,
   },
   headerRow: {
     paddingHorizontal: Space.md,

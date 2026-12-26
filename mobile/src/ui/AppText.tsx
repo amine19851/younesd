@@ -52,6 +52,7 @@ export function AppText({
     fontWeight: spec.fontWeight,
     color: colorMap[tone],
     textAlign: align,
+    writingDirection: align === 'left' ? 'ltr' : 'rtl',
     ...(Platform.OS === 'android' ? { includeFontPadding: false } : {}),
     ...(tabularNums ? { fontVariant: ['tabular-nums'] } : {}),
   };

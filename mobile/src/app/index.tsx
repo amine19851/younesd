@@ -60,7 +60,6 @@ export default function ScannerScreen() {
   const [scanPaused, setScanPaused] = useState(false);
   const [cameraZoom, setCameraZoom] = useState<number>(0);
   const [reticleFlash, setReticleFlash] = useState<ReticleFlash>('idle');
-  const [skippedOnboarding, setSkippedOnboarding] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
   const [lastScanned, setLastScanned] = useState<LastScannedHudState | null>(null);
   const [livePosTerminals, setLivePosTerminals] = useState<ActivePosTerminalInfo[]>([]);
@@ -130,6 +129,8 @@ export default function ScannerScreen() {
   const authError = useSettingsStore(s => s.authError);
   const scanSoundEnabled = useSettingsStore(s => s.scanSoundEnabled);
   const setScanSoundEnabled = useSettingsStore(s => s.setScanSoundEnabled);
+  const skippedOnboarding = useSettingsStore(s => s.skippedOnboarding);
+  const setSkippedOnboarding = useSettingsStore(s => s.setSkippedOnboarding);
 
   const isOnline = useNetworkStatusStore(s => s.isConnected && s.isInternetReachable !== false);
   const initialPermRequestedRef = useRef(false);

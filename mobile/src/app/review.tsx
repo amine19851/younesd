@@ -101,6 +101,8 @@ export default function ReviewScreen() {
 
   const [isPushing, setIsPushing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<ReviewTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSessionFilter, setSelectedSessionFilter] = useState<string>('all');
   const [editingItem, setEditingItem] = useState<ScannedItem | null>(null);
   const [editingQtyText, setEditingQtyText] = useState('');
   const [submissions, setSubmissions] = useState<MobileSubmissionsResult | null>(null);
@@ -183,6 +185,16 @@ export default function ReviewScreen() {
       };
     }, [isConfigured, isOnline])
   );
+
+  const countStatusByEventId = useMemo(() => {
+    const map = new Map<string, 'pending' | 'approved' | 'rejected'>();
+    for (const row of submissions?.counts ?? []) {
+      if (row.event_id && !map.has(row.event_id)) {
+        map.set(row.event_id, row.status);
+      }
+    }
+    return map;
+  }, [submissions]);
 
   const countStatusByKey = useMemo(() => {
     const map = new Map<string, 'pending' | 'approved' | 'rejected'>();
@@ -314,10 +326,37 @@ export default function ReviewScreen() {
   );
 
   const displayedItems = useMemo(() => {
-    if (activeFilter === 'unsynced') return unsyncedItems;
-    if (activeFilter === 'synced') return syncedItems;
-    return scannedItems;
-  }, [activeFilter, scannedItems, syncedItems, unsyncedItems]);
+    let base =
+      activeFilter === 'unsynced'
+        ? unsyncedItems
+        : activeFilter === 'synced'
+          ? syncedItems
+          : scannedItems;
+    if (selectedSessionFilter !== 'all') {
+      base =
+        selectedSessionFilter === 'free'
+          ? base.filter(i => !i.sessionId)
+          : base.filter(i => i.sessionId === selectedSessionFilter);
+    }
+    const needle = searchQuery.trim().toLowerCase();
+    if (!needle) return base;
+    return base.filter(item => {
+      const prod = findProduct(item.barcode) ?? sqliteProductsByBarcode[item.barcode];
+      return (
+        item.barcode.toLowerCase().includes(needle) ||
+        (prod?.name ? prod.name.toLowerCase().includes(needle) : false)
+      );
+    });
+  }, [
+    activeFilter,
+    findProduct,
+    scannedItems,
+    searchQuery,
+    selectedSessionFilter,
+    sqliteProductsByBarcode,
+    syncedItems,
+    unsyncedItems,
+  ]);
 
   const totalPendingToPush = Math.max(
     unsyncedItems.length + pendingGhostItems.length,
@@ -479,7 +518,8 @@ export default function ReviewScreen() {
           : null;
 
       const officeStatus = item.isSynced
-        ? countStatusByKey.get(`${item.barcode}::${item.location ?? 'shop'}`)
+        ? (countStatusByEventId.get(item.id) ??
+          countStatusByKey.get(`${item.barcode}::${item.location ?? 'shop'}`))
         : undefined;
       const syncStatusLabel = item.deadLetterReason
         ? 'معزول'
@@ -615,6 +655,7 @@ export default function ReviewScreen() {
     },
     [
       confirmDelete,
+      countStatusByEventId,
       countStatusByKey,
       currency,
       findProduct,
@@ -811,6 +852,60 @@ export default function ReviewScreen() {
         ) : null}
 
         {/* Horizontally scrollable RTL Filter Chips — never clips Arabic labels or badges on 360dp phones */}
+        {activeFilter !== 'ghosts' && activeFilter !== 'office' ? (
+          <View style={styles.searchFilterWrap}>
+            <AppInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              icon="search"
+              clearable
+              placeholder="بحث في القراءات بالاسم أو الباركود..."
+            />
+            {sessions.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[styles.filterChipsRow, { flexDirection: RTL_ROW }]}
+              >
+                {[
+                  { id: 'all', label: 'كل الجلسات' },
+                  { id: 'free', label: 'جرد حر' },
+                  ...sessions.slice(0, 6).map(s => ({ id: s.id, label: s.name })),
+                ].map(opt => {
+                  const active = selectedSessionFilter === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        setSelectedSessionFilter(opt.id);
+                      }}
+                      style={[
+                        styles.sessionFilterChip,
+                        {
+                          backgroundColor: active ? palette.primarySoftBg : palette.surfaceMuted,
+                          borderColor: active ? palette.primary : palette.border,
+                        },
+                      ]}
+                    >
+                      <AppText
+                        variant="micro"
+                        style={{
+                          color: active ? palette.primarySoftText : palette.textSecondary,
+                          fontWeight: active ? '700' : '500',
+                        }}
+                        numberOfLines={1}
+                      >
+                        {opt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+          </View>
+        ) : null}
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -1000,8 +1095,25 @@ export default function ReviewScreen() {
             compact
             fullWidth
             onPress={() => {
-              clearSyncedItems();
-              showMobileToast({ message: 'تم تنظيف السطور المتزامنة من القائمة', tone: 'info' });
+              Alert.alert(
+                'تنظيف القراءات المتزامنة',
+                `سيتم إزالة ${syncedItems.length} سطر تم رفعه مسبقاً إلى الحاسوب من شاشة الهاتف فقط. هل تريد المتابعة؟`,
+                [
+                  { text: 'إلغاء', style: 'cancel' },
+                  {
+                    text: 'تنظيف الآن',
+                    style: 'destructive',
+                    onPress: () => {
+                      clearSyncedItems();
+                      triggerHaptic('success');
+                      showMobileToast({
+                        message: 'تم تنظيف السطور المتزامنة من القائمة',
+                        tone: 'info',
+                      });
+                    },
+                  },
+                ]
+              );
             }}
           />
         ) : null}
@@ -1055,6 +1167,17 @@ const styles = StyleSheet.create({
     paddingBottom: Space.sm,
     borderBottomWidth: 1,
     gap: Space.xs + 2,
+  },
+  searchFilterWrap: {
+    gap: 6,
+  },
+  sessionFilterChip: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerRow: {
     alignItems: 'center',

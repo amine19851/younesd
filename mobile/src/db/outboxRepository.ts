@@ -364,6 +364,17 @@ export async function listDeadLetterOutboxEvents(): Promise<OutboxEventRecord[]>
   );
 }
 
+export async function deleteDeadLetterOutboxEvent(eventId: string): Promise<boolean> {
+  const driver = await ensureMobileDatabaseReady();
+  if (!driver) return false;
+  await driver.runAsync(
+    "DELETE FROM sync_outbox WHERE event_id = ? AND status = 'dead_letter'",
+    [eventId]
+  );
+  bumpOutboxRevision();
+  return true;
+}
+
 export async function getOutboxStats(): Promise<OutboxStats | null> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return null;

@@ -49,6 +49,7 @@ export type PhoneOcrExtractedLine = {
   name: string;
   quantity?: number;
   unitPrice?: number;
+  matchType?: 'alias' | 'exact' | 'fuzzy' | 'new';
 };
 
 export type PhoneOcrResult = {
@@ -57,6 +58,8 @@ export type PhoneOcrResult = {
   supplierName?: string;
   productCount?: number;
   productsPreview?: PhoneOcrExtractedLine[];
+  duplicateInvoiceWarning?: string;
+  itemsSumMismatch?: boolean;
   networkFailure?: boolean;
   permanentClientError?: boolean;
   authCode?: string;
@@ -940,19 +943,29 @@ export const sendLiveBarcodeScan = async (
 export const sendPhoneOcrInvoice = async ({
   text,
   imageBase64,
+  images,
   mimeType = 'image/jpeg',
   idempotencyKey,
   autoDiscoverLan = false,
 }: {
   text?: string;
   imageBase64?: string;
+  images?: Array<{ image: string; mimeType?: string }>;
   mimeType?: string;
   idempotencyKey?: string;
   autoDiscoverLan?: boolean;
 }): Promise<PhoneOcrResult> => {
   const cleanText = text?.trim() || '';
   const cleanImage = imageBase64?.trim() || '';
-  if (!cleanText && !cleanImage) {
+  const cleanImages = Array.isArray(images)
+    ? images
+        .map(p => ({
+          image: String(p?.image || '').trim(),
+          mimeType: p?.mimeType || mimeType,
+        }))
+        .filter(p => p.image.length > 0)
+    : [];
+  if (!cleanText && !cleanImage && cleanImages.length === 0) {
     return { ok: false, message: 'يرجى التقاط صورة الفاتورة أو إدخال نصها أولاً.' };
   }
 
@@ -973,6 +986,22 @@ export const sendPhoneOcrInvoice = async ({
     ...(idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {}),
   };
 
+  const bodyPayload: Record<string, unknown> = {};
+  if (cleanImages.length > 1) {
+    bodyPayload.images = cleanImages;
+    bodyPayload.imageBase64 = cleanImages[0]!.image;
+    bodyPayload.mimeType = cleanImages[0]!.mimeType;
+  } else if (cleanImages.length === 1) {
+    bodyPayload.imageBase64 = cleanImages[0]!.image;
+    bodyPayload.mimeType = cleanImages[0]!.mimeType;
+  } else if (cleanImage) {
+    bodyPayload.imageBase64 = cleanImage;
+    bodyPayload.mimeType = mimeType;
+  }
+  if (cleanText) {
+    bodyPayload.text = cleanText;
+  }
+
   try {
     const { response, data } = await fetchJsonWithTimeout<{
       success?: boolean;
@@ -980,7 +1009,12 @@ export const sendPhoneOcrInvoice = async ({
       draftId?: number;
       error?: string;
       items?: {
-        meta?: { supplierName?: string };
+        meta?: {
+          supplierName?: string;
+          duplicateInvoiceWarning?: string;
+          itemsSumMismatch?: boolean;
+          totalMismatch?: boolean;
+        };
         products?: Array<Record<string, unknown>>;
       };
     }>(
@@ -988,12 +1022,9 @@ export const sendPhoneOcrInvoice = async ({
       {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          ...(cleanImage ? { imageBase64: cleanImage, mimeType } : {}),
-          ...(cleanText ? { text: cleanText } : {}),
-        }),
+        body: JSON.stringify(bodyPayload),
       },
-      60_000
+      cleanImages.length > 1 ? 80_000 : 60_000
     );
 
     if (response.status === 413) {
@@ -1019,6 +1050,14 @@ export const sendPhoneOcrInvoice = async ({
 
     clearMobileAuthFailure();
     const supplierName = data.items?.meta?.supplierName || '';
+    const duplicateInvoiceWarning =
+      typeof data.items?.meta?.duplicateInvoiceWarning === 'string' &&
+      data.items.meta.duplicateInvoiceWarning.trim()
+        ? data.items.meta.duplicateInvoiceWarning.trim()
+        : undefined;
+    const itemsSumMismatch = Boolean(
+      data.items?.meta?.itemsSumMismatch || data.items?.meta?.totalMismatch
+    );
     const rawProducts = Array.isArray(data.items?.products) ? data.items.products : [];
     const productCount = rawProducts.length;
     const productsPreview: PhoneOcrExtractedLine[] = rawProducts.slice(0, 6).map(p => {
@@ -1028,10 +1067,16 @@ export const sendPhoneOcrInvoice = async ({
       const quantity = typeof rawQty === 'number' && Number.isFinite(rawQty) ? rawQty : undefined;
       const unitPrice =
         typeof rawPrice === 'number' && Number.isFinite(rawPrice) ? rawPrice : undefined;
+      const rawMatch = p?.matchType;
+      const matchType =
+        rawMatch === 'alias' || rawMatch === 'exact' || rawMatch === 'fuzzy' || rawMatch === 'new'
+          ? rawMatch
+          : undefined;
       return {
         name: name || 'صنف مستخرج',
         ...(quantity !== undefined ? { quantity } : {}),
         ...(unitPrice !== undefined ? { unitPrice } : {}),
+        ...(matchType ? { matchType } : {}),
       };
     });
 
@@ -1042,6 +1087,8 @@ export const sendPhoneOcrInvoice = async ({
       supplierName,
       productCount,
       productsPreview,
+      ...(duplicateInvoiceWarning ? { duplicateInvoiceWarning } : {}),
+      ...(itemsSumMismatch ? { itemsSumMismatch } : {}),
       message: `تم تحليل وحفظ الفاتورة للحاسوب (${productCount} صنف${supplierName ? ` — ${supplierName}` : ''})${draftSuffix}`,
     };
   } catch (err) {
@@ -1055,6 +1102,7 @@ export const sendPhoneOcrInvoice = async ({
         return sendPhoneOcrInvoice({
           text,
           imageBase64,
+          images,
           mimeType,
           idempotencyKey,
           autoDiscoverLan: false,
@@ -1113,14 +1161,39 @@ export const flushPendingOcrQueue = async (): Promise<{
     let lastError: string | undefined;
 
     for (const draft of snapshot) {
-      const resolvedDraftImage =
-        draft.mode === 'image' ? await resolveMediaPayloadBase64(draft.imageBase64) : null;
+      let multiImages: Array<{ image: string; mimeType: string }> | undefined;
+      let resolvedDraftImage: string | null = null;
+      if (draft.mode === 'image') {
+        const mime = draft.mimeType || 'image/jpeg';
+        if (draft.imagesBase64 && draft.imagesBase64.length > 1) {
+          const resolvedPages = await Promise.all(
+            draft.imagesBase64.map(p => resolveMediaPayloadBase64(p))
+          );
+          multiImages = resolvedPages
+            .filter((p): p is string => Boolean(p))
+            .map(img => ({ image: img, mimeType: mime }));
+        } else {
+          resolvedDraftImage = await resolveMediaPayloadBase64(draft.imageBase64);
+          if (resolvedDraftImage?.startsWith('[')) {
+            try {
+              const arr = JSON.parse(resolvedDraftImage) as string[];
+              if (Array.isArray(arr) && arr.length > 1) {
+                multiImages = arr.map(img => ({ image: img, mimeType: mime }));
+              }
+            } catch {
+              // treat as single raw base64
+            }
+          }
+        }
+      }
       const res = await sendPhoneOcrInvoice({
         ...(draft.mode === 'image'
-          ? {
-              imageBase64: resolvedDraftImage ?? draft.imageBase64,
-              mimeType: draft.mimeType || 'image/jpeg',
-            }
+          ? multiImages && multiImages.length > 1
+            ? { images: multiImages, mimeType: draft.mimeType || 'image/jpeg' }
+            : {
+                imageBase64: resolvedDraftImage ?? draft.imageBase64,
+                mimeType: draft.mimeType || 'image/jpeg',
+              }
           : { text: draft.text }),
         idempotencyKey: draft.idempotencyKey,
         autoDiscoverLan: true,
