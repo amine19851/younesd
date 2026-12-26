@@ -178,7 +178,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
 router.post(
   '/invoices/:invoiceId/cancel',
   requireAuth,
-  requireRole('admin', 'manager'),
+  requireRole('admin', 'manager', 'cashier'),
   lockDateGuard,
   asyncHandler(async (req, res) => {
     const { invoiceId } = req.params;
@@ -193,13 +193,44 @@ router.post(
       });
     }
 
-    const pinCheck = await enforceVoidPinPolicy(db, req.body);
-    if (!pinCheck.ok) {
-      return res.status(pinCheck.status).json({
-        success: false,
-        code: pinCheck.code,
-        error: pinCheck.error,
-      });
+    const actorRole =
+      typeof req.user?.role === 'string'
+        ? req.user.role.trim().toLowerCase()
+        : String(req.user?.role?.name || '')
+            .trim()
+            .toLowerCase();
+    const isActorPrivileged = actorRole === 'admin' || actorRole === 'manager';
+
+    let verifiedSupervisor = null;
+    if (!isActorPrivileged) {
+      const supCheck = await verifySupervisorPin(db, req.body?.supervisorPin || req.body?.pin);
+      if (!supCheck.ok) {
+        if (supCheck.code === 'VOID_PIN_REQUIRED') {
+          return res.status(403).json({
+            success: false,
+            code: 'VOID_PIN_REQUIRED',
+            error: 'يتطلب إلغاء الفاتورة من حساب الكاشير إدخال رمز المشرف (PIN)',
+          });
+        }
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_SUPERVISOR_PIN',
+          error: 'رمز المشرف غير صحيح',
+        });
+      }
+      verifiedSupervisor = { ...supCheck.supervisor, role: 'manager' };
+    } else {
+      const pinCheck = await enforceVoidPinPolicy(db, req.body);
+      if (!pinCheck.ok) {
+        return res.status(pinCheck.status).json({
+          success: false,
+          code: pinCheck.code,
+          error: pinCheck.error,
+        });
+      }
+      if (pinCheck.supervisor) {
+        verifiedSupervisor = { ...pinCheck.supervisor, role: 'manager' };
+      }
     }
 
     const normalizedKey = idempotencyKey.trim();
@@ -232,7 +263,7 @@ router.post(
           idempotencyKey: normalizedKey,
           reason: normalizedReason,
           actor: req.user?.username || 'unknown',
-          reqUser: req.user,
+          reqUser: verifiedSupervisor || req.user,
           reqIp: req.ip,
         });
 

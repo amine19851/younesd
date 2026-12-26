@@ -10,7 +10,11 @@ import {
   List,
   RefreshCw,
   ArrowLeftRight,
+  Ban,
+  ShieldAlert,
+  CheckCircle2,
 } from 'lucide-react';
+import { notify } from '../../../shared/notify';
 import { useReturn } from '../hooks/useReturn';
 import { useReturnsHistory } from '../hooks/useReturnsHistory';
 import { ReturnResultView } from './ReturnResultView';
@@ -43,7 +47,7 @@ export function ReturnsScreen({
   const [showEligibleDropdown, setShowEligibleDropdown] = useState(false);
 
   const r = useReturn();
-  const historyHook = useReturnsHistory();
+  const historyHook = useReturnsHistory(isOpen);
 
   if (!isOpen) return null;
 
@@ -185,11 +189,11 @@ export function ReturnsScreen({
                     {showEligibleDropdown && (
                       <div className="absolute left-0 top-full mt-1.5 w-72 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 z-50 p-2 max-h-64 overflow-y-auto">
                         <div className="text-[11px] font-bold text-slate-500 px-2 py-1 border-b border-slate-100 dark:border-slate-700 mb-1">
-                          أحدث فواتير البيع (آخر 24 ساعة):
+                          أحدث فواتير البيع (نافذة {r.returnWindowHours} ساعة):
                         </div>
                         {historyHook.eligibleSales.length === 0 ? (
                           <div className="py-4 text-center text-xs text-slate-400">
-                            لا توجد فواتير بيع خلال آخر 24 ساعة
+                            لا توجد فواتير بيع خلال آخر {r.returnWindowHours} ساعة
                           </div>
                         ) : (
                           historyHook.eligibleSales.map(s => (
@@ -220,6 +224,12 @@ export function ReturnsScreen({
             </div>
 
             {/* رسائل التنبيه والخطأ */}
+            {r.voidSuccessMessage && (
+              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-2 border border-emerald-200 dark:border-emerald-800">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <p>{r.voidSuccessMessage}</p>
+              </div>
+            )}
             {r.error && (
               <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-200">
                 <AlertCircle className="w-4 h-4 shrink-0" />
@@ -227,7 +237,7 @@ export function ReturnsScreen({
               </div>
             )}
 
-            {/* بطاقة ملخص الفاتورة الأصلية ومؤشر الـ 24 ساعة */}
+            {/* بطاقة ملخص الفاتورة الأصلية ومؤشر نافذة الإرجاع */}
             {r.saleSummary && (
               <div className="bg-slate-50 dark:bg-slate-800/80 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
@@ -258,12 +268,12 @@ export function ReturnsScreen({
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px] font-bold">
-                    صلاحية الإرجاع (24 ساعة):
+                    صلاحية الإرجاع ({r.returnWindowHours} ساعة):
                   </span>
                   {r.saleSummary.isExpired ? (
                     <span className="inline-flex items-center gap-1 text-red-600 font-bold text-[11px] bg-red-50 dark:bg-red-900/30 px-2 py-0.5 rounded-md">
                       <AlertCircle className="w-3 h-3" />
-                      انتهت فترة الـ 24 ساعة
+                      انتهت فترة الـ {r.returnWindowHours} ساعة
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-[11px] bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded-md">
@@ -435,8 +445,8 @@ export function ReturnsScreen({
                       <span>الزبون لديه مديونية، سيتم خصم المبلغ المرجع تلقائياً من حسابه</span>
                     </div>
                   ) : (
-                    <div className="flex gap-4 pt-1">
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
                         <input
                           type="radio"
                           name="refundMethod"
@@ -446,7 +456,17 @@ export function ReturnsScreen({
                         />
                         <span>استرداد نقدي من الصندوق (Cash)</span>
                       </label>
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="radio"
+                          name="refundMethod"
+                          checked={r.refundMethod === 'bank'}
+                          onChange={() => r.setRefundMethod('bank')}
+                          className="w-4 h-4 text-indigo-600"
+                        />
+                        <span>بطاقة / بنك (Bank)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
                         <input
                           type="radio"
                           name="refundMethod"
@@ -459,6 +479,60 @@ export function ReturnsScreen({
                     </div>
                   )}
                 </div>
+
+                {/* مصير البضاعة المرتجعة (إعادة للمخزون vs إتلاف) */}
+                <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2 sm:col-span-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                    حالة ومصير البضاعة المرتجعة:
+                  </span>
+                  <div className="flex flex-wrap gap-3">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800">
+                      <input
+                        type="radio"
+                        name="restockDisposition"
+                        data-testid="disposition-restock"
+                        checked={r.restockDisposition === 'restock'}
+                        onChange={() => r.setRestockDisposition('restock')}
+                        className="w-4 h-4 text-emerald-600"
+                      />
+                      <span>سليمة — إعادة لرفوف البيع (Restock)</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800">
+                      <input
+                        type="radio"
+                        name="restockDisposition"
+                        data-testid="disposition-damaged"
+                        checked={r.restockDisposition === 'damaged'}
+                        onChange={() => r.setRestockDisposition('damaged')}
+                        className="w-4 h-4 text-rose-600"
+                      />
+                      <span>تالفة / منتهية الصلاحية — إتلاف بدون إعادة للمخزون (Scrap)</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* رمز المشرف السري (PIN) عند التنفيذ من حساب الكاشير */}
+                {r.requiresSupervisorPin && (
+                  <div className="bg-amber-50/80 dark:bg-amber-950/30 p-3 rounded-2xl border border-amber-200 dark:border-amber-800 space-y-1.5 sm:col-span-2">
+                    <label
+                      htmlFor="formal-return-supervisor-pin"
+                      className="text-xs font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5"
+                    >
+                      <ShieldAlert className="w-4 h-4 text-amber-600" />
+                      <span>رمز المشرف السري (PIN) مطلوب لاعتماد المرتجع أو الإلغاء:</span>
+                    </label>
+                    <input
+                      id="formal-return-supervisor-pin"
+                      data-testid="formal-return-supervisor-pin"
+                      type="password"
+                      inputMode="numeric"
+                      value={r.supervisorPin}
+                      onChange={e => r.setSupervisorPin(e.target.value)}
+                      placeholder="أدخل رمز PIN للمدير أو المشرف..."
+                      className="w-full sm:max-w-xs py-2 px-3 text-xs rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-mono font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -519,6 +593,29 @@ export function ReturnsScreen({
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
                       <span>استبدال في نقطة البيع</span>
+                    </button>
+                  )}
+                  {r.saleSummary && !r.saleSummary.hasPriorReturns && !r.saleSummary.isExpired && (
+                    <button
+                      type="button"
+                      data-testid="formal-void-invoice-btn"
+                      disabled={r.isVoiding || (r.requiresSupervisorPin && !r.supervisorPin.trim())}
+                      onClick={async () => {
+                        const confirmed = await notify.confirm(
+                          `هل أنت متأكد من إلغاء الفاتورة ${r.saleSummary?.id} بالكامل (Void) وعكس كامل المخزون والقيود؟`
+                        );
+                        if (!confirmed) return;
+                        const ok = await r.voidSale();
+                        if (ok) {
+                          historyHook.refresh();
+                        }
+                      }}
+                      className="flex-1 sm:flex-none px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-black rounded-xl disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>
+                        {r.isVoiding ? 'جاري الإلغاء...' : 'إلغاء الفاتورة بالكامل (Void)'}
+                      </span>
                     </button>
                   )}
                   <button

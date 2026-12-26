@@ -4,6 +4,7 @@ import { fromCents, toCents } from '../../../core/financial/money';
 import {
   type ReturnLineDraft,
   type RefundMethod,
+  type RestockDisposition,
   type ReturnReason,
   type ReturnResult,
   type SubmitReturnPayload,
@@ -50,13 +51,39 @@ type DocumentDetails = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+export function resolveReturnWindowHours(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return 24;
+  return Math.min(Math.round(num), 24 * 365);
+}
 
 export function useReturn() {
+  const rawWindowHours = useStore(
+    (state: AppState) => (state.settings as Record<string, unknown> | undefined)?.returnWindowHours
+  );
+  const returnWindowHours = resolveReturnWindowHours(rawWindowHours);
+  const rawRole = useStore(
+    (state: AppState) =>
+      (state as unknown as { currentUser?: { role?: string | { name?: string } } }).currentUser
+        ?.role
+  );
+  const currentRole =
+    typeof rawRole === 'string'
+      ? rawRole.trim().toLowerCase()
+      : String(rawRole?.name || '')
+          .trim()
+          .toLowerCase();
+  const isCashier = currentRole === 'cashier';
+
   const [docId, setDocId] = useState('');
   const [lines, setLines] = useState<ReturnLineDraft[]>([]);
   const [refundMethod, setRefundMethod] = useState<RefundMethod>('cash');
-  const [reason, setReason] = useState<ReturnReason>('customer_change');
+  const [reason, setReasonState] = useState<ReturnReason>('customer_change');
+  const [restockDisposition, setRestockDisposition] = useState<RestockDisposition>('restock');
+  const [supervisorPin, setSupervisorPin] = useState<string>('');
+  const [requiresSupervisorPin, setRequiresSupervisorPin] = useState<boolean>(false);
   const [customReason, setCustomReason] = useState<string>('');
   const [isCreditSale, setIsCreditSale] = useState<boolean>(false);
   const [saleSummary, setSaleSummary] = useState<EligibleSaleSummary | null>(null);
@@ -64,6 +91,8 @@ export function useReturn() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'submitting' | 'done' | 'error'>(
     'idle'
   );
+  const [isVoiding, setIsVoiding] = useState(false);
+  const [voidSuccessMessage, setVoidSuccessMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnResult | null>(null);
   const isSubmittingRef = useRef(false);
@@ -72,17 +101,31 @@ export function useReturn() {
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
 
+  const setReason = useCallback((nextReason: ReturnReason) => {
+    setReasonState(nextReason);
+    if (nextReason === 'damaged' || nextReason === 'expired') {
+      setRestockDisposition('damaged');
+    } else {
+      setRestockDisposition('restock');
+    }
+  }, []);
+
   const reset = useCallback(() => {
     isSubmittingRef.current = false;
     setDocId('');
     setLines([]);
     setRefundMethod('cash');
-    setReason('customer_change');
+    setReasonState('customer_change');
+    setRestockDisposition('restock');
+    setSupervisorPin('');
+    setRequiresSupervisorPin(false);
     setCustomReason('');
     setIsCreditSale(false);
     setSaleSummary(null);
     setIdempotencyKey(uuid());
     setStatus('idle');
+    setIsVoiding(false);
+    setVoidSuccessMessage(null);
     setError(null);
     setResult(null);
   }, []);
@@ -93,29 +136,35 @@ export function useReturn() {
       if (!idToLoad) return;
       setStatus('loading');
       setError(null);
+      setVoidSuccessMessage(null);
       try {
         const doc = (await DocumentsAPI.getById(idToLoad)) as ErpDocument;
 
-        // Check 24-hour return window safely (matching server UTC semantics)
+        // Check configured return window safely (matching server UTC semantics)
+        const windowMs = returnWindowHours * HOUR_MS;
         const hasDate = Boolean(doc.date);
         const saleDate = hasDate ? parseSaleTimestampUtc(doc.date) : Date.now();
         const now = Date.now();
         const elapsedMs = now - saleDate;
         const isExpired = hasDate
-          ? isNaN(saleDate) || saleDate <= 0 || elapsedMs > ONE_DAY_MS
+          ? isNaN(saleDate) || saleDate <= 0 || elapsedMs > windowMs
           : false;
         const hoursRemaining = hasDate
-          ? Math.max(0, Math.round((ONE_DAY_MS - elapsedMs) / (60 * 60 * 1000)))
-          : 24;
+          ? Math.max(0, Math.round((windowMs - elapsedMs) / HOUR_MS))
+          : returnWindowHours;
 
         let customerName: string | undefined;
         let customerId: string | undefined;
+        let saleShiftId: string | undefined;
         let isCredit = false;
 
         if (doc.metadata) {
           try {
             const meta = typeof doc.metadata === 'string' ? JSON.parse(doc.metadata) : doc.metadata;
             if (meta && isRecord(meta)) {
+              if (typeof meta.shiftId === 'string' && meta.shiftId.trim()) {
+                saleShiftId = meta.shiftId;
+              }
               if (meta.customerId) {
                 customerId = String(meta.customerId);
                 const res = await CustomersAPI.getById(customerId);
@@ -193,6 +242,8 @@ export function useReturn() {
           }
         }
 
+        const hasPriorReturns = Object.values(returnedMap).some(v => v > 0);
+
         setSaleSummary({
           id: doc.id,
           date: doc.date,
@@ -202,6 +253,8 @@ export function useReturn() {
           itemsCount: cart.length,
           isExpired,
           hoursRemaining,
+          shiftId: saleShiftId,
+          hasPriorReturns,
         });
 
         // Aggregate duplicate cart lines per productId and use effective settled line totals when available
@@ -256,7 +309,7 @@ export function useReturn() {
         setStatus('error');
       }
     },
-    [docId]
+    [docId, returnWindowHours]
   );
 
   const setQty = useCallback((id: number, qty: number) => {
@@ -304,7 +357,11 @@ export function useReturn() {
   );
 
   const canSubmit =
-    itemsToReturn.length > 0 && status !== 'submitting' && (!saleSummary || !saleSummary.isExpired);
+    itemsToReturn.length > 0 &&
+    status !== 'submitting' &&
+    !isVoiding &&
+    (!saleSummary || !saleSummary.isExpired) &&
+    (!(isCashier || requiresSupervisorPin) || supervisorPin.trim().length > 0);
 
   const submit = useCallback(async () => {
     if (!canSubmit || isSubmittingRef.current) return;
@@ -322,6 +379,8 @@ export function useReturn() {
         items: itemsToReturn,
         refundMethod,
         reason: resolvedReason,
+        restockDisposition,
+        ...(supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
         idempotencyKey,
       };
       const res = (await ReturnsAPI.submitReturn(payload)) as ReturnResult;
@@ -359,7 +418,14 @@ export function useReturn() {
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'فشل في تنفيذ عملية الإرجاع');
+      const rawErr = e as { payload?: { code?: string; error?: string }; message?: string };
+      const code = rawErr?.payload?.code;
+      if (code === 'VOID_PIN_REQUIRED' || code === 'INVALID_SUPERVISOR_PIN') {
+        setRequiresSupervisorPin(true);
+      }
+      setError(
+        rawErr?.payload?.error || (e instanceof Error ? e.message : 'فشل في تنفيذ عملية الإرجاع')
+      );
       setStatus('error');
     } finally {
       isSubmittingRef.current = false;
@@ -372,10 +438,55 @@ export function useReturn() {
     itemsToReturn,
     reason,
     refundMethod,
+    restockDisposition,
+    supervisorPin,
     setCustomers,
     setDocuments,
     upsertProduct,
   ]);
+
+  const voidSale = useCallback(
+    async (voidReason?: string): Promise<boolean> => {
+      const targetId = (saleSummary?.id || docId).trim();
+      if (!targetId || isVoiding) return false;
+      if ((isCashier || requiresSupervisorPin) && !supervisorPin.trim()) {
+        setRequiresSupervisorPin(true);
+        setError('يتطلب إلغاء الفاتورة بالكامل إدخال رمز المشرف (PIN)');
+        return false;
+      }
+      setIsVoiding(true);
+      setError(null);
+      try {
+        const res = await DocumentsAPI.cancel(targetId, {
+          idempotencyKey: uuid(),
+          reason: voidReason?.trim() || 'إلغاء فاتورة بيع بالكامل (Void)',
+          ...(supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+        });
+        if (res?.invoice && typeof setDocuments === 'function') {
+          void setDocuments(prev =>
+            prev.map(d => (String(d.id) === String(res.invoice.id) ? res.invoice : d))
+          );
+        }
+        setLines([]);
+        setSaleSummary(null);
+        setVoidSuccessMessage(`تم إلغاء الفاتورة ${targetId} بالكامل وعكس المخزون والقيود بنجاح`);
+        return true;
+      } catch (e) {
+        const rawErr = e as { payload?: { code?: string; error?: string }; message?: string };
+        const code = rawErr?.payload?.code;
+        if (code === 'VOID_PIN_REQUIRED' || code === 'INVALID_SUPERVISOR_PIN') {
+          setRequiresSupervisorPin(true);
+        }
+        setError(
+          rawErr?.payload?.error || (e instanceof Error ? e.message : 'تعذر إلغاء الفاتورة بالكامل')
+        );
+        return false;
+      } finally {
+        setIsVoiding(false);
+      }
+    },
+    [docId, isCashier, isVoiding, requiresSupervisorPin, saleSummary, setDocuments, supervisorPin]
+  );
 
   return {
     docId,
@@ -388,16 +499,26 @@ export function useReturn() {
     setRefundMethod,
     reason,
     setReason,
+    restockDisposition,
+    setRestockDisposition,
+    supervisorPin,
+    setSupervisorPin,
+    isCashier,
+    requiresSupervisorPin: isCashier || requiresSupervisorPin,
+    returnWindowHours,
     customReason,
     setCustomReason,
     saleSummary,
     totalReturnQty,
     totalRefundAmount,
     status,
+    isVoiding,
+    voidSuccessMessage,
     error,
     result,
     loadSale,
     submit,
+    voidSale,
     canSubmit,
     isCreditSale,
     reset,

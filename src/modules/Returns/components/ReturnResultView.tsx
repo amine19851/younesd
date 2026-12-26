@@ -4,6 +4,10 @@ import { CheckCircle2, FileText, Package, Printer, RotateCcw } from 'lucide-reac
 import type { ReturnResult } from '../types';
 import { formatDZD } from '../../../shared/utils/format';
 import { ReturnReceiptModal, type ReturnReceiptData } from './ReturnReceiptModal';
+import { printerService, type PrinterConfig } from '../../../core/hardware/printerService';
+import { toCents } from '../../../core/financial/money';
+import { useStore } from '../../../store/useStore';
+import { notify } from '../../../shared/notify';
 
 export function ReturnResultView({
   result,
@@ -27,6 +31,8 @@ export function ReturnResultView({
     amount: doc.amount,
     customerName: doc.metadata?.customerName,
     refundMethod: doc.metadata?.refundMethod || 'cash',
+    restockDisposition:
+      doc.details?.restockDisposition || doc.metadata?.restockDisposition || 'restock',
     reason: doc.details?.reason,
     items: items.map(it => ({
       name: it.name,
@@ -34,6 +40,46 @@ export function ReturnResultView({
       refundPrice: it.refundPrice,
       lineRefund: it.lineRefund,
     })),
+  };
+
+  const handleThermalPrint = async () => {
+    const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+    const currentUser = (
+      useStore.getState() as unknown as { currentUser?: { fullName?: string; username?: string } }
+    ).currentUser;
+    const totalCents = toCents(Math.abs(doc.amount || 0));
+    const method = doc.metadata?.refundMethod || 'cash';
+    const res = await printerService.printReceipt(
+      {
+        documentType: 'return',
+        refundMethod: method,
+        invoiceNumber: doc.id,
+        date: new Date(),
+        cashierName: currentUser?.fullName || currentUser?.username || 'النظام',
+        customerName: doc.metadata?.customerName,
+        items: items.map(it => ({
+          name: it.name,
+          quantity: -Math.abs(it.returnQty),
+          unitPriceCents: toCents(it.refundPrice || 0),
+          totalCents: -toCents(Math.abs(it.lineRefund || 0)),
+        })),
+        subtotalCents: totalCents,
+        discountCents: 0,
+        totalCents,
+        payments: {
+          cashCents: method === 'cash' ? totalCents : 0,
+          cardCents: method === 'bank' ? totalCents : 0,
+          creditCents: method === 'credit' ? totalCents : 0,
+          changeCents: 0,
+        },
+      },
+      storeSettings as unknown as PrinterConfig
+    );
+    if (res && !res.success) {
+      notify.error(res.error || 'تعذرت الطباعة الحرارية لوصل الإرجاع');
+    } else {
+      notify.success('تم إرسال وصل الإرجاع للطابعة الحرارية 80mm');
+    }
   };
 
   return (
@@ -120,14 +166,26 @@ export function ReturnResultView({
           </div>
 
           <div className="p-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => setIsReceiptModalOpen(true)}
-              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 text-xs"
-            >
-              <Printer className="w-4 h-4" />
-              <span>معاينة وطباعة وصل الإرجاع</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="print-thermal-return-btn"
+                title="طباعة حرارية 80mm"
+                onClick={handleThermalPrint}
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 text-xs"
+              >
+                <Printer className="w-4 h-4" />
+                <span>تذكرة حرارية 80mm</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsReceiptModalOpen(true)}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 text-xs"
+              >
+                <Printer className="w-4 h-4" />
+                <span>معاينة وطباعة وصل الإرجاع</span>
+              </button>
+            </div>
 
             <div className="flex gap-2">
               {onNewReturn && (

@@ -269,6 +269,8 @@ const ReturnSchema = z
     refundMethod: z.string().nullable().optional(),
     paymentMethod: z.string().nullable().optional(),
     reason: z.string().nullable().optional(),
+    restockDisposition: z.enum(['restock', 'damaged']).nullable().optional(),
+    supervisorPin: z.string().nullable().optional(),
   })
   .passthrough();
 

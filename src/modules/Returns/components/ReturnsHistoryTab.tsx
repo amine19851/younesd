@@ -12,6 +12,7 @@ import {
   Wallet,
   RefreshCw,
   Download,
+  CreditCard,
 } from 'lucide-react';
 import { useReturnsHistory } from '../hooks/useReturnsHistory';
 import { formatDZD } from '../../../shared/utils/format';
@@ -38,6 +39,7 @@ export const ReturnsHistoryTab: React.FC<ReturnsHistoryTabProps> = ({ hook }) =>
       amount: item.amount,
       customerName: item.customerName,
       refundMethod: item.refundMethod,
+      restockDisposition: item.restockDisposition,
       reason: item.reason,
       items: item.items.map(it => ({
         name: it.name,
@@ -235,6 +237,11 @@ export const ReturnsHistoryTab: React.FC<ReturnsHistoryTabProps> = ({ hook }) =>
                           <UserCheck className="w-3 h-3" />
                           حساب الزبون
                         </span>
+                      ) : item.refundMethod === 'bank' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          <CreditCard className="w-3 h-3" />
+                          بطاقة/بنك
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                           <Wallet className="w-3 h-3" />
@@ -243,7 +250,14 @@ export const ReturnsHistoryTab: React.FC<ReturnsHistoryTabProps> = ({ hook }) =>
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
-                      {item.reason || 'إرجاع مبيعات'}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{item.reason || 'إرجاع مبيعات'}</span>
+                        {item.restockDisposition === 'damaged' && (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-rose-100 text-rose-700 border border-rose-200">
+                            تالف / إتلاف
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300 font-mono">
                       {item.itemsCount}
