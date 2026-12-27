@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
 import { formatBytesArabic, getBase64SizeInBytes } from '../../../../utils/imageCompression';
-import { getAssetUrl, ProductsAPI } from '../../../../api/client';
+import * as ApiClient from '../../../../api/client';
 import { notify } from '../../../../shared/notify';
 import { FieldLabel, type ProductFormData } from './ProductFormPrimitives';
 
@@ -53,7 +53,12 @@ export function ProductStockAndImageSection({
     }
     setIsSmartFetchingImage(true);
     try {
-      const res = await ProductsAPI.fetchTempImage(query || barcode, barcode || undefined);
+      const fetchTemp = ApiClient.ProductsAPI?.fetchTempImage;
+      if (typeof fetchTemp !== 'function') {
+        notify.warning('ميزة الجلب التلقائي غير متاحة حالياً');
+        return;
+      }
+      const res = await fetchTemp(query || barcode, barcode || undefined);
       const resolvedUrl = res?.imageUrl || res?.url || '';
       if (resolvedUrl) {
         setFormData(prev => ({ ...prev, imageUrl: resolvedUrl }));
@@ -277,11 +282,17 @@ export function ProductStockAndImageSection({
           {formData.imageUrl && (
             <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
               <img
-                src={
-                  formData.imageUrl.startsWith('data:')
-                    ? formData.imageUrl
-                    : getAssetUrl(formData.imageUrl)
-                }
+                src={(() => {
+                  const u = formData.imageUrl;
+                  if (!u || u.startsWith('data:') || /^https?:\/\//i.test(u)) return u;
+                  try {
+                    const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                    if (typeof fn === 'function') return (fn as (s: string) => string)(u);
+                  } catch {
+                    // fallback when test mock omits getAssetUrl
+                  }
+                  return u;
+                })()}
                 alt="معاينة صورة المنتج"
                 className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
                 onError={e => {

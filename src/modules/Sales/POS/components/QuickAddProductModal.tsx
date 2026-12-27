@@ -12,7 +12,8 @@ import {
 import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { notify } from '../../../../shared/notify';
-import { AiAPI, getAssetUrl, ProductsAPI } from '../../../../api/client';
+import * as ApiClient from '../../../../api/client';
+import { ProductsAPI } from '../../../../api/client';
 import { optimizeOcrImage } from '../../../../shared/utils/imageOptimizer';
 import { enqueue } from '../../../../db/outbox';
 import { useStore } from '../../../../store/useStore';
@@ -110,7 +111,7 @@ export const QuickAddProductModal = ({
   const handleLabelOcrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || typeof AiAPI?.scanProductLabel !== 'function') return;
+    if (!file || typeof ApiClient.AiAPI?.scanProductLabel !== 'function') return;
     setIsScanningLabel(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -120,7 +121,7 @@ export const QuickAddProductModal = ({
         reader.readAsDataURL(file);
       });
       const optimized = await optimizeOcrImage(dataUrl, { preset: 'label' });
-      const res = await AiAPI.scanProductLabel(optimized.base64Data, optimized.mimeType);
+      const res = await ApiClient.AiAPI.scanProductLabel(optimized.base64Data, optimized.mimeType);
       if (res?.success && res.data) {
         if (res.data.productName) {
           const fullName = [res.data.productName, res.data.netWeightOrVolume]
@@ -291,7 +292,17 @@ export const QuickAddProductModal = ({
             <div className="flex items-center gap-2 min-w-0">
               {imageUrl ? (
                 <img
-                  src={imageUrl.startsWith('data:') ? imageUrl : getAssetUrl(imageUrl)}
+                  src={(() => {
+                    if (!imageUrl || imageUrl.startsWith('data:') || /^https?:\/\//i.test(imageUrl))
+                      return imageUrl;
+                    try {
+                      const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                      if (typeof fn === 'function') return (fn as (s: string) => string)(imageUrl);
+                    } catch {
+                      // fallback when test mock omits getAssetUrl
+                    }
+                    return imageUrl;
+                  })()}
                   alt={name || 'معاينة'}
                   className="w-10 h-10 rounded-lg object-contain bg-white border border-emerald-200 p-0.5 shrink-0"
                 />

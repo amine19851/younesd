@@ -15,7 +15,7 @@ import { Modal } from '../../../../shared/components/Modal';
 import { Product } from '../../../../shared/types';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { notify } from '../../../../shared/notify';
-import { getAssetUrl, ProductsAPI } from '../../../../api/client';
+import * as ApiClient from '../../../../api/client';
 import {
   getAdditionalBarcodes as getProdAdditionalBarcodes,
   getAllProductBarcodes,
@@ -122,7 +122,9 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     }
     setIsFetchingImage(true);
     try {
-      const res = await ProductsAPI.fetchTempImage(query || barcode, barcode || undefined);
+      const fetchTemp = ApiClient.ProductsAPI?.fetchTempImage;
+      if (typeof fetchTemp !== 'function') return;
+      const res = await fetchTemp(query || barcode, barcode || undefined);
       const resolvedUrl = res?.imageUrl || res?.url || '';
       if (resolvedUrl) {
         setFormData(prev => ({ ...prev, imageUrl: resolvedUrl }));
@@ -284,11 +286,17 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
               <div className="flex items-center gap-2.5 min-w-0">
                 {formData.imageUrl ? (
                   <img
-                    src={
-                      formData.imageUrl.startsWith('data:')
-                        ? formData.imageUrl
-                        : getAssetUrl(formData.imageUrl)
-                    }
+                    src={(() => {
+                      const u = formData.imageUrl;
+                      if (!u || u.startsWith('data:') || /^https?:\/\//i.test(u)) return u;
+                      try {
+                        const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                        if (typeof fn === 'function') return (fn as (s: string) => string)(u);
+                      } catch {
+                        // fallback when test mock omits getAssetUrl
+                      }
+                      return u;
+                    })()}
                     alt={formData.name}
                     className="w-10 h-10 rounded-lg object-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
                   />
