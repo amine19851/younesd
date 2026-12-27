@@ -357,21 +357,33 @@ export class PrinterService {
           <div class="sep"></div>
           <div style="font-size:12px;">
             ${
+              receipt.documentType === 'exchange' && receipt.exchangeSaleTotalCents !== undefined
+                ? `<div style="display:flex;justify-content:space-between;"><span>إجمالي البديل:</span><span>+${escapeHtml(formatReceiptMoney(receipt.exchangeSaleTotalCents, currency))}</span></div>`
+                : ''
+            }
+            ${
+              receipt.documentType === 'exchange' && receipt.exchangeReturnTotalCents !== undefined
+                ? `<div style="display:flex;justify-content:space-between;"><span>إجمالي المرتجع:</span><span>-${escapeHtml(formatReceiptMoney(receipt.exchangeReturnTotalCents, currency))}</span></div>`
+                : ''
+            }
+            ${
               (receipt.discountCents ?? 0) > 0
                 ? `<div style="display:flex;justify-content:space-between;"><span>الخصم:</span><span>-${escapeHtml(formatReceiptMoney(receipt.discountCents ?? 0, currency))}</span></div>`
                 : ''
             }
             <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;margin-top:2px;">
-              <span>${receipt.documentType === 'return' ? 'إجمالي المرتجع:' : receipt.documentType === 'exchange' ? 'الصافي:' : 'الإجمالي:'}</span>
+              <span>${receipt.documentType === 'return' ? 'إجمالي المرتجع:' : receipt.documentType === 'exchange' ? ((receipt.netDiffSignedCents ?? 0) < 0 ? 'صافي مسترد للزبون:' : 'الصافي:') : 'الإجمالي:'}</span>
               <span>${escapeHtml(formatReceiptMoney(receipt.totalCents, currency))}</span>
             </div>
             ${
               (receipt.payments?.cashCents ?? 0) > 0
-                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${receipt.documentType === 'return' ? 'المبلغ المسترد نقداً:' : 'المدفوع نقداً:'}</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cashCents ?? 0, currency))}</span></div>`
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${receipt.documentType === 'return' || (receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0) ? 'المبلغ المسترد نقداً:' : 'المدفوع نقداً:'}</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cashCents ?? 0, currency))}</span></div>`
                 : ''
             }
             ${
-              (receipt.payments?.creditCents ?? 0) > 0 && receipt.documentType === 'return'
+              (receipt.payments?.creditCents ?? 0) > 0 &&
+              (receipt.documentType === 'return' ||
+                (receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0))
                 ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>المضاف لرصيد/حساب الزبون:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.creditCents ?? 0, currency))}</span></div>`
                 : ''
             }

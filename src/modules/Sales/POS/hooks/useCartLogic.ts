@@ -602,18 +602,14 @@ export const useCartLogic = (
 
   const setIsReturnMode = useCallback((updater: boolean | ((prev: boolean) => boolean)) => {
     setIsReturnModeState(prevMode => {
-      const nextMode = typeof updater === 'function' ? updater(prevMode) : updater;
-      if (nextMode !== prevMode) {
-        setCart(prevCart => {
-          if (prevCart.length === 0) return prevCart;
-          return prevCart.map(item => {
-            const absQty = Math.abs(item.qty);
-            const nextQty = nextMode ? -absQty : absQty;
-            return nextQty === item.qty ? item : { ...item, qty: nextQty };
-          });
-        });
-      }
-      return nextMode;
+      return typeof updater === 'function' ? updater(prevMode) : updater;
+    });
+  }, []);
+
+  const flipAllCartSigns = useCallback(() => {
+    setCart(prevCart => {
+      if (prevCart.length === 0) return prevCart;
+      return prevCart.map(item => ({ ...item, qty: -item.qty }));
     });
   }, []);
 
@@ -688,6 +684,18 @@ export const useCartLogic = (
     setCart(newCart);
   }, []);
 
+  const isPureReturnCart = useMemo(
+    () => cart.length > 0 && cart.every(item => item.qty < 0),
+    [cart]
+  );
+
+  const isExchangeCart = useMemo(
+    () => cart.some(item => item.qty < 0) && cart.some(item => item.qty > 0),
+    [cart]
+  );
+
+  const isEffectiveReturn = isPureReturnCart || (cart.length === 0 && isReturnMode);
+
   const {
     subtotal,
     total: rawTotal,
@@ -698,16 +706,11 @@ export const useCartLogic = (
     return calculateCartTotals(
       cart,
       globalDiscount,
-      isReturnMode,
+      isEffectiveReturn,
       cashReceived + cardReceived,
       paymentMethod
     );
-  }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
-
-  const isExchangeCart = useMemo(
-    () => cart.some(item => item.qty < 0) && cart.some(item => item.qty > 0),
-    [cart]
-  );
+  }, [cart, globalDiscount, isEffectiveReturn, cashReceived, cardReceived, paymentMethod]);
 
   const exchangeSummary = useMemo<ExchangeSummary | null>(() => {
     if (!isExchangeCart) return null;
@@ -749,11 +752,16 @@ export const useCartLogic = (
   const activePromotions = displayOptions?.activePromotions;
   const taxPolicy = displayOptions?.taxPolicy ?? null;
   const promoDiscountDzd = useMemo(() => {
-    if (isReturnMode || !Array.isArray(activePromotions) || activePromotions.length === 0) {
+    if (
+      isEffectiveReturn ||
+      isExchangeCart ||
+      !Array.isArray(activePromotions) ||
+      activePromotions.length === 0
+    ) {
       return 0;
     }
     return evaluatePromotionsClient(activePromotions, cart).promotionDiscountDzd;
-  }, [activePromotions, cart, isReturnMode]);
+  }, [activePromotions, cart, isEffectiveReturn, isExchangeCart]);
 
   const displaySummary = useMemo(
     () =>
@@ -762,19 +770,23 @@ export const useCartLogic = (
         globalDiscount: appliedDiscount,
         promoDiscountDzd,
         taxPolicy,
-        isReturnMode,
+        isReturnMode: isEffectiveReturn,
       }),
-    [cart, appliedDiscount, promoDiscountDzd, taxPolicy, isReturnMode]
+    [cart, appliedDiscount, promoDiscountDzd, taxPolicy, isEffectiveReturn]
   );
 
   // Broadcast to Customer Display (Dual Broadcast: Local HDMI + Wireless Wi-Fi Socket)
   useEffect(() => {
     const netDisplayTotal =
-      cart.length > 0 &&
-      (promoDiscountDzd > 0 || (taxPolicy?.tvaEnabled && taxPolicy?.tvaMode === 'exclusive'))
-        ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(displaySummary.settledTotalCents)
-        : total;
-    const totalDisplayDiscount = fromCents(displaySummary.totalDiscountCents);
+      isExchangeCart && exchangeSummary
+        ? exchangeSummary.netDiff
+        : cart.length > 0 &&
+            (promoDiscountDzd > 0 || (taxPolicy?.tvaEnabled && taxPolicy?.tvaMode === 'exclusive'))
+          ? (isEffectiveReturn || total < 0 ? -1 : 1) * fromCents(displaySummary.settledTotalCents)
+          : total;
+    const totalDisplayDiscount = isExchangeCart
+      ? appliedDiscount
+      : fromCents(displaySummary.totalDiscountCents);
 
     broadcastCartToCustomerDisplay({
       cart: cart.map(item => ({
@@ -785,14 +797,18 @@ export const useCartLogic = (
         isScale: item.isScale,
       })),
       total: netDisplayTotal,
-      isReturnMode,
+      isReturnMode: isEffectiveReturn,
+      isExchangeCart,
+      exchangeSummary: isExchangeCart ? exchangeSummary : null,
       discount: totalDisplayDiscount > 0 ? totalDisplayDiscount : appliedDiscount,
       storeName: storeName || undefined,
     });
   }, [
     cart,
     total,
-    isReturnMode,
+    isEffectiveReturn,
+    isExchangeCart,
+    exchangeSummary,
     appliedDiscount,
     storeName,
     promoDiscountDzd,
@@ -811,12 +827,15 @@ export const useCartLogic = (
       toggleItemPriceMode,
       toggleItemSemiWholesale,
       isReturnMode,
+      isPureReturnCart,
+      isEffectiveReturn,
       cashReceived,
       cardReceived,
       paymentMethod,
       creditMarkupPct,
       setGlobalDiscount,
       setIsReturnMode,
+      flipAllCartSigns,
       setCashReceived,
       setCardReceived,
       setPaymentMethod,
@@ -847,11 +866,14 @@ export const useCartLogic = (
       toggleItemPriceMode,
       toggleItemSemiWholesale,
       isReturnMode,
+      isPureReturnCart,
+      isEffectiveReturn,
       cashReceived,
       cardReceived,
       paymentMethod,
       creditMarkupPct,
       setIsReturnMode,
+      flipAllCartSigns,
       addToCart,
       updateQty,
       updatePrice,

@@ -317,6 +317,13 @@ export function useCheckoutSubmit({
           const receiptData: ReceiptData = {
             documentType: 'exchange',
             ...(srvRefundMethod ? { refundMethod: srvRefundMethod } : {}),
+            ...(cartLogic.exchangeSummary
+              ? {
+                  exchangeReturnTotalCents: cartLogic.exchangeSummary.returnTotalCents,
+                  exchangeSaleTotalCents: cartLogic.exchangeSummary.saleTotalCents,
+                }
+              : {}),
+            netDiffSignedCents: srvNetDiffCents,
             invoiceNumber,
             date: new Date(),
             cashierName,
@@ -880,7 +887,7 @@ export function useCheckoutSubmit({
           const updatedCustomer = calculateCustomerBalancesAfterSale(
             selectedCustomer,
             finalAmount,
-            cartLogic.isReturnMode,
+            isNetReturn,
             newDebtFromSale,
             usedCreditBalance,
             surplusToCredit,
