@@ -30,6 +30,7 @@ const DISPLAY_PREF_LOCAL_STORAGE_KEYS = [
   'younes_display_settings',
   'younes_theme',
   'pos_cart_width',
+  'pos_cart_width_schema',
   'pos_cart_density',
   'pos_shortcuts_bar_visible',
   'pos_view_mode',

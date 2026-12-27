@@ -971,7 +971,7 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCashReceived(Number(e.target.value))
                           }
-                          className="w-full text-center py-2 text-xl font-black font-digital bg-white dark:bg-slate-800 border-2 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-sans tabular-nums bg-white dark:bg-slate-800 border-2 border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-300 focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20 rounded-xl outline-none"
                           placeholder="0"
                         />
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
@@ -992,7 +992,7 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCardReceived?.(Number(e.target.value))
                           }
-                          className="w-full text-center py-2 text-xl font-black font-digital bg-white dark:bg-slate-800 border-2 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-sans tabular-nums bg-white dark:bg-slate-800 border-2 border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-300 focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20 rounded-xl outline-none"
                           placeholder="0"
                         />
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
@@ -1076,7 +1076,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-2 sm:py-2.5 text-3xl sm:text-4xl font-black font-digital bg-slate-50/60 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl outline-none transition-all placeholder:text-slate-300 dark:placeholder:text-slate-600 shadow-inner"
+                      className="w-full text-center py-2 sm:py-2.5 text-3xl sm:text-4xl font-black font-sans tabular-nums bg-[#fafafa] dark:bg-slate-800 border border-zinc-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/15 rounded-xl outline-none transition-all placeholder:text-slate-300 dark:placeholder:text-slate-600 shadow-inner"
                       placeholder="0"
                     />
                   </div>
@@ -1091,7 +1091,7 @@ export const CheckoutModal = ({
                         className="w-full py-2 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 font-extrabold text-xs border border-emerald-200 dark:border-emerald-800/60 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
                       >
                         <span>مبلغ مطابق:</span>
-                        <span className="font-mono text-emerald-700 dark:text-emerald-300 font-black">
+                        <span className="font-sans tabular-nums text-[#4f46e5] dark:text-indigo-300 font-black">
                           {formatDZD(mathResult.effectiveTotal)}
                         </span>
                       </button>
@@ -1107,10 +1107,10 @@ export const CheckoutModal = ({
                               key={val}
                               type="button"
                               onClick={() => setCashReceived(val)}
-                              className={`py-1.5 px-1 rounded-lg font-mono border transition-all active:scale-95 flex flex-col items-center justify-center ${
+                              className={`py-1.5 px-1 rounded-lg font-sans tabular-nums border transition-all active:scale-95 flex flex-col items-center justify-center ${
                                 cash === val
-                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                  : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 shadow-xs'
+                                  ? 'bg-[#4f46e5] text-white border-[#4f46e5] shadow-xs'
+                                  : 'bg-white dark:bg-slate-800 hover:bg-zinc-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-zinc-200 dark:border-slate-700 shadow-xs'
                               }`}
                             >
                               <span className="font-black text-xs">
@@ -1322,7 +1322,7 @@ export const CheckoutModal = ({
                             الديون المتبقية:
                           </span>
                           <span
-                            className="font-black font-digital text-2xl sm:text-3xl text-rose-400 tracking-tight"
+                            className="font-black font-sans tabular-nums text-2xl sm:text-3xl text-rose-400 tracking-tight"
                             dir="ltr"
                           >
                             {formatDZD(Math.abs(finalNet))}
@@ -1334,7 +1334,7 @@ export const CheckoutModal = ({
                             تسبيق إضافي للزبون:
                           </span>
                           <span
-                            className="font-black font-digital text-2xl sm:text-3xl text-emerald-400 tracking-tight"
+                            className="font-black font-sans tabular-nums text-2xl sm:text-3xl text-emerald-400 tracking-tight"
                             dir="ltr"
                           >
                             {formatDZD(finalNet)}
@@ -1346,7 +1346,7 @@ export const CheckoutModal = ({
                             الرصيد مصفر:
                           </span>
                           <span
-                            className="font-black font-digital text-2xl sm:text-3xl text-white/80 tracking-tight"
+                            className="font-black font-sans tabular-nums text-2xl sm:text-3xl text-white/80 tracking-tight"
                             dir="ltr"
                           >
                             0 دج
@@ -1373,7 +1373,7 @@ export const CheckoutModal = ({
                         />
                         <span>تحويل باقي الصرف كرصيد دائن للزبون</span>
                       </span>
-                      <span className="font-mono text-emerald-300">
+                      <span className="font-sans tabular-nums text-emerald-300">
                         {formatDZD(effectivePaid - mathResult.effectiveTotal)}
                       </span>
                     </label>
@@ -1388,7 +1388,7 @@ export const CheckoutModal = ({
                         <ArrowLeftRight size={14} className="text-amber-400" />
                         باقي الصرف المرجع للزبون:
                       </span>
-                      <span className="font-mono font-bold text-emerald-400 text-base sm:text-lg">
+                      <span className="font-sans tabular-nums font-bold text-emerald-400 text-base sm:text-lg">
                         {formatDZD(changeDue)}
                       </span>
                     </div>
@@ -1530,7 +1530,7 @@ export const CheckoutModal = ({
                   disabled={isConfirmDisabled || isSubmitting || confirming}
                   onClick={handleConfirm}
                   className={`w-full py-3.5 sm:py-4 rounded-xl font-black text-base sm:text-lg flex items-center justify-center gap-3 transition-all duration-200 shadow-xl relative overflow-hidden group
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-indigo-500/25 active:scale-[0.98] border border-indigo-400/30'}`}
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#4f46e5] hover:bg-indigo-700 text-white shadow-indigo-500/25 active:scale-[0.98] border border-indigo-400/30'}`}
                 >
                   {confirming || isSubmitting ? (
                     <span className="animate-pulse">جاري التسجيل...</span>

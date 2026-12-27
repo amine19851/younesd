@@ -92,7 +92,7 @@ describe('POS Cart Price and Discount Units (Q-68)', () => {
     const { container } = renderCartPanel();
     fireEvent.click(screen.getByTitle('تعديل السعر الفردي'));
     expect(screen.getByText('تعديل السعر (دج)')).toBeTruthy();
-    const modalDisplay = container.querySelector('.font-digital');
+    const modalDisplay = container.querySelector('[data-testid="numpad-display"]');
     expect(modalDisplay).not.toBeNull();
     expect(modalDisplay?.textContent).toBe('300');
   });

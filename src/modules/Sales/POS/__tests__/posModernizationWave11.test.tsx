@@ -254,6 +254,7 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
         value: 1024,
       });
       localStorage.removeItem('pos_cart_width');
+      localStorage.removeItem('pos_cart_width_schema');
       const { unmount } = render(<POSModule />);
       expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '380px' });
       unmount();
@@ -264,8 +265,17 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
         value: 1920,
       });
       localStorage.removeItem('pos_cart_width');
+      localStorage.removeItem('pos_cart_width_schema');
+      const { unmount: unmount1920 } = render(<POSModule />);
+      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '460px' });
+      unmount1920();
+
+      // Legacy untouched 420px default upgrades once to 460px on standard desktop viewports
+      localStorage.setItem('pos_cart_width', '420');
+      localStorage.removeItem('pos_cart_width_schema');
       render(<POSModule />);
-      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '420px' });
+      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '460px' });
+      expect(localStorage.getItem('pos_cart_width_schema')).toBe('2');
     } finally {
       Object.defineProperty(window, 'innerWidth', {
         writable: true,
@@ -297,12 +307,12 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
       expect(localStorage.getItem('pos_shortcuts_bar_visible')).toBe('false');
 
       const cartPane = screen.getByTestId('pos-cart-pane');
-      expect(cartPane).toHaveStyle({ width: '420px' });
+      expect(cartPane).toHaveStyle({ width: '460px' });
       fireEvent.click(screen.getByTestId('cart-expand-toggle'));
       expect(parseInt(cartPane.style.width, 10)).toBeGreaterThan(500);
 
       fireEvent.click(screen.getByTestId('cart-expand-toggle'));
-      expect(cartPane).toHaveStyle({ width: '420px' });
+      expect(cartPane).toHaveStyle({ width: '460px' });
     } finally {
       Object.defineProperty(window, 'innerWidth', {
         writable: true,

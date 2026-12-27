@@ -112,7 +112,7 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
       <div
         data-testid="pos-giant-total-banner"
         data-theme={
-          isExchangeCart ? 'exchange-cyan' : isReturnMode ? 'return-rose' : 'obsidian-emerald'
+          isExchangeCart ? 'exchange-cyan' : isReturnMode ? 'return-rose' : 'high_contrast_light'
         }
         dir="rtl"
         className={`w-full shrink-0 px-3 sm:px-4 py-2 sm:py-2.5 border-b-2 transition-colors select-none overflow-hidden ${
@@ -120,7 +120,7 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
             ? 'bg-gradient-to-l from-[#07131D] via-[#0B172A] to-[#081A24] border-cyan-500/55 shadow-[inset_0_1px_0_rgba(6,182,212,0.18)]'
             : isReturnMode
               ? 'bg-gradient-to-l from-[#1A0810] via-[#1C0B14] to-[#12070C] border-rose-500/60 shadow-[inset_0_1px_0_rgba(244,63,94,0.18)]'
-              : 'bg-gradient-to-l from-[#070B14] via-[#0B1220] to-[#081A17] border-emerald-500/45 shadow-[inset_0_1px_0_rgba(16,185,129,0.14)]'
+              : 'bg-white dark:bg-slate-900 border-[#4f46e5] shadow-[0_2px_10px_rgba(79,70,229,0.06)] dark:shadow-[inset_0_1px_0_rgba(99,102,241,0.16)]'
         }`}
       >
         <div className="flex items-center justify-between gap-2 sm:gap-4 min-h-[68px] sm:min-h-[72px]">
@@ -133,7 +133,7 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
                     ? 'text-cyan-300'
                     : isReturnMode
                       ? 'text-rose-300'
-                      : 'text-emerald-300'
+                      : 'text-[#4f46e5] dark:text-indigo-400'
                 }`}
               >
                 {isExchangeCart ? (
@@ -143,23 +143,29 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
                 ) : (
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
-                      isEmpty ? 'bg-emerald-500/50' : 'bg-emerald-400 animate-pulse'
+                      isEmpty ? 'bg-[#4f46e5]/40' : 'bg-[#4f46e5] animate-pulse'
                     }`}
                   />
                 )}
                 <span>{exchangeLabel ?? (isReturnMode ? 'المبلغ المسترجع' : 'المجموع الكلي')}</span>
               </span>
 
-              <span className="text-[11px] font-bold text-slate-300/90 bg-white/5 border border-white/10 px-2 py-0.5 rounded-full whitespace-nowrap font-mono tabular-nums">
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap font-sans tabular-nums border ${
+                  isExchangeCart || isReturnMode
+                    ? 'text-slate-300/90 bg-white/5 border-white/10'
+                    : 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/10 border-zinc-200 dark:border-white/15'
+                }`}
+              >
                 {cart.length} أصناف · {totalPieces} قطعة
               </span>
 
               {isExchangeCart && exchangeSummary && (
                 <>
-                  <span className="text-[10px] text-rose-300 font-mono font-black bg-rose-400/15 px-1.5 py-0.5 rounded border border-rose-400/30 whitespace-nowrap">
+                  <span className="text-[10px] text-rose-300 font-sans tabular-nums font-black bg-rose-400/15 px-1.5 py-0.5 rounded border border-rose-400/30 whitespace-nowrap">
                     مرتجع: -{formatDZDPlain(exchangeSummary.returnTotal)}
                   </span>
-                  <span className="text-[10px] text-emerald-300 font-mono font-black bg-emerald-400/15 px-1.5 py-0.5 rounded border border-emerald-400/30 whitespace-nowrap">
+                  <span className="text-[10px] text-emerald-300 font-sans tabular-nums font-black bg-emerald-400/15 px-1.5 py-0.5 rounded border border-emerald-400/30 whitespace-nowrap">
                     بديل: +{formatDZDPlain(exchangeSummary.saleTotal)}
                   </span>
                 </>
@@ -168,7 +174,11 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
               {globalDiscount > 0 && (
                 <span
                   data-testid="giant-total-discount-pill"
-                  className="text-[10px] text-amber-300 font-mono font-black bg-amber-400/15 px-1.5 py-0.5 rounded border border-amber-400/30 whitespace-nowrap"
+                  className={`text-[10px] font-sans tabular-nums font-black px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                    isExchangeCart || isReturnMode
+                      ? 'text-amber-300 bg-amber-400/15 border-amber-400/30'
+                      : 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-400/15 border-amber-200 dark:border-amber-400/30'
+                  }`}
                 >
                   خصم: -{formatDZDPlain(globalDiscount)}
                 </span>
@@ -176,7 +186,11 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
               {activePromoDzd > 0 && (
                 <span
                   data-testid="giant-total-promo-pill"
-                  className="text-[10px] text-sky-300 font-mono font-black bg-sky-400/15 px-1.5 py-0.5 rounded border border-sky-400/30 whitespace-nowrap"
+                  className={`text-[10px] font-sans tabular-nums font-black px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                    isExchangeCart || isReturnMode
+                      ? 'text-sky-300 bg-sky-400/15 border-sky-400/30'
+                      : 'text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-400/15 border-sky-200 dark:border-sky-400/30'
+                  }`}
                 >
                   عروض: -{formatDZDPlain(activePromoDzd)}
                 </span>
@@ -184,7 +198,11 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
               {exclusiveTaxDzd > 0 && (
                 <span
                   data-testid="giant-total-tax-pill"
-                  className="text-[10px] text-indigo-300 font-mono font-black bg-indigo-400/15 px-1.5 py-0.5 rounded border border-indigo-400/30 whitespace-nowrap"
+                  className={`text-[10px] font-sans tabular-nums font-black px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                    isExchangeCart || isReturnMode
+                      ? 'text-indigo-300 bg-indigo-400/15 border-indigo-400/30'
+                      : 'text-indigo-800 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-400/15 border-indigo-200 dark:border-indigo-400/30'
+                  }`}
                 >
                   +TVA: {formatDZDPlain(exclusiveTaxDzd)}
                 </span>
@@ -196,34 +214,77 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
               <div
                 key={lastTouchedPulseKey}
                 data-testid="pos-giant-last-item"
-                className="flex items-center gap-2 min-w-0 bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1 max-w-full"
+                className={`flex items-center gap-2 min-w-0 border rounded-lg px-2.5 py-1 max-w-full ${
+                  isExchangeCart || isReturnMode
+                    ? 'bg-white/[0.05] border-white/10'
+                    : 'bg-[#fafafa] dark:bg-white/[0.05] border-zinc-200 dark:border-white/10'
+                }`}
               >
-                <span className="text-[10px] font-black text-emerald-400/90 bg-emerald-500/15 border border-emerald-500/25 px-1.5 py-0.2 rounded shrink-0">
+                <span
+                  className={`text-[10px] font-black border px-1.5 py-0.2 rounded shrink-0 ${
+                    isExchangeCart || isReturnMode
+                      ? 'text-cyan-300 bg-cyan-500/15 border-cyan-500/25'
+                      : 'text-[#4f46e5] dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-500/30'
+                  }`}
+                >
                   آخر صنف
                 </span>
                 <span
-                  className="text-xs sm:text-[13px] font-extrabold text-white truncate"
+                  className={`text-xs sm:text-[13px] font-extrabold truncate ${
+                    isExchangeCart || isReturnMode ? 'text-white' : 'text-slate-900 dark:text-white'
+                  }`}
                   title={lastTouchedItem.name}
                 >
                   {lastTouchedItem.name}
                 </span>
                 <span
-                  className="text-[11px] font-mono tabular-nums font-bold text-slate-300 whitespace-nowrap shrink-0 mr-auto"
+                  className={`text-[11px] font-sans tabular-nums font-bold whitespace-nowrap shrink-0 mr-auto ${
+                    isExchangeCart || isReturnMode
+                      ? 'text-slate-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
                   dir="ltr"
                 >
                   {lastQtyDisplay} × {formatDZDPlain(lastUnitPrice)} ={' '}
-                  <strong className="text-emerald-300">{formatDZDPlain(lastLineTotal)}</strong>
+                  <strong
+                    className={
+                      isExchangeCart || isReturnMode
+                        ? 'text-cyan-300'
+                        : 'text-[#4f46e5] dark:text-indigo-300'
+                    }
+                  >
+                    {formatDZDPlain(lastLineTotal)}
+                  </strong>
                 </span>
               </div>
             ) : (
               <div
                 data-testid="pos-giant-empty-hint"
-                className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 min-w-0"
+                className={`flex items-center gap-1.5 text-[11px] font-bold min-w-0 ${
+                  isExchangeCart || isReturnMode
+                    ? 'text-slate-300'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
               >
-                <ScanBarcode size={14} className="text-emerald-400/75 shrink-0" />
+                <ScanBarcode
+                  size={14}
+                  className={`shrink-0 ${
+                    isExchangeCart
+                      ? 'text-cyan-400'
+                      : isReturnMode
+                        ? 'text-rose-400'
+                        : 'text-[#4f46e5] dark:text-indigo-400'
+                  }`}
+                />
                 <span className="truncate">
                   امسح الباركود للبدء فوراً — أو اضغط{' '}
-                  <kbd className="font-mono text-[10px] bg-white/10 text-slate-200 px-1 py-0.2 rounded border border-white/15">
+                  <kbd
+                    className={`font-mono text-[10px] px-1 py-0.2 rounded border ${
+                      isExchangeCart || isReturnMode
+                        ? 'bg-white/10 text-slate-200 border-white/15'
+                        : 'bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-slate-200 border-zinc-200 dark:border-white/15'
+                    }`}
+                  >
                     /
                   </kbd>{' '}
                   للبحث
@@ -232,11 +293,11 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
             )}
           </div>
 
-          {/* Left side (RTL): Giant Obsidian-Emerald Digital Total */}
+          {/* Left side (RTL): Giant High-Contrast Total */}
           <div className="shrink-0 flex items-baseline gap-1.5 text-left pl-1" dir="ltr">
             <div
               data-testid="pos-giant-total-amount"
-              className={`font-mono tabular-nums font-black tracking-tight leading-[0.95] whitespace-nowrap transition-all ${amountSizeClass} ${
+              className={`font-sans tabular-nums font-black tracking-tight leading-[0.95] whitespace-nowrap transition-all ${amountSizeClass} ${
                 isExchangeCart
                   ? displayTotalAmount < 0
                     ? 'text-rose-400 drop-shadow-[0_0_22px_rgba(244,63,94,0.38)]'
@@ -244,8 +305,8 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
                   : isReturnMode
                     ? 'text-rose-400 drop-shadow-[0_0_22px_rgba(244,63,94,0.38)]'
                     : isEmpty
-                      ? 'text-emerald-400/55 drop-shadow-[0_0_12px_rgba(16,185,129,0.18)]'
-                      : 'text-emerald-400 drop-shadow-[0_0_24px_rgba(16,185,129,0.42)]'
+                      ? 'text-[#4f46e5]/45 dark:text-indigo-400/55'
+                      : 'text-[#4f46e5] dark:text-indigo-400'
               }`}
             >
               <span>{intPart}</span>
@@ -258,7 +319,11 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
             </div>
             <span
               className={`text-sm sm:text-base font-black self-end pb-1 whitespace-nowrap ${
-                isReturnMode ? 'text-rose-300/75' : 'text-emerald-300/75'
+                isExchangeCart
+                  ? 'text-cyan-300/80'
+                  : isReturnMode
+                    ? 'text-rose-300/75'
+                    : 'text-slate-500 dark:text-indigo-300/75'
               }`}
               dir="rtl"
             >
