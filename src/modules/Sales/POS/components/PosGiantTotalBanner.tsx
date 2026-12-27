@@ -1,10 +1,11 @@
 import React from 'react';
-import { ScanBarcode, RotateCcw, ArrowLeftRight } from 'lucide-react';
+import { ScanBarcode, RotateCcw, ArrowLeftRight, CheckCircle2, X } from 'lucide-react';
 import type { CartItem } from '../../../../shared/types';
 import { formatDZDPlain } from '../../../../shared/utils/format';
 import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
 import { fromCents } from '../../../../core/financial/money';
 import type { ExchangeSummary } from '../hooks/useCartLogic';
+import type { LastCompletedSaleSummary } from '../hooks/useCheckoutSubmit';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
 
@@ -19,6 +20,10 @@ export interface PosGiantTotalBannerProps {
   lastTouchedPulseKey?: number;
   isExchangeCart?: boolean;
   exchangeSummary?: ExchangeSummary | null;
+  pendingMultiplier?: number;
+  onClearPendingMultiplier?: () => void;
+  lastCompletedSale?: LastCompletedSaleSummary | null;
+  onDismissLastCompletedSale?: () => void;
 }
 
 function splitFormattedAmount(formatted: string): { intPart: string; decPart: string } {
@@ -55,6 +60,10 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
     lastTouchedPulseKey = 0,
     isExchangeCart = false,
     exchangeSummary = null,
+    pendingMultiplier = 1,
+    onClearPendingMultiplier,
+    lastCompletedSale = null,
+    onDismissLastCompletedSale,
   }) => {
     const isEmpty = cart.length === 0;
     const isPureReturnCart = cart.length > 0 && cart.every(it => it.qty < 0);
@@ -166,6 +175,25 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
                 {cart.length} أصناف · {totalPieces} قطعة
               </span>
 
+              {pendingMultiplier > 1 && (
+                <span
+                  data-testid="pending-multiplier-badge"
+                  className="inline-flex items-center gap-1 text-[11px] font-black font-sans tabular-nums px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 shadow-xs whitespace-nowrap"
+                >
+                  <span>المسحة القادمة: ×{pendingMultiplier}</span>
+                  {onClearPendingMultiplier && (
+                    <button
+                      type="button"
+                      onClick={onClearPendingMultiplier}
+                      aria-label="إلغاء مضاعف الكمية"
+                      className="hover:bg-black/15 rounded-full p-0.5 transition-colors"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </span>
+              )}
+
               {isExchangeCart && exchangeSummary && (
                 <>
                   <span className="text-[10px] text-rose-300 font-sans tabular-nums font-black bg-rose-400/15 px-1.5 py-0.5 rounded border border-rose-400/30 whitespace-nowrap">
@@ -264,6 +292,52 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
                     {formatDZDPlain(lastLineTotal)}
                   </strong>
                 </span>
+              </div>
+            ) : isEmpty && lastCompletedSale ? (
+              <div
+                data-testid="last-completed-sale-banner"
+                className={`flex items-center gap-2 min-w-0 border rounded-lg px-2.5 py-1 max-w-full ${
+                  isExchangeCart || effectiveReturn
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
+                    : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100'
+                }`}
+              >
+                <CheckCircle2
+                  size={14}
+                  className="text-emerald-600 dark:text-emerald-400 shrink-0"
+                />
+                <span className="text-[11px] font-black shrink-0">
+                  {lastCompletedSale.documentType === 'exchange'
+                    ? 'آخر استبدال'
+                    : lastCompletedSale.documentType === 'return'
+                      ? 'آخر إرجاع'
+                      : 'آخر فاتورة'}
+                </span>
+                <span className="text-xs font-sans tabular-nums font-bold truncate" dir="ltr">
+                  {formatDZDPlain(lastCompletedSale.totalDzd)} دج
+                  {lastCompletedSale.paidDzd > 0
+                    ? ` · المدفوع: ${formatDZDPlain(lastCompletedSale.paidDzd)}`
+                    : ''}
+                </span>
+                {lastCompletedSale.changeDueDzd > 0 && (
+                  <span
+                    data-testid="last-completed-sale-change"
+                    className="text-xs font-sans tabular-nums font-black px-2 py-0.5 rounded-md bg-emerald-600 text-white shadow-2xs whitespace-nowrap shrink-0 mr-auto"
+                    dir="ltr"
+                  >
+                    الصرف: {formatDZDPlain(lastCompletedSale.changeDueDzd)} دج
+                  </span>
+                )}
+                {onDismissLastCompletedSale && (
+                  <button
+                    type="button"
+                    onClick={onDismissLastCompletedSale}
+                    aria-label="إخفاء ملخص آخر فاتورة"
+                    className="p-0.5 rounded hover:bg-emerald-200/60 dark:hover:bg-emerald-800/60 text-emerald-700 dark:text-emerald-300 shrink-0"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
             ) : (
               <div

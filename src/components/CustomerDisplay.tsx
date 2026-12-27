@@ -32,6 +32,7 @@ export default function CustomerDisplay() {
     isReturnMode,
     isExchangeCart = false,
     exchangeSummary,
+    lastCompletedSale = null,
     discount,
   } = cartState;
   const isPureReturn = cart.length > 0 && cart.every(it => it.qty < 0);
@@ -123,14 +124,69 @@ export default function CustomerDisplay() {
         <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/50">
           <AnimatePresence>
             {cart.length === 0 ? (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="h-full flex flex-col items-center justify-center text-slate-400"
-              >
-                <ShoppingBag className="w-20 h-20 mb-4 opacity-20" />
-                <p className="text-xl font-bold">السلة فارغة حالياً</p>
-              </motion.div>
+              lastCompletedSale ? (
+                <motion.div
+                  key={`completed-${lastCompletedSale.timestamp}`}
+                  data-testid="customer-display-last-sale"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="h-full flex flex-col items-center justify-center p-4"
+                >
+                  <div className="w-full rounded-3xl bg-white dark:bg-slate-800 border-2 border-emerald-200 dark:border-emerald-800 shadow-lg p-6 text-center space-y-4">
+                    <div className="text-xs font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      {lastCompletedSale.documentType === 'exchange'
+                        ? 'تمت عملية الاستبدال بنجاح'
+                        : lastCompletedSale.documentType === 'return'
+                          ? 'تمت عملية الإرجاع بنجاح'
+                          : 'شكراً لزيارتكم — تمت الفاتورة بنجاح'}
+                    </div>
+                    <div className="space-y-2 border-y border-slate-100 dark:border-slate-700 py-3">
+                      <div className="flex items-center justify-between text-sm font-bold text-slate-500 dark:text-slate-400">
+                        <span>المجموع:</span>
+                        <span
+                          className="font-sans tabular-nums text-slate-900 dark:text-white font-black text-lg"
+                          dir="ltr"
+                        >
+                          {formatDZD(lastCompletedSale.totalDzd)}
+                        </span>
+                      </div>
+                      {lastCompletedSale.paidDzd > 0 && (
+                        <div className="flex items-center justify-between text-sm font-bold text-slate-500 dark:text-slate-400">
+                          <span>المدفوع:</span>
+                          <span
+                            className="font-sans tabular-nums text-slate-800 dark:text-slate-200 font-black text-base"
+                            dir="ltr"
+                          >
+                            {formatDZD(lastCompletedSale.paidDzd)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {lastCompletedSale.changeDueDzd > 0 && (
+                      <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-4">
+                        <div className="text-xs font-black text-emerald-700 dark:text-emerald-300 mb-1">
+                          الصرف المتبقي (Rendu)
+                        </div>
+                        <div
+                          className="text-4xl font-black font-sans tabular-nums text-emerald-600 dark:text-emerald-400"
+                          dir="ltr"
+                        >
+                          {formatDZD(lastCompletedSale.changeDueDzd)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  className="h-full flex flex-col items-center justify-center text-slate-400"
+                >
+                  <ShoppingBag className="w-20 h-20 mb-4 opacity-20" />
+                  <p className="text-xl font-bold">السلة فارغة حالياً</p>
+                </motion.div>
+              )
             ) : (
               cart.map((item: DisplayCartItem) => {
                 const isNegItem = item.qty < 0;

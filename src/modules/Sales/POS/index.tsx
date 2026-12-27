@@ -14,10 +14,11 @@ import {
   Layers,
   Keyboard,
   X,
+  ScanBarcode,
 } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
-import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
+import { useCheckoutSubmit, type LastCompletedSaleSummary } from './hooks/useCheckoutSubmit';
 import {
   buildMergedHeldCart,
   evaluateCartStockPolicy,
@@ -37,6 +38,7 @@ import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { PosGiantTotalBanner } from './components/PosGiantTotalBanner';
 import { CheckoutModal } from './components/CheckoutModal';
+import { PriceCheckModal } from './components/PriceCheckModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { QuickPaymentModal } from '../Customers/components/QuickPaymentModal';
 import { ReturnsScreen } from '../../Returns';
@@ -102,8 +104,40 @@ export default function POSModule({
     taxPercent: 0,
     tvaMode: 'inclusive',
   });
+  const [lastCompletedSale, setLastCompletedSale] = useState<LastCompletedSaleSummary | null>(null);
+  const [pendingMultiplier, setPendingMultiplier] = useState<number>(1);
+  const [isPriceCheckOpen, setIsPriceCheckOpen] = useState(false);
+  const [qtyEditTriggerSignal, setQtyEditTriggerSignal] = useState(0);
+  const [autoPriceEditItemId, setAutoPriceEditItemId] = useState<string | null>(null);
 
-  const cartLogic = useCartLogic(selectedCustomer?.category, { activePromotions, taxPolicy });
+  const pendingMultiplierRef = useRef<number>(1);
+  const lastCompletedSaleRef = useRef<boolean>(false);
+  const pendingAutoPriceMiscRef = useRef<boolean>(false);
+
+  const setPendingMultiplierSafe = useCallback((qty: number) => {
+    const clamped = Math.min(999, Math.max(1, Math.floor(Number(qty) || 1)));
+    pendingMultiplierRef.current = clamped;
+    setPendingMultiplier(clamped);
+  }, []);
+
+  const consumePendingMultiplier = useCallback(() => {
+    const current = pendingMultiplierRef.current;
+    if (current > 1) {
+      pendingMultiplierRef.current = 1;
+      setPendingMultiplier(1);
+    }
+    return current;
+  }, []);
+
+  useEffect(() => {
+    lastCompletedSaleRef.current = Boolean(lastCompletedSale);
+  }, [lastCompletedSale]);
+
+  const cartLogic = useCartLogic(selectedCustomer?.category, {
+    activePromotions,
+    taxPolicy,
+    lastCompletedSale,
+  });
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -209,6 +243,10 @@ export default function POSModule({
         setLastTouchedCartItemId(currentFirstId);
         setLastTouchedPulseKey(prev => prev + 1);
         lastCartItemIdRef.current = currentFirstId;
+        if (pendingAutoPriceMiscRef.current && currentFirstItem.barcode === MISC_PRODUCT_BARCODE) {
+          pendingAutoPriceMiscRef.current = false;
+          setAutoPriceEditItemId(currentFirstId);
+        }
       } else {
         // If the currently active item was deleted/removed from the cart, default to first item
         const exists = cartLogic.cart.some(
@@ -520,6 +558,7 @@ export default function POSModule({
     taxPolicy,
     isOnline,
     onSupervisorPinError: setSupervisorPinError,
+    onSaleCompleted: setLastCompletedSale,
   });
 
   const cartLogicRef = useRef<
@@ -763,6 +802,7 @@ export default function POSModule({
     isShiftCloseModalOpen ||
     isDisplayPairModalOpen ||
     isDebtPaymentModalOpen ||
+    isPriceCheckOpen ||
     !!zReport ||
     showOutboxModal;
 
@@ -816,6 +856,112 @@ export default function POSModule({
     }
   }, [isAnyModalOpen, focusCartPanel]);
 
+  const handleQuickSwapHeldCart = useCallback(async () => {
+    if (heldCarts.length === 0) {
+      if (cartLogic.cart.length > 0) {
+        await handleHoldSale();
+      } else {
+        notify.info('لا توجد سلات معلّقة للتبديل');
+      }
+      return;
+    }
+    const targetCart = heldCarts[heldCarts.length - 1];
+    if (!targetCart) return;
+
+    if (!targetCart.isReturnMode) {
+      const stockCheck = evaluateCartStockPolicy(targetCart.cart, products, negativeStockPolicy);
+      if (!stockCheck.ok) {
+        posSounds.playError();
+        notify.warning(stockCheck.message);
+        return;
+      }
+    }
+
+    const isLocalTarget = String(targetCart.id).startsWith('local_');
+    if (!isLocalTarget) {
+      try {
+        await CartsAPI.resume(String(targetCart.id));
+      } catch {
+        // Offline fallback: swap locally
+      }
+    }
+
+    const currentCartSnapshot = [...cartLogic.cart];
+    const currentCustomerSnapshot = selectedCustomer;
+    const currentMethod = cartLogic.paymentMethod;
+    const currentReturnMode = cartLogic.isReturnMode;
+    const currentDiscount = cartLogic.globalDiscount;
+
+    setHeldCarts((prev: HeldCart[]) => {
+      const remaining = prev.filter(c => c.id !== targetCart.id);
+      if (currentCartSnapshot.length > 0) {
+        return [
+          ...remaining,
+          {
+            id: `local_${uuid()}`,
+            timestamp: Date.now(),
+            cart: currentCartSnapshot,
+            customer: currentCustomerSnapshot,
+            paymentMethod: currentMethod,
+            isReturnMode: currentReturnMode,
+            globalDiscount: currentDiscount,
+          },
+        ];
+      }
+      return remaining;
+    });
+
+    if (currentCartSnapshot.length > 0) {
+      CartsAPI.suspend(
+        currentCartSnapshot,
+        currentCustomerSnapshot?.id as number | undefined,
+        undefined,
+        {
+          isReturnMode: currentReturnMode,
+          paymentMethod: currentMethod,
+          globalDiscount: currentDiscount,
+        }
+      ).catch(() => {});
+    }
+
+    cartLogic.restoreCart(
+      targetCart.cart,
+      targetCart.paymentMethod,
+      Boolean(targetCart.isReturnMode)
+    );
+    if (typeof targetCart.globalDiscount === 'number') {
+      cartLogic.setGlobalDiscount(targetCart.globalDiscount);
+    }
+    setSelectedCustomerId(targetCart.customer ? targetCart.customer.id : null);
+    posSounds.playSuccess();
+    notify.success(
+      currentCartSnapshot.length > 0
+        ? 'تم التبديل الفوري مع السلة المعلقة وحفظ السلة الحالية'
+        : 'تم استئناف آخر سلة معلقة بنجاح'
+    );
+  }, [
+    heldCarts,
+    cartLogic,
+    handleHoldSale,
+    products,
+    negativeStockPolicy,
+    selectedCustomer,
+    setHeldCarts,
+  ]);
+
+  const handleQuickSwapHeldCartRef = useRef(handleQuickSwapHeldCart);
+  useEffect(() => {
+    handleQuickSwapHeldCartRef.current = handleQuickSwapHeldCart;
+  }, [handleQuickSwapHeldCart]);
+
+  const handleTriggerActiveQtyEdit = useCallback(() => {
+    setQtyEditTriggerSignal(prev => prev + 1);
+  }, []);
+
+  const handleDismissLastCompletedSale = useCallback(() => {
+    setLastCompletedSale(null);
+  }, []);
+
   usePOSKeyboardShortcuts({
     cartLogicRef,
     activeCartItemIdRef,
@@ -838,6 +984,13 @@ export default function POSModule({
     lastBarcodeScanAtRef,
     onFocusSearch: focusSearchInput,
     enterCheckoutModeRef,
+    setIsPriceCheckOpen,
+    onTriggerActiveQtyEdit: handleTriggerActiveQtyEdit,
+    onQuickSwapHeldCartRef: handleQuickSwapHeldCartRef,
+    pendingMultiplierRef,
+    onSetPendingMultiplier: setPendingMultiplierSafe,
+    lastCompletedSaleRef,
+    onDismissLastCompletedSale: handleDismissLastCompletedSale,
   });
 
   const handleOpenCustomerSelect = useCallback(() => {
@@ -1277,6 +1430,15 @@ export default function POSModule({
           return;
         }
       }
+      if (lastCompletedSaleRef.current) {
+        setLastCompletedSale(null);
+      }
+      if (
+        product.barcode === MISC_PRODUCT_BARCODE &&
+        (customPrice ?? product.sellPrice ?? 0) <= 0
+      ) {
+        pendingAutoPriceMiscRef.current = true;
+      }
       posSounds.playAdd();
       cartLogic.addToCart(product, qty, isScale, customPrice, options);
 
@@ -1392,6 +1554,9 @@ export default function POSModule({
             cartPanelRef={cartPanelRef}
             hideTotalStrip={showGiantTotalBanner}
             enterCheckoutMode={posEnterCheckoutMode}
+            qtyEditTriggerSignal={qtyEditTriggerSignal}
+            autoPriceEditItemId={autoPriceEditItemId}
+            onClearAutoPriceEdit={() => setAutoPriceEditItemId(null)}
           />
         </div>
 
@@ -1447,8 +1612,8 @@ export default function POSModule({
               />
               <button
                 onClick={handleHoldSale}
-                disabled={cartLogic.cart.length === 0}
-                title="تعليق السلة الحالية (F8)"
+                disabled={cartLogic.cart.length === 0 && heldCarts.length === 0}
+                title="تعليق السلة الحالية أو فتح المعلقة (F8) — Shift+F8 للتبديل السريع"
                 aria-label="تعليق السلة الحالية (F8)"
                 className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
               >
@@ -1507,6 +1672,17 @@ export default function POSModule({
               >
                 <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span className="hidden 2xl:inline">الدرج (F11)</span>
+              </button>
+              <button
+                type="button"
+                data-testid="pos-price-check-btn"
+                onClick={() => setIsPriceCheckOpen(true)}
+                title="فحص السعر والمخزون دون تعديل السلة (Alt+P)"
+                aria-label="فحص السعر (Alt+P)"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-[#4f46e5] dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 px-2 py-1 text-[11px] font-bold transition-colors"
+              >
+                <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">فحص سعر</span>
               </button>
             </div>
 
@@ -1631,6 +1807,10 @@ export default function POSModule({
               exchangeSummary={cartLogic.exchangeSummary}
               lastTouchedItem={lastTouchedItem}
               lastTouchedPulseKey={lastTouchedPulseKey}
+              pendingMultiplier={pendingMultiplier}
+              onClearPendingMultiplier={() => setPendingMultiplierSafe(1)}
+              lastCompletedSale={lastCompletedSale}
+              onDismissLastCompletedSale={handleDismissLastCompletedSale}
             />
           )}
 
@@ -1650,6 +1830,9 @@ export default function POSModule({
               isAnyModalOpen={isAnyModalOpen}
               onReturnFocusToCart={focusCartPanel}
               onBarcodeScanned={handleBarcodeScanned}
+              pendingMultiplier={pendingMultiplier}
+              onSetPendingMultiplier={setPendingMultiplierSafe}
+              onConsumePendingMultiplier={consumePendingMultiplier}
             />
           </div>
         </div>
@@ -1990,6 +2173,18 @@ export default function POSModule({
       <CustomerDisplayPairModal
         isOpen={isDisplayPairModalOpen}
         onClose={() => setIsDisplayPairModalOpen(false)}
+      />
+      <PriceCheckModal
+        isOpen={isPriceCheckOpen}
+        onClose={() => setIsPriceCheckOpen(false)}
+        products={products}
+        onAddToCart={p =>
+          stableOnProductSelect(
+            p,
+            1,
+            Boolean(p.unitType === 'kilo' || p.unitType === 'kg' || p.unitType === 'weight')
+          )
+        }
       />
       <ReturnsScreen
         isOpen={isReturnsModalOpen}

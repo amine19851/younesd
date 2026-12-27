@@ -224,15 +224,18 @@ export function buildMergedHeldCart(
   targetReturnMode: boolean
 ): CartItem[] {
   const merged = [...activeCart];
+  const resumedHasNegative = resumedItems.some(item => item.qty < 0);
   for (const rawItem of resumedItems) {
     const absQty = Math.abs(rawItem.qty);
+    const normalizedQty = resumedHasNegative ? rawItem.qty : targetReturnMode ? -absQty : absQty;
     const normalizedItem: CartItem = {
       ...rawItem,
-      qty: targetReturnMode ? -absQty : absQty,
+      qty: normalizedQty,
     };
     const existingIdx = merged.findIndex(
       existing =>
         existing.id === normalizedItem.id &&
+        existing.qty < 0 === normalizedItem.qty < 0 &&
         Boolean(existing.isWholesale) === Boolean(normalizedItem.isWholesale) &&
         Boolean(existing.isSemiWholesale) === Boolean(normalizedItem.isSemiWholesale) &&
         (existing.packBarcode || '') === (normalizedItem.packBarcode || '') &&

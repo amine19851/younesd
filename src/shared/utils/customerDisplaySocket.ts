@@ -16,12 +16,22 @@ export type CustomerDisplayExchangeSummary = {
   netDiff: number;
 };
 
+export type CustomerDisplayCompletedSale = {
+  invoiceNumber: string;
+  totalDzd: number;
+  paidDzd: number;
+  changeDueDzd: number;
+  documentType: 'sale' | 'return' | 'exchange';
+  timestamp: number;
+};
+
 export type CustomerDisplayPayload = {
   cart: DisplayCartItem[];
   total: number;
   isReturnMode: boolean;
   isExchangeCart?: boolean;
   exchangeSummary?: CustomerDisplayExchangeSummary | null;
+  lastCompletedSale?: CustomerDisplayCompletedSale | null;
   discount: number;
   updatedAt?: number;
   terminalId?: string;

@@ -569,7 +569,7 @@ export const CheckoutModal = ({
         return;
       }
 
-      // If user is typing in customer search input, Enter selects first matched customer
+      // If user is typing in customer search input, Enter selects first matched customer (F4 still confirms)
       if (
         e.target instanceof HTMLInputElement &&
         e.target.getAttribute('data-field') === 'customer-search'
@@ -582,8 +582,11 @@ export const CheckoutModal = ({
             keyStateRef.current.setSelectedCustomerId?.(first.id);
             setCustomerSearchQuery('');
           }
+          return;
         }
-        return;
+        if (e.key !== 'F4') {
+          return;
+        }
       }
 
       // Do not hijack Enter when focused on a secondary button (preset, payment method, close, etc.)
@@ -1095,6 +1098,7 @@ export const CheckoutModal = ({
                     {total > 0 && (
                       <button
                         type="button"
+                        onMouseDown={e => e.preventDefault()}
                         onClick={() => setCashReceived(mathResult.effectiveTotal)}
                         className="w-full py-2 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 font-extrabold text-xs border border-emerald-200 dark:border-emerald-800/60 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
                       >
@@ -1114,6 +1118,7 @@ export const CheckoutModal = ({
                             <button
                               key={val}
                               type="button"
+                              onMouseDown={e => e.preventDefault()}
                               onClick={() => setCashReceived(val)}
                               className={`py-1.5 px-1 rounded-lg font-sans tabular-nums border transition-all active:scale-95 flex flex-col items-center justify-center ${
                                 cash === val
@@ -1146,6 +1151,7 @@ export const CheckoutModal = ({
                   {(selectedCustomer?.debt || 0) > 0 && (
                     <button
                       type="button"
+                      onMouseDown={e => e.preventDefault()}
                       onClick={() =>
                         setCashReceived(
                           total > 0
@@ -1535,6 +1541,9 @@ export const CheckoutModal = ({
 
                 {/* Giant Confirm Button */}
                 <button
+                  type="button"
+                  data-testid="confirm-checkout-btn"
+                  data-action="confirm-checkout"
                   disabled={isConfirmDisabled || isSubmitting || confirming}
                   onClick={handleConfirm}
                   className={`w-full py-3.5 sm:py-4 rounded-xl font-black text-base sm:text-lg flex items-center justify-center gap-3 transition-all duration-200 shadow-xl relative overflow-hidden group
