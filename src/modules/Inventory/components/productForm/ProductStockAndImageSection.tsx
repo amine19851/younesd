@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Loader2, Trash2, Upload, X } from 'lucide-react';
+import { Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
 import { formatBytesArabic, getBase64SizeInBytes } from '../../../../utils/imageCompression';
+import { getAssetUrl, ProductsAPI } from '../../../../api/client';
+import { notify } from '../../../../shared/notify';
 import { FieldLabel, type ProductFormData } from './ProductFormPrimitives';
 
 interface ProductStockAndImageSectionProps {
@@ -40,6 +42,32 @@ export function ProductStockAndImageSection({
   onImageFileChange,
   onClearImage,
 }: ProductStockAndImageSectionProps) {
+  const [isSmartFetchingImage, setIsSmartFetchingImage] = useState(false);
+
+  const handleSmartFetchImage = async () => {
+    const query = (formData.name || '').trim();
+    const barcode = (formData.barcode || '').trim();
+    if (!query && !barcode) {
+      notify.warning('أدخل اسم المنتج أو الباركود أولاً لجلب الصورة تلقائياً');
+      return;
+    }
+    setIsSmartFetchingImage(true);
+    try {
+      const res = await ProductsAPI.fetchTempImage(query || barcode, barcode || undefined);
+      const resolvedUrl = res?.imageUrl || res?.url || '';
+      if (resolvedUrl) {
+        setFormData(prev => ({ ...prev, imageUrl: resolvedUrl }));
+        notify.success('تم جلب صورة المنتج وضغطها بصيغة WebP بنجاح');
+      } else {
+        notify.warning('لم يتم العثور على صورة مناسبة لهذا المنتج');
+      }
+    } catch {
+      notify.warning('تعذر جلب صورة للمنتج حالياً — تحقق من الاتصال أو جرّب الرفع اليدوي');
+    } finally {
+      setIsSmartFetchingImage(false);
+    }
+  };
+
   return (
     <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
       <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
@@ -206,7 +234,7 @@ export function ProductStockAndImageSection({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isCompressingImage}
+              disabled={isCompressingImage || isSmartFetchingImage}
               className="px-3 py-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0 disabled:opacity-50"
               title="رفع صورة من الجهاز"
               aria-label="رفع صورة من الجهاز"
@@ -223,12 +251,37 @@ export function ProductStockAndImageSection({
                 </>
               )}
             </button>
+            <button
+              type="button"
+              data-testid="smart-fetch-product-image-btn"
+              onClick={() => void handleSmartFetchImage()}
+              disabled={isCompressingImage || isSmartFetchingImage}
+              className="px-3 py-2.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 rounded-xl hover:bg-emerald-100 dark:hover:bg-emerald-900/70 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0 disabled:opacity-50"
+              title="جلب صورة ذكية بالباركود أو الاسم"
+              aria-label="جلب صورة ذكية بالباركود"
+            >
+              {isSmartFetchingImage ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جاري الجلب...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>جلب ذكي</span>
+                </>
+              )}
+            </button>
           </div>
 
           {formData.imageUrl && (
             <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
               <img
-                src={formData.imageUrl}
+                src={
+                  formData.imageUrl.startsWith('data:')
+                    ? formData.imageUrl
+                    : getAssetUrl(formData.imageUrl)
+                }
                 alt="معاينة صورة المنتج"
                 className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
                 onError={e => {

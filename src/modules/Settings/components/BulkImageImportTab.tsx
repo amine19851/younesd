@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Image as ImageIcon,
   RefreshCw,
   Search,
+  Sparkles,
+  StopCircle,
   Trash2,
   UploadCloud,
   XCircle,
@@ -171,6 +173,109 @@ export default function BulkImageImportTab() {
     unmatched: number;
     errors: string[];
   } | null>(null);
+  const [autoFetchState, setAutoFetchState] = useState<{
+    running: boolean;
+    current: number;
+    total: number;
+    succeeded: number;
+    failed: number;
+    cancelled: boolean;
+    lastProductName?: string;
+  } | null>(null);
+  const [isStartingAutoFetch, setIsStartingAutoFetch] = useState(false);
+
+  const missingImagesCount = useMemo(
+    () => activeProducts.filter(p => !p.imageUrl || !String(p.imageUrl).trim()).length,
+    [activeProducts]
+  );
+
+  useEffect(() => {
+    if (!autoFetchState?.running) return;
+    if (typeof ProductsAPI.getBulkAutoFetchStatus !== 'function') return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const st = await ProductsAPI.getBulkAutoFetchStatus();
+        if (!active || !st) return;
+        setAutoFetchState({
+          running: Boolean(st.running),
+          current: st.current || 0,
+          total: st.total || 0,
+          succeeded: st.succeeded || 0,
+          failed: st.failed || 0,
+          cancelled: Boolean(st.cancelled),
+          lastProductName: st.lastProductName,
+        });
+        if (!st.running) {
+          if ((st.succeeded || 0) > 0) {
+            toast.success(`اكتمل الجلب الذكي: تم تحديث ${st.succeeded} صورة منتج بنجاح`);
+            try {
+              const prodRes = await ProductsAPI.getAll();
+              if (Array.isArray(prodRes)) {
+                const { reconcileProducts } = await import('../../../db/reconcile');
+                const { parseProduct } = await import('../../../shared/utils/parseProduct');
+                const reconciled = await reconcileProducts(prodRes);
+                if (reconciled.success) {
+                  await useStore
+                    .getState()
+                    .setProducts(reconciled.items ?? prodRes.map(parseProduct), {
+                      persist: false,
+                    });
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      } catch {
+        /* ignore polling hiccup */
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [autoFetchState?.running]);
+
+  const handleStartSmartAutoFetch = async () => {
+    if (isStartingAutoFetch || autoFetchState?.running) return;
+    if (typeof ProductsAPI.startBulkAutoFetchImages !== 'function') return;
+    setIsStartingAutoFetch(true);
+    try {
+      const res = await ProductsAPI.startBulkAutoFetchImages();
+      if (res?.success && (res.total ?? 0) > 0) {
+        setAutoFetchState({
+          running: true,
+          current: 0,
+          total: res.total || missingImagesCount,
+          succeeded: 0,
+          failed: 0,
+          cancelled: false,
+        });
+        toast.success(`بدء الجلب الذكي لصور ${res.total} منتج بالباركود في الخلفية`);
+      } else if (res?.success && (res.total ?? 0) === 0) {
+        toast.success('جميع منتجات الكتالوج لديها صور بالفعل');
+      } else {
+        toast.error(res?.message || 'عملية الجلب الذكي قيد التشغيل بالفعل');
+      }
+    } catch {
+      toast.error('تعذر بدء الجلب التلقائي للصور');
+    } finally {
+      setIsStartingAutoFetch(false);
+    }
+  };
+
+  const handleCancelSmartAutoFetch = async () => {
+    if (typeof ProductsAPI.cancelBulkAutoFetchImages !== 'function') return;
+    try {
+      await ProductsAPI.cancelBulkAutoFetchImages();
+      toast('جاري إيقاف عملية الجلب الذكي...');
+    } catch {
+      /* ignore */
+    }
+  };
 
   const handleSelectFiles = (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -355,6 +460,87 @@ export default function BulkImageImportTab() {
 
   return (
     <div className="space-y-5" data-testid="bulk-image-import-tab" dir="rtl">
+      <div
+        data-testid="smart-barcode-autofetch-card"
+        className="p-4 rounded-2xl bg-gradient-to-l from-emerald-50 to-teal-50/60 dark:from-emerald-950/40 dark:to-slate-900 border border-emerald-200 dark:border-emerald-800/70 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-emerald-950 dark:text-emerald-100">
+                الجلب التلقائي الذكي لصور المنتجات بالباركود (OpenFoodFacts + بحث ذكي)
+              </h3>
+              <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80 mt-0.5">
+                منتجات بدون صورة حالياً:{' '}
+                <strong className="font-sans tabular-nums">{missingImagesCount}</strong> منتج — يتم
+                الجلب بالباركود أولاً ثم تحويل كل صورة محلياً إلى WebP خفيف.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {autoFetchState?.running ? (
+              <button
+                type="button"
+                data-testid="cancel-smart-autofetch-btn"
+                onClick={() => void handleCancelSmartAutoFetch()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+              >
+                <StopCircle className="w-4 h-4" />
+                <span>إيقاف الجلب</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="start-smart-autofetch-btn"
+                disabled={isStartingAutoFetch || missingImagesCount === 0}
+                onClick={() => void handleStartSmartAutoFetch()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                {isStartingAutoFetch ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>جلب صور الكتالوج تلقائياً ({missingImagesCount})</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {autoFetchState && autoFetchState.total > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+              <span>
+                {autoFetchState.running
+                  ? `جاري الجلب: ${autoFetchState.lastProductName || '...'}`
+                  : autoFetchState.cancelled
+                    ? 'تم إيقاف الجلب بطلبك'
+                    : 'اكتملت عملية الجلب الذكي'}
+              </span>
+              <span className="font-sans tabular-nums">
+                {autoFetchState.current} / {autoFetchState.total} (نجح: {autoFetchState.succeeded} ·
+                تعذر: {autoFetchState.failed})
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-emerald-200/70 dark:bg-emerald-950 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((autoFetchState.current / Math.max(1, autoFetchState.total)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed flex items-start gap-2.5">
         <ImageIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
         <div>

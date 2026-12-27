@@ -117,6 +117,7 @@ export function ProductList({
   }, [scannerEnabled]);
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
+  const [failedImages, setFailedImages] = useState<Record<string, string>>({});
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
 
   React.useEffect(() => {
@@ -785,10 +786,18 @@ export function ProductList({
                     >
                       <td className="p-4">
                         <div className="flex items-center gap-3">
-                          {p.imageUrl ? (
+                          {p.imageUrl && failedImages[String(p.id)] !== p.imageUrl ? (
                             <img
                               src={getAssetUrl(p.imageUrl)}
                               alt={p.name}
+                              loading="lazy"
+                              decoding="async"
+                              onError={() =>
+                                setFailedImages(prev => ({
+                                  ...prev,
+                                  [String(p.id)]: p.imageUrl || '',
+                                }))
+                              }
                               className="w-10 h-10 rounded-lg object-contain p-0.5 bg-white dark:bg-slate-800 shadow-sm border border-slate-200 dark:border-slate-700"
                             />
                           ) : (
@@ -1000,10 +1009,18 @@ export function ProductList({
                         className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 hover:shadow-xl transition-all hover:-translate-y-1 group"
                       >
                         <div className="aspect-square rounded-xl bg-white dark:bg-slate-900 mb-4 overflow-hidden relative border border-slate-100 dark:border-slate-700">
-                          {p.imageUrl ? (
+                          {p.imageUrl && failedImages[String(p.id)] !== p.imageUrl ? (
                             <img
                               src={getAssetUrl(p.imageUrl)}
                               alt={p.name}
+                              loading="lazy"
+                              decoding="async"
+                              onError={() =>
+                                setFailedImages(prev => ({
+                                  ...prev,
+                                  [String(p.id)]: p.imageUrl || '',
+                                }))
+                              }
                               className="w-full h-full object-contain p-2"
                             />
                           ) : (
