@@ -264,6 +264,27 @@ describe('Wave 4: Smart Product Images (WebP/Barcode) & OCR Capacity/Pack Guards
       const statusBody = await statusRes.json();
       expect(statusRes.status).toBe(200);
       expect(statusBody.running).toBe(false);
+
+      // Exercise bulk-auto-fetch barcode-first + cancel endpoint
+      db.prepare(
+        `INSERT INTO products (name, barcode, buyPrice, sellPrice, shopStock, warehouseStock, imageUrl)
+         VALUES ('منتج باركود للجلب', '6139990005555', 100, 150, 0, 0, '')`
+      ).run();
+      const bulkRes = await fetch(`${baseUrl}/api/products/bulk-auto-fetch-images`, {
+        method: 'POST',
+      });
+      expect(bulkRes.status).toBe(200);
+      await new Promise(r => setTimeout(r, 150));
+      const updated = db
+        .prepare("SELECT imageUrl FROM products WHERE barcode = '6139990005555'")
+        .get();
+      expect(updated.imageUrl).toMatch(/^\/uploads\/product-.*\.webp$/);
+      createdUploadFiles.push(path.join(uploadsDir, path.basename(updated.imageUrl)));
+
+      const cancelRes = await fetch(`${baseUrl}/api/products/bulk-auto-fetch-images/cancel`, {
+        method: 'POST',
+      });
+      expect(cancelRes.status).toBe(200);
     } finally {
       await new Promise(resolve => srv.close(resolve));
     }
