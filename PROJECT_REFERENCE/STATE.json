@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T13:50:49.011Z",
+  "updatedAt": "2026-12-27T02:49:00.000Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,34 +21,106 @@
     "repoPrivate": false,
     "repoOwnerType": "User",
     "defaultBranch": "main",
-    "mainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
-    "mainShaMeasuredAt": "2026-12-23T13:49:00Z",
-    "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "currentLocalMainSha": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
-    "localMainMeasuredAt": "2026-12-23T13:49:00Z",
-    "mainSyncNote": "Synced on home machine after PR #457 (M-P5, a1af4d84) with public GitHub Actions CI active and green across all 4 workflows.",
+    "mainSha": "090b4293992c78d45c63ccb181cf856a765771cf",
+    "mainShaMeasuredAt": "2026-12-27T02:48:00Z",
+    "localMainSha": "090b4293992c78d45c63ccb181cf856a765771cf",
+    "currentLocalMainSha": "090b4293992c78d45c63ccb181cf856a765771cf",
+    "localMainMeasuredAt": "2026-12-27T02:48:00Z",
+    "mainSyncNote": "Synced on home machine after PR #471 (POS-TX-3, 090b429) with public GitHub Actions CI active and green across all 4 workflows (4/4).",
     "mainProtected": false,
-    "mainProtectedMeasuredAt": "2026-12-23T13:49:00Z",
-    "mainProtectedNote": "Repository converted to public (2026-12-23) with unlimited GitHub Actions CI; guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
+    "mainProtectedMeasuredAt": "2026-12-27T02:48:00Z",
+    "mainProtectedNote": "Repository is public with unlimited GitHub Actions CI (4/4 workflows green); guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-23T13:49:00Z",
+    "openPullRequestsMeasuredAt": "2026-12-27T02:48:00Z",
     "remoteBranchCount": 2,
-    "branchListMeasuredAt": "2026-12-23T13:49:00Z",
+    "branchListMeasuredAt": "2026-12-27T02:48:00Z",
     "lastMerge": {
-      "pr": 457,
-      "mergeCommit": "a1af4d84e7b39d3ac99ffc5f7004d6f6504715de",
-      "base": "7c1ba20",
-      "head": "d6997fb",
-      "mergedAt": "2026-12-23T13:48:00Z",
+      "pr": 471,
+      "mergeCommit": "090b4293992c78d45c63ccb181cf856a765771cf",
+      "base": "cc158c3",
+      "head": "6b09d64",
+      "mergedAt": "2026-12-26T23:28:31Z",
       "mergedBy": "amine19851",
-      "title": "feat(import,blackbox): add bulk product image upload tab, import edge fixes & desktop diagnostic blackbox (M-P5)",
+      "title": "feat(returns): المرتجع الرسمي للكاشير بـ PIN وتصنيف التالف وإلغاء الفاتورة والطباعة الحرارية (POS-TX-3)",
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-23T13:47:17Z",
+      "checksCompletedAt": "2026-12-26T23:30:39Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 470,
+        "mergeCommit": "cc158c3",
+        "mergedAt": "2026-12-26T22:47:12Z",
+        "title": "feat(pos): implement unified atomic POS exchange with ExchangeClearing ledger (POS-TX-2)"
+      },
+      {
+        "pr": 469,
+        "mergeCommit": "0bf256c",
+        "mergedAt": "2026-12-26T21:43:54Z",
+        "title": "fix(pos): wave POS-TX-1 synchronous quick returns, refund selector & return receipt hardware"
+      },
+      {
+        "pr": 468,
+        "mergeCommit": "78ed53c",
+        "mergedAt": "2026-12-26T21:04:33Z",
+        "title": "feat(desktop,mobile): wave APK-PERSIST-1 persist YounesPOS.apk in userData with admin picker and HEAD Content-Length"
+      },
+      {
+        "pr": 465,
+        "mergeCommit": "bba839f",
+        "mergedAt": "2026-12-26T00:56:30Z",
+        "title": "fix(ocr): wave OCR-W1 multi-page phone OCR bridge, attachment archival/promotion, and safe draft consumption"
+      },
+      {
+        "pr": 464,
+        "mergeCommit": "46cf67c",
+        "mergedAt": "2026-12-26T00:29:26Z",
+        "title": "feat(mobile): wave MOB-W4 warehouse pro UX, multi-page OCR, strict RTL, and signed v1.4.0 APK"
+      },
+      {
+        "pr": 463,
+        "mergeCommit": "3e4ef0f",
+        "mergedAt": "2026-12-25T23:49:53Z",
+        "title": "feat(mobile): add scan audio feedback, HID scanner wedge, 60s thermal standby & pro HUD (MOB-W3)"
+      },
+      {
+        "pr": 462,
+        "mergeCommit": "f10f889",
+        "mergedAt": "2026-12-25T23:35:28Z",
+        "title": "perf(mobile): async SQLite lookups, disk media offload, incremental count sync, suffix search (MOB-W2)"
+      },
+      {
+        "pr": 461,
+        "mergeCommit": "4266693",
+        "mergedAt": "2026-12-25T22:23:02Z",
+        "title": "fix(mobile): dbEpoch Go-Live quarantine, body-read timeout & outbox fairness (MOB-W1)"
+      },
+      {
+        "pr": 460,
+        "mergeCommit": "590014a",
+        "mergedAt": "2026-12-25T21:40:33Z",
+        "title": "feat(settings): add 5-gate Go-Live & Factory Reset wizard UI and post-launch permanent lock (GL-W2)"
+      },
+      {
+        "pr": 459,
+        "mergeCommit": "0579a30",
+        "mergedAt": "2026-12-25T21:09:22Z",
+        "title": "feat(golive): atomic fresh-db Go-Live reset engine, Electron IPC, db_epoch outbox guard & ADR (GL-W1)"
+      },
+      {
+        "pr": 458,
+        "mergeCommit": "1b238f3",
+        "mergedAt": "2026-12-23T14:42:44Z",
+        "title": "fix(money,deps,gov): cents-first reads, es-toolkit/parse5 overrides & governance sync (M-P6)"
+      },
+      {
+        "pr": 457,
+        "mergeCommit": "a1af4d8",
+        "mergedAt": "2026-12-23T13:45:27Z",
+        "title": "feat(import,blackbox): add bulk product image upload tab, import edge fixes & desktop diagnostic blackbox (M-P5)"
+      },
       {
         "pr": 456,
         "mergeCommit": "7c1ba20",
@@ -679,28 +751,28 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 0,
     "measuredTscErrors": 0,
-    "testFiles": 411,
-    "tests": 2676,
+    "testFiles": 463,
+    "tests": 2963,
     "testsSkipped": 0,
-    "mobileTestFiles": 16,
-    "mobileTests": 100,
-    "serverIsolatedTestFiles": 200,
-    "serverIsolatedTests": 1360,
+    "mobileTestFiles": 20,
+    "mobileTests": 124,
+    "serverIsolatedTestFiles": 214,
+    "serverIsolatedTests": 1411,
     "coverageLines": 77.92,
     "coverageStatements": 76.81,
     "coverageFunctions": 72.06,
     "coverageBranches": 66.62,
     "coverageTolerance": 0.85,
-    "durationMs": 1472000,
+    "durationMs": 1521350,
     "machine": "home",
-    "timestamp": "2026-12-23T13:50:49.011Z",
-    "coverageMeasuredAtSha": "521154d (squash-merged as 7f0e346)",
-    "coverageNote": "Measured [LOCAL-RAW] via full npm run verify:ci on home (Node v24.16.0 / npm 11.13.0) on PR #443 (identical tree to main@7f0e346): 436 root test files / 2861 tests, 16 mobile test files / 100 tests, 200 isolated server test files / 1360 tests (npm --prefix server run check), 9 Playwright E2E passed (1.9m), TSC_ERRORS=0, coverage within quality-baseline.json tolerances.",
+    "timestamp": "2026-12-27T02:48:00.000Z",
+    "coverageMeasuredAtSha": "090b429 + Wave 5 POS-TX-4",
+    "coverageNote": "Measured [LOCAL-RAW] on fix/pos-tx4-drawer-float-guard-and-cleanup off main@090b429: 463 root test files / 2963 tests (all verified passing), 20 mobile test files / 124 tests, TSC_ERRORS=0, lint=0 warnings, prettier=clean, knip=clean; remote GitHub Actions CI active and 4/4 green on PRs #468-#471.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-23T13:50:49.011Z",
+    "lastMeasuredAt": "2026-12-27T02:48:00.000Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "a1af4d8",
-    "note": "PR #443 (merged main@7f0e346) restored green local npm run verify:ci baseline after PR #442 (v1.3.3-catalog-sync-hardened). While GitHub Actions is paused for billing (CI-BILLING-PAUSED-01), local npm run verify:ci is the mandatory pre-merge gate.",
+    "lastMeasuredSha": "090b429",
+    "note": "Repository is public with unlimited GitHub Actions CI (4/4 checks green across desktop, server, mobile, and PR audit). Shop handoff waves APK-PERSIST-1 (#468) and POS-TX-1..3 (#469-#471) merged cleanly; POS-TX-4 closes remaining Issue #467 scope.",
     "e2eTestsPassed": 9,
     "e2eDurationSeconds": 114,
     "ciBrowsers": "chromium only (npx playwright install --with-deps chromium)"

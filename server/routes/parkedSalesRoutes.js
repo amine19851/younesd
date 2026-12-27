@@ -5,6 +5,9 @@ const { sendInternalError } = require('../utils/sendInternalError');
 /**
  * Factory for parked sales routes (/parked-sales), separated from posRoutes.js
  * to keep core checkout and returns focused.
+ *
+ * Retained intentionally for backward compatibility with legacy clients and
+ * regression coverage (`server/__tests__/wave4AuditPerfFixes.test.js`).
  */
 function createParkedSalesRouter({
   db,

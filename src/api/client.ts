@@ -1364,6 +1364,15 @@ export const SuppliersAPI = {
       retries: 0,
       ...options,
     }),
+  pay: (id: string | number, body: Record<string, unknown>) =>
+    apiFetch<{ success?: boolean; docId?: string; supplier?: unknown }>(
+      `/api/suppliers/${encodeURIComponent(String(id))}/payment`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+        retries: 0,
+      }
+    ),
 };
 
 export const TreasuryAPI = {

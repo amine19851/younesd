@@ -283,8 +283,9 @@ export interface ReceiptPayments {
 }
 
 export interface ReceiptData {
-  documentType?: 'sale' | 'return' | 'exchange';
+  documentType?: 'sale' | 'return' | 'exchange' | 'voucher_in' | 'voucher_out' | 'debt_payment';
   refundMethod?: 'cash' | 'credit' | 'bank' | 'exchange';
+  voucherReason?: string;
   invoiceNumber: string;
   date?: string | Date;
   cashierName?: string;
@@ -383,6 +384,27 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
       .line("وصل استبدال مبيعات / BON D'ECHANGE")
       .bold(false)
       .separator('-', cols);
+  } else if (receipt.documentType === 'voucher_out') {
+    builder
+      .align('center')
+      .bold(true)
+      .line('سند صرف نقدي / BON DE SORTIE CAISSE')
+      .bold(false)
+      .separator('-', cols);
+  } else if (receipt.documentType === 'voucher_in') {
+    builder
+      .align('center')
+      .bold(true)
+      .line("سند قبض نقدي / BON D'ENTREE CAISSE")
+      .bold(false)
+      .separator('-', cols);
+  } else if (receipt.documentType === 'debt_payment') {
+    builder
+      .align('center')
+      .bold(true)
+      .line('وصل تسديد دين زبون / RECU DE REGLEMENT')
+      .bold(false)
+      .separator('-', cols);
   }
 
   // 5. Invoice Metadata
@@ -392,7 +414,13 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
       ? 'Bon Retour / وصل إرجاع:'
       : receipt.documentType === 'exchange'
         ? 'Echange / استبدال:'
-        : 'Facture / فاتورة:';
+        : receipt.documentType === 'voucher_out'
+          ? 'Bon Sortie / سند صرف:'
+          : receipt.documentType === 'voucher_in'
+            ? 'Bon Entree / سند قبض:'
+            : receipt.documentType === 'debt_payment'
+              ? 'Reglement / تسديد دين:'
+              : 'Facture / فاتورة:';
   builder.keyValue(docLabel, receipt.invoiceNumber, cols);
 
   const saleDate = receipt.date ? new Date(receipt.date) : new Date();
@@ -413,6 +441,10 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
     if (receipt.customerPhone) {
       builder.keyValue('Tel Client:', receipt.customerPhone, cols);
     }
+  }
+
+  if (receipt.voucherReason) {
+    builder.keyValue('Motif / البيان:', receipt.voucherReason, cols);
   }
 
   builder.separator('-', cols);
@@ -502,7 +534,13 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
       ? 'TOTAL RETOUR / إجمالي المرتجع:'
       : receipt.documentType === 'exchange'
         ? 'SOLDE NET / الصافي:'
-        : 'NET A PAYER / المجموع:';
+        : receipt.documentType === 'voucher_out'
+          ? 'MONTANT SORTIE / مبلغ الصرف:'
+          : receipt.documentType === 'voucher_in'
+            ? 'MONTANT ENTREE / مبلغ القبض:'
+            : receipt.documentType === 'debt_payment'
+              ? 'MONTANT VERSE / المبلغ المسدّد:'
+              : 'NET A PAYER / المجموع:';
   builder
     .bold(true)
     .size('double-height')

@@ -471,6 +471,11 @@ router.post(
           payload.projectedDebt = err.projectedDebt;
         } else if (err.code === 'CUSTOMER_BLACKLISTED') {
           payload.success = false;
+        } else if (err.code === 'INSUFFICIENT_CASH_FLOAT') {
+          payload.success = false;
+          if (err.details && typeof err.details === 'object') {
+            Object.assign(payload, err.details);
+          }
         }
         res.status(err.statusCode || 400).json(payload);
       } else {

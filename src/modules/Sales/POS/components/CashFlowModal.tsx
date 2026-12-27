@@ -127,8 +127,12 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
         .then(() => {
           onClose();
         })
-        .catch(() => {
-          setError('حدث خطأ أثناء تسجيل حركة الصندوق');
+        .catch((err: unknown) => {
+          const msg =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : 'حدث خطأ أثناء تسجيل حركة الصندوق';
+          setError(msg);
           posSounds.playError();
         })
         .finally(() => {
