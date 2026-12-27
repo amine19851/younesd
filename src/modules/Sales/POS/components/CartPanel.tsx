@@ -414,6 +414,9 @@ interface CartPanelProps {
   cartPanelRef?: React.RefObject<HTMLDivElement | null>;
   hideTotalStrip?: boolean;
   enterCheckoutMode?: 'two_step' | 'instant';
+  qtyEditTriggerSignal?: number;
+  autoPriceEditItemId?: string | null;
+  onClearAutoPriceEdit?: () => void;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = React.memo(
@@ -459,6 +462,9 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     cartPanelRef,
     hideTotalStrip = false,
     enterCheckoutMode = 'instant',
+    qtyEditTriggerSignal = 0,
+    autoPriceEditItemId = null,
+    onClearAutoPriceEdit,
   }) => {
     const oversoldByProductId = React.useMemo(() => {
       const map = new Map<string, CartOversoldItem>();
@@ -474,6 +480,26 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
     const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
     const [isCartFocused, setIsCartFocused] = useState(false);
+
+    // Open quantity numpad for active cart item when triggered via '*' key or scale tile add
+    useEffect(() => {
+      if (!qtyEditTriggerSignal || cart.length === 0) return;
+      const target = cart.find(i => i.cartItemId === activeCartItemId) ?? cart[0] ?? null;
+      if (target) {
+        setQtyEditItem(target);
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [qtyEditTriggerSignal]);
+
+    // Auto-open price numpad for 999999999 Divers items added with 0 price
+    useEffect(() => {
+      if (!autoPriceEditItemId) return;
+      const target = cart.find(i => i.cartItemId === autoPriceEditItemId) ?? null;
+      if (target) {
+        setPriceEditItem(target);
+        onClearAutoPriceEdit?.();
+      }
+    }, [autoPriceEditItemId, cart, onClearAutoPriceEdit]);
     const anyCartSubModalOpen = Boolean(discountNumpadOpen || qtyEditItem || priceEditItem);
     const prevCartSubModalOpenRef = useRef(anyCartSubModalOpen);
 
@@ -1338,10 +1364,23 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             initialValue={
               qtyEditItem.isScale ? Math.abs(qtyEditItem.qty) : Math.abs(toInt(qtyEditItem.qty))
             }
+            presets={qtyEditItem.isScale ? [0.25, 0.5, 1, 1.5, 2] : [2, 3, 5, 6, 10, 12]}
+            presetUnit={qtyEditItem.isScale ? 'كغ' : ''}
+            secondaryMode={
+              qtyEditItem.isScale && (qtyEditItem.price || qtyEditItem.sellPrice || 0) > 0
+                ? {
+                    label: 'بالمبلغ (دج)',
+                    primaryLabel: 'الوزن (كغ)',
+                    unitLabel: 'دج',
+                    unitPrice: qtyEditItem.price || qtyEditItem.sellPrice,
+                    presets: [100, 200, 300, 500, 1000],
+                  }
+                : undefined
+            }
             onConfirm={(val: number) => {
               const finalVal = qtyEditItem.isScale ? Math.round(val * 1000) / 1000 : toInt(val);
               if (finalVal > 0) {
-                const sign = qtyEditItem.qty < 0 || isReturnMode ? -1 : 1;
+                const sign = qtyEditItem.qty < 0 ? -1 : 1;
                 updateQty(qtyEditItem.cartItemId, sign * finalVal);
               } else {
                 removeFromCart(qtyEditItem.cartItemId);
@@ -1361,11 +1400,12 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
               const enteredCents = Math.round(val * 100);
               const buyCents = Math.round((priceEditItem.buyPrice ?? 0) * 100);
               if (buyCents > 0 && enteredCents < buyCents) {
+                posSounds.playError();
                 notify.warning(
                   `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
                 );
                 setPriceEditItem(null);
-                return;
+                return false;
               }
               const priceDinar = Math.round(val * 100) / 100;
               updatePrice(priceEditItem.cartItemId, priceDinar);

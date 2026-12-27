@@ -33,6 +33,11 @@ import {
   type NegativeStockPolicyConfig,
 } from '../utils/stockAvailability';
 
+const isScaleProductFlag = (product: Product): boolean =>
+  Boolean(
+    product.unitType === 'kilo' || product.unitType === 'kg' || product.unitType === 'weight'
+  );
+
 // 1. مكون البطاقة المعزول (يمنع التشنج)
 const getAvatarColor = (name: string) => {
   const colors = [
@@ -138,14 +143,14 @@ const MemoizedProductCard = React.memo(
         tabIndex={0}
         aria-label={`${product.name} - ${formatDZD(product.sellPrice || product.price)}`}
         onClick={() => {
-          if (!isDisabled) onAdd(product, 1, false);
+          if (!isDisabled) onAdd(product, 1, isScaleProductFlag(product));
           else posSounds.playError();
         }}
         onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             e.stopPropagation();
-            if (!isDisabled) onAdd(product, 1, false);
+            if (!isDisabled) onAdd(product, 1, isScaleProductFlag(product));
             else posSounds.playError();
           }
         }}
@@ -320,6 +325,9 @@ export interface ProductGridProps {
   isAnyModalOpen?: boolean;
   onReturnFocusToCart?: () => void;
   onBarcodeScanned?: () => void;
+  pendingMultiplier?: number;
+  onSetPendingMultiplier?: (qty: number) => void;
+  onConsumePendingMultiplier?: () => number;
 }
 
 export type ProductSortOption = 'default' | 'name-asc' | 'price-asc' | 'price-desc' | 'stock-desc';
@@ -336,6 +344,9 @@ export const ProductGrid = React.memo(
     isAnyModalOpen = false,
     onReturnFocusToCart,
     onBarcodeScanned,
+    pendingMultiplier = 1,
+    onSetPendingMultiplier,
+    onConsumePendingMultiplier,
   }: ProductGridProps) => {
     const storeSettings = useStore((state: AppState) => state.settings);
     const negativeStockPolicy = useMemo(
@@ -408,7 +419,10 @@ export const ProductGrid = React.memo(
       return undefined;
     };
 
-    const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
+    const selectResolvedProduct = (
+      result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>,
+      explicitMultiplier?: number
+    ) => {
       const customPrice =
         result.customPrice ?? resolveScaleCustomPrice(result.totalPrice, result.qty);
       const options: CartAddOptions | undefined =
@@ -420,21 +434,29 @@ export const ProductGrid = React.memo(
               packBarcode: result.packBarcode,
             }
           : undefined;
+      const consumedMul =
+        explicitMultiplier !== undefined
+          ? explicitMultiplier
+          : onConsumePendingMultiplier
+            ? onConsumePendingMultiplier()
+            : 1;
+      const finalQty = !result.isScale && consumedMul > 1 ? result.qty * consumedMul : result.qty;
       if (options) {
-        onProductSelect(result.product, result.qty, result.isScale, customPrice, options);
+        onProductSelect(result.product, finalQty, result.isScale, customPrice, options);
       } else if (customPrice !== undefined) {
-        onProductSelect(result.product, result.qty, result.isScale, customPrice);
+        onProductSelect(result.product, finalQty, result.isScale, customPrice);
       } else {
-        onProductSelect(result.product, result.qty, result.isScale);
+        onProductSelect(result.product, finalQty, result.isScale);
       }
     };
 
     const handleTileAdd = React.useCallback(
       (product: Product, qty: number, isScale: boolean) => {
-        onProductSelect(product, qty, isScale);
+        const mul = !isScale && onConsumePendingMultiplier ? onConsumePendingMultiplier() : 1;
+        onProductSelect(product, qty * mul, isScale);
         onReturnFocusToCart?.();
       },
-      [onProductSelect, onReturnFocusToCart]
+      [onProductSelect, onReturnFocusToCart, onConsumePendingMultiplier]
     );
 
     const handleCameraScan = (scannedCode: string) => {
@@ -639,6 +661,18 @@ export const ProductGrid = React.memo(
 
       const trimmed = val.trim();
 
+      // Supermarket multiplier latch: typing "6*" latches x6 for the next scanned/selected product
+      const latchMatch = trimmed.match(/^([1-9]\d{0,2})\*$/);
+      if (latchMatch && onSetPendingMultiplier) {
+        const parsedMul = Math.min(999, Math.max(1, parseInt(latchMatch[1]!, 10)));
+        onSetPendingMultiplier(parsedMul);
+        e.target.value = '';
+        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        setDebouncedQuery('');
+        posSounds.playAdd();
+        return;
+      }
+
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = setTimeout(() => {
         setDebouncedQuery(trimmed);
@@ -813,7 +847,7 @@ export const ProductGrid = React.memo(
             notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
           }
-          onProductSelect(selectedProduct, 1, false);
+          onProductSelect(selectedProduct, 1, isScaleProductFlag(selectedProduct));
           // KEEP focusedIndex active on this product so cashier can press Enter again for +1 quantity!
           return;
         }
@@ -823,11 +857,30 @@ export const ProductGrid = React.memo(
           return;
         }
 
+        // 1.5 Standalone multiplier latch ("6*" + Enter)
+        const standaloneLatch = currentQuery.match(/^([1-9]\d{0,2})\*$/);
+        if (standaloneLatch && onSetPendingMultiplier) {
+          const parsedMul = Math.min(999, Math.max(1, parseInt(standaloneLatch[1]!, 10)));
+          onSetPendingMultiplier(parsedMul);
+          if (searchInputRef.current) searchInputRef.current.value = '';
+          setDebouncedQuery('');
+          setFocusedIndex(-1);
+          posSounds.playAdd();
+          return;
+        }
+
+        // 1.6 Inline multiplier expression ("6*6130001" or "6*حليب")
+        const inlineMulMatch = currentQuery.match(/^([1-9]\d{0,2})\*(.+)$/);
+        const explicitMultiplier = inlineMulMatch
+          ? Math.min(999, Math.max(1, parseInt(inlineMulMatch[1]!, 10)))
+          : undefined;
+        const effectiveQuery = inlineMulMatch ? inlineMulMatch[2]!.trim() : currentQuery;
+
         // 2. Barcode or scale resolution (including short AZERTY top-row barcodes on Enter)
-        const normalizedQuery = normalizeAzertyBarcodeInput(currentQuery, 3);
+        const normalizedQuery = normalizeAzertyBarcodeInput(effectiveQuery, 3);
         const result =
-          parseBarcodeOrScale(currentQuery, products, scaleOptions) ??
-          (normalizedQuery !== currentQuery
+          parseBarcodeOrScale(effectiveQuery, products, scaleOptions) ??
+          (normalizedQuery !== effectiveQuery
             ? parseBarcodeOrScale(normalizedQuery, products, scaleOptions)
             : null);
         if (result) {
@@ -845,7 +898,7 @@ export const ProductGrid = React.memo(
             notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
           }
-          selectResolvedProduct(result);
+          selectResolvedProduct(result, explicitMultiplier);
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
@@ -854,7 +907,7 @@ export const ProductGrid = React.memo(
           return;
         }
 
-        if (/^\d{8,}$/.test(normalizedQuery) || /^\d{8,}$/.test(currentQuery)) {
+        if (/^\d{8,}$/.test(normalizedQuery) || /^\d{8,}$/.test(effectiveQuery)) {
           posSounds.playError();
           notify.warning('لم يتم العثور على منتج بهذا الباركود أو رمز التحقق غير صالح');
           return;
@@ -877,7 +930,12 @@ export const ProductGrid = React.memo(
             notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
           }
-          onProductSelect(singleProduct, 1, false);
+          const singleIsScale = isScaleProductFlag(singleProduct);
+          const mul = !singleIsScale
+            ? (explicitMultiplier ??
+              (onConsumePendingMultiplier ? onConsumePendingMultiplier() : 1))
+            : 1;
+          onProductSelect(singleProduct, mul, singleIsScale);
           if (searchInputRef.current) searchInputRef.current.value = '';
           setDebouncedQuery('');
           setFocusedIndex(-1);
@@ -921,7 +979,11 @@ export const ProductGrid = React.memo(
     }, [products]);
 
     const filteredProducts = useMemo(() => {
-      const q = debouncedQuery.trim().toLowerCase();
+      const strippedRaw = debouncedQuery
+        .trim()
+        .replace(/^[1-9]\d{0,2}\*/, '')
+        .trim();
+      const q = strippedRaw.toLowerCase();
       const list: Product[] = [];
       for (const entry of indexedProducts) {
         const p = entry.product;
@@ -936,16 +998,13 @@ export const ProductGrid = React.memo(
           list.push(p);
           continue;
         }
-        if (
-          entry.barcode.includes(debouncedQuery) ||
-          entry.wholesaleBarcode.includes(debouncedQuery)
-        ) {
+        if (entry.barcode.includes(strippedRaw) || entry.wholesaleBarcode.includes(strippedRaw)) {
           list.push(p);
           continue;
         }
         if (
-          entry.additionalBarcodes.some(b => b.includes(debouncedQuery)) ||
-          entry.packBarcodes.some(b => b.includes(debouncedQuery))
+          entry.additionalBarcodes.some(b => b.includes(strippedRaw)) ||
+          entry.packBarcodes.some(b => b.includes(strippedRaw))
         ) {
           list.push(p);
         }
@@ -1185,7 +1244,11 @@ export const ProductGrid = React.memo(
                 defaultValue=""
                 onChange={handleInputChange}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="ابحث بالاسم أو امسح الباركود..."
+                placeholder={
+                  pendingMultiplier > 1
+                    ? `وضع المضاعفة (×${pendingMultiplier}) — امسح الباركود أو اختر السلعة...`
+                    : 'ابحث بالاسم أو امسح الباركود...'
+                }
                 className="w-full h-9 pl-12 pr-10 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
               />
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">

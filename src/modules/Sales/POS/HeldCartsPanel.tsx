@@ -27,6 +27,7 @@ export default function HeldCartsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedCartId, setExpandedCartId] = useState<HeldCart['id'] | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [actioningId, setActioningId] = useState<HeldCart['id'] | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -34,6 +35,7 @@ export default function HeldCartsPanel({
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setNow(Date.now());
+      setSelectedIndex(0);
     }
   }, [isOpen]);
 
@@ -69,18 +71,6 @@ export default function HeldCartsPanel({
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, setHeldCarts]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
 
   const executeResume = async (
     cart: HeldCart,
@@ -131,6 +121,34 @@ export default function HeldCartsPanel({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (heldCarts.length === 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex(prev => (prev + 1) % heldCarts.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex(prev => (prev - 1 + heldCarts.length) % heldCarts.length);
+      } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+        const target = heldCarts[Math.min(selectedIndex, heldCarts.length - 1)];
+        if (target) {
+          e.preventDefault();
+          void executeResume(target, activeCartItemsCount > 0 ? 'hold_and_replace' : 'replace');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, onClose, heldCarts, selectedIndex, activeCartItemsCount]);
+
   const handleCancel = async (cartId: HeldCart['id']) => {
     if (actioningId) return;
     if (!(await notify.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟'))) return;
@@ -159,6 +177,9 @@ export default function HeldCartsPanel({
       role="dialog"
       aria-modal="true"
       dir="rtl"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
     >
       <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-slate-800 dark:text-white shadow-2xl">
@@ -198,7 +219,7 @@ export default function HeldCartsPanel({
         ) : null}
 
         <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
-          {heldCarts.map(cart => {
+          {heldCarts.map((cart, cartIdx) => {
             const grossTotalCents = cart.cart.reduce(
               (sum, item) => addCents(sum, mulCents(item.qty, toCents(item.price))),
               0
@@ -222,10 +243,13 @@ export default function HeldCartsPanel({
             return (
               <div
                 key={cart.id}
+                onClick={() => setSelectedIndex(cartIdx)}
                 className={`rounded-2xl border p-3.5 transition-all ${
-                  isStale
-                    ? 'border-amber-300 dark:border-amber-700/80 bg-amber-50/40 dark:bg-amber-950/20'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 hover:border-indigo-300 dark:hover:border-indigo-700'
+                  cartIdx === selectedIndex
+                    ? 'ring-2 ring-[#4f46e5]/40 border-[#4f46e5] bg-indigo-50/40 dark:bg-indigo-950/30'
+                    : isStale
+                      ? 'border-amber-300 dark:border-amber-700/80 bg-amber-50/40 dark:bg-amber-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 hover:border-indigo-300 dark:hover:border-indigo-700'
                 }`}
               >
                 <div className="flex items-center justify-between gap-3">

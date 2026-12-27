@@ -25,6 +25,15 @@ import type {
 } from '../../../../shared/types';
 import type { useCartLogic } from './useCartLogic';
 
+export interface LastCompletedSaleSummary {
+  invoiceNumber: string;
+  totalDzd: number;
+  paidDzd: number;
+  changeDueDzd: number;
+  documentType: 'sale' | 'return' | 'exchange';
+  timestamp: number;
+}
+
 interface UseCheckoutSubmitProps {
   cartLogic: ReturnType<typeof useCartLogic>;
   selectedCustomer: Customer | null;
@@ -48,6 +57,7 @@ interface UseCheckoutSubmitProps {
   taxPolicy?: TaxPolicy;
   isOnline?: boolean;
   onSupervisorPinError?: (msg: string | null) => void;
+  onSaleCompleted?: (summary: LastCompletedSaleSummary) => void;
 }
 
 export function useCheckoutSubmit({
@@ -73,6 +83,7 @@ export function useCheckoutSubmit({
   taxPolicy,
   isOnline = true,
   onSupervisorPinError,
+  onSaleCompleted,
 }: UseCheckoutSubmitProps) {
   return useCallback(
     async ({
@@ -382,6 +393,21 @@ export function useCheckoutSubmit({
           setResetSignal((prev: number) => prev + 1);
           setShowSuccessToast(true);
           setTimeout(() => setShowSuccessToast(false), 2000);
+          onSaleCompleted?.({
+            invoiceNumber,
+            totalDzd: fromCents(Math.abs(srvNetDiffCents)),
+            paidDzd:
+              srvNetDiffCents > 0
+                ? cartLogic.paymentMethod === 'split'
+                  ? (advancePayment || 0) + (cardPaid || 0)
+                  : cartLogic.paymentMethod === 'cash'
+                    ? advancePayment || 0
+                    : 0
+                : 0,
+            changeDueDzd: fromCents(srvChangeDueCents),
+            documentType: 'exchange',
+            timestamp: Date.now(),
+          });
 
           if (srvChangeDueCents > 0) {
             notify.success(
@@ -990,6 +1016,16 @@ export function useCheckoutSubmit({
         setResetSignal((prev: number) => prev + 1);
         setShowSuccessToast(true);
         setTimeout(() => setShowSuccessToast(false), 2000);
+        if (!isDebtSettlement) {
+          onSaleCompleted?.({
+            invoiceNumber: newDoc.id || newDocId,
+            totalDzd: Math.abs(finalAmount),
+            paidDzd: isNetReturn ? 0 : effectivePaid,
+            changeDueDzd: isNetReturn ? 0 : mathResult.changeDue || 0,
+            documentType: isNetReturn ? 'return' : 'sale',
+            timestamp: now,
+          });
+        }
 
         if (mathResult.changeDue > 0) {
           notify.success(
@@ -1123,6 +1159,7 @@ export function useCheckoutSubmit({
       taxPolicy,
       isOnline,
       onSupervisorPinError,
+      onSaleCompleted,
     ]
   );
 }

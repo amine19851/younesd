@@ -43,6 +43,13 @@ interface UsePOSKeyboardShortcutsProps {
   lastBarcodeScanAtRef?: MutableRefObject<number>;
   onFocusSearch?: () => void;
   enterCheckoutModeRef?: MutableRefObject<'two_step' | 'instant'>;
+  setIsPriceCheckOpen?: (val: boolean) => void;
+  onTriggerActiveQtyEdit?: () => void;
+  onQuickSwapHeldCartRef?: MutableRefObject<(() => void) | undefined>;
+  pendingMultiplierRef?: MutableRefObject<number>;
+  onSetPendingMultiplier?: (qty: number) => void;
+  lastCompletedSaleRef?: MutableRefObject<boolean>;
+  onDismissLastCompletedSale?: () => void;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -67,8 +74,16 @@ export function usePOSKeyboardShortcuts({
   lastBarcodeScanAtRef,
   onFocusSearch,
   enterCheckoutModeRef,
+  setIsPriceCheckOpen,
+  onTriggerActiveQtyEdit,
+  onQuickSwapHeldCartRef,
+  pendingMultiplierRef,
+  onSetPendingMultiplier,
+  lastCompletedSaleRef,
+  onDismissLastCompletedSale,
 }: UsePOSKeyboardShortcutsProps) {
   const isAnyModalOpenRef = useRef(isAnyModalOpen);
+  const multiplierDigitsRef = useRef<{ digits: string; ts: number }>({ digits: '', ts: 0 });
   useEffect(() => {
     isAnyModalOpenRef.current = isAnyModalOpen;
   }, [isAnyModalOpen]);
@@ -189,7 +204,13 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'F8' && noMod) {
+      if (e.key === 'F8' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        onQuickSwapHeldCartRef?.current?.();
+        return;
+      }
+
+      if (e.key === 'F8' && noMod && !e.shiftKey) {
         e.preventDefault();
         handleHoldSaleRef.current();
         return;
@@ -239,6 +260,52 @@ export function usePOSKeyboardShortcuts({
       if (e.key === 'F12' && noMod) {
         e.preventDefault();
         onReprintLastReceiptRef?.current?.();
+        return;
+      }
+
+      // ─── 1.4 PRICE CHECKER SHORTCUT (Alt+P) ──────────────────────────
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key === 'p' || e.key === 'P' || e.code === 'KeyP')
+      ) {
+        e.preventDefault();
+        setIsPriceCheckOpen?.(true);
+        return;
+      }
+
+      // ─── 1.45 MULTIPLIER LATCH (6*) & ACTIVE LINE QTY NUMPAD (*) ────
+      if (!targetInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9]$/.test(e.key)) {
+        const now = Date.now();
+        const prev = multiplierDigitsRef.current;
+        const nextDigits = now - prev.ts <= 1500 ? `${prev.digits}${e.key}`.slice(-3) : e.key;
+        multiplierDigitsRef.current = { digits: nextDigits, ts: now };
+        return;
+      }
+
+      if (
+        (e.key === '*' || e.code === 'NumpadMultiply') &&
+        !targetInput &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey
+      ) {
+        e.preventDefault();
+        const now = Date.now();
+        const buf = multiplierDigitsRef.current;
+        multiplierDigitsRef.current = { digits: '', ts: 0 };
+        if (buf.digits && now - buf.ts <= 1500 && onSetPendingMultiplier) {
+          const parsedMul = Math.min(999, Math.max(1, parseInt(buf.digits, 10)));
+          if (parsedMul >= 1) {
+            onSetPendingMultiplier(parsedMul);
+            posSounds.playAdd();
+            return;
+          }
+        }
+        if (currentCart.length > 0 && onTriggerActiveQtyEdit) {
+          onTriggerActiveQtyEdit();
+        }
         return;
       }
 
@@ -343,9 +410,28 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      // ─── 5. ESCAPE KEY (إفراغ السلة وبدء زبون جديد) ─────────────────
+      // ─── 5. ESCAPE KEY (إلغاء المضاعف / إخفاء آخر فاتورة / إفراغ السلة) ──
       if (e.key === 'Escape' && !targetInput) {
         if (isAnyModalOpenRef.current) {
+          return;
+        }
+        if (
+          pendingMultiplierRef?.current &&
+          pendingMultiplierRef.current > 1 &&
+          onSetPendingMultiplier
+        ) {
+          e.preventDefault();
+          onSetPendingMultiplier(1);
+          posSounds.playRemove();
+          return;
+        }
+        if (
+          currentCart.length === 0 &&
+          lastCompletedSaleRef?.current &&
+          onDismissLastCompletedSale
+        ) {
+          e.preventDefault();
+          onDismissLastCompletedSale();
           return;
         }
         if (currentCart.length > 0) {
@@ -432,6 +518,13 @@ export function usePOSKeyboardShortcuts({
     lastBarcodeScanAtRef,
     onFocusSearch,
     enterCheckoutModeRef,
+    setIsPriceCheckOpen,
+    onTriggerActiveQtyEdit,
+    onQuickSwapHeldCartRef,
+    pendingMultiplierRef,
+    onSetPendingMultiplier,
+    lastCompletedSaleRef,
+    onDismissLastCompletedSale,
   ]);
 }
 

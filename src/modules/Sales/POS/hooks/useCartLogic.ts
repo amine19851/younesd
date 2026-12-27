@@ -19,7 +19,10 @@ import type { Promotion } from '../../../../api/loyaltyPromoApi';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { uuid } from '../../../../lib/uuid';
-import { broadcastCartToCustomerDisplay } from '../../../../shared/utils/customerDisplaySocket';
+import {
+  broadcastCartToCustomerDisplay,
+  type CustomerDisplayCompletedSale,
+} from '../../../../shared/utils/customerDisplaySocket';
 import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
 
 /** Coerce all numeric fields on a cart item so toCents() never sees non-finite */
@@ -102,7 +105,11 @@ export function loadInitialCartSnapshot(): Partial<CartSnapshotV2> {
 
 export const useCartLogic = (
   customerCategory?: string | null,
-  displayOptions?: { activePromotions?: Promotion[]; taxPolicy?: CartTaxPolicy | null }
+  displayOptions?: {
+    activePromotions?: Promotion[];
+    taxPolicy?: CartTaxPolicy | null;
+    lastCompletedSale?: CustomerDisplayCompletedSale | null;
+  }
 ) => {
   const settings = useStore((state: AppState) => state.settings);
   const initialSnapshot = useMemo(() => loadInitialCartSnapshot(), []);
@@ -800,6 +807,7 @@ export const useCartLogic = (
       isReturnMode: isEffectiveReturn,
       isExchangeCart,
       exchangeSummary: isExchangeCart ? exchangeSummary : null,
+      lastCompletedSale: cart.length === 0 ? (displayOptions?.lastCompletedSale ?? null) : null,
       discount: totalDisplayDiscount > 0 ? totalDisplayDiscount : appliedDiscount,
       storeName: storeName || undefined,
     });
@@ -814,6 +822,7 @@ export const useCartLogic = (
     promoDiscountDzd,
     taxPolicy,
     displaySummary,
+    displayOptions?.lastCompletedSale,
   ]);
 
   return useMemo(
