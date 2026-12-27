@@ -120,6 +120,7 @@ export interface CheckoutModalProps {
   onClose: () => void;
   cart: CartItem[];
   total: number;
+  globalDiscount?: number;
   cashReceived: number;
   setCashReceived: (val: number) => void;
   cardReceived?: number;
@@ -160,6 +161,7 @@ export const CheckoutModal = ({
   onClose,
   cart = [],
   total,
+  globalDiscount,
   cashReceived,
   setCashReceived,
   cardReceived,
@@ -219,7 +221,10 @@ export const CheckoutModal = ({
       return acc + itemPrice * it.qty;
     }, 0);
   }, [cart, total]);
-  const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
+  const appliedDiscount =
+    globalDiscount !== undefined
+      ? Math.max(0, Math.round(globalDiscount * 100) / 100)
+      : Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
   const wasOpenRef = useRef(false);
 
@@ -246,9 +251,12 @@ export const CheckoutModal = ({
     }
   }, [isOpen, paymentMethod, cardReceived, setCardReceived]);
 
-  const promoDiscount = !isNetReturn && total > 0 ? Math.max(0, promotionDiscountDzd || 0) : 0;
+  const promoDiscount =
+    !isNetReturn && !isExchangeCart && total > 0 ? Math.max(0, promotionDiscountDzd || 0) : 0;
   const netAfterPromo =
-    !isNetReturn && total > 0 ? Math.max(0, total - promoDiscount) : Math.abs(total);
+    !isNetReturn && !isExchangeCart && total > 0
+      ? Math.max(0, total - promoDiscount)
+      : Math.abs(total);
   const loyaltyEnabled = loyaltyPolicy?.loyaltyEnabled !== false;
   const redeemRate = Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
   const minRedeemPoints = Math.max(1, Number(loyaltyPolicy?.minRedeemPoints) || 10);
@@ -257,7 +265,7 @@ export const CheckoutModal = ({
     Math.floor(Number(selectedCustomer?.loyaltyPoints) || 0)
   );
   const maxRedeemablePoints =
-    !isNetReturn && selectedCustomer && loyaltyEnabled && netAfterPromo > 0
+    !isNetReturn && !isExchangeCart && selectedCustomer && loyaltyEnabled && netAfterPromo > 0
       ? Math.min(availableLoyaltyPoints, Math.floor(netAfterPromo / redeemRate))
       : 0;
   const effectiveRedeemPoints =

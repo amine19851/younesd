@@ -464,13 +464,18 @@ export default function POSModule({
     [cartLogic.cart, products, negativeStockPolicy]
   );
 
+  const hasPositiveSaleLines = useMemo(
+    () => cartLogic.cart.some((i: CartItem) => i.qty > 0),
+    [cartLogic.cart]
+  );
+
   const oversoldItems = useMemo(
-    () => (!cartLogic.isReturnMode && cartStockPolicy.ok ? cartStockPolicy.oversoldItems : []),
-    [cartLogic.isReturnMode, cartStockPolicy]
+    () => (hasPositiveSaleLines && cartStockPolicy.ok ? cartStockPolicy.oversoldItems : []),
+    [hasPositiveSaleLines, cartStockPolicy]
   );
 
   const requiresCheckoutModalForPin =
-    !cartLogic.isReturnMode && negativeStockPolicy.requirePin && oversoldItems.length > 0;
+    hasPositiveSaleLines && negativeStockPolicy.requirePin && oversoldItems.length > 0;
   const requiresCheckoutModalRef = useRef(requiresCheckoutModalForPin);
   useEffect(() => {
     requiresCheckoutModalRef.current = requiresCheckoutModalForPin;
@@ -486,11 +491,11 @@ export default function POSModule({
   }, [posEnterCheckoutMode]);
 
   const promoEvaluation = useMemo(() => {
-    if (cartLogic.isReturnMode) {
+    if (cartLogic.isEffectiveReturn || cartLogic.isExchangeCart) {
       return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
     }
     return evaluatePromotionsClient(activePromotions, cartLogic.cart);
-  }, [activePromotions, cartLogic.cart, cartLogic.isReturnMode]);
+  }, [activePromotions, cartLogic.cart, cartLogic.isEffectiveReturn, cartLogic.isExchangeCart]);
 
   const handleConfirmSale = useCheckoutSubmit({
     cartLogic,
@@ -1778,6 +1783,7 @@ export default function POSModule({
         }}
         cart={cartLogic.cart}
         total={cartLogic.total}
+        globalDiscount={cartLogic.globalDiscount}
         cashReceived={cartLogic.cashReceived}
         setCashReceived={cartLogic.setCashReceived}
         cardReceived={cartLogic.cardReceived}

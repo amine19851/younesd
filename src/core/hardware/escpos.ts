@@ -286,6 +286,9 @@ export interface ReceiptData {
   documentType?: 'sale' | 'return' | 'exchange' | 'voucher_in' | 'voucher_out' | 'debt_payment';
   refundMethod?: 'cash' | 'credit' | 'bank' | 'exchange';
   voucherReason?: string;
+  exchangeReturnTotalCents?: number;
+  exchangeSaleTotalCents?: number;
+  netDiffSignedCents?: number;
   invoiceNumber: string;
   date?: string | Date;
   cashierName?: string;
@@ -510,6 +513,22 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
   builder.separator('=', cols);
 
   // 7. Totals, Discounts & Tax
+  if (receipt.documentType === 'exchange') {
+    if (receipt.exchangeSaleTotalCents !== undefined) {
+      builder.keyValue(
+        'Total Remplacement / إجمالي البديل:',
+        `+${formatReceiptMoney(receipt.exchangeSaleTotalCents, currency)}`,
+        cols
+      );
+    }
+    if (receipt.exchangeReturnTotalCents !== undefined) {
+      builder.keyValue(
+        'Total Retour / إجمالي المرتجع:',
+        `-${formatReceiptMoney(receipt.exchangeReturnTotalCents, currency)}`,
+        cols
+      );
+    }
+  }
   if (receipt.discountCents && receipt.discountCents > 0) {
     if (receipt.subtotalCents) {
       builder.keyValue('Sous-total:', formatReceiptMoney(receipt.subtotalCents, currency), cols);
@@ -528,12 +547,17 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
     builder.keyValue(tvaLabel, formatReceiptMoney(receipt.taxCents, currency), cols);
   }
 
+  const isExchangeRefund =
+    receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0;
+
   // Total in bold & double height
   const totalLabel =
     receipt.documentType === 'return'
       ? 'TOTAL RETOUR / إجمالي المرتجع:'
       : receipt.documentType === 'exchange'
-        ? 'SOLDE NET / الصافي:'
+        ? isExchangeRefund
+          ? 'A REMBOURSER / صافي مسترد للزبون:'
+          : 'SOLDE NET / الصافي:'
         : receipt.documentType === 'voucher_out'
           ? 'MONTANT SORTIE / مبلغ الصرف:'
           : receipt.documentType === 'voucher_in'
@@ -552,25 +576,25 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
   if (receipt.payments) {
     builder.separator('-', cols);
     const { cashCents = 0, cardCents = 0, creditCents = 0, changeCents = 0 } = receipt.payments;
-    const isReturnDoc = receipt.documentType === 'return';
+    const isRefundOutflow = receipt.documentType === 'return' || isExchangeRefund;
 
     if (cashCents > 0) {
       builder.keyValue(
-        isReturnDoc ? 'Rembourse Especes / رد نقدي:' : 'Especes / نقداً:',
+        isRefundOutflow ? 'Rembourse Especes / رد نقدي:' : 'Especes / نقداً:',
         formatReceiptMoney(cashCents, currency),
         cols
       );
     }
     if (cardCents > 0) {
       builder.keyValue(
-        isReturnDoc ? 'Rembourse Carte / رد بنكي:' : 'Carte / بطاقة:',
+        isRefundOutflow ? 'Rembourse Carte / رد بنكي:' : 'Carte / بطاقة:',
         formatReceiptMoney(cardCents, currency),
         cols
       );
     }
     if (creditCents > 0) {
       builder.keyValue(
-        isReturnDoc ? 'Avoir Client / رصيد الزبون:' : 'Credit / آجل:',
+        isRefundOutflow ? 'Avoir Client / رصيد الزبون:' : 'Credit / آجل:',
         formatReceiptMoney(creditCents, currency),
         cols
       );

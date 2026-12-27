@@ -10,10 +10,18 @@ export type DisplayCartItem = {
   isScale?: boolean;
 };
 
+export type CustomerDisplayExchangeSummary = {
+  returnTotal: number;
+  saleTotal: number;
+  netDiff: number;
+};
+
 export type CustomerDisplayPayload = {
   cart: DisplayCartItem[];
   total: number;
   isReturnMode: boolean;
+  isExchangeCart?: boolean;
+  exchangeSummary?: CustomerDisplayExchangeSummary | null;
   discount: number;
   updatedAt?: number;
   terminalId?: string;

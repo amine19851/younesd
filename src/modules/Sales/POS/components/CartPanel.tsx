@@ -571,6 +571,8 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
     }, [cartDensity, updateScrollIndicators]);
 
     const isEmpty = cart.length === 0;
+    const isPureReturnCart = cart.length > 0 && cart.every(it => it.qty < 0);
+    const effectiveReturn = !isExchangeCart && (isPureReturnCart || isReturnMode);
     const custDebt = toInt(selectedCustomer?.debt ?? selectedCustomer?.currentDebt ?? 0);
     const custCredit = toInt(selectedCustomer?.creditBalance ?? 0);
     const custName = selectedCustomer?.name ?? '';
@@ -604,11 +606,11 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           onClick: needsModal ? onOpenCheckout : onConfirmSale,
         };
       }
-      if (isReturnMode) {
+      if (effectiveReturn) {
         const isCreditReturn = paymentMethod === 'credit';
         return {
           label: isCreditReturn ? 'إتمام الإرجاع (حساب الزبون)' : 'إتمام الإرجاع',
-          shortcutHint: '↵ Enter',
+          shortcutHint: enterCheckoutMode === 'two_step' ? 'فوري' : '↵ Enter',
           icon: RotateCcw,
           color: 'from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-red-500/20',
           onClick: () => {
@@ -673,15 +675,18 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
         {/* ── ZONE 1: Top Compact Customer, Mode & Layout Controls (36px) ── */}
         <div className="bg-white dark:bg-slate-900 border-b border-zinc-200 dark:border-slate-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-1.5 shadow-xs">
           {isReturnMode ? (
-            <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
-              <div className="flex items-center gap-1.5">
-                <RotateCcw size={13} className="animate-spin" />
-                <span>⚠️ وضع الإرجاع نشط</span>
+            <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs min-w-0 gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <RotateCcw size={13} className="animate-spin shrink-0" />
+                <span className="truncate">⚠️ وضع الإرجاع نشط</span>
+                <span className="hidden sm:inline text-[10px] font-bold opacity-90 whitespace-nowrap">
+                  (F3 للعودة للبيع)
+                </span>
               </div>
               {onToggleReturnMode && (
                 <button
                   onClick={onToggleReturnMode}
-                  className="bg-white/20 hover:bg-white/30 text-white text-[10px] px-2 py-0.5 rounded transition-colors"
+                  className="bg-white/20 hover:bg-white/30 text-white text-[10px] px-2 py-0.5 rounded transition-colors shrink-0 whitespace-nowrap"
                   title="إلغاء وضع الإرجاع"
                   aria-label="إلغاء وضع الإرجاع"
                 >
@@ -1005,7 +1010,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           </div>
         )}
 
-        {!isReturnMode && oversoldItems.length > 0 && (
+        {!effectiveReturn && oversoldItems.length > 0 && (
           <div
             data-testid="cart-oversold-banner"
             className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/50 border-t border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0"
@@ -1033,17 +1038,24 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
               globalDiscount,
               promoDiscountDzd,
               taxPolicy,
-              isReturnMode,
+              isReturnMode: effectiveReturn,
             });
             const activePromoDzd =
-              !isReturnMode && total > 0 ? fromCents(netSummary.promoDiscountCents) : 0;
+              !effectiveReturn && !isExchangeCart && total > 0
+                ? fromCents(netSummary.promoDiscountCents)
+                : 0;
             const exclusiveTaxDzd =
-              !isReturnMode && total > 0 ? fromCents(netSummary.exclusiveAddedTaxCents) : 0;
+              !effectiveReturn && !isExchangeCart && total > 0
+                ? fromCents(netSummary.exclusiveAddedTaxCents)
+                : 0;
             const hasAdjustments = activePromoDzd > 0 || exclusiveTaxDzd > 0;
             const displayTotalAmount =
-              cart.length > 0 && hasAdjustments
-                ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(netSummary.settledTotalCents)
-                : total;
+              isExchangeCart && exchangeSummary
+                ? exchangeSummary.netDiff
+                : cart.length > 0 && hasAdjustments
+                  ? (effectiveReturn || total < 0 ? -1 : 1) *
+                    fromCents(netSummary.settledTotalCents)
+                  : total;
             return (
               <div
                 data-testid="cart-total-strip"
@@ -1078,12 +1090,12 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
-                    {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
+                    {effectiveReturn ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
                   </span>
                   <div className="text-left font-sans tabular-nums shrink-0 leading-none">
                     <span
                       className={`text-2xl sm:text-3xl font-black tracking-tight ${
-                        isReturnMode
+                        effectiveReturn
                           ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
                           : 'text-indigo-400 drop-shadow-[0_2px_8px_rgba(79,70,229,0.28)]'
                       }`}
@@ -1119,7 +1131,8 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                 </kbd>
               </button>
             </div>
-          ) : isReturnMode || (isExchangeCart && exchangeSummary && exchangeSummary.netDiff < 0) ? (
+          ) : effectiveReturn ||
+            (isExchangeCart && exchangeSummary && exchangeSummary.netDiff < 0) ? (
             <div
               role="group"
               aria-label="اختيار طريقة الاسترداد"
