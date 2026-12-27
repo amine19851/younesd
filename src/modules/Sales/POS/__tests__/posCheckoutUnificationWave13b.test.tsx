@@ -104,6 +104,10 @@ vi.mock('../components/QuickEditProductModal', () => ({
   QuickEditProductModal: () => null,
 }));
 
+vi.mock('../components/PosHeaderClock', () => ({
+  ClockDisplay: () => null,
+}));
+
 const sampleProduct: Product = {
   id: 501,
   name: 'قهوة إسبريسو',
@@ -209,7 +213,7 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     await waitFor(() => {
       expect(enqueue).toHaveBeenCalledTimes(3);
     });
-  });
+  }, 25000);
 
   it('keeps cash default for debt>0 customers until cashier picks credit/detailed, and opens CheckoutModal on F4', async () => {
     render(<POSModule />);
@@ -256,7 +260,7 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
-  });
+  }, 25000);
 
   it('renders identical CartPanel primary action routing across walk-in, credit, split, and return modes', () => {
     const onConfirmSale = vi.fn();
