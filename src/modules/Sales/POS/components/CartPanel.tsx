@@ -90,16 +90,16 @@ const CartItemRow = React.memo(
           isCompact ? 'px-2.5 py-1 text-xs' : 'px-3 py-2 text-xs'
         } ${
           isActive
-            ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-medium ring-2 ring-emerald-500/30 shadow-xs'
+            ? 'bg-indigo-50/85 dark:bg-indigo-950/45 border-indigo-300 dark:border-indigo-800 text-indigo-950 dark:text-indigo-100 font-medium ring-2 ring-[#4f46e5]/30 shadow-xs'
             : isNegative
               ? 'bg-rose-50/70 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100'
               : index % 2 === 0
-                ? 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                : 'bg-slate-50/85 dark:bg-slate-800/45 border-slate-100 dark:border-slate-800/80 hover:bg-slate-100/75 dark:hover:bg-slate-800/75'
+                ? 'bg-white dark:bg-slate-900 border-zinc-100 dark:border-slate-800/80 hover:bg-zinc-50 dark:hover:bg-slate-800/60'
+                : 'bg-[#fafafa] dark:bg-slate-800/45 border-zinc-100 dark:border-slate-800/80 hover:bg-zinc-100/75 dark:hover:bg-slate-800/75'
         }`}
       >
         {/* Col 1: Index */}
-        <div className="w-5 shrink-0 text-center font-mono tabular-nums font-bold text-slate-400 text-[11px]">
+        <div className="w-5 shrink-0 text-center font-sans tabular-nums font-bold text-slate-400 text-[11px]">
           {index + 1}
         </div>
 
@@ -159,7 +159,7 @@ const CartItemRow = React.memo(
               }}
               title="تعديل السعر الفردي"
               aria-label={`تعديل السعر لـ ${item.name}`}
-              className="hover:text-indigo-600 hover:underline font-mono tabular-nums inline-flex items-center gap-1 font-bold"
+              className="hover:text-[#4f46e5] hover:underline font-sans tabular-nums inline-flex items-center gap-1 font-bold"
             >
               {item.sellPrice && itemPrice !== toInt(item.sellPrice) && (
                 <span className="line-through text-slate-400 dark:text-slate-500 text-[10px]">
@@ -299,7 +299,7 @@ const CartItemRow = React.memo(
                   }}
                   title={item.isScale ? 'تعديل الوزن يدوياً' : 'تعديل الكمية يدوياً'}
                   aria-label={`تعديل كمية ${item.name} يدوياً`}
-                  className="font-mono tabular-nums font-black text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline min-w-[26px] text-center text-xs sm:text-sm px-0.5 py-0.5"
+                  className="font-sans tabular-nums font-black text-slate-900 dark:text-slate-100 hover:text-[#4f46e5] dark:hover:text-indigo-400 hover:underline min-w-[26px] text-center text-xs sm:text-sm px-0.5 py-0.5"
                 >
                   {item.isScale
                     ? Math.abs(item.qty) < 1
@@ -327,7 +327,7 @@ const CartItemRow = React.memo(
                         : 'زيادة الكمية'
                   }
                   aria-label={`زيادة كمية ${item.name}`}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all"
+                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-zinc-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-[#4f46e5] dark:hover:text-indigo-400 active:scale-95 transition-all"
                 >
                   <Plus size={13} />
                 </button>
@@ -339,7 +339,7 @@ const CartItemRow = React.memo(
         {/* Col 4: Line Total */}
         <div className="w-[74px] sm:w-20 shrink-0 text-left pl-1">
           <span
-            className={`font-mono tabular-nums font-black ${
+            className={`font-sans tabular-nums font-black ${
               isCompact ? 'text-[14px]' : 'text-[15px]'
             } ${
               isNegative ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'
@@ -644,7 +644,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
         shortcutHint: enterCheckoutMode === 'two_step' ? 'فوري' : '↵ Enter',
         icon: Banknote,
         color:
-          'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
+          'from-[#4f46e5] to-indigo-600 hover:from-indigo-700 hover:to-indigo-700 shadow-indigo-500/20',
         onClick: onConfirmSale,
       };
     })();
@@ -667,11 +667,11 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             document.getElementById('pos-product-search')?.focus();
           }
         }}
-        className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500/35 transition-shadow"
+        className="flex flex-col h-full min-h-0 bg-white dark:bg-slate-900 border-l border-zinc-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#4f46e5]/35 transition-shadow"
         dir="rtl"
       >
         {/* ── ZONE 1: Top Compact Customer, Mode & Layout Controls (36px) ── */}
-        <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-1.5 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 border-b border-zinc-200 dark:border-slate-800 px-2.5 py-1 shrink-0 flex items-center justify-between gap-1.5 shadow-xs">
           {isReturnMode ? (
             <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
               <div className="flex items-center gap-1.5">
@@ -719,7 +719,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                   <div className="flex items-center gap-1.5 shrink-0">
                     {custDebt > 0 && (
                       <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                        <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-sans tabular-nums whitespace-nowrap">
                           دين: {formatDZDPlain(custDebt)}
                         </span>
                         {onOpenDebtPayment && (
@@ -739,7 +739,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                       </div>
                     )}
                     {custCredit > 0 && (
-                      <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                      <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-sans tabular-nums whitespace-nowrap">
                         رصيد: {formatDZDPlain(custCredit)}
                       </span>
                     )}
@@ -805,7 +805,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
 
         {/* ── ZONE 1.5: Ultra-Slim Price Tier Quick Switcher (24px) ───── */}
         {onApplyPriceTier && (
-          <div className="bg-slate-100/90 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-0.5 shrink-0 flex items-center justify-between text-[11px] select-none">
+          <div className="bg-[#fafafa] dark:bg-slate-800/90 border-b border-zinc-200 dark:border-slate-800 px-2.5 py-0.5 shrink-0 flex items-center justify-between text-[11px] select-none">
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
               مستوى التسعير:
             </span>
@@ -874,16 +874,16 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
         )}
 
         {/* ── ZONE 2: Ultra-Slim Table Header (22px) ─────────────────── */}
-        <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
+        <div className="bg-[#fafafa] dark:bg-slate-800/90 border-b border-zinc-200 dark:border-slate-800 px-2.5 py-1 flex items-center text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
           <div className="w-5 shrink-0 text-center">#</div>
           <div className="flex-1 min-w-0 pr-1.5 flex items-center gap-1.5">
             <span>السلعة</span>
             {isCartFocused && (
               <span
                 data-testid="cart-focus-indicator"
-                className="inline-flex items-center gap-1 text-[9px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-100/90 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/70 px-1.5 py-0.2 rounded-full whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-[9px] font-extrabold text-[#4f46e5] dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 px-1.5 py-0.2 rounded-full whitespace-nowrap"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#4f46e5] shrink-0" />
                 <span>جاهز للمسح والدفع</span>
               </span>
             )}
@@ -978,7 +978,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
             data-testid="cart-exchange-banner"
             className="px-2.5 py-1.5 bg-cyan-50 dark:bg-cyan-950/60 border-t border-cyan-200 dark:border-cyan-800 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0 flex-wrap"
           >
-            <div className="flex items-center gap-2 font-mono tabular-nums">
+            <div className="flex items-center gap-2 font-sans tabular-nums">
               <span className="text-rose-700 dark:text-rose-300 font-black">
                 المرتجع: -{formatDZDPlain(exchangeSummary.returnTotal)} دج
               </span>
@@ -988,9 +988,9 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
               </span>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono tabular-nums ${
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black font-sans tabular-nums ${
                 exchangeSummary.netDiff > 0
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-[#4f46e5] text-white'
                   : exchangeSummary.netDiff < 0
                     ? 'bg-rose-600 text-white'
                     : 'bg-cyan-700 text-white'
@@ -1080,12 +1080,12 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                   <span className="text-xs font-extrabold text-slate-200 whitespace-nowrap">
                     {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
                   </span>
-                  <div className="text-left font-mono tabular-nums shrink-0 leading-none">
+                  <div className="text-left font-sans tabular-nums shrink-0 leading-none">
                     <span
-                      className={`text-2xl sm:text-3xl font-black tracking-tight drop-shadow-[0_2px_8px_rgba(52,211,153,0.28)] ${
+                      className={`text-2xl sm:text-3xl font-black tracking-tight ${
                         isReturnMode
                           ? 'text-rose-400 drop-shadow-[0_2px_8px_rgba(244,63,94,0.28)]'
-                          : 'text-emerald-400'
+                          : 'text-indigo-400 drop-shadow-[0_2px_8px_rgba(79,70,229,0.28)]'
                       }`}
                     >
                       {formatDZDPlain(Math.abs(displayTotalAmount))}
@@ -1098,7 +1098,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
           })()}
 
         {/* ── ZONE 5: UNIFIED PAYMENT METHODS + QUICK CART ACTIONS (~36px) */}
-        <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
+        <div className="bg-[#fafafa] dark:bg-slate-800/90 border-t border-zinc-200 dark:border-slate-800 px-2 py-1 shrink-0 flex items-center justify-between gap-1.5 select-none">
           {isExchangeCart && exchangeSummary && exchangeSummary.netDiff === 0 ? (
             <div className="flex items-center gap-1.5 flex-1 min-w-0">
               <span className="flex-1 h-7 px-2 rounded-lg text-[11px] font-black bg-cyan-50 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-200 border border-cyan-200 dark:border-cyan-800 flex items-center justify-center gap-1 truncate">
@@ -1173,8 +1173,8 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
                 onClick={() => setPaymentMethod('cash')}
                 className={`flex-1 h-7 px-1.5 rounded-lg text-[11px] font-black border transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
                   paymentMethod === 'cash'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-400'
+                    ? 'bg-[#4f46e5] text-white border-[#4f46e5] shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-zinc-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-[#4f46e5] dark:hover:text-indigo-400'
                 }`}
               >
                 <Banknote size={12} className="shrink-0" />
@@ -1272,7 +1272,7 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
         </div>
 
         {/* ── ZONE 6: SLEEK DOMINANT CHECKOUT BUTTON (38px / 13px) ───── */}
-        <div className="bg-white dark:bg-slate-900 px-2.5 py-1.5 shrink-0 border-t border-slate-200 dark:border-slate-800">
+        <div className="bg-white dark:bg-slate-900 px-2.5 py-1.5 shrink-0 border-t border-zinc-200 dark:border-slate-800">
           <button
             data-testid="checkout-btn"
             disabled={isEmpty || isSubmitting}

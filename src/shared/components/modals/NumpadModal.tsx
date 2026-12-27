@@ -145,8 +145,11 @@ export const NumpadModal = ({
               </button>
             </div>
 
-            <div className="bg-slate-100/50 dark:bg-slate-800 p-4 rounded-2xl mb-4 border border-slate-200/50 dark:border-slate-700 shadow-inner flex items-center justify-between">
-              <span className="text-4xl font-digital text-blue-900 dark:text-blue-400 font-bold tracking-wider">
+            <div className="bg-[#fafafa] dark:bg-slate-800 p-4 rounded-2xl mb-4 border border-zinc-200 dark:border-slate-700 shadow-inner flex items-center justify-between">
+              <span
+                data-testid="numpad-display"
+                className="text-4xl font-sans tabular-nums text-[#4f46e5] dark:text-indigo-400 font-black tracking-tight"
+              >
                 {value || '0'}
               </span>
               <button onClick={() => handleKeyPress('DEL')} className="text-red-400 p-2">
@@ -177,10 +180,10 @@ export const NumpadModal = ({
                 <button
                   key={i}
                   onClick={() => handleKeyPress(k)}
-                  className={`h-11 sm:h-14 text-xl sm:text-2xl font-bold rounded-xl shadow-sm transition-all active:scale-95 ${
+                  className={`h-11 sm:h-14 text-xl sm:text-2xl font-sans tabular-nums font-bold rounded-xl shadow-sm transition-all active:scale-95 ${
                     k === 'C'
                       ? 'bg-red-50 dark:bg-red-950/50 text-red-500 dark:text-red-400 border border-red-100 dark:border-red-900 hover:bg-red-100 dark:hover:bg-red-900/60'
-                      : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-100 border border-gray-100 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700 hover:text-blue-600 dark:hover:text-blue-400'
+                      : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-zinc-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:text-[#4f46e5] dark:hover:text-indigo-400'
                   }`}
                 >
                   {k}
@@ -190,7 +193,7 @@ export const NumpadModal = ({
 
             <button
               onClick={handleConfirm}
-              className="w-full h-12 sm:h-14 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-lg sm:text-xl font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all active:scale-95"
+              className="w-full h-12 sm:h-14 bg-[#4f46e5] hover:bg-indigo-700 text-white text-lg sm:text-xl font-bold rounded-xl shadow-lg shadow-indigo-500/30 transition-all active:scale-95"
             >
               تأكيد
             </button>

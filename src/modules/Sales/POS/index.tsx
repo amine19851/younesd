@@ -238,8 +238,18 @@ export default function POSModule({
 
   // منطق السحب والتمدد (Resizer Logic)
   const [cartWidth, setCartWidth] = useState(() => {
+    const isCompactViewport =
+      typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 1150;
     try {
       const saved = localStorage.getItem('pos_cart_width');
+      const widthSchema = localStorage.getItem('pos_cart_width_schema');
+      if (widthSchema !== '2') {
+        localStorage.setItem('pos_cart_width_schema', '2');
+        if (saved === '420' && !isCompactViewport) {
+          localStorage.setItem('pos_cart_width', '460');
+          return 460;
+        }
+      }
       if (saved) {
         const parsed = Number(saved);
         if (!isNaN(parsed) && parsed >= 340 && parsed <= 900) {
@@ -253,10 +263,10 @@ export default function POSModule({
     } catch {
       // ignore
     }
-    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 1150) {
+    if (isCompactViewport) {
       return 380;
     }
-    return 420; // العرض الافتراضي المعتمد في استوديو SuperPOS
+    return 460; // العرض الافتراضي المعتمد في استوديو المحل (POS-UI-1)
   });
   const [isDragging, setIsDragging] = useState(false);
   const [isCartExpanded, setIsCartExpanded] = useState(false);
@@ -293,7 +303,7 @@ export default function POSModule({
         setCartWidth(expandedW);
         return true;
       }
-      const restoreW = savedWidthBeforeExpandRef.current ?? 420;
+      const restoreW = savedWidthBeforeExpandRef.current ?? 460;
       savedWidthBeforeExpandRef.current = null;
       setCartWidth(restoreW);
       return false;
@@ -1325,11 +1335,11 @@ export default function POSModule({
       dir="rtl"
     >
       {/* ── الجسم الرئيسي: عمود السلة بكامل الارتفاع (100vh) على اليمين + عمود المنتجات والأدوات على اليسار ── */}
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-[#fafafa] dark:bg-slate-950">
         {/* ── لوحة السلة (عرض قابل للتعديل وكاملة الطول 100%) - على اليمين ── */}
         <div
           data-testid="pos-cart-pane"
-          className="flex-shrink-0 min-w-[340px] max-w-[62vw] h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-[5px_0_30px_rgba(0,0,0,0.04)] flex flex-col z-20 overflow-hidden"
+          className="flex-shrink-0 min-w-[340px] max-w-[62vw] h-full bg-white dark:bg-slate-900 border-l border-zinc-200 dark:border-slate-800 shadow-[5px_0_30px_rgba(0,0,0,0.04)] flex flex-col z-20 overflow-hidden"
           style={{ width: `${cartWidth}px` }}
         >
           <CartPanel
@@ -1396,11 +1406,11 @@ export default function POSModule({
         />
 
         {/* ── الجانب الأيسر: شريط أدوات الكاشير بالأعلى + شبكة المنتجات (تأخذ المساحة المتبقية) ── */}
-        <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-slate-50 dark:bg-slate-950">
+        <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#fafafa] dark:bg-slate-950">
           {/* ── UNIFIED CASHIER MICRO-BAR (38px) يعلو المنتجات فقط ── */}
           <div
             data-testid="pos-top-bar"
-            className="w-full min-h-[38px] h-[38px] shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 px-2 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
+            className="w-full min-h-[38px] h-[38px] shrink-0 bg-white dark:bg-slate-900 border-b border-zinc-200 dark:border-slate-800 flex items-center justify-between gap-1.5 px-2 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
           >
             {/* Right: Menu + Shift + Core Cashier Tools */}
             <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
@@ -1622,7 +1632,7 @@ export default function POSModule({
           {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
           <div
             data-testid="pos-grid-pane"
-            className="flex-1 min-w-0 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950"
+            className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#fafafa] dark:bg-slate-950"
           >
             <ProductGrid
               products={products}

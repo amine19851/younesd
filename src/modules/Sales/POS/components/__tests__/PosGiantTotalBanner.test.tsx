@@ -35,7 +35,7 @@ describe('PosGiantTotalBanner (Wave 4 Studio Display)', () => {
 
     expect(screen.getByTestId('pos-giant-total-banner')).toHaveAttribute(
       'data-theme',
-      'obsidian-emerald'
+      'high_contrast_light'
     );
     expect(screen.getByTestId('pos-giant-empty-hint')).toHaveTextContent(
       'امسح الباركود للبدء فوراً'
@@ -45,7 +45,7 @@ describe('PosGiantTotalBanner (Wave 4 Studio Display)', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  it('displays 68px obsidian-emerald total for standard and thousands amounts (e.g. 12 000.00) with last-touched item', () => {
+  it('displays 68px high_contrast_light total for standard and thousands amounts (e.g. 12 000.00) with last-touched item', () => {
     const item = makeCartItem({ name: 'زيت المائدة 5 لتر', price: 6000, qty: 2 });
     render(
       <PosGiantTotalBanner

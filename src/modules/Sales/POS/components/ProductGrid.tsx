@@ -125,10 +125,10 @@ const MemoizedProductCard = React.memo(
           ? 'h-[110px]'
           : 'h-[96px]'
       : density === 'compact'
-        ? 'h-[148px]'
+        ? 'h-[116px]'
         : density === 'comfortable'
-          ? 'h-[180px]'
-          : 'h-[162px]';
+          ? 'h-[142px]'
+          : 'h-[126px]';
 
     return (
       <div
@@ -161,27 +161,27 @@ const MemoizedProductCard = React.memo(
                   ? 'border-rose-300/40 dark:border-rose-800/40 bg-rose-50/50 dark:bg-rose-950/30 hover:border-rose-400/70 hover:shadow-md hover:-translate-y-0.5'
                   : isLow
                     ? 'border-amber-300/40 dark:border-amber-700/40 bg-amber-50/30 dark:bg-amber-950/20 hover:border-amber-400/70 hover:shadow-md hover:-translate-y-0.5'
-                    : 'border-slate-200/70 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.3)] hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.5)] hover:-translate-y-0.5 hover:border-slate-300/80 dark:hover:border-slate-700'
+                    : 'border-zinc-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.3)] hover:shadow-[0_8px_20px_-4px_rgba(79,70,229,0.12)] dark:hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.5)] hover:-translate-y-0.5 hover:border-indigo-300/80 dark:hover:border-slate-700'
         }`}
       >
         {showImage ? (
           <div
-            className={`w-full flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-slate-50/70 dark:bg-slate-800/40 ${
-              density === 'compact' ? 'h-16' : density === 'comfortable' ? 'h-24' : 'h-20'
+            className={`w-full flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-[#fafafa] dark:bg-slate-800/40 shrink-0 ${
+              density === 'compact' ? 'h-12' : density === 'comfortable' ? 'h-16' : 'h-14'
             }`}
           >
             {product.imageUrl ? (
               <img
                 src={getAssetUrl(product.imageUrl)}
                 alt={product.name}
-                className="w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105"
+                className="w-full h-full object-contain p-1.5 transition-transform duration-300 group-hover:scale-105"
               />
             ) : (
               <div
                 className={`rounded-xl flex items-center justify-center text-white font-black shadow-inner ${getAvatarColor(
                   product.name
                 )} opacity-90 transition-transform duration-300 group-hover:scale-105 ${
-                  density === 'compact' ? 'w-10 h-10 text-lg' : 'w-12 h-12 text-xl'
+                  density === 'compact' ? 'w-8 h-8 text-sm' : 'w-9 h-9 text-base'
                 }`}
               >
                 {product.name.charAt(0).toUpperCase()}
@@ -191,7 +191,7 @@ const MemoizedProductCard = React.memo(
             {/* Stock badge */}
             <span
               title={stockBadgeTitle}
-              className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
+              className={`absolute top-2 right-2 text-[10px] font-sans tabular-nums font-black px-1.5 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
             ${
               isNegative
                 ? 'bg-amber-500/90 text-white border-amber-600/60'
@@ -201,7 +201,7 @@ const MemoizedProductCard = React.memo(
                     : 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
                   : isLow
                     ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
-                    : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
+                    : 'bg-white/90 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-zinc-200/80 dark:border-slate-700/60'
             }`}
             >
               {isNegative ? availableStock : isOut ? 'نفد' : availableStock}
@@ -209,7 +209,7 @@ const MemoizedProductCard = React.memo(
 
             {/* Cart qty badge */}
             {inCartQty > 0 && (
-              <span className="absolute top-2 left-2 bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
+              <span className="absolute top-2 left-2 bg-[#4f46e5] text-white text-[11px] font-sans tabular-nums font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
                 ×{inCartQty}
               </span>
             )}
@@ -276,18 +276,18 @@ const MemoizedProductCard = React.memo(
         )}
 
         <div
-          className={`px-3 py-2 flex flex-col flex-1 text-right bg-white dark:bg-slate-900/90 ${
+          className={`px-2.5 py-1.5 flex flex-col flex-1 min-h-0 text-right bg-white dark:bg-slate-900/90 ${
             showImage
-              ? 'rounded-b-2xl border-t border-slate-100 dark:border-slate-800/50'
+              ? 'rounded-b-2xl border-t border-zinc-100 dark:border-slate-800/50'
               : 'rounded-b-2xl'
           }`}
         >
-          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-xs line-clamp-2 leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-xs line-clamp-2 leading-tight group-hover:text-[#4f46e5] dark:group-hover:text-indigo-400 transition-colors">
             {product.name}
           </h3>
-          <div className="flex items-center justify-between mt-auto pt-1">
+          <div className="flex items-center justify-between mt-auto pt-0.5">
             <p
-              className={`font-black text-[13px] tracking-tight ${isOut ? 'text-rose-500 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
+              className={`font-sans tabular-nums font-black text-[13px] tracking-tight ${isOut ? 'text-rose-500 dark:text-rose-400' : 'text-[#4f46e5] dark:text-indigo-400'}`}
             >
               {formatDZD(price)}
             </p>
@@ -1009,10 +1009,10 @@ export const ProductGrid = React.memo(
           ? 126
           : 108
       : displayConfig.gridDensity === 'compact'
-        ? 156
+        ? 124
         : displayConfig.gridDensity === 'comfortable'
-          ? 196
-          : 174;
+          ? 158
+          : 138;
 
     const rowVirtualizer = useVirtualizer({
       count: rowCount,
@@ -1139,7 +1139,7 @@ export const ProductGrid = React.memo(
     };
 
     return (
-      <div className="flex flex-col h-full bg-slate-50/60 dark:bg-slate-950 relative">
+      <div className="flex flex-col h-full bg-[#fafafa] dark:bg-slate-950 relative">
         {/* Quick Edit Modal */}
         {editingProduct && (
           <QuickEditProductModal
@@ -1175,7 +1175,7 @@ export const ProductGrid = React.memo(
         )}
 
         {/* شريط البحث */}
-        <div className="px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
+        <div className="px-3 py-2 bg-white dark:bg-slate-900/95 backdrop-blur-xl border-b border-zinc-200 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
           <div className="relative mb-1.5 flex items-center gap-1.5">
             <div className="relative flex-1">
               <input
@@ -1259,13 +1259,13 @@ export const ProductGrid = React.memo(
               }}
               className={`shrink-0 relative flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
                 selectedCategory === 'الكل'
-                  ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-sm shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700'
+                  ? 'bg-[#4f46e5] text-white shadow-sm shadow-indigo-500/20 border-[#4f46e5]'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-zinc-50 dark:hover:bg-slate-700 hover:border-zinc-300 dark:hover:border-slate-600 border-zinc-200 dark:border-slate-700'
               }`}
             >
               <span className="text-center">الكل</span>
               <span
-                className={`text-[9px] px-1.5 py-0.2 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
+                className={`text-[9px] font-sans tabular-nums px-1.5 py-0.2 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-zinc-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
               >
                 {products.length}
               </span>
