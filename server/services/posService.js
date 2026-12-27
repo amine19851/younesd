@@ -311,6 +311,7 @@ function createSale(payload, ctx) {
         db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
           ? candidateActorId
           : null;
+      let openShiftForCashflow = null;
       if (newDoc.type === 'cashflow') {
         let meta = {};
         if (newDoc.metadata) {
@@ -328,7 +329,10 @@ function createSale(payload, ctx) {
               db
             ).findOpenShiftForCashier(actorId)
           : undefined;
-        if (shift) meta.shiftId = shift.id;
+        if (shift) {
+          meta.shiftId = shift.id;
+          openShiftForCashflow = shift;
+        }
         newDoc.metadata = meta;
       }
       const docAmountCents =
@@ -336,6 +340,41 @@ function createSale(payload, ctx) {
           ? newDoc.amountCents
           : toCents(Number(newDoc.amount) || 0);
       db.transaction(() => {
+        if (newDoc.type === 'cashflow' && openShiftForCashflow) {
+          const requestedCashOutCents = entries.reduce((sum, e) => {
+            if (
+              String(e?.account || '')
+                .trim()
+                .toLowerCase() !== 'cash'
+            )
+              return sum;
+            const dCents =
+              typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+            const cCents =
+              typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+            return sum + Math.max(0, cCents - dCents);
+          }, 0);
+          if (requestedCashOutCents > 0) {
+            const recon = new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).getShiftReconciliation(openShiftForCashflow.id);
+            const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+            if (requestedCashOutCents > availableCashCents) {
+              throw new AppError(
+                `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي لصرف مبلغ ${fromCents(requestedCashOutCents)} دج`,
+                409,
+                'INSUFFICIENT_CASH_FLOAT',
+                undefined,
+                {
+                  availableCashCents,
+                  requestedCents: requestedCashOutCents,
+                  availableCash: fromCents(availableCashCents),
+                  requested: fromCents(requestedCashOutCents),
+                }
+              );
+            }
+          }
+        }
         db.prepare(
           'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(

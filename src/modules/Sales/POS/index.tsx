@@ -59,6 +59,7 @@ import { evaluatePromotionsClient } from '../../../shared/utils/promotions';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
+import * as ApiClient from '../../../api/client';
 import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
@@ -630,7 +631,36 @@ export default function POSModule({
         setIsDebtPaymentModalOpen(false);
 
         const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-        if (storeSettings.autoOpenDrawer !== false) {
+        if (
+          storeSettings.autoPrintInvoice !== false &&
+          typeof printerService.printCashVoucher === 'function'
+        ) {
+          const prevDebtCents = Math.round(
+            Number(customer.currentDebtCents ?? (customer.debt ?? customer.currentDebt ?? 0) * 100)
+          );
+          const nextDebtCents = Math.round(
+            Number(
+              updatedCustomer.currentDebtCents ??
+                (updatedCustomer.debt ?? updatedCustomer.currentDebt ?? 0) * 100
+            )
+          );
+          void printerService
+            .printCashVoucher(
+              {
+                voucherType: 'debt_payment',
+                reference: documentId || `PAY-${idempotencyKey.slice(0, 8)}`,
+                amountCents,
+                reason: `تسديد دفعة دين زبون - ${customer.name}`,
+                cashierName,
+                partyName: customer.name,
+                partyPhone: customer.phone,
+                previousDebtCents: prevDebtCents,
+                remainingDebtCents: nextDebtCents,
+              },
+              storeSettings as unknown as PrinterConfig
+            )
+            .catch(() => {});
+        } else if (storeSettings.autoOpenDrawer !== false) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }
         return { documentId };
@@ -679,7 +709,7 @@ export default function POSModule({
         throw err;
       }
     },
-    [customers, setCustomers, isOnline]
+    [customers, setCustomers, isOnline, cashierName]
   );
 
   const handleReprintLastReceiptRef = useRef(handleReprintLastReceipt);
@@ -866,23 +896,72 @@ export default function POSModule({
           },
         };
 
+        const supplierPayload = {
+          amount,
+          amountCents,
+          reference: `POS-${paymentDocId}`,
+          notes: reason,
+          paymentMethod: 'cash',
+          idempotencyKey,
+        };
+
         try {
-          await enqueue({
-            endpoint: `/api/suppliers/${supplierId}/payment`,
-            method: 'POST',
-            payload: {
-              amount,
-              amountCents,
-              reference: `POS-${paymentDocId}`,
-              notes: reason,
-              paymentMethod: 'cash',
+          const runtimeSuppliersApi = (
+            ApiClient as {
+              SuppliersAPI?: {
+                pay?: (
+                  id: string | number,
+                  body: Record<string, unknown>
+                ) => Promise<{ success?: boolean; docId?: string; supplier?: unknown }>;
+              };
+            }
+          ).SuppliersAPI;
+          const canCallDirectSupplierPay =
+            isOnline !== false &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+            typeof runtimeSuppliersApi?.pay === 'function';
+
+          let finalDocId = paymentDocId;
+          if (canCallDirectSupplierPay && runtimeSuppliersApi?.pay) {
+            try {
+              const payRes = await runtimeSuppliersApi.pay(supplierId, supplierPayload);
+              if (payRes?.docId) finalDocId = String(payRes.docId);
+            } catch (payErr) {
+              if (isTransientNetworkError(payErr)) {
+                await enqueue({
+                  endpoint: `/api/suppliers/${supplierId}/payment`,
+                  method: 'POST',
+                  payload: supplierPayload,
+                  idempotencyKey,
+                });
+              } else {
+                const rawErr = payErr as
+                  { payload?: Record<string, unknown> } | Record<string, unknown>;
+                const apiErr = (
+                  rawErr && typeof rawErr === 'object' && 'payload' in rawErr && rawErr.payload
+                    ? rawErr.payload
+                    : rawErr
+                ) as Record<string, unknown>;
+                const errMsg =
+                  typeof apiErr?.error === 'string' && apiErr.error.trim()
+                    ? apiErr.error
+                    : 'حدث خطأ أثناء صرف دفعة المورد!';
+                posSounds.playError();
+                notify.error(errMsg);
+                throw new Error(errMsg);
+              }
+            }
+          } else {
+            await enqueue({
+              endpoint: `/api/suppliers/${supplierId}/payment`,
+              method: 'POST',
+              payload: supplierPayload,
               idempotencyKey,
-            },
-            idempotencyKey,
-          });
+            });
+          }
 
           await setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
-          await setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
+          await setDocuments((prev: ErpDocument[]) => [{ ...newDoc, id: finalDocId }, ...prev]);
 
           const setSuppliers = useStore.getState().setSuppliers;
           if (typeof setSuppliers === 'function') {
@@ -902,6 +981,26 @@ export default function POSModule({
             );
           }
 
+          const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+          if (
+            storeSettings.autoPrintInvoice !== false &&
+            typeof printerService.printCashVoucher === 'function'
+          ) {
+            void printerService
+              .printCashVoucher(
+                {
+                  voucherType: 'voucher_out',
+                  reference: finalDocId,
+                  amountCents,
+                  reason: reason || `تسديد دفعة مورد - ${supplierName || supplierId}`,
+                  cashierName,
+                  partyName: supplierName,
+                },
+                storeSettings as unknown as PrinterConfig
+              )
+              .catch(() => {});
+          }
+
           posSounds.playSuccess();
           notify.success(
             `تم صرف دفعة للمورد "${supplierName || ''}" بمبلغ ${amount.toLocaleString('ar-DZ')} دج بنجاح!`
@@ -909,7 +1008,11 @@ export default function POSModule({
         } catch (err) {
           logger.error('❌ Error recording supplier payout from cash drawer:', err);
           posSounds.playError();
+          if (err instanceof Error && err.message) {
+            throw err;
+          }
           notify.error('حدث خطأ أثناء صرف دفعة المورد!');
+          throw new Error('حدث خطأ أثناء صرف دفعة المورد!');
         }
         return;
       }
@@ -954,35 +1057,101 @@ export default function POSModule({
 
       try {
         const idempotencyKey = uuid();
-        // Offline-first: queue cashflow
-        await enqueue({
-          endpoint: '/api/checkout', // cashflow is processed by checkout backend
-          method: 'POST',
-          payload: {
-            cart: [],
-            total: amount,
-            totalCents: amountCents,
-            paymentMethod: 'cash',
-            newDoc,
-            entries,
-            idempotencyKey,
-            metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
-          },
+        const cashflowPayload = {
+          cart: [],
+          total: amount,
+          totalCents: amountCents,
+          paymentMethod: 'cash',
+          newDoc,
+          entries,
           idempotencyKey,
-        });
+          metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
+        };
+
+        const runtimePosApi = (
+          ApiClient as {
+            PosAPI?: {
+              checkout?: (body: Record<string, unknown>) => Promise<unknown>;
+            };
+          }
+        ).PosAPI;
+        const canCallDirectCashflow =
+          isOnline !== false &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+          typeof runtimePosApi?.checkout === 'function';
+
+        if (canCallDirectCashflow && runtimePosApi?.checkout) {
+          try {
+            await runtimePosApi.checkout(cashflowPayload);
+          } catch (cfErr) {
+            if (isTransientNetworkError(cfErr)) {
+              await enqueue({
+                endpoint: '/api/checkout',
+                method: 'POST',
+                payload: cashflowPayload,
+                idempotencyKey,
+              });
+            } else {
+              const rawErr = cfErr as
+                { payload?: Record<string, unknown> } | Record<string, unknown>;
+              const apiErr = (
+                rawErr && typeof rawErr === 'object' && 'payload' in rawErr && rawErr.payload
+                  ? rawErr.payload
+                  : rawErr
+              ) as Record<string, unknown>;
+              const errMsg =
+                typeof apiErr?.error === 'string' && apiErr.error.trim()
+                  ? apiErr.error
+                  : 'تعذر تسجيل حركة الصندوق. تحقق من رصيد درج الوردية.';
+              posSounds.playError();
+              notify.error(errMsg);
+              throw new Error(errMsg);
+            }
+          }
+        } else {
+          await enqueue({
+            endpoint: '/api/checkout', // cashflow is processed by checkout backend
+            method: 'POST',
+            payload: cashflowPayload,
+            idempotencyKey,
+          });
+        }
 
         await setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
         await setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
+
+        const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+        if (
+          storeSettings.autoPrintInvoice !== false &&
+          typeof printerService.printCashVoucher === 'function'
+        ) {
+          void printerService
+            .printCashVoucher(
+              {
+                voucherType: type === 'in' ? 'voucher_in' : 'voucher_out',
+                reference: docId,
+                amountCents,
+                reason,
+                cashierName,
+              },
+              storeSettings as unknown as PrinterConfig
+            )
+            .catch(() => {});
+        }
 
         posSounds.playSuccess();
         notify.success('تم تسجيل حركة الصندوق بنجاح!');
       } catch (err) {
         logger.error('❌ Error recording cashflow:', err);
         posSounds.playError();
+        if (err instanceof Error && err.message) {
+          throw err;
+        }
         notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
+        throw new Error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
       }
     },
-    [setLedger, setDocuments, isTrainingMode, currentShift]
+    [setLedger, setDocuments, isTrainingMode, currentShift, isOnline, cashierName]
   );
 
   const handleAddCustomer = useCallback(

@@ -37,6 +37,19 @@ export interface PrintResult {
   warning?: string;
 }
 
+export interface CashVoucherPrintInput {
+  voucherType: 'voucher_in' | 'voucher_out' | 'debt_payment';
+  reference: string;
+  amountCents: number;
+  reason: string;
+  cashierName?: string;
+  partyName?: string;
+  partyPhone?: string;
+  previousDebtCents?: number;
+  remainingDebtCents?: number;
+  date?: string | Date;
+}
+
 export class PrinterService {
   /**
    * Print a complete sale receipt according to user printer settings.
@@ -54,6 +67,43 @@ export class PrinterService {
 
     // Default: Browser print dialog fallback
     return this.printBrowser(receipt, config);
+  }
+
+  /**
+   * Print an 80mm/58mm thermal cash voucher (Pay-Out, Pay-In, Supplier Payout, or Customer Debt Payment).
+   */
+  async printCashVoucher(
+    voucher: CashVoucherPrintInput,
+    config: PrinterConfig
+  ): Promise<PrintResult> {
+    const receipt: ReceiptData = {
+      documentType: voucher.voucherType,
+      voucherReason: voucher.reason,
+      invoiceNumber: voucher.reference,
+      date: voucher.date || new Date(),
+      cashierName: voucher.cashierName,
+      customerName: voucher.partyName,
+      customerPhone: voucher.partyPhone,
+      items: [
+        {
+          name: voucher.reason,
+          quantity: 1,
+          unitPriceCents: voucher.amountCents,
+          totalCents: voucher.amountCents,
+        },
+      ],
+      subtotalCents: voucher.amountCents,
+      discountCents: 0,
+      totalCents: voucher.amountCents,
+      payments: {
+        cashCents: voucher.amountCents,
+        changeCents: 0,
+      },
+      previousDebtCents: voucher.previousDebtCents,
+      remainingDebtCents: voucher.remainingDebtCents,
+      isTrainingMode: false,
+    };
+    return this.printReceipt(receipt, config);
   }
 
   /**
@@ -273,7 +323,13 @@ export class PrinterService {
                 ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">وصل إرجاع مبيعات / BON DE RETOUR</div>'
                 : receipt.documentType === 'exchange'
                   ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">وصل استبدال مبيعات / BON D\'ÉCHANGE</div>'
-                  : ''
+                  : receipt.documentType === 'voucher_out'
+                    ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">سند صرف نقدي / BON DE SORTIE CAISSE</div>'
+                    : receipt.documentType === 'voucher_in'
+                      ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">سند قبض نقدي / BON D\'ENTRÉE CAISSE</div>'
+                      : receipt.documentType === 'debt_payment'
+                        ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">وصل تسديد دين زبون / REÇU DE RÈGLEMENT</div>'
+                        : ''
             }
             <div style="font-size:16px;font-weight:900;">${escapeHtml(config.storeName || 'SuperPOS')}</div>
             ${config.storeAddress ? `<div style="font-size:11px;">${escapeHtml(config.storeAddress)}</div>` : ''}

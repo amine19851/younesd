@@ -1573,3 +1573,33 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Unifies Desktop Go-Live Reset (`GL-W1/W2`) with Mobile (`v1.4.0`) so test-phase scans can never contaminate live shop databases, eliminates low-RAM Android OOM/timeout bottlenecks, and delivers Zebra/Odoo-class scanning and warehouse ergonomics.
+
+---
+
+## ADR-APK-PERSIST-01 — Persistent User-Data `YounesPOS.apk` Attachment, 6-Tier `/download-app` Resolution & Admin Desktop File Picker (`APK-PERSIST-1`, Issue `#466`)
+
+- **Date:** `2026-12-26`
+- **Status:** `Accepted & Merged (PR #468 @ 78ed53c, 4/4 CI Green)`
+- **Scope:** `electron-main.cjs`, `preload.js`, `server/utils/apkDownload.js`, `server/index.js`, `server/routes/systemRoutes.js`, `src/components/MobileQuickPairModal.tsx`, `server/__tests__/waveApkPersist1DownloadAndPicker.test.js`.
+
+### Decision
+
+1. **6-Tier Authoritative APK Resolution:** Resolve `/download-app` (`GET` & `HEAD` with exact `Content-Length` + `Content-Type`) across 6 ordered tiers, prioritizing persistent `%APPDATA%\SuperPOS\mobile\YounesPOS.apk` (`SUPERPOS_USER_DATA_DIR`) above packaged `resources/` and dev build directories so attached APKs survive future Windows desktop upgrades.
+2. **Same-Volume Atomic Admin Attachment:** Expose trusted + admin-gated IPC `dialog:attach-mobile-apk` (`window.electron.attachMobileApk()`) validated for ZIP magic bytes (`PK\x03\x04`) and `<= 250 MB`, writing via same-directory `.tmp` + `renameSync` to avoid Windows cross-volume `EXDEV` failures.
+3. **Live Desktop UI Status:** Expose `apkAvailable` and `apkMeta` (`sizeBytes`, `updatedAt`) on `/api/system/network` and `/api/ip` and surface one-click attach/update buttons in `MobileQuickPairModal.tsx`.
+
+---
+
+## ADR-POS-TX-UNIFICATION-01 — World-Class POS Returns, Unified Atomic `ExchangeClearing` Exchange, Damaged `scrap_expense` Accounting, Open-Shift Float Guard & 80mm Thermal Vouchers (`POS-TX-1`..`POS-TX-4`, Issue `#467`)
+
+- **Date:** `2026-12-27`
+- **Status:** `Accepted (PR #469 @ 0bf256c, PR #470 @ cc158c3, PR #471 @ 090b429 merged 4/4 CI Green; POS-TX-4 final wave)`
+- **Scope:**
+  - `POS-TX-1` (`PR #469`): Synchronous online `PosAPI.quickReturn` (eliminating silent Outbox deadletters on `403` PIN/single-cap/daily-cap/`SELF_APPROVAL_FORBIDDEN`), cash/credit refund selectors in POS return mode, `documentType` (`sale` / `return` / `exchange`) ESC/POS receipts, and automatic cash drawer kick strictly on cash refunds.
+  - `POS-TX-2` (`PR #470`): Atomic `POST /api/pos/exchange` (`server/services/posExchangeService.js`) issuing paired `DOC-RET` + `DOC-SAL` documents linked by `exchangeGroupId` and settled through a zero-sum `ExchangeClearing` account via `postLedgerEntry` (whole-dinar `CHECK`-safe), keeping `Z-Report` equal to true net cash movement and keeping `amountPaidCents` inclusive of `clearingCents` so replacement invoices remain formally returnable without `REFUND_EXCEEDS_PAID`; per-line `⇄` (`Shift+F3`) toggle, `cart-exchange-banner`, equal-exchange (`0 دج`) checkout, and «استبدال في نقطة البيع» handoff from `ReturnsScreen`.
+  - `POS-TX-3` (`PR #471`): Cashier formal returns (`POST /api/returns`) and invoice voids (`POST /api/invoices/:id/cancel`) gated by mandatory `verifySupervisorPin` + `P1-6` distinct approver (`approver_id` stamped to verified supervisor); `restockDisposition: 'restock' | 'damaged'` skipping sellable `shopStock` / `FEFO` / positive `stock_ledger` on `'damaged'` and posting **`Debit scrap_expense` / `Credit COGS`** via `postLedgerEntry` for exact `profitService.calculateProfit` parity with zero double-counting; dynamic `returnWindowHours`, bounded `limit: 300` history queries, `bank` refund method, `80mm` thermal print, and same-shift `Void`.
+  - `POS-TX-4`: Open-shift `INSUFFICIENT_CASH_FLOAT` (`409` with `{ availableCashCents, requestedCents }`) guard on `Cash` outflows in `posService.js` cashflow and `supplierRoutes.js` cash drawer payouts (never blocking `Safe`/`Bank` or non-shift backoffice payments), synchronous online POS cashflow/supplier drawer error surfacing, `80mm` thermal vouchers (`voucher_out`, `voucher_in`, `debt_payment`), and safe removal of unused `src/core/invoices/cancelInvoice.ts` (preserving `/api/parked-sales` for backward compatibility).
+
+### Consequences
+
+- Eliminates silent Outbox deadletters on POS returns and cash outflows, brings single-transaction supermarket exchange parity with exact GL & `Z-Report` invariants, prevents damaged goods from silently re-entering sellable inventory or distorting net profit, and guarantees physical drawer cash solvency during active cashier shifts.

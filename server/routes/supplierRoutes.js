@@ -600,12 +600,27 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       };
       if (creditAccount === 'Cash') {
         const shiftLookupId = verifiedUserId ?? candidateUserId;
-        const shift = shiftLookupId
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(shiftLookupId)
-          : undefined;
-        if (shift) paymentMetadata.shiftId = shift.id;
+        const shiftsRepo = new (require('../repositories/shifts.repository').ShiftsRepository)(db);
+        const shift = shiftLookupId ? shiftsRepo.findOpenShiftForCashier(shiftLookupId) : undefined;
+        if (shift) {
+          const recon = shiftsRepo.getShiftReconciliation(shift.id);
+          const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+          if (paymentAmountCents > availableCashCents) {
+            throw new AppError(
+              `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي لصرف دفعة المورد (${fromCents(paymentAmountCents)} دج)`,
+              409,
+              'INSUFFICIENT_CASH_FLOAT',
+              undefined,
+              {
+                availableCashCents,
+                requestedCents: paymentAmountCents,
+                availableCash: fromCents(availableCashCents),
+                requested: fromCents(paymentAmountCents),
+              }
+            );
+          }
+          paymentMetadata.shiftId = shift.id;
+        }
       }
 
       const details = {
