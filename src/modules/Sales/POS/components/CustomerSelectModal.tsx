@@ -208,6 +208,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                     } else if (res === false) {
                       return;
                     }
+                    posSounds.playSuccess();
                     setIsAddingNew(false);
                     setNewCustomer({
                       name: '',

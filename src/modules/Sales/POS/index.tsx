@@ -1365,7 +1365,6 @@ export default function POSModule({
         });
         await db.customers.put(optimisticCustomer);
         handleSelectCustomer(optimisticCustomer);
-        posSounds.playSuccess();
         notify.info('تم تسجيل الزبون محلياً — ستتم المزامنة عند توفر السيرفر.');
         return true;
       };
@@ -1384,7 +1383,6 @@ export default function POSModule({
           });
           await db.customers.put(createdCustomer);
           handleSelectCustomer(createdCustomer);
-          posSounds.playSuccess();
           return true;
         } else {
           throw new Error('فشل تسجيل الزبون في السيرفر');
