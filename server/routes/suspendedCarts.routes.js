@@ -19,6 +19,7 @@ suspendedCartsRouter.post('/api/carts/suspend', requirePermission('sale:create')
     globalDiscount: req.body.globalDiscount,
     paymentMethod: req.body.paymentMethod,
     isReturnMode: req.body.isReturnMode,
+    linkedOriginalDocId: req.body.linkedOriginalDocId,
   });
   if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 400).json(result);
   socketService.emit('suspended_carts_updated', {

@@ -591,7 +591,7 @@ describe('Wave 2: Financial, Inventory, Procurement & Shifts Integrity Suite', (
     const voidBadPin = await asAdmin(
       request(app).post(`/api/invoices/${shiftSale.body.document.id}/cancel`)
     ).send({ idempotencyKey: 'w2-void-badpin', reason: 'test', supervisorPin: '0000' });
-    expect(voidBadPin.status).toBe(401);
+    expect(voidBadPin.status).toBe(403);
     expect(voidBadPin.body.code).toBe('INVALID_SUPERVISOR_PIN');
 
     const voidOkPin = await asAdmin(

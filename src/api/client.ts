@@ -106,7 +106,15 @@ export async function apiFetch<T = unknown>(
           : `HTTP ${status}`;
 
       if (!res.ok) {
-        if (status === 401 && !skipAuthLogout) {
+        const errorCode =
+          typeof data === 'object' && data !== null && 'code' in data
+            ? String((data as { code?: unknown }).code || '')
+            : '';
+        const isSupervisorPinAuthError =
+          errorCode === 'INVALID_SUPERVISOR_PIN' ||
+          errorCode === 'VOID_PIN_REQUIRED' ||
+          errorCode === 'SUPERVISOR_PIN_REQUIRED';
+        if (status === 401 && !skipAuthLogout && !isSupervisorPinAuthError) {
           clearApiToken();
           if (typeof window !== 'undefined') {
             const isIdleTimeout = errorMessage === 'SESSION_IDLE_TIMEOUT';

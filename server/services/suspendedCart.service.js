@@ -25,6 +25,7 @@ function suspendCart(db, actor, items, opts = {}) {
       globalDiscount: opts.globalDiscount,
       paymentMethod: opts.paymentMethod,
       isReturnMode: opts.isReturnMode,
+      linkedOriginalDocId: opts.linkedOriginalDocId,
     }
   );
   return { ok: true, suspendedCartId: id };

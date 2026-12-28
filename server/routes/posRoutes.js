@@ -212,7 +212,7 @@ router.post(
             error: 'يتطلب إلغاء الفاتورة من حساب الكاشير إدخال رمز المشرف (PIN)',
           });
         }
-        return res.status(401).json({
+        return res.status(403).json({
           success: false,
           code: 'INVALID_SUPERVISOR_PIN',
           error: 'رمز المشرف غير صحيح',
@@ -469,7 +469,7 @@ router.post(
           payload.success = false;
           payload.creditLimit = err.creditLimit;
           payload.projectedDebt = err.projectedDebt;
-        } else if (err.code === 'CUSTOMER_BLACKLISTED') {
+        } else if (err.code === 'CUSTOMER_BLACKLISTED' || err.code === 'CUSTOMER_NOT_FOUND') {
           payload.success = false;
         } else if (err.code === 'INSUFFICIENT_CASH_FLOAT') {
           payload.success = false;

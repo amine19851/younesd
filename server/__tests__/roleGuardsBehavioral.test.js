@@ -66,17 +66,32 @@ describe('Role Guard Behavioral Tests', () => {
     });
   });
 
-  describe('POST /api/customers (Requires admin/manager)', () => {
-    it('rejects cashier (insufficient role)', async () => {
+  describe('POST /api/customers (Cashier allowed with zero opening balance; opening debt requires admin/manager)', () => {
+    it('allows cashier with zero opening balance', async () => {
       const res = await fetch(`${baseUrl}/api/customers`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-test-role': 'cashier',
         },
-        body: JSON.stringify({ name: 'Test Customer' }),
+        body: JSON.stringify({ name: 'Cashier Zero-Debt Customer', debt: 0 }),
+      });
+      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect(res.status).toBeLessThan(300);
+    });
+
+    it('rejects cashier when opening debt is non-zero (403 OPENING_BALANCE_FORBIDDEN_FOR_CASHIER)', async () => {
+      const res = await fetch(`${baseUrl}/api/customers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'cashier',
+        },
+        body: JSON.stringify({ name: 'Cashier Opening-Debt Customer', debt: 500 }),
       });
       expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(body.code).toBe('OPENING_BALANCE_FORBIDDEN_FOR_CASHIER');
     });
 
     it('allows manager', async () => {

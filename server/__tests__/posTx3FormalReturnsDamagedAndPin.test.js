@@ -77,7 +77,7 @@ describe('Wave POS-TX-3 — Formal Returns Cashier+PIN, Damaged Disposition (scr
     expect(missingPin.status).toBe(403);
     expect(missingPin.body.code).toBe('VOID_PIN_REQUIRED');
 
-    // Wrong PIN -> 401 INVALID_SUPERVISOR_PIN
+    // Wrong PIN -> 403 INVALID_SUPERVISOR_PIN (never 401 to avoid triggering global force-logout)
     const wrongPin = await request(app)
       .post('/api/returns')
       .set('x-test-role', 'cashier')
@@ -90,7 +90,7 @@ describe('Wave POS-TX-3 — Formal Returns Cashier+PIN, Damaged Disposition (scr
         supervisorPin: '0000',
         idempotencyKey: 'tx3-ret-badpin',
       });
-    expect(wrongPin.status).toBe(401);
+    expect(wrongPin.status).toBe(403);
     expect(wrongPin.body.code).toBe('INVALID_SUPERVISOR_PIN');
 
     // Valid manager PIN -> 200 and approver_id stamped to Manager (11), even on cashier's own sale

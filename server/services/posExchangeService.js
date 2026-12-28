@@ -41,6 +41,13 @@ const {
   calculateExclusiveOrderTaxCents,
   finalizeOrderTaxCents,
 } = require('./taxService');
+const checkoutLogic = require('../checkoutLogic');
+const {
+  getLoyaltyPolicy,
+  calculateEarnedPoints,
+  recordLoyaltyLedgerEntry,
+  reverseLoyaltyOnReturn,
+} = require('./loyaltyAndPromoService');
 const {
   formatAlgiersStampFromDate,
   formatAlgiersDateKey,
@@ -76,7 +83,8 @@ function resolveReturnLineSellCents(item, prod, prodMeta, isScaleItem, isPrivile
   );
 
   let lineSellCents = catalogSellCents;
-  if (item.packBarcode && Array.isArray(prodMeta.packTiers)) {
+  let matchedPackPriceApplied = false;
+  if (item.packBarcode && Array.isArray(prodMeta.packTiers) && prodMeta.packTiers.length > 0) {
     const matchedPack = prodMeta.packTiers.find(t => t && t.barcode === item.packBarcode);
     if (matchedPack) {
       const packCents =
@@ -85,7 +93,17 @@ function resolveReturnLineSellCents(item, prod, prodMeta, isScaleItem, isPrivile
           : typeof matchedPack.unitPrice === 'number' && matchedPack.unitPrice > 0
             ? toCents(matchedPack.unitPrice)
             : 0;
-      if (packCents > 0) lineSellCents = packCents;
+      if (packCents > 0) {
+        lineSellCents = packCents;
+        matchedPackPriceApplied = true;
+      }
+    }
+  }
+  if (!matchedPackPriceApplied) {
+    if (item.isWholesale && Number(prod.wholesalePriceCents || 0) > 0) {
+      lineSellCents = Number(prod.wholesalePriceCents);
+    } else if (item.isSemiWholesale && Number(prod.semiWholesalePriceCents || 0) > 0) {
+      lineSellCents = Number(prod.semiWholesalePriceCents);
     }
   }
   if (item.priceCents !== undefined || item.price !== undefined) {
@@ -115,7 +133,8 @@ function resolveSaleLineSellCents(item, prod, prodMeta, isScaleItem, isPrivilege
   const catalogSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
   let unitCents = catalogSellCents;
 
-  if (item.packBarcode && Array.isArray(prodMeta.packTiers)) {
+  let matchedPackPriceApplied = false;
+  if (item.packBarcode && Array.isArray(prodMeta.packTiers) && prodMeta.packTiers.length > 0) {
     const matchedPack = prodMeta.packTiers.find(t => t && t.barcode === item.packBarcode);
     if (matchedPack) {
       const packCents =
@@ -124,12 +143,18 @@ function resolveSaleLineSellCents(item, prod, prodMeta, isScaleItem, isPrivilege
           : typeof matchedPack.unitPrice === 'number' && matchedPack.unitPrice > 0
             ? toCents(matchedPack.unitPrice)
             : 0;
-      if (packCents > 0) unitCents = packCents;
+      if (packCents > 0) {
+        unitCents = packCents;
+        matchedPackPriceApplied = true;
+      }
     }
-  } else if (item.isWholesale && Number(prod.wholesalePriceCents || 0) > 0) {
-    unitCents = Number(prod.wholesalePriceCents);
-  } else if (item.isSemiWholesale && Number(prod.semiWholesalePriceCents || 0) > 0) {
-    unitCents = Number(prod.semiWholesalePriceCents);
+  }
+  if (!matchedPackPriceApplied) {
+    if (item.isWholesale && Number(prod.wholesalePriceCents || 0) > 0) {
+      unitCents = Number(prod.wholesalePriceCents);
+    } else if (item.isSemiWholesale && Number(prod.semiWholesalePriceCents || 0) > 0) {
+      unitCents = Number(prod.semiWholesalePriceCents);
+    }
   }
 
   if (
@@ -586,6 +611,10 @@ async function executePosExchange(payload, ctx) {
         const lineRefundCents = retAllocatedLines[idx] ?? 0;
         const lineCogsCents = mulCents(lineBuyCents, qty);
         const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+        const isVirtualMiscNoStock =
+          String(prod.barcode || '').trim() === '999999999' &&
+          Number(prod.shopStock || 0) <= 0 &&
+          lineBuyCents === 0;
 
         if (isComposite) {
           decDailySalesStmt.run(qty, prod.id, todayStr);
@@ -609,6 +638,8 @@ async function executePosExchange(payload, ctx) {
             });
             touchedProductIds.add(subProd.id);
           });
+        } else if (isVirtualMiscNoStock) {
+          decDailySalesStmt.run(qty, prod.id, todayStr);
         } else {
           addStockStmt.run(qty, prod.id);
           restoreBatchFEFO(db, prod.id, qty, [], { location: 'shop' });
@@ -734,6 +765,9 @@ async function executePosExchange(payload, ctx) {
         const { prod: initialProd, meta, qty, lineSellCents, lineBuyCents } = line;
         const freshProd = getProduct.get(initialProd.id) || initialProd;
         const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+        const isMiscOpenItem = String(freshProd.barcode || '').trim() === '999999999';
+        const isVirtualMiscNoStock =
+          isMiscOpenItem && Number(freshProd.shopStock || 0) <= 0 && lineBuyCents === 0;
         let fefoBatches = [];
 
         if (isComposite) {
@@ -791,38 +825,42 @@ async function executePosExchange(payload, ctx) {
             });
             touchedProductIds.add(subProd.id);
           });
+        } else if (isVirtualMiscNoStock) {
+          incDailySalesStmt.run(freshProd.id, todayStr, qty);
         } else {
-          const stockEval = evaluateLineStock(freshProd, qty);
-          if (stockEval.isOversold) {
-            const perm = evaluateNegativeStockPermission(db, {
-              product: freshProd,
-              before: stockEval.before,
-              after: stockEval.after,
-              requested: qty,
-              policy: negativeStockPolicy,
-              productDisplayName: freshProd.name,
-            });
-            if (!perm.allowed) {
-              if (perm.code === 'INSUFFICIENT_STOCK') {
-                throw new InsufficientStockError({
-                  productId: freshProd.id,
-                  productName: freshProd.name,
-                  available: stockEval.before,
-                  requested: qty,
-                });
+          if (!isMiscOpenItem) {
+            const stockEval = evaluateLineStock(freshProd, qty);
+            if (stockEval.isOversold) {
+              const perm = evaluateNegativeStockPermission(db, {
+                product: freshProd,
+                before: stockEval.before,
+                after: stockEval.after,
+                requested: qty,
+                policy: negativeStockPolicy,
+                productDisplayName: freshProd.name,
+              });
+              if (!perm.allowed) {
+                if (perm.code === 'INSUFFICIENT_STOCK') {
+                  throw new InsufficientStockError({
+                    productId: freshProd.id,
+                    productName: freshProd.name,
+                    available: stockEval.before,
+                    requested: qty,
+                  });
+                }
+                throw new AppError(
+                  perm.error || 'غير مسموح بالبيع بالسالب لهذا المنتج',
+                  perm.statusCode || 409,
+                  perm.code
+                );
               }
-              throw new AppError(
-                perm.error || 'غير مسموح بالبيع بالسالب لهذا المنتج',
-                perm.statusCode || 409,
-                perm.code
-              );
-            }
-            if (negativeStockPolicy.requirePin && !pinCheck.supervisorVerified) {
-              throw new AppError(
-                'يتطلب البيع بالسالب رمز المشرف (PIN)',
-                403,
-                'NEGATIVE_STOCK_PIN_REQUIRED'
-              );
+              if (negativeStockPolicy.requirePin && !pinCheck.supervisorVerified) {
+                throw new AppError(
+                  'يتطلب البيع بالسالب رمز المشرف (PIN)',
+                  403,
+                  'NEGATIVE_STOCK_PIN_REQUIRED'
+                );
+              }
             }
           }
           subStockStmt.run(qty, freshProd.id);
@@ -864,13 +902,28 @@ async function executePosExchange(payload, ctx) {
       clearingCents = Math.min(returnTotalCents, saleTotalCents);
       netDiffCents = subCents(saleTotalCents, returnTotalCents);
 
-      effectiveCustomerId = customerId ?? linkedOrigCustomerId ?? null;
+      const hasExplicitCustomerId =
+        customerId !== null && customerId !== undefined && String(customerId).trim() !== '';
+      effectiveCustomerId = hasExplicitCustomerId ? customerId : (linkedOrigCustomerId ?? null);
       let customerRow = null;
       let customerCurDebtCents = 0;
       let customerCurCreditCents = 0;
-      if (effectiveCustomerId) {
+      if (
+        effectiveCustomerId !== null &&
+        effectiveCustomerId !== undefined &&
+        String(effectiveCustomerId).trim() !== ''
+      ) {
         customerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(effectiveCustomerId);
-        if (customerRow) {
+        if (!customerRow) {
+          if (hasExplicitCustomerId) {
+            throw new AppError(
+              'الزبون المحدد غير موجود في قاعدة البيانات',
+              404,
+              'CUSTOMER_NOT_FOUND'
+            );
+          }
+          effectiveCustomerId = null;
+        } else {
           customerCurDebtCents = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
           customerCurCreditCents = readMoneyCents(
             customerRow,
@@ -944,12 +997,30 @@ async function executePosExchange(payload, ctx) {
       let salCashKeptCents = 0;
       let salBankPaidCents = 0;
       let salNewDebtCents = 0;
+      let salUsedCreditCents = 0;
+      let salMarkupCents = 0;
       let salSurplusToCreditCents = 0;
       let salAmountPaidForReturnSummaryCents = clearingCents;
       let retCashPaidOutCents = 0;
       let retBankPaidOutCents = 0;
       let retCreditAppliedCents = 0;
       let retMetadataRefundMethod = 'exchange';
+      let authoritativeCreditMarkupPct = 0;
+      try {
+        const markupRow = db
+          .prepare('SELECT value FROM settings WHERE key = ?')
+          .get('creditMarkupPct');
+        if (markupRow && markupRow.value !== null && markupRow.value !== undefined) {
+          const parsedMarkup = Number(markupRow.value);
+          if (Number.isFinite(parsedMarkup) && parsedMarkup > 0) {
+            authoritativeCreditMarkupPct = parsedMarkup;
+          }
+        }
+      } catch {
+        authoritativeCreditMarkupPct = 0;
+      }
+      const loyaltyPolicy = getLoyaltyPolicy(db);
+      let loyaltyEarnedPoints = 0;
 
       if (netDiffCents > 0) {
         // Customer owes difference: netPayableCents = netDiffCents
@@ -958,20 +1029,30 @@ async function executePosExchange(payload, ctx) {
           .trim()
           .toLowerCase();
 
-        if (payMethodNorm === 'credit') {
-          if (!customerRow) {
-            throw new AppError(
-              'تسجيل فرق الاستبدال كدين آجل يتطلب اختيار زبون',
-              400,
-              'CUSTOMER_REQUIRED'
-            );
-          }
-          salNewDebtCents = netPayableCents;
-        } else if (payMethodNorm === 'card' || payMethodNorm === 'bank') {
-          salBankPaidCents = netPayableCents;
+        if (payMethodNorm === 'credit' && !customerRow) {
+          throw new AppError(
+            'تسجيل فرق الاستبدال كدين آجل يتطلب اختيار زبون',
+            400,
+            'CUSTOMER_REQUIRED'
+          );
+        }
+
+        let cashIn = 0;
+        let cardIn = 0;
+        let effectivePaidCents = 0;
+        let checkoutCalcMethod = 'cash';
+
+        if (payMethodNorm === 'card' || payMethodNorm === 'bank') {
+          cardIn = netPayableCents;
+          effectivePaidCents = netPayableCents;
+          checkoutCalcMethod = 'cash';
+        } else if (payMethodNorm === 'credit') {
+          cashIn = Math.max(0, resolvedAmountPaidCents ?? 0);
+          effectivePaidCents = cashIn;
+          checkoutCalcMethod = 'credit';
         } else if (payMethodNorm === 'split') {
-          const cashIn = Math.max(0, resolvedAmountPaidCents ?? 0);
-          const cardIn = Math.max(0, resolvedCardPaidCents);
+          cashIn = Math.max(0, resolvedAmountPaidCents ?? 0);
+          cardIn = Math.max(0, resolvedCardPaidCents);
           if (cardIn > netPayableCents) {
             throw new AppError(
               'مبلغ البطاقة يتجاوز فرق الاستبدال المستحق',
@@ -979,56 +1060,63 @@ async function executePosExchange(payload, ctx) {
               'CARD_PAYMENT_EXCEEDS_TOTAL'
             );
           }
-          salBankPaidCents = cardIn;
-          const remainingAfterCard = subCents(netPayableCents, cardIn);
-          if (cashIn >= remainingAfterCard) {
-            const rawChange = subCents(cashIn, remainingAfterCard);
-            if (addChangeToCredit && customerRow && rawChange > 0) {
-              salCashKeptCents = cashIn;
-              salSurplusToCreditCents = rawChange;
-              changeDueCents = 0;
-            } else {
-              salCashKeptCents = remainingAfterCard;
-              changeDueCents = rawChange;
-            }
-          } else {
-            salCashKeptCents = cashIn;
-            salNewDebtCents = subCents(remainingAfterCard, cashIn);
-            if (salNewDebtCents > 0 && !customerRow) {
-              throw new AppError(
-                'المبلغ المستلم أقل من فرق الاستبدال؛ اختر زبوناً لتسجيل المتبقي كدين',
-                400,
-                'UNDERPAID_ANONYMOUS'
-              );
-            }
-          }
+          effectivePaidCents = addCents(cashIn, cardIn);
+          checkoutCalcMethod = 'split';
         } else {
           // cash
-          const cashIn =
+          cashIn =
             resolvedAmountPaidCents !== undefined ? resolvedAmountPaidCents : netPayableCents;
-          if (cashIn < netPayableCents) {
-            if (!customerRow) {
-              const err = new AppError(
-                'المبلغ النقدي المستلم أقل من فرق الاستبدال المطلوب',
-                400,
-                'UNDERPAID_ANONYMOUS'
-              );
-              err.shortfall = fromCents(subCents(netPayableCents, cashIn));
-              throw err;
-            }
+          effectivePaidCents = cashIn;
+          checkoutCalcMethod = 'cash';
+        }
+
+        if (!customerRow && effectivePaidCents < netPayableCents) {
+          const err = new AppError(
+            payMethodNorm === 'split'
+              ? 'المبلغ المستلم أقل من فرق الاستبدال؛ اختر زبوناً لتسجيل المتبقي كدين'
+              : 'المبلغ النقدي المستلم أقل من فرق الاستبدال المطلوب',
+            400,
+            'UNDERPAID_ANONYMOUS'
+          );
+          err.shortfall = fromCents(subCents(netPayableCents, effectivePaidCents));
+          throw err;
+        }
+
+        const calcCents = checkoutLogic.calculateCheckout({
+          cartTotal: netPayableCents,
+          amountPaid: effectivePaidCents,
+          hasCustomer: Boolean(customerRow),
+          paymentMethod: checkoutCalcMethod,
+          creditMarkupPct: authoritativeCreditMarkupPct,
+          customerDebt: customerCurDebtCents,
+          customerCreditBalance: customerCurCreditCents,
+          isReturn: false,
+        });
+
+        salMarkupCents = calcCents.markupAmount;
+        salUsedCreditCents = calcCents.usedCreditBalance;
+        salNewDebtCents = calcCents.newDebtFromSale;
+        salBankPaidCents = cardIn;
+
+        if (effectivePaidCents > calcCents.effectiveTotal) {
+          const rawOverpay = subCents(effectivePaidCents, calcCents.effectiveTotal);
+          if (customerRow && (checkoutCalcMethod === 'credit' || addChangeToCredit)) {
+            salSurplusToCreditCents = rawOverpay;
+            changeDueCents = 0;
             salCashKeptCents = cashIn;
-            salNewDebtCents = subCents(netPayableCents, cashIn);
           } else {
-            const rawChange = subCents(cashIn, netPayableCents);
-            if (addChangeToCredit && customerRow && rawChange > 0) {
-              salCashKeptCents = cashIn;
-              salSurplusToCreditCents = rawChange;
-              changeDueCents = 0;
-            } else {
-              salCashKeptCents = netPayableCents;
-              changeDueCents = rawChange;
-            }
+            changeDueCents = rawOverpay;
+            salCashKeptCents = Math.max(0, subCents(cashIn, changeDueCents));
           }
+        } else {
+          changeDueCents = 0;
+          salSurplusToCreditCents = 0;
+          salCashKeptCents = cashIn;
+        }
+
+        if (salMarkupCents > 0) {
+          saleTotalCents = addCents(saleTotalCents, salMarkupCents);
+          netDiffCents = addCents(netDiffCents, salMarkupCents);
         }
 
         // Blacklist & credit limit enforcement on new debt
@@ -1044,7 +1132,7 @@ async function executePosExchange(payload, ctx) {
             customerRow.creditLimitCents != null
               ? Number(customerRow.creditLimitCents)
               : toCents(customerRow.creditLimit || 0);
-          const projectedDebtCents = addCents(customerCurDebtCents, salNewDebtCents);
+          const projectedDebtCents = calcCents.finalDebt;
           if (
             creditLimitCents > 0 &&
             projectedDebtCents > creditLimitCents &&
@@ -1061,6 +1149,15 @@ async function executePosExchange(payload, ctx) {
           }
         }
 
+        if (salMarkupCents > 0) {
+          salLedgerLines.push({
+            account: 'SalesRevenue',
+            debitCents: 0,
+            creditCents: salMarkupCents,
+            description: 'هامش بيع آجل على فرق الاستبدال',
+            documentRef: salDocId,
+          });
+        }
         if (salCashKeptCents > 0) {
           salLedgerLines.push({
             account: 'Cash',
@@ -1076,6 +1173,15 @@ async function executePosExchange(payload, ctx) {
             debitCents: salBankPaidCents,
             creditCents: 0,
             description: 'قبض فرق الاستبدال بالبطاقة/البنك',
+            documentRef: salDocId,
+          });
+        }
+        if (salUsedCreditCents > 0) {
+          salLedgerLines.push({
+            account: 'AccountsReceivable',
+            debitCents: salUsedCreditCents,
+            creditCents: 0,
+            description: 'خصم من رصيد الزبون في الاستبدال',
             documentRef: salDocId,
           });
         }
@@ -1101,25 +1207,43 @@ async function executePosExchange(payload, ctx) {
         salAmountPaidForReturnSummaryCents = addCents(
           clearingCents,
           subCents(salCashKeptCents, salSurplusToCreditCents),
-          salBankPaidCents
+          salBankPaidCents,
+          salUsedCreditCents
         );
 
         if (customerRow) {
           const curLtv = readMoneyCents(customerRow, 'lifetimeValueCents', 'lifetimeValue');
-          const nextDebt = addCents(customerCurDebtCents, salNewDebtCents);
-          const nextCred = addCents(customerCurCreditCents, salSurplusToCreditCents);
-          const nextLtv = addCents(curLtv, netPayableCents);
+          const nextCredit = Math.max(
+            0,
+            customerCurCreditCents -
+              salUsedCreditCents +
+              Math.max(0, salSurplusToCreditCents - customerCurDebtCents)
+          );
+          const nextDebt =
+            Math.max(0, customerCurDebtCents - salSurplusToCreditCents) + salNewDebtCents;
+          const nextLtv = addCents(curLtv, calcCents.effectiveTotal);
           db.prepare(
             `UPDATE customers SET currentDebtCents = ?, currentDebt = ?, creditBalanceCents = ?, creditBalance = ?, lifetimeValueCents = ?, lifetimeValue = ? WHERE id = ?`
           ).run(
             nextDebt,
             fromCents(nextDebt),
-            nextCred,
-            fromCents(nextCred),
+            nextCredit,
+            fromCents(nextCredit),
             nextLtv,
             fromCents(nextLtv),
             effectiveCustomerId
           );
+
+          loyaltyEarnedPoints = calculateEarnedPoints(calcCents.effectiveTotal, loyaltyPolicy);
+          if (loyaltyEarnedPoints > 0) {
+            recordLoyaltyLedgerEntry(db, {
+              customerId: effectiveCustomerId,
+              documentId: salDocId,
+              pointsDelta: loyaltyEarnedPoints,
+              reason: 'sale_earn',
+              idempotencyKey: `earn:${salDocId}`,
+            });
+          }
         }
       } else if (netDiffCents < 0) {
         // Store refunds difference to customer: netRefundDueCents = |netDiffCents|
@@ -1215,6 +1339,24 @@ async function executePosExchange(payload, ctx) {
             }
           }
           retCashPaidOutCents = netRefundDueCents;
+          if (retCashPaidOutCents > 0 && shift) {
+            const recon = new ShiftsRepository(db).getShiftReconciliation(shift.id);
+            const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+            if (retCashPaidOutCents > availableCashCents) {
+              throw new AppError(
+                `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي لرد فرق الاستبدال نقداً (${fromCents(retCashPaidOutCents)} دج) — سجّل تغذية صندوق (F7) أولاً أو اختر الإضافة لرصيد الزبون`,
+                409,
+                'INSUFFICIENT_CASH_FLOAT',
+                undefined,
+                {
+                  availableCashCents,
+                  requestedCents: retCashPaidOutCents,
+                  availableCash: fromCents(availableCashCents),
+                  requested: fromCents(retCashPaidOutCents),
+                }
+              );
+            }
+          }
           retLedgerLines.push({
             account: 'Cash',
             debitCents: 0,
@@ -1269,6 +1411,14 @@ async function executePosExchange(payload, ctx) {
               'UPDATE customers SET lifetimeValueCents = ?, lifetimeValue = ? WHERE id = ?'
             ).run(nextLtv, fromCents(nextLtv), effectiveCustomerId);
           }
+
+          reverseLoyaltyOnReturn(db, {
+            customerId: effectiveCustomerId,
+            returnDocId: retDocId,
+            originalDocId: originalDocId || null,
+            refundAmountCents: netRefundDueCents,
+            origTotalCents: linkedOrigTotalCents > 0 ? linkedOrigTotalCents : netRefundDueCents,
+          });
         }
       }
 
@@ -1361,6 +1511,10 @@ async function executePosExchange(payload, ctx) {
         exchangeCreditAppliedCents: clearingCents,
         amountPaidCents: salAmountPaidForReturnSummaryCents,
         cardPaidCents: salBankPaidCents,
+        usedCreditBalanceCents: salUsedCreditCents,
+        markupAmountCents: salMarkupCents,
+        markupPct: authoritativeCreditMarkupPct,
+        loyaltyEarnedPoints,
         newDebtCents: salNewDebtCents,
         netDiffCents,
         paymentMethod: netDiffCents > 0 ? String(rawPaymentMethod || 'cash') : 'exchange',
@@ -1523,9 +1677,13 @@ async function executePosExchange(payload, ctx) {
   if (updatedProducts.length > 0 && io) {
     io.emit('products_delta', updatedProducts);
   }
-  if (effectiveCustomerId && io) {
+  let updatedCustomerForResponse = null;
+  if (effectiveCustomerId) {
     const freshCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(effectiveCustomerId);
-    if (freshCust) emitCustomersDelta(io, [freshCust]);
+    if (freshCust) {
+      updatedCustomerForResponse = freshCust;
+      if (io) emitCustomersDelta(io, [freshCust]);
+    }
   }
   if (io && returnDocument && saleDocument) {
     emitDocumentsDelta(io, [returnDocument, saleDocument]);
@@ -1542,6 +1700,7 @@ async function executePosExchange(payload, ctx) {
     returnDocument,
     saleDocument,
     products: updatedProducts,
+    ...(updatedCustomerForResponse ? { customer: updatedCustomerForResponse } : {}),
     returnTotalCents,
     saleTotalCents,
     clearingCents,

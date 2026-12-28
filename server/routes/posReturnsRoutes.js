@@ -102,7 +102,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               error: 'يتطلب المرتجع الرسمي من حساب الكاشير إدخال رمز المشرف (PIN)',
             });
           }
-          return res.status(401).json({
+          return res.status(403).json({
             success: false,
             code: 'INVALID_SUPERVISOR_PIN',
             error: 'رمز المشرف غير صحيح',
@@ -1350,10 +1350,31 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               : null;
           if (creditAccount === 'Cash') {
             const shiftLookupId = verifiedActorId ?? candidateActorId;
+            const shiftRepo = new ShiftsRepository(db);
             const shift = shiftLookupId
-              ? new ShiftsRepository(db).findOpenShiftForCashier(shiftLookupId)
+              ? shiftRepo.findOpenShiftForCashier(shiftLookupId)
               : undefined;
-            if (shift) returnMetadata.shiftId = shift.id;
+            if (shift) {
+              if (refundAmountCents > 0) {
+                const recon = shiftRepo.getShiftReconciliation(shift.id);
+                const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+                if (refundAmountCents > availableCashCents) {
+                  throw new AppError(
+                    `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي للرد النقدي (${fromCents(refundAmountCents)} دج) — سجّل تغذية صندوق (F7) أولاً أو اختر الإرجاع لرصيد الزبون/البنك`,
+                    409,
+                    'INSUFFICIENT_CASH_FLOAT',
+                    undefined,
+                    {
+                      availableCashCents,
+                      requestedCents: refundAmountCents,
+                      availableCash: fromCents(availableCashCents),
+                      requested: fromCents(refundAmountCents),
+                    }
+                  );
+                }
+              }
+              returnMetadata.shiftId = shift.id;
+            }
           }
 
           resultDoc = {
