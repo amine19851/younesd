@@ -55,11 +55,12 @@ export default function HeldCartsPanel({
           timestamp: new Date(c.createdAt).getTime(),
           cart: c.cart,
           customer: c.customerId
-            ? (customers.find(cust => cust.id === c.customerId) ?? null)
+            ? (customers.find(cust => String(cust.id) === String(c.customerId)) ?? null)
             : null,
           paymentMethod: c.paymentMethod,
           globalDiscount: c.globalDiscount,
           isReturnMode: c.isReturnMode,
+          linkedOriginalDocId: c.linkedOriginalDocId ?? null,
           note: c.note,
         }));
         const localOnly = heldCarts.filter(c => String(c.id).startsWith('local_'));

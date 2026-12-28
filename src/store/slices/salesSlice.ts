@@ -73,6 +73,9 @@ export const createSalesSlice: StateCreator<
   setHeldCarts: (updater: ArrayUpdater<HeldCart>) => {
     set((state: AppState) => {
       const nextCarts = typeof updater === 'function' ? updater(state.heldCarts) : updater;
+      if (nextCarts === state.heldCarts) {
+        return state;
+      }
       Promise.resolve().then(async () => {
         try {
           await db.transaction('rw', db.heldCarts, async () => {

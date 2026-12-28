@@ -25,7 +25,7 @@ import {
   resolveNegativeStockPolicy,
   MISC_PRODUCT_BARCODE,
 } from './utils/stockAvailability';
-import type { Product, Customer, CartItem, CartAddOptions } from '../../../shared/types';
+import type { Product, Customer, CartItem, CartAddOptions, HeldCart } from '../../../shared/types';
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { PosGiantTotalBanner } from './components/PosGiantTotalBanner';
@@ -41,7 +41,7 @@ import { CustomerDisplayPairModal } from './components/CustomerDisplayPairModal'
 import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
 import { ZReportModal, ZReportData } from './components/ZReportModal';
-import { ShiftsAPI } from '../../../api/client';
+import { ShiftsAPI, CartsAPI } from '../../../api/client';
 import {
   LoyaltyAPI,
   PromotionsAPI,
@@ -549,6 +549,55 @@ export default function POSModule({
     isOnline,
   });
 
+  const customersRef = useRef(customers);
+  useEffect(() => {
+    customersRef.current = customers;
+  }, [customers]);
+
+  const syncSuspendedCartsFromServer = useCallback(async () => {
+    if (isTrainingMode || !isOnline || typeof CartsAPI?.listSuspended !== 'function') return;
+    try {
+      const res = await CartsAPI.listSuspended();
+      if (!res?.ok || !Array.isArray(res.carts)) return;
+      const currentCustomers = customersRef.current;
+      const mapped: HeldCart[] = res.carts.map(c => ({
+        id: c.id,
+        timestamp: new Date(c.createdAt).getTime(),
+        cart: c.cart,
+        customer: c.customerId
+          ? (currentCustomers.find(cust => String(cust.id) === String(c.customerId)) ?? null)
+          : null,
+        paymentMethod: c.paymentMethod,
+        globalDiscount: c.globalDiscount,
+        isReturnMode: c.isReturnMode,
+        linkedOriginalDocId: c.linkedOriginalDocId ?? null,
+        note: c.note,
+      }));
+      setHeldCarts((prev: HeldCart[]) => {
+        const seenIds = new Set(mapped.map(m => String(m.id)));
+        const preservedLocal = prev.filter(
+          item => String(item.id).startsWith('local_') && !seenIds.has(String(item.id))
+        );
+        if (mapped.length === 0 && preservedLocal.length === prev.length) {
+          return prev;
+        }
+        return [...mapped, ...preservedLocal];
+      });
+    } catch {
+      // ignore transient network errors during background suspended-cart hydration
+    }
+  }, [isTrainingMode, isOnline, setHeldCarts]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    void syncSuspendedCartsFromServer();
+    const onSuspendedUpdated = () => {
+      void syncSuspendedCartsFromServer();
+    };
+    window.addEventListener('suspended-carts-updated', onSuspendedUpdated);
+    return () => window.removeEventListener('suspended-carts-updated', onSuspendedUpdated);
+  }, [currentUser, syncSuspendedCartsFromServer]);
+
   const cartLogicRef = useRef<
     | (ReturnType<typeof useCartLogic> & {
         handleUpdateQty: (id: string, qty: number) => boolean | void;
@@ -559,13 +608,19 @@ export default function POSModule({
   const handleConfirmSaleRef = useRef(handleConfirmSale);
   const handleHoldSaleRef = useRef(handleHoldSale);
 
+  const liveCartSnapshotRef = useRef<CartItem[]>(cartLogic.cart);
+  useEffect(() => {
+    liveCartSnapshotRef.current = cartLogic.cart;
+  }, [cartLogic.cart]);
+
   const handleUpdateQty = useCallback(
     (cartItemId: string, newQty: number): boolean => {
-      const item = cartLogic.cart.find((i: CartItem) => i.cartItemId === cartItemId);
+      const currentLiveCart = liveCartSnapshotRef.current;
+      const item = currentLiveCart.find((i: CartItem) => i.cartItemId === cartItemId);
       if (!item) return false;
 
       if (newQty > 0 && newQty > item.qty && item.barcode !== MISC_PRODUCT_BARCODE) {
-        const candidateCart = cartLogic.cart.map((i: CartItem) =>
+        const candidateCart = currentLiveCart.map((i: CartItem) =>
           i.cartItemId === cartItemId ? { ...i, qty: newQty } : i
         );
         const stockCheck = evaluateCartStockPolicy(candidateCart, products, negativeStockPolicy);
@@ -576,6 +631,12 @@ export default function POSModule({
         }
       }
 
+      liveCartSnapshotRef.current =
+        newQty === 0
+          ? currentLiveCart.filter((i: CartItem) => i.cartItemId !== cartItemId)
+          : currentLiveCart.map((i: CartItem) =>
+              i.cartItemId === cartItemId ? { ...i, qty: newQty } : i
+            );
       cartLogic.updateQty(cartItemId, newQty);
       setLastTouchedCartItemId(cartItemId);
       setLastTouchedPulseKey(prev => prev + 1);
@@ -754,7 +815,8 @@ export default function POSModule({
       customPrice?: number,
       options?: CartAddOptions
     ) => {
-      const existingItem = cartLogic.cart.find(
+      const currentLiveCart = liveCartSnapshotRef.current;
+      const existingItem = currentLiveCart.find(
         (i: CartItem) =>
           String(i.id) === String(product.id) &&
           !i.isScale &&
@@ -763,7 +825,7 @@ export default function POSModule({
       );
       if (!cartLogic.isReturnMode && product.barcode !== MISC_PRODUCT_BARCODE) {
         const candidateCart = [
-          ...cartLogic.cart,
+          ...currentLiveCart,
           {
             ...product,
             qty,
@@ -788,6 +850,21 @@ export default function POSModule({
       ) {
         pendingAutoPriceMiscRef.current = true;
       }
+      const signedQty = cartLogic.isReturnMode ? -Math.abs(qty) : qty;
+      liveCartSnapshotRef.current = [
+        ...currentLiveCart,
+        {
+          ...product,
+          cartItemId: existingItem?.cartItemId ?? `pending_${product.id}_${Date.now()}`,
+          price: customPrice ?? product.sellPrice,
+          qty: signedQty,
+          isScale,
+          isWholesale: options?.isWholesale,
+          packLabel: options?.packLabel,
+          packBarcode: options?.packBarcode,
+          packUnits: options?.packUnits,
+        },
+      ];
       posSounds.playAdd();
       cartLogic.addToCart(product, qty, isScale, customPrice, options);
 
@@ -1332,13 +1409,13 @@ export default function POSModule({
         isOpen={isPriceCheckOpen}
         onClose={() => setIsPriceCheckOpen(false)}
         products={products}
-        onAddToCart={p =>
-          stableOnProductSelect(
-            p,
-            1,
-            Boolean(p.unitType === 'kilo' || p.unitType === 'kg' || p.unitType === 'weight')
-          )
-        }
+        onAddToCart={p => {
+          const isScale = Boolean(
+            p.unitType === 'kilo' || p.unitType === 'kg' || p.unitType === 'weight'
+          );
+          const qty = !isScale ? consumePendingMultiplier() : 1;
+          stableOnProductSelect(p, qty, isScale);
+        }}
       />
       <ReturnsScreen
         isOpen={isReturnsModalOpen}

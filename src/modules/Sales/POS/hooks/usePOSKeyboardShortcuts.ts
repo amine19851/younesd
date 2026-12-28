@@ -4,6 +4,9 @@ import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { CartItem } from '../../../../shared/types';
 import type { useCartLogic } from './useCartLogic';
 
+/** Matches the window event dispatched by useBarcodeScanner on high-speed scanner bursts. */
+const BARCODE_SCANNER_BURST_EVENT = 'superpos:barcode-scanner-burst';
+
 /**
  * Layer 2 post-scan checkout cooldown (ms): prevents a slow CR+LF barcode
  * scanner's trailing Enter from triggering cart checkout immediately after scan.
@@ -284,7 +287,18 @@ export function usePOSKeyboardShortcuts({
       // ─── 1.45 MULTIPLIER LATCH (6*) & ACTIVE LINE QTY NUMPAD (*) ────
       if (!targetInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9]$/.test(e.key)) {
         const now = Date.now();
+        const lastScanAt = lastBarcodeScanAtRef?.current ?? 0;
+        if (lastScanAt > 0 && now - lastScanAt < SCAN_CHECKOUT_COOLDOWN_MS) {
+          multiplierDigitsRef.current = { digits: '', ts: 0 };
+          return;
+        }
         const prev = multiplierDigitsRef.current;
+        // Machine-speed burst (<= 55ms between consecutive digits) indicates a barcode
+        // scanner rather than manual cashier multiplier entry: discard buffer cleanly.
+        if (prev.digits.length > 0 && now - prev.ts <= 55) {
+          multiplierDigitsRef.current = { digits: '', ts: 0 };
+          return;
+        }
         const nextDigits = now - prev.ts <= 1500 ? `${prev.digits}${e.key}`.slice(-3) : e.key;
         multiplierDigitsRef.current = { digits: nextDigits, ts: now };
         return;
@@ -503,8 +517,16 @@ export function usePOSKeyboardShortcuts({
       }
     };
 
+    const handleScannerBurst = () => {
+      multiplierDigitsRef.current = { digits: '', ts: 0 };
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener(BARCODE_SCANNER_BURST_EVENT, handleScannerBurst);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener(BARCODE_SCANNER_BURST_EVENT, handleScannerBurst);
+    };
   }, [
     cartLogicRef,
     activeCartItemIdRef,
