@@ -309,6 +309,7 @@ export default function POSModule({
     cashier: string;
     [key: string]: unknown;
   } | null>(null);
+  const shiftCheckLoadedRef = useRef(false);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
   const [isShiftOpening, setIsShiftOpening] = useState(false);
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
@@ -358,7 +359,10 @@ export default function POSModule({
           });
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        shiftCheckLoadedRef.current = true;
+      });
 
     let active = true;
     if (currentUser) {
@@ -497,6 +501,7 @@ export default function POSModule({
     taxPolicy,
     isOnline,
     onSupervisorPinError: setSupervisorPinError,
+    onShiftRequired: () => setIsShiftOpenModalOpen(true),
     onSaleCompleted: setLastCompletedSale,
   });
 
@@ -821,19 +826,45 @@ export default function POSModule({
     setCartIsReturnMode((prev: boolean) => !prev);
   }, [setCartIsReturnMode]);
 
+  const shiftGuardStateRef = useRef({
+    enforceOpenShift: false,
+    hasOpenShift: false,
+    isTrainingMode: false,
+  });
+  useEffect(() => {
+    shiftGuardStateRef.current = {
+      enforceOpenShift: Boolean((storeSettings as Record<string, unknown>)?.enforceOpenShift),
+      hasOpenShift: Boolean(currentShift),
+      isTrainingMode,
+    };
+  }, [storeSettings, currentShift, isTrainingMode]);
+
+  const ensureOpenShiftBeforeCheckout = useCallback((): boolean => {
+    const { enforceOpenShift, hasOpenShift, isTrainingMode: training } = shiftGuardStateRef.current;
+    if (enforceOpenShift && shiftCheckLoadedRef.current && !hasOpenShift && !training) {
+      posSounds.playError();
+      notify.warning('يجب فتح وردية الصندوق أولاً قبل إتمام عمليات البيع');
+      setIsShiftOpenModalOpen(true);
+      return false;
+    }
+    return true;
+  }, []);
+
   const handleDirectCashSale = useCallback(() => {
+    if (!ensureOpenShiftBeforeCheckout()) return;
     if (requiresCheckoutModalForPin) {
       setSupervisorPinError(null);
       setIsCheckoutOpen(true);
       return;
     }
     void handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-  }, [requiresCheckoutModalForPin]);
+  }, [ensureOpenShiftBeforeCheckout, requiresCheckoutModalForPin]);
 
   const handleOpenCheckout = useCallback(() => {
+    if (!ensureOpenShiftBeforeCheckout()) return;
     setSupervisorPinError(null);
     setIsCheckoutOpen(true);
-  }, []);
+  }, [ensureOpenShiftBeforeCheckout]);
 
   const handleOpenCashflow = useCallback(() => {
     setIsCashflowOpen(true);

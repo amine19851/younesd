@@ -5,7 +5,13 @@ export type PriceMode = 'retail' | 'wholesale';
 export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
-import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
+import {
+  allocateDiscountCents,
+  computeCartPayableSummary,
+  resolveLineTaxRatePct,
+  roundToStepCents,
+  type CartTaxPolicy,
+} from '../../../../core/financial/taxMath';
 import {
   addCents,
   fromCents,
@@ -719,23 +725,61 @@ export const useCartLogic = (
     );
   }, [cart, globalDiscount, isEffectiveReturn, cashReceived, cardReceived, paymentMethod]);
 
+  const storeName = useStore((state: AppState) => state.settings?.storeName);
+
+  const activePromotions = displayOptions?.activePromotions;
+  const taxPolicy = displayOptions?.taxPolicy ?? null;
+
   const exchangeSummary = useMemo<ExchangeSummary | null>(() => {
     if (!isExchangeCart) return null;
-    let returnCents = 0;
-    let saleCents = 0;
-    for (const item of cart) {
-      const unitCents = toCents(item.price ?? item.sellPrice ?? 0);
-      const lineCents = mulCents(unitCents, Math.abs(Number(item.qty) || 0));
-      if (item.qty < 0) {
-        returnCents = addCents(returnCents, lineCents);
-      } else if (item.qty > 0) {
-        saleCents = addCents(saleCents, lineCents);
-      }
-    }
-    const settledReturnCents = settleTotalCents(returnCents).settledTotalCents;
+    const returnItems = cart.filter(item => item.qty < 0);
+    const saleItems = cart.filter(item => item.qty > 0);
+
+    const retLineSubtotals = returnItems.map(item =>
+      mulCents(toCents(item.price ?? item.sellPrice ?? 0), Math.abs(Number(item.qty) || 0))
+    );
+    const returnCents = addCents(...retLineSubtotals);
+
+    const saleLineSubtotals = saleItems.map(item =>
+      mulCents(toCents(item.price ?? item.sellPrice ?? 0), Math.abs(Number(item.qty) || 0))
+    );
+    const saleCents = addCents(...saleLineSubtotals);
+
     const clampedDiscountCents = Math.min(saleCents, Math.max(0, toCents(globalDiscount || 0)));
+    const saleLineDiscounts = allocateDiscountCents(saleLineSubtotals, clampedDiscountCents);
+    const saleDiscountedTotals = saleLineSubtotals.map((s, i) =>
+      Math.max(0, subCents(s, saleLineDiscounts[i] ?? 0))
+    );
+
+    let retExclusiveTaxCents = 0;
+    let salExclusiveTaxCents = 0;
+    if (taxPolicy?.tvaEnabled && taxPolicy.tvaMode === 'exclusive') {
+      let rawRetTax = 0;
+      returnItems.forEach((item, idx) => {
+        const rate = resolveLineTaxRatePct(item.metadata, taxPolicy);
+        const lineTotal = retLineSubtotals[idx] ?? 0;
+        if (rate > 0 && lineTotal > 0) {
+          rawRetTax += Math.round((lineTotal * rate) / 100);
+        }
+      });
+      retExclusiveTaxCents = rawRetTax > 0 ? roundToStepCents(rawRetTax, 100) : 0;
+
+      let rawSalTax = 0;
+      saleItems.forEach((item, idx) => {
+        const rate = resolveLineTaxRatePct(item.metadata, taxPolicy);
+        const lineTotal = saleDiscountedTotals[idx] ?? 0;
+        if (rate > 0 && lineTotal > 0) {
+          rawSalTax += Math.round((lineTotal * rate) / 100);
+        }
+      });
+      salExclusiveTaxCents = rawSalTax > 0 ? roundToStepCents(rawSalTax, 100) : 0;
+    }
+
+    const settledReturnCents = settleTotalCents(
+      addCents(returnCents, retExclusiveTaxCents)
+    ).settledTotalCents;
     const settledSaleCents = settleTotalCents(
-      subCents(saleCents, clampedDiscountCents)
+      addCents(subCents(saleCents, clampedDiscountCents), salExclusiveTaxCents)
     ).settledTotalCents;
     const netDiffCents = subCents(settledSaleCents, settledReturnCents);
     return {
@@ -747,17 +791,12 @@ export const useCartLogic = (
       netDiffCents,
       appliedDiscountCents: clampedDiscountCents,
     };
-  }, [isExchangeCart, cart, globalDiscount]);
+  }, [isExchangeCart, cart, globalDiscount, taxPolicy]);
 
   const total = exchangeSummary ? exchangeSummary.netDiff : rawTotal;
   const appliedDiscount = exchangeSummary
     ? fromCents(exchangeSummary.appliedDiscountCents)
     : rawAppliedDiscount;
-
-  const storeName = useStore((state: AppState) => state.settings?.storeName);
-
-  const activePromotions = displayOptions?.activePromotions;
-  const taxPolicy = displayOptions?.taxPolicy ?? null;
   const promoDiscountDzd = useMemo(() => {
     if (
       isEffectiveReturn ||

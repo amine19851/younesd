@@ -69,6 +69,7 @@ vi.mock('../../../../../store/useStore', () => ({
 
 /* ─── استيراد الوحدات المُستخدمة بعد الـ mock ─── */
 import { enqueue } from '../../../../../db/outbox';
+import { PosAPI } from '../../../../../api/client';
 import { notify } from '../../../../../shared/notify';
 import { posSounds } from '../../../../../shared/utils/audioUtils';
 
@@ -176,23 +177,48 @@ describe('useCheckoutSubmit', () => {
     // إعادة تعيين الـ notify و posSounds الـ mocks
   });
 
-  /* ─── 1. بيع نقدي بدون زبون ─── */
-  it('بيع نقدي بدون زبون: يستدعي enqueue ويعيد تعيين السلة', async () => {
+  /* ─── 1. بيع نقدي بدون زبون (متصل: PosAPI.checkout مباشر + رقم فاتورة الخادم) ─── */
+  it('بيع نقدي بدون زبون: يستدعي PosAPI.checkout مباشرة عند الاتصال ويعتمد رقم الخادم ويعيد تعيين السلة', async () => {
     const setIsCheckoutOpen = vi.fn();
     const setShowSuccessToast = vi.fn();
-    const props = makeProps({ setIsCheckoutOpen, setShowSuccessToast });
+    const setDocuments = vi.fn();
+    vi.mocked(PosAPI.checkout).mockResolvedValueOnce({
+      success: true,
+      document: { id: 'DOC-SAL-AUTH-001' },
+    });
+    const props = makeProps({ setIsCheckoutOpen, setShowSuccessToast, setDocuments });
 
     await runCheckout(props);
 
-    expect(enqueue).toHaveBeenCalledOnce();
-    const payload = (enqueue as Mock).mock.calls[0]![0];
-    expect(payload.endpoint).toBe('/api/checkout');
-    expect(payload.payload.paymentMethod).toBe('cash');
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+    const payload = vi.mocked(PosAPI.checkout).mock.calls[0]![0];
+    expect(payload.paymentMethod).toBe('cash');
+
+    const docs = (setDocuments as Mock).mock.calls[0]![0]([]);
+    expect(docs[0].id).toBe('DOC-SAL-AUTH-001');
+    expect(docs[0].pendingSync).toBe(false);
 
     expect(props.cartLogic.clearCart).toHaveBeenCalledOnce();
     expect(setIsCheckoutOpen).toHaveBeenCalledWith(false);
     expect(setShowSuccessToast).toHaveBeenCalledWith(true);
     expect(posSounds.playSuccess).toHaveBeenCalledOnce();
+  });
+
+  /* ─── 1ب. بيع نقدي أوفلاين / انقطاع شبكة: يتراجع تلقائياً إلى Outbox ─── */
+  it('بيع نقدي أوفلاين أو عند انقطاع الشبكة العابر: يتراجع إلى enqueue تلقائياً', async () => {
+    vi.mocked(PosAPI.checkout).mockRejectedValueOnce(
+      Object.assign(new Error('Network error'), { status: 0 })
+    );
+    const props = makeProps({ isOnline: true });
+
+    await runCheckout(props);
+
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    expect(enqueue).toHaveBeenCalledOnce();
+    const enqCall = (enqueue as Mock).mock.calls[0]![0];
+    expect(enqCall.endpoint).toBe('/api/checkout');
+    expect(enqCall.payload.paymentMethod).toBe('cash');
   });
 
   /* ─── 2. بيع نقدي مع زبون وصرف متبقي ─── */
@@ -235,7 +261,7 @@ describe('useCheckoutSubmit', () => {
   });
 
   /* ─── 4. بيع آجل مع زبون → ينشئ ديناً ─── */
-  it('بيع آجل مع زبون: يستدعي enqueue مع paymentMethod=credit ويُحدّث الزبون', async () => {
+  it('بيع آجل مع زبون: يستدعي PosAPI.checkout مع paymentMethod=credit ويُحدّث الزبون', async () => {
     const customer = makeCustomer({ debt: 0, creditBalance: 0 });
     const cartLogic = makeCartLogic({ paymentMethod: 'credit', cashReceived: 0, total: 200 });
     const setCustomers = vi.fn();
@@ -243,8 +269,8 @@ describe('useCheckoutSubmit', () => {
 
     await runCheckout(props);
 
-    expect(enqueue).toHaveBeenCalledOnce();
-    const payload = (enqueue as Mock).mock.calls[0]![0].payload;
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    const payload = vi.mocked(PosAPI.checkout).mock.calls[0]![0];
     expect(payload.paymentMethod).toBe('credit');
 
     // يجب أن يُحدّث الزبون بالدين الجديد (200 دج)
@@ -304,7 +330,7 @@ describe('useCheckoutSubmit', () => {
 
     await runCheckout(props);
 
-    expect(enqueue).toHaveBeenCalledOnce();
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
     const addFn = (setDocuments as Mock).mock.calls[0]![0];
     const docs = addFn([]);
     expect(docs[0].type).toBe('payment');
@@ -335,24 +361,29 @@ describe('useCheckoutSubmit', () => {
 
     await runCheckout(props);
 
-    expect(enqueue).toHaveBeenCalledOnce();
-    const payload = (enqueue as Mock).mock.calls[0]![0].payload;
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    const payload = vi.mocked(PosAPI.checkout).mock.calls[0]![0];
     expect(payload.amountPaid).toBe(100);
     expect(payload.cardPaid).toBe(100);
     expect(payload.paymentMethod).toBe('split');
   });
 
   /* ─── 10. خطأ INSUFFICIENT_STOCK ─── */
-  it('خطأ INSUFFICIENT_STOCK: يُظهر رسالة خطأ مُترجمة', async () => {
-    (enqueue as Mock).mockRejectedValueOnce({
-      code: 'INSUFFICIENT_STOCK',
-      productName: 'كوفي',
-      available: 0,
+  it('خطأ INSUFFICIENT_STOCK: يُظهر رسالة خطأ مُترجمة دون إدراج في Outbox أو تفريغ السلة', async () => {
+    vi.mocked(PosAPI.checkout).mockRejectedValueOnce({
+      status: 409,
+      payload: {
+        code: 'INSUFFICIENT_STOCK',
+        productName: 'كوفي',
+        available: 0,
+      },
     });
 
     const props = makeProps();
     await runCheckout(props);
 
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(props.cartLogic.clearCart).not.toHaveBeenCalled();
     expect(notify.error).toHaveBeenCalledOnce();
     expect((notify.error as Mock).mock.calls[0]![0]).toMatch(/المخزون غير كافٍ/);
     expect(posSounds.playError).toHaveBeenCalledOnce();
@@ -361,20 +392,24 @@ describe('useCheckoutSubmit', () => {
 
   /* ─── 11. خطأ PRICE_BELOW_COST ─── */
   it('خطأ PRICE_BELOW_COST: يُظهر رسالة خطأ مُترجمة بالاسم', async () => {
-    (enqueue as Mock).mockRejectedValueOnce({
-      code: 'PRICE_BELOW_COST',
-      productName: 'كوفي',
+    vi.mocked(PosAPI.checkout).mockRejectedValueOnce({
+      status: 400,
+      payload: {
+        code: 'PRICE_BELOW_COST',
+        productName: 'كوفي',
+      },
     });
 
     const props = makeProps();
     await runCheckout(props);
 
+    expect(enqueue).not.toHaveBeenCalled();
     expect(notify.error).toHaveBeenCalledOnce();
     expect((notify.error as Mock).mock.calls[0]![0]).toMatch(/أقل من سعر الشراء/);
   });
 
   /* ─── 12. addChangeToCredit=true → رصيد دائن يُسجَّل في الدفتر ويُرسل للخادم ─── */
-  it('addChangeToCredit=true: يستدعي enqueue مع addChangeToCredit ويُدرج قيد STC ويحدّث رصيد الزبون', async () => {
+  it('addChangeToCredit=true: يستدعي PosAPI.checkout مع addChangeToCredit ويُدرج قيد STC ويحدّث رصيد الزبون', async () => {
     const customer = makeCustomer({ debt: 0, creditBalance: 0 });
     // دفع 300 مقابل 200 → صرف 100 → يجب تسجيله كرصيد دائن
     const cartLogic = makeCartLogic({
@@ -389,11 +424,14 @@ describe('useCheckoutSubmit', () => {
 
     await runCheckout(props, { addChangeToCredit: true });
 
-    expect(enqueue).toHaveBeenCalledOnce();
-    const enqueueCall = (enqueue as Mock).mock.calls[0]![0];
-    expect(enqueueCall.payload.addChangeToCredit).toBe(true);
-    expect(enqueueCall.payload.cart[0].isSemiWholesale).toBe(true);
-    expect(enqueueCall.payload.cart[0].isManualPrice).toBe(true);
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    const checkoutPayload = vi.mocked(PosAPI.checkout).mock.calls[0]![0] as {
+      addChangeToCredit: boolean;
+      cart: Array<{ isSemiWholesale: boolean; isManualPrice: boolean }>;
+    };
+    expect(checkoutPayload.addChangeToCredit).toBe(true);
+    expect(checkoutPayload.cart[0]!.isSemiWholesale).toBe(true);
+    expect(checkoutPayload.cart[0]!.isManualPrice).toBe(true);
 
     expect(setLedger).toHaveBeenCalledOnce();
 
@@ -414,14 +452,18 @@ describe('useCheckoutSubmit', () => {
   });
 
   /* ─── 13. التحقق من الـ idempotencyKey ─── */
-  it('يُمرّر cartSessionId كـ idempotencyKey للـ enqueue', async () => {
+  it('يُمرّر cartSessionId كـ idempotencyKey في PosAPI.checkout وفي Outbox عند الأوفلاين', async () => {
     const props = makeProps({ cartSessionId: 'session-xyz-999' });
 
     await runCheckout(props);
 
+    expect(PosAPI.checkout).toHaveBeenCalledOnce();
+    expect(vi.mocked(PosAPI.checkout).mock.calls[0]![0].idempotencyKey).toBe('session-xyz-999');
+
+    vi.clearAllMocks();
+    await runCheckout(makeProps({ cartSessionId: 'session-off-888', isOnline: false }));
     expect(enqueue).toHaveBeenCalledOnce();
-    const call = (enqueue as Mock).mock.calls[0]![0];
-    expect(call.idempotencyKey).toBe('session-xyz-999');
+    expect((enqueue as Mock).mock.calls[0]![0].idempotencyKey).toBe('session-off-888');
   });
 
   /* ─── 14. isSubmittingRef يُعاد تعيينه بعد النجاح ─── */
@@ -462,7 +504,7 @@ describe('useCheckoutSubmit', () => {
   });
 
   /* ─── 17. تمرير حقل isScale للأصناف الوزنية في /api/checkout ─── */
-  it('يمرّر isScale: true والباركود للسلع الوزنية الكسرية في /api/checkout', async () => {
+  it('يمرّر isScale: true والباركود للسلع الوزنية الكسرية في /api/checkout (أونلاين وأوفلاين)', async () => {
     const scaleItem = makeCartItem({
       id: 77,
       name: 'جبن ميزان',
@@ -477,7 +519,7 @@ describe('useCheckoutSubmit', () => {
       cashReceived: 450,
       paymentMethod: 'cash' as const,
     });
-    const props = makeProps({ cartLogic });
+    const props = makeProps({ cartLogic, isOnline: false });
 
     await runCheckout(props);
 

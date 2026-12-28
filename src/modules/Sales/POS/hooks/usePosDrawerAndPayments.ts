@@ -499,6 +499,13 @@ export function usePosDrawerAndPayments({
               storeSettings as unknown as PrinterConfig
             )
             .catch(() => {});
+        } else if (
+          storeSettings.autoOpenDrawer !== false &&
+          typeof printerService.openCashDrawer === 'function'
+        ) {
+          void printerService
+            .openCashDrawer(storeSettings as unknown as PrinterConfig)
+            .catch(() => {});
         }
 
         posSounds.playSuccess();

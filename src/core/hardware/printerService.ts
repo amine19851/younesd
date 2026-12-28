@@ -371,6 +371,11 @@ export class PrinterService {
                 ? `<div style="display:flex;justify-content:space-between;"><span>الخصم:</span><span>-${escapeHtml(formatReceiptMoney(receipt.discountCents ?? 0, currency))}</span></div>`
                 : ''
             }
+            ${
+              (receipt.taxCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;"><span>${receipt.taxPercent ? `الضريبة (${escapeHtml(String(receipt.taxPercent))}%):` : 'الضريبة (TVA):'}</span><span>${escapeHtml(formatReceiptMoney(receipt.taxCents ?? 0, currency))}</span></div>`
+                : ''
+            }
             <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;margin-top:2px;">
               <span>${receipt.documentType === 'return' ? 'إجمالي المرتجع:' : receipt.documentType === 'exchange' ? ((receipt.netDiffSignedCents ?? 0) < 0 ? 'صافي مسترد للزبون:' : 'الصافي:') : 'الإجمالي:'}</span>
               <span>${escapeHtml(formatReceiptMoney(receipt.totalCents, currency))}</span>
@@ -381,15 +386,23 @@ export class PrinterService {
                 : ''
             }
             ${
-              (receipt.payments?.creditCents ?? 0) > 0 &&
-              (receipt.documentType === 'return' ||
-                (receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0))
-                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>المضاف لرصيد/حساب الزبون:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.creditCents ?? 0, currency))}</span></div>`
+              (receipt.payments?.cardCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${receipt.documentType === 'return' || (receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0) ? 'المبلغ المسترد بالبطاقة:' : 'المدفوع بالبطاقة:'}</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cardCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+            ${
+              (receipt.payments?.creditCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${receipt.documentType === 'return' || (receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0) ? 'المضاف لرصيد/حساب الزبون:' : 'المسجل آجل (دين):'}</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.creditCents ?? 0, currency))}</span></div>`
                 : ''
             }
             ${
               (receipt.payments?.changeCents ?? 0) > 0
                 ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>الباقي:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.changeCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+            ${
+              (receipt.remainingDebtCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;margin-top:2px;border-top:1px dotted #334155;padding-top:2px;"><span>مجموع الدين المتبقي:</span><span>${escapeHtml(formatReceiptMoney(receipt.remainingDebtCents ?? 0, currency))}</span></div>`
                 : ''
             }
           </div>
@@ -413,6 +426,11 @@ export class PrinterService {
 
       if (typeof window !== 'undefined' && typeof window.print === 'function') {
         window.print();
+      }
+
+      const hasCashPayment = (receipt?.payments?.cashCents ?? 0) > 0;
+      if (config.autoOpenDrawer && hasCashPayment && (config.printerIp || '').trim()) {
+        void this.openCashDrawer(config).catch(() => {});
       }
 
       if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
@@ -639,18 +657,28 @@ export class PrinterService {
     const contentWidth = width - paddingX * 2;
 
     // Estimate canvas height dynamically (extra safety margin + multi-item spacing)
+    const hasDocTypeBanner = Boolean(receipt.documentType && receipt.documentType !== 'sale');
+    const hasExchangeBreakdown =
+      receipt.documentType === 'exchange' &&
+      (receipt.exchangeSaleTotalCents !== undefined ||
+        receipt.exchangeReturnTotalCents !== undefined);
     const headerHeight =
       125 +
       (config.storeAddress ? 26 : 0) +
       (config.storePhone ? 26 : 0) +
       (config.taxId ? 24 : 0) +
-      (receipt.isTrainingMode ? 40 : 0);
+      (receipt.isTrainingMode ? 44 : 0) +
+      (hasDocTypeBanner ? 44 : 0);
     const metaHeight = 100 + (receipt.cashierName ? 24 : 0) + (receipt.customerName ? 24 : 0);
-    const itemsHeight = 50 + receipt.items.length * 32;
-    const totalsHeight = 120 + ((receipt.discountCents ?? 0) > 0 ? 30 : 0);
-    const paymentsHeight = receipt.payments ? 125 : 0;
-    const debtHeight = (receipt.remainingDebtCents ?? 0) > 0 ? 36 : 0;
-    const footerHeight = 90;
+    const itemsHeight = 56 + receipt.items.length * 32;
+    const totalsHeight =
+      125 +
+      (hasExchangeBreakdown ? 54 : 0) +
+      ((receipt.discountCents ?? 0) > 0 ? 30 : 0) +
+      ((receipt.taxCents ?? 0) > 0 ? 30 : 0);
+    const paymentsHeight = receipt.payments ? 145 : 0;
+    const debtHeight = (receipt.remainingDebtCents ?? 0) > 0 ? 40 : 0;
+    const footerHeight = 96;
     const totalHeight =
       headerHeight +
       metaHeight +
@@ -659,7 +687,7 @@ export class PrinterService {
       paymentsHeight +
       debtHeight +
       footerHeight +
-      80;
+      100;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -700,6 +728,21 @@ export class PrinterService {
       ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
       ctx.strokeRect(paddingX, y, contentWidth, 26);
       ctx.fillText("وصل استبدال مبيعات / BON D'ÉCHANGE", width / 2, y + 5);
+      y += 34;
+    } else if (receipt.documentType === 'voucher_out') {
+      ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 26);
+      ctx.fillText('سند صرف نقدي / BON DE SORTIE CAISSE', width / 2, y + 5);
+      y += 34;
+    } else if (receipt.documentType === 'voucher_in') {
+      ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 26);
+      ctx.fillText("سند قبض نقدي / BON D'ENTRÉE CAISSE", width / 2, y + 5);
+      y += 34;
+    } else if (receipt.documentType === 'debt_payment') {
+      ctx.font = 'bold 15px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 26);
+      ctx.fillText('وصل تسديد دين زبون / REÇU DE RÈGLEMENT', width / 2, y + 5);
       y += 34;
     }
     ctx.font = is58mm
@@ -808,6 +851,31 @@ export class PrinterService {
     y += 10;
 
     // Totals
+    if (receipt.documentType === 'exchange') {
+      ctx.font = '13px Tahoma, Arial, sans-serif';
+      if (receipt.exchangeSaleTotalCents !== undefined) {
+        ctx.textAlign = 'right';
+        ctx.fillText('إجمالي البديل:', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `+${formatReceiptMoney(receipt.exchangeSaleTotalCents, currency)}`,
+          paddingX,
+          y
+        );
+        y += 22;
+      }
+      if (receipt.exchangeReturnTotalCents !== undefined) {
+        ctx.textAlign = 'right';
+        ctx.fillText('إجمالي المرتجع:', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `-${formatReceiptMoney(receipt.exchangeReturnTotalCents, currency)}`,
+          paddingX,
+          y
+        );
+        y += 22;
+      }
+    }
     if ((receipt.discountCents ?? 0) > 0) {
       ctx.font = '13px Tahoma, Arial, sans-serif';
       ctx.textAlign = 'right';
@@ -830,13 +898,24 @@ export class PrinterService {
     ctx.font = is58mm
       ? 'bold 16px Tahoma, Arial, sans-serif'
       : 'bold 18px Tahoma, Arial, sans-serif';
+    const isExchangeRefund =
+      receipt.documentType === 'exchange' && (receipt.netDiffSignedCents ?? 0) < 0;
+    const isRefundOutflow = receipt.documentType === 'return' || isExchangeRefund;
     ctx.textAlign = 'right';
     ctx.fillText(
       receipt.documentType === 'return'
         ? 'إجمالي المرتجع:'
         : receipt.documentType === 'exchange'
-          ? 'الصافي النهائي:'
-          : 'المجموع النهائي:',
+          ? isExchangeRefund
+            ? 'صافي مسترد للزبون:'
+            : 'الصافي النهائي:'
+          : receipt.documentType === 'voucher_out'
+            ? 'مبلغ الصرف:'
+            : receipt.documentType === 'voucher_in'
+              ? 'مبلغ القبض:'
+              : receipt.documentType === 'debt_payment'
+                ? 'المبلغ المسدّد:'
+                : 'المجموع النهائي:',
       width - paddingX,
       y
     );
@@ -858,21 +937,25 @@ export class PrinterService {
       const { cashCents = 0, cardCents = 0, creditCents = 0, changeCents = 0 } = receipt.payments;
       if (cashCents > 0) {
         ctx.textAlign = 'right';
-        ctx.fillText('المدفوع نقداً:', width - paddingX, y);
+        ctx.fillText(isRefundOutflow ? 'المسترد نقداً:' : 'المدفوع نقداً:', width - paddingX, y);
         ctx.textAlign = 'left';
         ctx.fillText(formatReceiptMoney(cashCents, currency), paddingX, y);
         y += 20;
       }
       if (cardCents > 0) {
         ctx.textAlign = 'right';
-        ctx.fillText('بطاقة بنكية:', width - paddingX, y);
+        ctx.fillText(isRefundOutflow ? 'المسترد بالبطاقة:' : 'بطاقة بنكية:', width - paddingX, y);
         ctx.textAlign = 'left';
         ctx.fillText(formatReceiptMoney(cardCents, currency), paddingX, y);
         y += 20;
       }
       if (creditCents > 0) {
         ctx.textAlign = 'right';
-        ctx.fillText('آجل (دين):', width - paddingX, y);
+        ctx.fillText(
+          isRefundOutflow ? 'المضاف لرصيد/حساب الزبون:' : 'آجل (دين):',
+          width - paddingX,
+          y
+        );
         ctx.textAlign = 'left';
         ctx.fillText(formatReceiptMoney(creditCents, currency), paddingX, y);
         y += 20;

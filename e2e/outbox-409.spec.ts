@@ -232,8 +232,11 @@ test('isolated real UI checkout triggers 409 INSUFFICIENT_STOCK and deadletters 
   const prodDepleted = prodsAfterDeplete.find((p: { id: number }) => p.id === synthProductId);
   expect(prodDepleted.shopStock === 0, 'Server stock must be 0 after depletion').toBe(true);
 
-  // 5. Intercept request before response to capture full outbox snapshot and link the 409 request per Request
+  // 5. Intercept request before response to verify BOTH:
+  // (a) Online-first checkout rejects 409 INSUFFICIENT_STOCK synchronously without polluting Outbox or clearing cart
+  // (b) When a transient network drop forces fallback to Outbox, Outbox flush receives real server 409 and deadletters it
   const requestCaptures = new Map<Request, CapturedRequestData>();
+  let simulateDirectCheckoutOfflineDrop = false;
 
   await page.route('**/api/checkout', async route => {
     const req = route.request();
@@ -272,6 +275,13 @@ test('isolated real UI checkout triggers 409 INSUFFICIENT_STOCK and deadletters 
         }, idempotencyKey);
       }
 
+      // During phase (b), abort direct PosAPI.checkout attempts (not yet in outbox) to force Outbox fallback,
+      // then allow the real Outbox flush request (preSnapshot !== null) to reach the real server!
+      if (simulateDirectCheckoutOfflineDrop && preSnapshot === null) {
+        await route.abort('failed');
+        return;
+      }
+
       requestCaptures.set(req, {
         url: req.url(),
         method: req.method(),
@@ -284,14 +294,52 @@ test('isolated real UI checkout triggers 409 INSUFFICIENT_STOCK and deadletters 
     await route.continue();
   });
 
+  // Phase (a): Online-first synchronous rejection keeps cart intact and Outbox empty
+  const directCheckoutPromise = page.waitForResponse(
+    res => res.url().includes('/api/checkout') && res.request().method() === 'POST'
+  );
+  await page.getByTestId('checkout-btn').click();
+  const directResponse = await directCheckoutPromise;
+  expect(
+    directResponse.status() === 409,
+    'Online direct checkout must receive 409 immediately'
+  ).toBe(true);
+  const directJson = await directResponse.json();
+  expect(
+    directJson.code === 'INSUFFICIENT_STOCK',
+    'Direct checkout error code must be INSUFFICIENT_STOCK'
+  ).toBe(true);
+  await expect(page.getByTestId('cart-line').first()).toBeVisible();
+
+  const outboxAfterDirectReject = await page.evaluate(async () => {
+    return new Promise<number>((resolve, reject) => {
+      const req = indexedDB.open('YounesPOS_DB');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('outbox')) return resolve(0);
+        const tx = db.transaction('outbox', 'readonly');
+        const countReq = tx.objectStore('outbox').count();
+        countReq.onsuccess = () => resolve(countReq.result);
+        countReq.onerror = () => reject(countReq.error);
+      };
+    });
+  });
+  expect(
+    outboxAfterDirectReject === 0,
+    'Online direct 409 rejection must NOT enqueue into Outbox'
+  ).toBe(true);
+
+  // Phase (b): Transient network drop during checkout queues into Outbox; real flush gets 409 -> deadletter
+  simulateDirectCheckoutOfflineDrop = true;
   const checkoutPromise = page.waitForResponse(
     res => res.url().includes('/api/checkout') && res.request().method() === 'POST'
   );
 
-  // Submit real UI checkout while stock is 0 (conflict: 1 requested, 0 available)
+  // Submit real UI checkout while stock is 0 and direct request drops (falls back to Outbox)
   await page.getByTestId('checkout-btn').click();
 
-  // Verify HTTP 409 and error code
+  // Verify HTTP 409 and error code from Outbox flush against real server
   const checkoutResponse = await checkoutPromise;
   expect(checkoutResponse.status() === 409, 'Server response status must be 409').toBe(true);
 
