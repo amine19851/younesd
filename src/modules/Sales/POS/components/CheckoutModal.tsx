@@ -305,12 +305,12 @@ export const CheckoutModal = ({
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      // Reset modal-only state cleanly on open transition without wiping supervisor PIN when cash/method changes
+      // Reset modal-only state cleanly on open transition while PRESERVING any supervisorPinError
+      // pushed right before opening (e.g. from instant Enter / quick return / exchange rejection).
       setAddChangeToCredit(false);
       setRedeemPointsInput(0);
       setSupervisorPin('');
       setAllowOverCreditLimit(false);
-      onClearSupervisorPinError?.();
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0 && mathResult.effectiveTotal > 0) {
         setCashReceived?.(mathResult.effectiveTotal);
@@ -362,12 +362,23 @@ export const CheckoutModal = ({
 
   let finalDebt = mathResult.finalDebt;
   let finalNet = mathResult.finalNet;
+  const willAutoOffsetCustomerDebt = Boolean(
+    isNetReturn && selectedCustomer && !isCredit && (selectedCustomer.debt || 0) > 0
+  );
 
   if (isNetReturn && selectedCustomer) {
-    const tempCred =
-      (selectedCustomer.creditBalance || 0) + (isCredit ? Math.abs(effectiveTotal) : 0);
-    finalDebt = selectedCustomer.debt || 0;
-    finalNet = tempCred - finalDebt;
+    const curDebt = selectedCustomer.debt || 0;
+    const curCred = selectedCustomer.creditBalance || 0;
+    if (isCredit || curDebt > 0) {
+      const absRet = Math.abs(effectiveTotal);
+      const debtDed = Math.min(absRet, curDebt);
+      const excessCred = Math.max(0, absRet - debtDed);
+      finalDebt = curDebt - debtDed;
+      finalNet = curCred + excessCred - finalDebt;
+    } else {
+      finalDebt = curDebt;
+      finalNet = curCred - finalDebt;
+    }
   } else if (
     !isNetReturn &&
     (paymentMethod === 'cash' || paymentMethod === 'split') &&
@@ -399,17 +410,20 @@ export const CheckoutModal = ({
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = !isExchangeCart && total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
-  const hasOversoldItems = !isNetReturn && oversoldItems.length > 0;
+  const hasOversoldItems = (!isNetReturn || isExchangeCart) && oversoldItems.length > 0;
   const requiresNegativeStockPin = Boolean(hasOversoldItems && requirePinForNegativeStock);
+  const hasReturnLeg = isNetReturn || isExchangeCart;
   const requiresQuickReturnCapPin = Boolean(
-    isNetReturn &&
+    (isNetReturn || (isExchangeCart && total < 0)) &&
     !canOverrideCreditLimit &&
     paymentMethod !== 'credit' &&
+    !willAutoOffsetCustomerDebt &&
     quickReturnMaxCashDzd > 0 &&
     Math.abs(total) > quickReturnMaxCashDzd
   );
   const showReturnSupervisorPin = Boolean(
-    isNetReturn && (requirePinForVoid || requiresQuickReturnCapPin || Boolean(supervisorPinError))
+    (hasReturnLeg && (requirePinForVoid || requiresQuickReturnCapPin)) ||
+    Boolean(supervisorPinError)
   );
   const isOfflineBlockedForNegativePin = Boolean(requiresNegativeStockPin && isOnline === false);
   const isPinMissingForReturn = Boolean(showReturnSupervisorPin && !supervisorPin.trim());
@@ -437,9 +451,7 @@ export const CheckoutModal = ({
           sendWhatsApp,
           addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
           ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
-          ...((isNetReturn || requiresNegativeStockPin) && supervisorPin.trim()
-            ? { supervisorPin: supervisorPin.trim() }
-            : {}),
+          ...(supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
           ...(isOverLimitPurchase && canOverrideCreditLimit && allowOverCreditLimit
             ? { allowOverCreditLimit: true }
             : {}),
@@ -454,8 +466,6 @@ export const CheckoutModal = ({
       hasOverpaymentForCredit,
       addChangeToCredit,
       effectiveRedeemPoints,
-      isNetReturn,
-      requiresNegativeStockPin,
       supervisorPin,
       isOverLimitPurchase,
       canOverrideCreditLimit,
@@ -1424,6 +1434,21 @@ export const CheckoutModal = ({
                         </span>
                       </motion.div>
                     )}
+                    {willAutoOffsetCustomerDebt && (
+                      <motion.div
+                        key="forced-credit-override-notice"
+                        initial={{ opacity: 0, scale: 0.95, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                        className="flex items-center gap-2.5 bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 p-2.5 rounded-xl font-bold text-xs"
+                      >
+                        <AlertCircle size={18} className="shrink-0 text-indigo-300" />
+                        <span>
+                          سيتم خصم قيمة المرتجع تلقائياً من دين الزبون القائم بدلاً من صرف نقدي
+                          مباشر.
+                        </span>
+                      </motion.div>
+                    )}
                     {isCashShort && (
                       <motion.div
                         key="cash-short-warning"
@@ -1493,9 +1518,11 @@ export const CheckoutModal = ({
                       htmlFor="checkout-supervisor-pin-input"
                       className="text-[11px] font-bold text-amber-300"
                     >
-                      {isNetReturn
-                        ? 'رمز المشرف السري للمرتجع (PIN)'
-                        : 'رمز المشرف السري لتأكيد البيع بالسالب (PIN)'}
+                      {isExchangeCart
+                        ? 'رمز المشرف السري للاستبدال (PIN)'
+                        : isNetReturn
+                          ? 'رمز المشرف السري للمرتجع (PIN)'
+                          : 'رمز المشرف السري لتأكيد البيع بالسالب (PIN)'}
                     </label>
                     <input
                       id="checkout-supervisor-pin-input"

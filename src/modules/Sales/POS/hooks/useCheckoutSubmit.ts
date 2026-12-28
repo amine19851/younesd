@@ -57,6 +57,7 @@ interface UseCheckoutSubmitProps {
   taxPolicy?: TaxPolicy;
   isOnline?: boolean;
   onSupervisorPinError?: (msg: string | null) => void;
+  onShiftRequired?: () => void;
   onSaleCompleted?: (summary: LastCompletedSaleSummary) => void;
 }
 
@@ -83,6 +84,7 @@ export function useCheckoutSubmit({
   taxPolicy,
   isOnline = true,
   onSupervisorPinError,
+  onShiftRequired,
   onSaleCompleted,
 }: UseCheckoutSubmitProps) {
   return useCallback(
@@ -290,16 +292,26 @@ export function useCheckoutSubmit({
           if (Array.isArray(res?.products)) {
             (res.products as Product[]).forEach(p => upsertProduct(p));
           }
+          let refreshedExchangeCustomer: Customer | null = null;
           if (selectedCustomer) {
-            try {
-              const refreshed = await CustomersAPI.getById(selectedCustomer.id);
-              if (refreshed?.customer) {
-                setCustomers((prev: Customer[]) =>
-                  prev.map(c => (c.id === selectedCustomer.id ? refreshed.customer : c))
-                );
+            const resWithCust = res as { customer?: Customer } | null;
+            if (resWithCust?.customer) {
+              refreshedExchangeCustomer = resWithCust.customer;
+              setCustomers((prev: Customer[]) =>
+                prev.map(c => (c.id === selectedCustomer.id ? resWithCust.customer! : c))
+              );
+            } else {
+              try {
+                const refreshed = await CustomersAPI.getById(selectedCustomer.id);
+                if (refreshed?.customer) {
+                  refreshedExchangeCustomer = refreshed.customer;
+                  setCustomers((prev: Customer[]) =>
+                    prev.map(c => (c.id === selectedCustomer.id ? refreshed.customer : c))
+                  );
+                }
+              } catch {
+                // realtime delta will keep customer synced if fetch fails
               }
-            } catch {
-              // realtime delta will keep customer synced if fetch fails
             }
           }
           if (res?.forcedCreditOverride) {
@@ -369,6 +381,16 @@ export function useCheckoutSubmit({
                       changeCents: 0,
                     }
                   : { cashCents: 0, cardCents: 0, creditCents: 0, changeCents: 0 },
+            ...(selectedCustomer
+              ? {
+                  previousDebtCents: toCents(selectedCustomer.debt || 0),
+                  remainingDebtCents: toCents(
+                    (refreshedExchangeCustomer ?? selectedCustomer).debt ??
+                      (refreshedExchangeCustomer ?? selectedCustomer).currentDebt ??
+                      0
+                  ),
+                }
+              : {}),
             isTrainingMode: false,
           };
           try {
@@ -733,12 +755,21 @@ export function useCheckoutSubmit({
 
       const isTransientOfflineError = (err: unknown): boolean => {
         if (!err || typeof err !== 'object') return false;
-        const rec = err as { status?: unknown; name?: unknown; message?: unknown };
+        const rec = err as { status?: unknown; name?: unknown; message?: unknown; code?: unknown };
         if (typeof rec.status === 'number' && rec.status === 0) return true;
         if (
           rec.name === 'TypeError' &&
           typeof rec.message === 'string' &&
           /fetch|network|offline/i.test(rec.message)
+        ) {
+          return true;
+        }
+        if (
+          typeof rec.message === 'string' &&
+          !rec.code &&
+          /failed to fetch|network error|request timed out|econnrefused|load failed/i.test(
+            rec.message
+          )
         ) {
           return true;
         }
@@ -812,6 +843,12 @@ export function useCheckoutSubmit({
               });
             } catch (quickErr) {
               if (!needsReturnSupervisorPin && isTransientOfflineError(quickErr)) {
+                if (applyReturnToCustomerAccount && effectiveRefundMethod !== 'credit') {
+                  effectiveRefundMethod = 'credit';
+                  notify.info(
+                    'تم خصم قيمة المرتجع من دين الزبون القائم تلقائياً بدلاً من الرد النقدي (أوفلاين)'
+                  );
+                }
                 await enqueue({
                   endpoint: '/api/returns/quick',
                   method: 'POST',
@@ -824,6 +861,12 @@ export function useCheckoutSubmit({
               }
             }
           } else {
+            if (applyReturnToCustomerAccount && effectiveRefundMethod !== 'credit') {
+              effectiveRefundMethod = 'credit';
+              notify.info(
+                'تم خصم قيمة المرتجع من دين الزبون القائم تلقائياً بدلاً من الرد النقدي (أوفلاين)'
+              );
+            }
             await enqueue({
               endpoint: '/api/returns/quick',
               method: 'POST',
@@ -875,22 +918,53 @@ export function useCheckoutSubmit({
             creditMarkupPct: cartLogic.creditMarkupPct,
           };
 
-          if (needsOnlineSupervisorPin && supervisorPin?.trim()) {
-            const directRes = (await PosAPI.checkout({
-              ...checkoutPayload,
-              supervisorPin: supervisorPin.trim(),
-            })) as { document?: Partial<ErpDocument> } | null;
-            onSupervisorPinError?.(null);
-            newDoc.pendingSync = false;
-            if (directRes?.document?.id) {
-              newDoc.id = directRes.document.id;
+          const canCallDirectCheckout =
+            isOnline !== false &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+            typeof PosAPI.checkout === 'function';
+
+          if (canCallDirectCheckout) {
+            try {
+              const directRes = (await PosAPI.checkout({
+                ...checkoutPayload,
+                ...(supervisorPin?.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+              })) as {
+                document?: Partial<ErpDocument> & { metadata?: Record<string, unknown> };
+                products?: Product[];
+              } | null;
+              onSupervisorPinError?.(null);
+              newDoc.pendingSync = false;
+              if (directRes?.document?.id) {
+                newDoc.id = String(directRes.document.id);
+              }
+              if (directRes?.document?.details !== undefined) {
+                newDoc.details = directRes.document.details;
+              }
+              if (
+                directRes?.document?.metadata &&
+                typeof directRes.document.metadata === 'object'
+              ) {
+                newDoc.metadata = directRes.document.metadata;
+              }
+              if (Array.isArray(directRes?.products) && directRes.products.length > 0) {
+                authoritativeProducts = directRes.products as Product[];
+              }
+              entries.forEach(entry => {
+                entry.pendingSync = false;
+              });
+            } catch (checkoutErr) {
+              if (!needsOnlineSupervisorPin && isTransientOfflineError(checkoutErr)) {
+                await enqueue({
+                  endpoint: '/api/checkout',
+                  method: 'POST',
+                  payload: checkoutPayload,
+                  idempotencyKey,
+                  rollback: optimisticRollback,
+                });
+              } else {
+                throw checkoutErr;
+              }
             }
-            if (directRes?.document?.details !== undefined) {
-              newDoc.details = directRes.document.details;
-            }
-            entries.forEach(entry => {
-              entry.pendingSync = false;
-            });
           } else {
             await enqueue({
               endpoint: '/api/checkout',
@@ -909,8 +983,9 @@ export function useCheckoutSubmit({
           upsertProduct(nextProd);
         });
 
+        let updatedCustomerAfterTx: Customer | null = null;
         if (selectedCustomer) {
-          const updatedCustomer = calculateCustomerBalancesAfterSale(
+          updatedCustomerAfterTx = calculateCustomerBalancesAfterSale(
             selectedCustomer,
             finalAmount,
             isNetReturn,
@@ -924,7 +999,7 @@ export function useCheckoutSubmit({
             }
           );
           setCustomers((prev: Customer[]) =>
-            prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
+            prev.map(c => (c.id === selectedCustomer.id ? updatedCustomerAfterTx! : c))
           );
         }
 
@@ -994,8 +1069,9 @@ export function useCheckoutSubmit({
                 creditCents: toCents(newDebtFromSale || 0),
                 changeCents: toCents(mathResult.changeDue || 0),
               },
-          remainingDebtCents: selectedCustomer
-            ? toCents((selectedCustomer.debt || 0) + newDebtFromSale)
+          previousDebtCents: selectedCustomer ? toCents(selectedCustomer.debt || 0) : undefined,
+          remainingDebtCents: updatedCustomerAfterTx
+            ? toCents(updatedCustomerAfterTx.debt || 0)
             : undefined,
           isTrainingMode: false,
         };
@@ -1118,6 +1194,28 @@ export function useCheckoutSubmit({
                 'لا يمكن رد مبلغ نقدي يتجاوز المبلغ المدفوع فعلياً في الفاتورة الأصلية.'
             )
           );
+        } else if (apiErr?.code === 'SHIFT_REQUIRED') {
+          notify.warning(
+            String(apiErr.error || 'يجب فتح وردية الصندوق أولاً قبل إتمام عملية البيع.')
+          );
+          onShiftRequired?.();
+        } else if (apiErr?.code === 'INSUFFICIENT_CASH_FLOAT') {
+          notify.error(
+            String(
+              apiErr.error ||
+                'الرصيد النقدي المتاح في درج الوردية لا يكفي لهذا الرد النقدي — سجّل تغذية صندوق (F7) أو اختر الإضافة لرصيد الزبون.'
+            )
+          );
+        } else if (apiErr?.code === 'POS_REMOTE_LOCKED') {
+          notify.error(String(apiErr.error || 'نقطة البيع مقفلة عن بُعد من طرف المدير.'));
+        } else if (apiErr?.code === 'CUSTOMER_NOT_FOUND') {
+          notify.error(
+            String(apiErr.error || 'الزبون المحدد غير موجود في قاعدة البيانات — أعد اختيار الزبون.')
+          );
+        } else if (apiErr?.code === 'LOCK_DATE_VIOLATION') {
+          notify.error(
+            String(apiErr.error || 'الفترة المحاسبية مقفلة ولا يمكن تسجيل عمليات بتاريخ سابق.')
+          );
         } else if (
           apiErr?.code === 'VOID_PIN_REQUIRED' ||
           apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
@@ -1159,6 +1257,7 @@ export function useCheckoutSubmit({
       taxPolicy,
       isOnline,
       onSupervisorPinError,
+      onShiftRequired,
       onSaleCompleted,
     ]
   );

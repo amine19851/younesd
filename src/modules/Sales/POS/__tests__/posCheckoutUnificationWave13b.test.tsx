@@ -5,7 +5,7 @@ import '@testing-library/jest-dom';
 import POSModule from '../index';
 import { CartPanel } from '../components/CartPanel';
 import { useStore } from '../../../../store/useStore';
-import { enqueue } from '../../../../db/outbox';
+import { PosAPI } from '../../../../api/client';
 import type { CartItem, Customer, Product } from '../../../../shared/types';
 
 vi.mock('../../../../shared/notify', () => ({
@@ -36,6 +36,12 @@ vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
   ProductsAPI: { update: vi.fn() },
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
+  PosAPI: {
+    checkout: vi.fn().mockResolvedValue({
+      success: true,
+      document: { id: 'DOC-SAL-13B' },
+    }),
+  },
   CartsAPI: { listSuspended: vi.fn().mockResolvedValue({ carts: [] }) },
   ShiftsAPI: {
     getCurrent: vi.fn().mockResolvedValue({
@@ -183,10 +189,10 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     expect(screen.getByTestId('payment-method-cash')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('checkout-btn')).toHaveTextContent('دفع نقدي فوري');
 
-    // Clicking primary button completes cash sale directly without opening CheckoutModal
+    // Clicking primary button completes cash sale directly via PosAPI.checkout without opening CheckoutModal
     fireEvent.click(screen.getByTestId('checkout-btn'));
     await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(PosAPI.checkout).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
@@ -199,7 +205,7 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     });
     fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledTimes(2);
+      expect(PosAPI.checkout).toHaveBeenCalledTimes(2);
     });
 
     // When posEnterCheckoutMode is configured to 'instant', single Enter completes cash sale directly
@@ -211,7 +217,7 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     fireEvent.click(within(gridPane).getByText('قهوة إسبريسو'));
     fireEvent.keyDown(document.body, { key: 'Enter' });
     await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledTimes(3);
+      expect(PosAPI.checkout).toHaveBeenCalledTimes(3);
     });
   }, 25000);
 
