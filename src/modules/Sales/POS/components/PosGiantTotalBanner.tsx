@@ -419,5 +419,3 @@ export const PosGiantTotalBanner: React.FC<PosGiantTotalBannerProps> = React.mem
 );
 
 PosGiantTotalBanner.displayName = 'PosGiantTotalBanner';
-
-export default PosGiantTotalBanner;

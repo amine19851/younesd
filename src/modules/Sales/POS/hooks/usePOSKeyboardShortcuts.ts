@@ -535,5 +535,3 @@ export function usePOSKeyboardShortcuts({
     onDismissLastCompletedSale,
   ]);
 }
-
-export default usePOSKeyboardShortcuts;

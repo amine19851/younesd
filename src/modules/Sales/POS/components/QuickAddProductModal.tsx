@@ -467,5 +467,3 @@ export const QuickAddProductModal = ({
     </Modal>
   );
 };
-
-export default QuickAddProductModal;

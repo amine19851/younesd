@@ -51,5 +51,3 @@ export const Barcode128: React.FC<Barcode128Props> = ({
     </div>
   );
 };
-
-export default Barcode128;

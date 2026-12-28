@@ -625,5 +625,3 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
     </AnimatePresence>
   );
 };
-
-export default BarcodeLabelsModal;
