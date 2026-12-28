@@ -44,6 +44,8 @@ const {
   assertBarcodesUniqueAcrossProducts,
 } = require('../services/barcodeUniquenessService');
 const { formatAlgiersDateKey } = require('../utils/time');
+const { uploadsDir } = require('../config/paths');
+const { persistDataUrlAsWebp } = require('../services/imageService');
 
 function syncProductBatches(
   dbInstance,
@@ -290,9 +292,13 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
 // ==========================================
 // POST /api/products
 // ==========================================
-router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
+router.post('/products', requireRole('admin'), validateProduct, async (req, res) => {
   try {
     const p = req.body;
+
+    if (typeof p.imageUrl === 'string' && p.imageUrl.trim().startsWith('data:image/')) {
+      p.imageUrl = await persistDataUrlAsWebp(p.imageUrl, uploadsDir, 'prod');
+    }
 
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
@@ -630,12 +636,15 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
 // ==========================================
 // PUT /api/products/:id
 // ==========================================
-router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
+router.put('/products/:id', requireRole('admin'), lockDateGuard, async (req, res) => {
   try {
     const { id } = req.params;
     const p = req.body;
     if (!p || typeof p !== 'object' || Array.isArray(p)) {
       return res.status(400).json({ error: 'Invalid product payload' });
+    }
+    if (typeof p.imageUrl === 'string' && p.imageUrl.trim().startsWith('data:image/')) {
+      p.imageUrl = await persistDataUrlAsWebp(p.imageUrl, uploadsDir, 'prod');
     }
     if (p.name !== undefined && (typeof p.name !== 'string' || !p.name.trim())) {
       return res.status(400).json({ error: 'Product name must be a non-empty string' });

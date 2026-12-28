@@ -1,9 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { PlusCircle, Barcode, Tag, DollarSign, Package } from 'lucide-react';
+import {
+  PlusCircle,
+  Barcode,
+  Tag,
+  DollarSign,
+  Package,
+  Sparkles,
+  Camera,
+  Loader2,
+} from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { notify } from '../../../../shared/notify';
+import * as ApiClient from '../../../../api/client';
 import { ProductsAPI } from '../../../../api/client';
+import { optimizeOcrImage } from '../../../../shared/utils/imageOptimizer';
 import { enqueue } from '../../../../db/outbox';
 import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
@@ -30,11 +41,16 @@ export const QuickAddProductModal = ({
   const [sellPrice, setSellPrice] = useState<string>('');
   const [buyPrice, setBuyPrice] = useState<string>('');
   const [category, setCategory] = useState('عام');
+  const [imageUrl, setImageUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [isScanningLabel, setIsScanningLabel] = useState(false);
+  const [smartLookupHint, setSmartLookupHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
+  const ocrLabelInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -43,6 +59,9 @@ export const QuickAddProductModal = ({
       setName(initialName);
       setSellPrice('');
       setBuyPrice('');
+      setCategory('عام');
+      setImageUrl('');
+      setSmartLookupHint(null);
       setError(null);
       const timer = setTimeout(() => {
         if (initialName) {
@@ -51,9 +70,83 @@ export const QuickAddProductModal = ({
           nameInputRef.current?.focus();
         }
       }, 50);
-      return () => clearTimeout(timer);
+
+      let cancelled = false;
+      const cleanBarcode = String(initialBarcode || '').trim();
+      if (
+        /^\d{8,14}$/.test(cleanBarcode) &&
+        cleanBarcode !== '999999999' &&
+        typeof ProductsAPI.smartLookupBarcode === 'function'
+      ) {
+        setIsLookingUp(true);
+        ProductsAPI.smartLookupBarcode(cleanBarcode, true)
+          .then(res => {
+            if (cancelled || !res?.found) return;
+            if (res.name) {
+              setName(prev => (prev.trim() ? prev : res.name || ''));
+            }
+            if (res.categoryHint) {
+              setCategory(prev => (prev === 'عام' ? res.categoryHint || 'عام' : prev));
+            }
+            if (res.imageUrl || res.url) {
+              setImageUrl(res.imageUrl || res.url || '');
+            }
+            setSmartLookupHint('تم العثور على بيانات المنتج تلقائياً بالباركود');
+          })
+          .catch(() => {
+            // best-effort silent lookup
+          })
+          .finally(() => {
+            if (!cancelled) setIsLookingUp(false);
+          });
+      }
+
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
     }
   }, [isOpen, initialBarcode, initialName]);
+
+  const handleLabelOcrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || typeof ApiClient.AiAPI?.scanProductLabel !== 'function') return;
+    setIsScanningLabel(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('read error'));
+        reader.readAsDataURL(file);
+      });
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'label' });
+      const res = await ApiClient.AiAPI.scanProductLabel(optimized.base64Data, optimized.mimeType);
+      if (res?.success && res.data) {
+        if (res.data.productName) {
+          const fullName = [res.data.productName, res.data.netWeightOrVolume]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          setName(fullName);
+        }
+        if (res.data.barcode && !barcode.trim()) {
+          setBarcode(res.data.barcode);
+        }
+        if (res.data.suggestedCategory) {
+          setCategory(res.data.suggestedCategory);
+        }
+        setSmartLookupHint('تمت قراءة ملصق المنتج بالذكاء الاصطناعي (OCR)');
+        priceInputRef.current?.focus();
+      } else {
+        notify.warning('تعذر قراءة ملصق المنتج — يرجى إدخال البيانات يدوياً');
+      }
+    } catch {
+      notify.warning('تعذر مسح الملصق حالياً');
+    } finally {
+      setIsScanningLabel(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,6 +200,7 @@ export const QuickAddProductModal = ({
       warehouseStock: 0,
       minStock: 5,
       unitType: 'piece',
+      ...(imageUrl ? { imageUrl } : {}),
       metadata: {},
     };
 
@@ -193,11 +287,68 @@ export const QuickAddProductModal = ({
             {error}
           </div>
         )}
-        {/* Barcode field */}
+        {(isLookingUp || smartLookupHint || imageUrl) && (
+          <div className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {imageUrl ? (
+                <img
+                  src={(() => {
+                    if (!imageUrl || imageUrl.startsWith('data:') || /^https?:\/\//i.test(imageUrl))
+                      return imageUrl;
+                    try {
+                      const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                      if (typeof fn === 'function') return (fn as (s: string) => string)(imageUrl);
+                    } catch {
+                      // fallback when test mock omits getAssetUrl
+                    }
+                    return imageUrl;
+                  })()}
+                  alt={name || 'معاينة'}
+                  className="w-10 h-10 rounded-lg object-contain bg-white border border-emerald-200 p-0.5 shrink-0"
+                />
+              ) : isLookingUp ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <span className="font-bold text-emerald-800 dark:text-emerald-200 truncate">
+                {isLookingUp
+                  ? 'جاري البحث الذكي عن بيانات وصورة الباركود...'
+                  : smartLookupHint || 'تم تجهيز صورة المنتج'}
+              </span>
+            </div>
+          </div>
+        )}
+        {/* Barcode field + Label OCR */}
         <div>
-          <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-            الباركود:
-          </label>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+              الباركود:
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={ocrLabelInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={e => void handleLabelOcrFile(e)}
+              />
+              <button
+                type="button"
+                disabled={isScanningLabel}
+                onClick={() => ocrLabelInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold disabled:opacity-50"
+              >
+                {isScanningLabel ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Camera className="w-3 h-3" />
+                )}
+                <span>مسح الملصق بـ OCR</span>
+              </button>
+            </div>
+          </div>
           <div className="relative">
             <input
               type="text"

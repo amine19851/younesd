@@ -22,7 +22,7 @@ import { notify } from '../../../../shared/notify';
 import { formatDZD } from '../../../../shared/utils/format';
 import { toCents, fromCents, addCents, subCents } from '../../../../core/financial/money';
 import { useStore } from '../../../../store/useStore';
-import { AiAPI } from '../../../../api/client';
+import { AiAPI, ProductsAPI } from '../../../../api/client';
 import { uuid } from '../../../../lib/uuid';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
 import { optimizeOcrImage, stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
@@ -62,6 +62,10 @@ export interface ReviewItem {
   isNew: boolean;
   barcode?: string;
   expiryDate?: string;
+  detectedPackUnits?: number;
+  isPackUnpacked?: boolean;
+  origPackQty?: number;
+  origPackBuyPrice?: number;
 }
 
 export interface ScanResponseData {
@@ -103,6 +107,8 @@ export interface ScanResponseData {
     oldPrice?: number;
     suggestedRetailPrice?: number;
     isNew?: boolean;
+    detectedPackUnits?: number;
+    packUnits?: number | null;
   }>;
   draftId?: number;
   attachments?: Array<{
@@ -280,6 +286,20 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
           ? products.find(prod => String(prod.id) === String(p.internalId))
           : undefined;
 
+        const rawPack = Number(p.detectedPackUnits ?? p.packUnits ?? 0);
+        const packFromNameMatch = (p.productName || '').match(
+          /(?:كرتون(?:ة)?|فاردو|صندوق|علبة|fardeau|carton|colis|bo[iî]te|bte|pack)\s*(?:[x×*]|من|de)?\s*(\d{1,3})\b|\b(\d{1,3})\s*(?:قطعة|حبة|pcs)\b/i
+        );
+        const regexPack = packFromNameMatch
+          ? parseInt(packFromNameMatch[1] || packFromNameMatch[2] || '0', 10)
+          : 0;
+        const resolvedPack =
+          Number.isFinite(rawPack) && rawPack >= 2 && rawPack <= 200
+            ? Math.round(rawPack)
+            : regexPack >= 2 && regexPack <= 200
+              ? regexPack
+              : undefined;
+
         return {
           id: uuid(),
           productName: p.productName || 'صنف غير مسمى',
@@ -301,6 +321,8 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
           isNew: Boolean(p.isNew ?? !p.internalId),
           barcode: p.barcode || matchedProd?.barcode,
           expiryDate: p.expiryDate || undefined,
+          detectedPackUnits: resolvedPack,
+          isPackUnpacked: false,
         };
       });
 
@@ -450,6 +472,8 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
           customRetailPrice: 400,
           isNew: true,
           isMathCorrected: true,
+          detectedPackUnits: 24,
+          isPackUnpacked: false,
         },
       ];
 
@@ -528,6 +552,44 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   // حذف سطر
   const handleDeleteItem = (id: string) => {
     setItems(prev => prev.filter(it => it.id !== id));
+  };
+
+  // تفكيك الكرتون للحبة (أو التراجع للكرتون) بنقرة واحدة مع الحفاظ على إجمالي السطر
+  const handleTogglePackUnpack = (id: string) => {
+    setItems(prev =>
+      prev.map(it => {
+        if (it.id !== id || !it.detectedPackUnits || it.detectedPackUnits < 2) return it;
+        const pack = it.detectedPackUnits;
+        if (!it.isPackUnpacked) {
+          const nextQty = it.qty * pack;
+          const nextBuy = Number((it.buyPrice / pack).toFixed(2));
+          const nextRetail = Math.ceil(nextBuy * 1.25);
+          return {
+            ...it,
+            origPackQty: it.qty,
+            origPackBuyPrice: it.buyPrice,
+            qty: nextQty,
+            buyPrice: nextBuy,
+            total: Number((nextQty * nextBuy).toFixed(2)),
+            suggestedRetailPrice: nextRetail,
+            customRetailPrice: nextRetail,
+            isPackUnpacked: true,
+          };
+        }
+        const restoreQty = it.origPackQty ?? Math.max(1, Math.round(it.qty / pack));
+        const restoreBuy = it.origPackBuyPrice ?? Number((it.buyPrice * pack).toFixed(2));
+        const restoreRetail = Math.ceil(restoreBuy * 1.25);
+        return {
+          ...it,
+          qty: restoreQty,
+          buyPrice: restoreBuy,
+          total: Number((restoreQty * restoreBuy).toFixed(2)),
+          suggestedRetailPrice: restoreRetail,
+          customRetailPrice: restoreRetail,
+          isPackUnpacked: false,
+        };
+      })
+    );
   };
 
   // إضافة سطر يدوي جديد
@@ -699,6 +761,37 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
       }
 
       notify.success('تم استلام وصل الشراء وتحديث أرصدة المخزون والأسعار بنجاح!');
+
+      // Best-effort non-blocking background image fetch for newly created OCR products with EAN barcodes
+      const newBarcodeItems = items.filter(
+        it => it.isNew && it.barcode && /^\d{8,14}$/.test(String(it.barcode).trim())
+      );
+      if (
+        newBarcodeItems.length > 0 &&
+        typeof ProductsAPI?.fetchTempImage === 'function' &&
+        typeof ProductsAPI?.update === 'function'
+      ) {
+        const latestProducts = useStore.getState().products;
+        for (const newIt of newBarcodeItems.slice(0, 10)) {
+          const cleanBc = String(newIt.barcode).trim();
+          const createdProd = latestProducts.find(p => String(p.barcode || '').trim() === cleanBc);
+          if (createdProd && !createdProd.imageUrl) {
+            ProductsAPI.fetchTempImage(newIt.productName, cleanBc)
+              .then(imgRes => {
+                const resolvedImg = imgRes?.imageUrl || imgRes?.url;
+                if (resolvedImg) {
+                  return ProductsAPI.update(createdProd.id, {
+                    ...createdProd,
+                    imageUrl: resolvedImg,
+                  });
+                }
+              })
+              .catch(() => {
+                // silent background enrichment
+              });
+          }
+        }
+      }
 
       // اعتماد مسودة الهاتف وترقية صورها المؤرشفة فقط بعد نجاح الحفظ الفعلي
       if (appliedDraftRef.current && onDraftConsumed) {
@@ -1086,8 +1179,8 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                               className="w-full px-2 py-1 bg-transparent hover:bg-white dark:hover:bg-slate-700 focus:bg-white dark:focus:bg-slate-700 border border-transparent hover:border-slate-200 dark:hover:border-slate-600 focus:border-emerald-500 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 outline-none transition-all"
                             />
 
-                            {/* قائمة ربط المنتج بالمخزون */}
-                            <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {/* قائمة ربط المنتج بالمخزون + زر تفكيك الكرتون */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                               <span className="shrink-0 text-slate-400">الربط:</span>
                               <select
                                 value={item.isNew ? 'NEW' : item.internalId || 'NEW'}
@@ -1103,6 +1196,22 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
                                   ))}
                                 </optgroup>
                               </select>
+                              {item.detectedPackUnits && item.detectedPackUnits >= 2 && (
+                                <button
+                                  type="button"
+                                  data-testid="ocr-unpack-pack-btn"
+                                  onClick={() => handleTogglePackUnpack(item.id)}
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-black border transition-colors whitespace-nowrap ${
+                                    item.isPackUnpacked
+                                      ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700 hover:bg-amber-100'
+                                      : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  {item.isPackUnpacked
+                                    ? `↩ تراجع للكرتون (÷${item.detectedPackUnits})`
+                                    : `📦 تفكيك ×${item.detectedPackUnits} للحبة`}
+                                </button>
+                              )}
                             </div>
                           </td>
 

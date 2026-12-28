@@ -382,6 +382,108 @@ function buildSafeFuzzyPattern(rawText) {
   return `%${escapeLikePattern(w0)} ${escapeLikePattern(w1)}%`;
 }
 
+function extractNormalizedCapacities(rawText) {
+  const text = String(rawText || '')
+    .replace(/,/g, '.')
+    .toLowerCase();
+  const vol = new Set();
+  const wt = new Set();
+  const capRegex =
+    /(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(ml|cl|dl|litres?|liters?|l|kg|kilos?|gr|g|ملل|مل|سل|لتر|ل|كغ|كيلو|غرام|جم|غ)(?=$|[^a-z\u0600-\u06ff])/gi;
+  let m;
+  while ((m = capRegex.exec(text)) !== null) {
+    const val = parseFloat(m[1]);
+    const unit = m[2].toLowerCase();
+    if (!Number.isFinite(val) || val <= 0) continue;
+    if (
+      unit === 'l' ||
+      unit === 'liter' ||
+      unit === 'liters' ||
+      unit === 'litre' ||
+      unit === 'litres' ||
+      unit === 'لتر' ||
+      unit === 'ل'
+    ) {
+      vol.add(Math.round(val * 1000));
+    } else if (unit === 'dl') {
+      vol.add(Math.round(val * 100));
+    } else if (unit === 'cl' || unit === 'سل') {
+      vol.add(Math.round(val * 10));
+    } else if (unit === 'ml' || unit === 'مل' || unit === 'ملل') {
+      vol.add(Math.round(val));
+    } else if (
+      unit === 'kg' ||
+      unit === 'kilo' ||
+      unit === 'kilos' ||
+      unit === 'كغ' ||
+      unit === 'كيلو'
+    ) {
+      wt.add(Math.round(val * 1000));
+    } else if (unit === 'g' || unit === 'gr' || unit === 'غ' || unit === 'غرام' || unit === 'جم') {
+      wt.add(Math.round(val));
+    }
+  }
+  return { vol, wt };
+}
+
+function hasCapacityMismatch(rawA, rawB) {
+  const capA = extractNormalizedCapacities(rawA);
+  const capB = extractNormalizedCapacities(rawB);
+  if (capA.vol.size > 0 && capB.vol.size > 0) {
+    let overlap = false;
+    for (const v of capA.vol) {
+      if (capB.vol.has(v)) {
+        overlap = true;
+        break;
+      }
+    }
+    if (!overlap) return true;
+  }
+  if (capA.wt.size > 0 && capB.wt.size > 0) {
+    let overlap = false;
+    for (const w of capA.wt) {
+      if (capB.wt.has(w)) {
+        overlap = true;
+        break;
+      }
+    }
+    if (!overlap) return true;
+  }
+  return false;
+}
+
+function extractPackUnitsFromText(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+
+  // Pattern 1: "كرتونة 24", "Fardeau x6", "Bte 12", "Carton de 24", "pack 6"
+  const kwMatch = text.match(
+    /(?:كرتون(?:ة)?|فاردو|صندوق|علبة|ربطة|fardeau|carton|colis|caisse|bo[iî]te|bte|pack|lot)\s*(?:[x×*]|من|de|d')?\s*(\d{1,3})\b/i
+  );
+  if (kwMatch) {
+    const n = parseInt(kwMatch[1], 10);
+    if (n >= 2 && n <= 200) return n;
+  }
+
+  // Pattern 2: "24x250ml", "6 x 1.5L", "12×500غ"
+  const mulCapMatch = text.match(
+    /(?:^|[^\d])(\d{1,3})\s*[x×*]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l|kg|gr|g|مل|سل|لتر|ل|كغ|غ)\b/i
+  );
+  if (mulCapMatch) {
+    const n = parseInt(mulCapMatch[1], 10);
+    if (n >= 2 && n <= 200) return n;
+  }
+
+  // Pattern 3: "24 قطعة", "12 حبة", "6 pcs"
+  const piecesMatch = text.match(/\b(\d{1,3})\s*(?:قطعة|حبة|قارورة|علبة|pcs|pi[eè]ces?)\b/i);
+  if (piecesMatch) {
+    const n = parseInt(piecesMatch[1], 10);
+    if (n >= 2 && n <= 200) return n;
+  }
+
+  return null;
+}
+
 function computeCandidateSimilarityScore(rawQuery, candidateName) {
   const normQuery = normalizeOcrText(rawQuery);
   const normCand = normalizeOcrText(candidateName);
@@ -409,7 +511,10 @@ function computeCandidateSimilarityScore(rawQuery, candidateName) {
     return 0;
   }
 
-  const combinedScore = dice * 0.6 + tokenOverlap * 0.4;
+  let combinedScore = dice * 0.6 + tokenOverlap * 0.4;
+  if (hasCapacityMismatch(rawQuery, candidateName)) {
+    combinedScore -= 0.45;
+  }
   return combinedScore >= 0.45 ? combinedScore : 0;
 }
 
@@ -432,7 +537,12 @@ function findBestFuzzyMatch(rawName, candidates, extractStringsFn) {
     let maxCandScore = 0;
     for (const cName of candidateNames) {
       let s = computeCandidateSimilarityScore(rawName, cName);
-      if (s === 0 && normalizedTokenRegex && normalizedTokenRegex.test(String(cName))) {
+      if (
+        s === 0 &&
+        normalizedTokenRegex &&
+        normalizedTokenRegex.test(String(cName)) &&
+        !hasCapacityMismatch(rawName, cName)
+      ) {
         s = 0.46;
       }
       if (s > maxCandScore) maxCandScore = s;
@@ -573,6 +683,12 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
       const normRawName = normalizeOcrText(rawName);
       const compactRawName = normRawName.replace(/\s+/g, '');
       const rawBarcode = String(item.barcode || '').trim();
+      const rawPackUnits = Number(item.packUnits);
+      const detectedPackUnits =
+        Number.isFinite(rawPackUnits) && rawPackUnits >= 2 && rawPackUnits <= 200
+          ? Math.round(rawPackUnits)
+          : extractPackUnitsFromText(rawName);
+      const packMeta = detectedPackUnits ? { detectedPackUnits } : {};
       const qty = Number(item.qty) || 0;
       const buyPriceNum = Number(item.buyPrice) || 0;
       const buyPriceCents = toCents(buyPriceNum);
@@ -592,6 +708,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
           const priceIncreased = buyPrice > barcodeMatch.buyPrice;
           return {
             ...item,
+            ...packMeta,
             productName: rawName,
             internalId: barcodeMatch.id,
             internalName: barcodeMatch.name,
@@ -620,6 +737,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         const priceIncreased = buyPrice > aliasMatch.buyPrice;
         return {
           ...item,
+          ...packMeta,
           productName: rawName,
           internalId: aliasMatch.id,
           internalName: aliasMatch.name,
@@ -641,6 +759,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         const priceIncreased = buyPrice > exactMatch.buyPrice;
         return {
           ...item,
+          ...packMeta,
           productName: rawName,
           internalId: exactMatch.id,
           internalName: exactMatch.name,
@@ -661,6 +780,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         const priceIncreased = buyPrice > fuzzyMatch.buyPrice;
         return {
           ...item,
+          ...packMeta,
           productName: rawName,
           internalId: fuzzyMatch.id,
           internalName: fuzzyMatch.name,
@@ -677,6 +797,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
       // Tier 4: No Match (Red confidence -> New Product)
       return {
         ...item,
+        ...packMeta,
         productName: rawName,
         matchType: 'new', // 🔴 Red
         isMathCorrected,
@@ -909,6 +1030,7 @@ const SUPPLIER_INVOICE_RESPONSE_SCHEMA = {
           productName: { type: 'string' },
           barcode: { type: ['string', 'null'] },
           expiryDate: { type: ['string', 'null'] },
+          packUnits: { type: ['number', 'null'] },
           qty: { type: 'number' },
           buyPrice: { type: 'number' },
           total: { type: 'number' },
@@ -1711,6 +1833,10 @@ module.exports = {
   normalizeInlineImage,
   detectMimeFromBuffer,
   isNonRetriableVisionError,
+  extractNormalizedCapacities,
+  hasCapacityMismatch,
+  extractPackUnitsFromText,
+  computeCandidateSimilarityScore,
   checkDuplicateSupplierInvoice,
   enrichItemsAndValidateMath,
   matchSupplier,

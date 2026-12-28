@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
-import { Save, Package, DollarSign, Plus, Trash2, Wand2, Edit3, AlertCircle } from 'lucide-react';
+import {
+  Save,
+  Package,
+  DollarSign,
+  Plus,
+  Trash2,
+  Wand2,
+  Edit3,
+  AlertCircle,
+  Sparkles,
+  Loader2,
+} from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { Product } from '../../../../shared/types';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { notify } from '../../../../shared/notify';
+import * as ApiClient from '../../../../api/client';
 import {
   getAdditionalBarcodes as getProdAdditionalBarcodes,
   getAllProductBarcodes,
@@ -28,6 +40,7 @@ type QuickEditFormData = {
   semiWholesalePrice: number | '';
   creditPrice: number | '';
   additionalBarcodes: string[];
+  imageUrl: string;
 };
 
 interface QuickEditProductModalProps {
@@ -95,8 +108,36 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     semiWholesalePrice: product.semiWholesalePrice || '',
     creditPrice: product.creditPrice || '',
     additionalBarcodes: getProdAdditionalBarcodes(product),
+    imageUrl: product.imageUrl || '',
   }));
   const [formData, setFormData] = useState<QuickEditFormData>(initialData);
+  const [isFetchingImage, setIsFetchingImage] = useState(false);
+
+  const handleSmartFetchImage = async () => {
+    const query = (formData.name || '').trim();
+    const barcode = (formData.barcode || '').trim();
+    if (!query && !barcode) {
+      notify.warning('أدخل الاسم أو الباركود أولاً');
+      return;
+    }
+    setIsFetchingImage(true);
+    try {
+      const fetchTemp = ApiClient.ProductsAPI?.fetchTempImage;
+      if (typeof fetchTemp !== 'function') return;
+      const res = await fetchTemp(query || barcode, barcode || undefined);
+      const resolvedUrl = res?.imageUrl || res?.url || '';
+      if (resolvedUrl) {
+        setFormData(prev => ({ ...prev, imageUrl: resolvedUrl }));
+        notify.success('تم تحديث صورة المنتج بالباركود');
+      } else {
+        notify.warning('لم يتم العثور على صورة لهذا المنتج');
+      }
+    } catch {
+      notify.warning('تعذر جلب الصورة حالياً');
+    } finally {
+      setIsFetchingImage(false);
+    }
+  };
 
   const isDirty = React.useMemo(() => {
     return JSON.stringify(formData) !== JSON.stringify(initialData);
@@ -174,6 +215,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       semiWholesalePrice:
         formData.semiWholesalePrice === '' ? undefined : formData.semiWholesalePrice,
       creditPrice: formData.creditPrice === '' ? undefined : formData.creditPrice,
+      imageUrl: formData.imageUrl || product.imageUrl,
       metadata: updatedMetadata,
     });
   };
@@ -239,6 +281,48 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                   </button>
                 </div>
               </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {formData.imageUrl ? (
+                  <img
+                    src={(() => {
+                      const u = formData.imageUrl;
+                      if (!u || u.startsWith('data:') || /^https?:\/\//i.test(u)) return u;
+                      try {
+                        const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                        if (typeof fn === 'function') return (fn as (s: string) => string)(u);
+                      } catch {
+                        // fallback when test mock omits getAssetUrl
+                      }
+                      return u;
+                    })()}
+                    alt={formData.name}
+                    className="w-10 h-10 rounded-lg object-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-500 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" />
+                  </div>
+                )}
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 truncate">
+                  {formData.imageUrl ? 'صورة المنتج جاهزة' : 'بدون صورة'}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="quick-edit-smart-image-btn"
+                disabled={!canEdit || isFetchingImage}
+                onClick={() => void handleSmartFetchImage()}
+                className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                {isFetchingImage ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>جلب صورة بالباركود</span>
+              </button>
             </div>
           </div>
 

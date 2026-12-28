@@ -97,11 +97,13 @@ app.use(
     '/api/settings/test-gemini',
     '/api/products/bulk-auto-categorize',
     '/api/fetch-temp-image',
+    '/api/products/smart-lookup-barcode',
     '/api/products/bulk-auto-fetch-images',
   ],
   aiLimiter
 );
 const { uploadsDir } = require('./config/paths');
+const { migrateInlineBase64ProductImages } = require('./services/imageService');
 const { ALLOWED_IMAGE_EXTENSIONS } = require('./middleware/upload');
 // Block public unauthenticated access to sensitive financial invoice scans & attachments
 app.use('/uploads/attachments', (req, res) => {
@@ -567,6 +569,10 @@ if (process.env.NODE_ENV !== 'test') {
 
   const { createShutdownHandler } = require('./services/shutdownService');
   const { waitForOffsiteIdle } = require('./services/backupService');
+
+  setImmediate(() => {
+    migrateInlineBase64ProductImages(db, uploadsDir).catch(() => {});
+  });
 
   const stopAccepting = () => {
     stopBackupSchedule();

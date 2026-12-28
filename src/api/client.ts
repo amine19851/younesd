@@ -154,8 +154,49 @@ export const ProductsAPI = {
     }),
   remove: (id: string | number) =>
     apiFetch<{ success: boolean }>(`/api/products/${id}`, { method: 'DELETE' }),
-  fetchTempImage: (query: string) =>
-    apiFetch<{ url: string }>(`/api/fetch-temp-image?q=${encodeURIComponent(query)}`),
+  fetchTempImage: (query: string, barcode?: string) => {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    if (barcode) params.set('barcode', barcode);
+    return apiFetch<{ success?: boolean; imageUrl?: string; url: string; source?: string }>(
+      `/api/fetch-temp-image?${params.toString()}`
+    );
+  },
+  smartLookupBarcode: (barcode: string, downloadImage = true) =>
+    apiFetch<{
+      success: boolean;
+      found: boolean;
+      source?: string;
+      name?: string;
+      brand?: string;
+      quantityLabel?: string;
+      categoryHint?: string;
+      imageUrl?: string;
+      url?: string;
+    }>(
+      `/api/products/smart-lookup-barcode?barcode=${encodeURIComponent(barcode)}&downloadImage=${downloadImage ? '1' : '0'}`
+    ),
+  startBulkAutoFetchImages: () =>
+    apiFetch<{ success: boolean; total?: number; count?: number; message?: string }>(
+      '/api/products/bulk-auto-fetch-images',
+      { method: 'POST' }
+    ),
+  getBulkAutoFetchStatus: () =>
+    apiFetch<{
+      success: boolean;
+      running: boolean;
+      current: number;
+      total: number;
+      succeeded: number;
+      failed: number;
+      cancelled: boolean;
+      lastProductName?: string;
+    }>('/api/products/bulk-auto-fetch-images/status'),
+  cancelBulkAutoFetchImages: () =>
+    apiFetch<{ success: boolean; cancelling: boolean }>(
+      '/api/products/bulk-auto-fetch-images/cancel',
+      { method: 'POST' }
+    ),
   bulkAutoCategorize: () =>
     apiFetch<unknown>('/api/products/bulk-auto-categorize', { method: 'POST' }),
   getImage: (id: string | number) =>

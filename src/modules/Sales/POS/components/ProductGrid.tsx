@@ -90,6 +90,8 @@ const MemoizedProductCard = React.memo(
     density?: GridDensity;
   }) => {
     const cardRef = React.useRef<HTMLDivElement>(null);
+    const [failedImageUrl, setFailedImageUrl] = React.useState<string | null>(null);
+    const hasValidImage = Boolean(product.imageUrl && failedImageUrl !== product.imageUrl);
 
     React.useEffect(() => {
       if (isFocused && cardRef.current && typeof cardRef.current.scrollIntoView === 'function') {
@@ -175,10 +177,13 @@ const MemoizedProductCard = React.memo(
               density === 'compact' ? 'h-12' : density === 'comfortable' ? 'h-16' : 'h-14'
             }`}
           >
-            {product.imageUrl ? (
+            {hasValidImage && product.imageUrl ? (
               <img
                 src={getAssetUrl(product.imageUrl)}
                 alt={product.name}
+                loading="lazy"
+                decoding="async"
+                onError={() => setFailedImageUrl(product.imageUrl || null)}
                 className="w-full h-full object-contain p-1.5 transition-transform duration-300 group-hover:scale-105"
               />
             ) : (

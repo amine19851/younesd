@@ -13,7 +13,14 @@ const { uploadsDir } = require('../config/paths');
 const { sendInternalError } = require('../utils/sendInternalError');
 
 const EXTERNAL_IMAGE_HTTP_TIMEOUT_MS = 8000;
+const BARCODE_LOOKUP_TIMEOUT_MS = 4500;
 const MAX_EXTERNAL_TEXT_BYTES = 2 * 1024 * 1024; // 2 MB cap for HTML/JSON search pages
+const OPEN_FACTS_SOURCES = [
+  { name: 'openfoodfacts', baseUrl: 'https://world.openfoodfacts.org/api/v2/product' },
+  { name: 'openbeautyfacts', baseUrl: 'https://world.openbeautyfacts.org/api/v2/product' },
+  { name: 'openproductsfacts', baseUrl: 'https://world.openproductsfacts.org/api/v2/product' },
+];
+const BARCODE_EAN_REGEX = /^\d{8,14}$/;
 
 function fetchTextWithTimeout(targetUrl, headers, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
@@ -388,6 +395,79 @@ function cleanupUploadedFiles(files) {
   }
 }
 
+async function lookupOpenProductFactsByBarcode(rawBarcode, fetchTextFn = fetchTextWithTimeout) {
+  const cleanBarcode = String(rawBarcode || '').trim();
+  if (!BARCODE_EAN_REGEX.test(cleanBarcode) || cleanBarcode === '999999999') {
+    return { found: false };
+  }
+
+  for (const src of OPEN_FACTS_SOURCES) {
+    const targetUrl = `${src.baseUrl}/${encodeURIComponent(cleanBarcode)}.json?fields=product_name,product_name_ar,product_name_fr,brands,quantity,categories_tags,image_front_url,image_url`;
+    try {
+      const text = await fetchTextFn(
+        targetUrl,
+        {
+          'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
+          Accept: 'application/json',
+        },
+        BARCODE_LOOKUP_TIMEOUT_MS
+      );
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.status === 1 && parsed.product) {
+        const prod = parsed.product;
+        const rawName = String(
+          prod.product_name_ar || prod.product_name_fr || prod.product_name || ''
+        ).trim();
+        const brand = String(prod.brands || '')
+          .split(',')[0]
+          .trim();
+        const quantityLabel = String(prod.quantity || '').trim();
+        const combinedName = [rawName, quantityLabel]
+          .filter(Boolean)
+          .filter(
+            (part, idx, arr) => idx === 0 || !arr[0].toLowerCase().includes(part.toLowerCase())
+          )
+          .join(' ')
+          .trim();
+        const candidateImageUrl = String(prod.image_front_url || prod.image_url || '').trim();
+        const safeImageUrl =
+          candidateImageUrl && isSafeExternalUrl(candidateImageUrl) ? candidateImageUrl : '';
+        const tags = Array.isArray(prod.categories_tags) ? prod.categories_tags : [];
+        let categoryHint = '';
+        if (src.name === 'openbeautyfacts') {
+          categoryHint = 'عناية شخصية';
+        } else if (
+          tags.some(t => /beverage|drink|water|juice|soda|milk|boisson/i.test(String(t)))
+        ) {
+          categoryHint = 'مشروبات';
+        } else if (tags.some(t => /dair(?:y|ies)|cheese|yogurt|lait|fromage/i.test(String(t)))) {
+          categoryHint = 'ألبان وأجبان';
+        } else if (tags.some(t => /cleaning|detergent|soap|hygiene|nettoy/i.test(String(t)))) {
+          categoryHint = 'مواد التنظيف';
+        } else if (rawName) {
+          categoryHint = 'مواد غذائية';
+        }
+
+        if (combinedName || safeImageUrl) {
+          return {
+            found: true,
+            source: src.name,
+            name: combinedName || brand || '',
+            brand,
+            quantityLabel,
+            categoryHint,
+            imageUrl: safeImageUrl,
+          };
+        }
+      }
+    } catch {
+      // Try next Open*Facts registry silently
+    }
+  }
+
+  return { found: false };
+}
+
 function createAiImageRouter({
   db,
   requireRole,
@@ -395,6 +475,7 @@ function createAiImageRouter({
   logAudit,
   imageSearchFn = searchDuckDuckGoImage,
   imageDownloadFn = downloadFile,
+  barcodeLookupFn = lookupOpenProductFactsByBarcode,
   bulkDelayMs = 1500,
 }) {
   const router = express.Router();
@@ -617,48 +698,136 @@ function createAiImageRouter({
     }
   );
 
+  async function downloadAndProcessRemoteImage(imgUrl, uploadDir, filePrefix) {
+    let ext = path.extname(url.parse(imgUrl).pathname || '');
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
+      ext = '.jpg';
+    }
+    const fileName = `${filePrefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
+    const filePath = path.join(uploadDir, fileName);
+    await imageDownloadFn(imgUrl, filePath);
+    const finalPath = await processImage(filePath);
+    return `/uploads/${path.basename(finalPath)}`;
+  }
+
+  function ensureUploadsDir() {
+    const uploadDir = uploadsDir;
+    if (!fs.existsSync(uploadDir)) {
+      try {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      } catch (err) {
+        console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
+      }
+    }
+    return uploadDir;
+  }
+
+  router.get(
+    '/products/smart-lookup-barcode',
+    requireRole('admin', 'manager'),
+    async (req, res) => {
+      try {
+        const barcode = String(req.query.barcode || '').trim();
+        if (!BARCODE_EAN_REGEX.test(barcode) || barcode === '999999999') {
+          return res.json({ success: true, found: false });
+        }
+        const downloadImage =
+          req.query.downloadImage !== '0' && req.query.downloadImage !== 'false';
+        const lookup = await barcodeLookupFn(barcode);
+        if (!lookup || !lookup.found) {
+          return res.json({ success: true, found: false });
+        }
+
+        let localImageUrl = '';
+        if (downloadImage && lookup.imageUrl) {
+          try {
+            const uploadDir = ensureUploadsDir();
+            localImageUrl = await downloadAndProcessRemoteImage(
+              lookup.imageUrl,
+              uploadDir,
+              `bc-${barcode}`
+            );
+          } catch (err) {
+            if (process.env.NODE_ENV !== 'test') {
+              console.warn(`Barcode image download warning for ${barcode}: ${err.message}`);
+            }
+          }
+        }
+
+        return res.json({
+          success: true,
+          found: true,
+          source: lookup.source || 'openfoodfacts',
+          name: lookup.name || '',
+          brand: lookup.brand || '',
+          quantityLabel: lookup.quantityLabel || '',
+          categoryHint: lookup.categoryHint || '',
+          imageUrl: localImageUrl,
+          url: localImageUrl,
+        });
+      } catch (error) {
+        sendInternalError(res, error, 'Smart Barcode Lookup Error');
+      }
+    }
+  );
+
   router.get('/fetch-temp-image', requireRole('admin', 'manager'), async (req, res) => {
     try {
-      const { q } = req.query;
-      if (!q) {
-        return res.status(400).json({ error: 'Missing query parameter q' });
+      const q = String(req.query.q || '').trim();
+      const barcode = String(req.query.barcode || '').trim();
+      if (!q && !barcode) {
+        return res.status(400).json({ error: 'Missing query parameter q or barcode' });
       }
 
-      const results = await imageSearchFn(q);
-      if (results.length === 0) {
-        return res.status(404).json({ error: 'No images found for this product' });
-      }
-
-      const uploadDir = uploadsDir;
-      if (!fs.existsSync(uploadDir)) {
-        try {
-          fs.mkdirSync(uploadDir, { recursive: true });
-        } catch (err) {
-          console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
-        }
-      }
-
+      const uploadDir = ensureUploadsDir();
       let success = false;
       let localImageUrl = '';
+      let source = 'search';
 
-      for (let i = 0; i < Math.min(results.length, 5); i++) {
-        const imgUrl = results[i].image;
-        let ext = path.extname(url.parse(imgUrl).pathname || '');
-        if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
-          ext = '.jpg';
+      // 1. Barcode-first lookup via OpenFoodFacts / OpenBeautyFacts / OpenProductsFacts
+      const candidateBarcode = BARCODE_EAN_REGEX.test(barcode)
+        ? barcode
+        : BARCODE_EAN_REGEX.test(q)
+          ? q
+          : '';
+      if (candidateBarcode) {
+        try {
+          const lookup = await barcodeLookupFn(candidateBarcode);
+          if (lookup?.found && lookup.imageUrl) {
+            localImageUrl = await downloadAndProcessRemoteImage(
+              lookup.imageUrl,
+              uploadDir,
+              `temp-bc-${candidateBarcode}`
+            );
+            success = true;
+            source = lookup.source || 'openfoodfacts';
+          }
+        } catch (err) {
+          if (process.env.NODE_ENV !== 'test') {
+            console.warn(
+              `Barcode-first image fetch fallback (${candidateBarcode}): ${err.message}`
+            );
+          }
+        }
+      }
+
+      // 2. Name / query search fallback
+      if (!success) {
+        const searchQuery = q || barcode;
+        const results = await imageSearchFn(searchQuery);
+        if (!Array.isArray(results) || results.length === 0) {
+          return res.status(404).json({ error: 'No images found for this product' });
         }
 
-        const fileName = `temp-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
-        const filePath = path.join(uploadDir, fileName);
-
-        try {
-          await imageDownloadFn(imgUrl, filePath);
-          const finalPath = await processImage(filePath);
-          localImageUrl = `/uploads/${path.basename(finalPath)}`;
-          success = true;
-          break;
-        } catch (err) {
-          console.warn(`Failed to download temp image ${i}: ${imgUrl}. Error: ${err.message}`);
+        for (let i = 0; i < Math.min(results.length, 5); i++) {
+          const imgUrl = results[i].image;
+          try {
+            localImageUrl = await downloadAndProcessRemoteImage(imgUrl, uploadDir, 'temp');
+            success = true;
+            break;
+          } catch (err) {
+            console.warn(`Failed to download temp image ${i}: ${imgUrl}. Error: ${err.message}`);
+          }
         }
       }
 
@@ -666,13 +835,42 @@ function createAiImageRouter({
         return res.status(500).json({ error: 'Failed to download any candidate image' });
       }
 
-      res.json({ success: true, imageUrl: localImageUrl });
+      res.json({ success: true, imageUrl: localImageUrl, url: localImageUrl, source });
     } catch (error) {
       sendInternalError(res, error, 'Fetch Temp Image Error');
     }
   });
 
   let isBulkFetching = false;
+  let cancelBulkFetchRequested = false;
+  let bulkFetchProgress = {
+    running: false,
+    current: 0,
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: false,
+    lastProductName: '',
+  };
+
+  router.get(
+    '/products/bulk-auto-fetch-images/status',
+    requireRole('admin', 'manager'),
+    (_req, res) => {
+      res.json({ success: true, ...bulkFetchProgress, running: isBulkFetching });
+    }
+  );
+
+  router.post(
+    '/products/bulk-auto-fetch-images/cancel',
+    requireRole('admin', 'manager'),
+    (_req, res) => {
+      if (isBulkFetching) {
+        cancelBulkFetchRequested = true;
+      }
+      res.json({ success: true, cancelling: isBulkFetching });
+    }
+  );
 
   router.post(
     '/products/bulk-auto-fetch-images',
@@ -697,11 +895,22 @@ function createAiImageRouter({
           return res.json({
             success: true,
             count: 0,
+            total: 0,
             message: 'All products already have images!',
           });
         }
 
         isBulkFetching = true;
+        cancelBulkFetchRequested = false;
+        bulkFetchProgress = {
+          running: true,
+          current: 0,
+          total: productsToUpdate.length,
+          succeeded: 0,
+          failed: 0,
+          cancelled: false,
+          lastProductName: '',
+        };
         let launchedBackground = false;
         try {
           res.json({
@@ -716,20 +925,31 @@ function createAiImageRouter({
 
           (async () => {
             try {
-              const uploadDir = uploadsDir;
-              if (!fs.existsSync(uploadDir)) {
-                try {
-                  fs.mkdirSync(uploadDir, { recursive: true });
-                } catch (err) {
-                  console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
-                }
-              }
+              const uploadDir = ensureUploadsDir();
 
               let current = 0;
+              let succeeded = 0;
+              let failed = 0;
               const total = productsToUpdate.length;
               const updatedIds = [];
 
               for (const prod of productsToUpdate) {
+                if (cancelBulkFetchRequested) {
+                  bulkFetchProgress.cancelled = true;
+                  io.emit('bulk_image_progress', {
+                    current,
+                    total,
+                    succeeded,
+                    failed,
+                    cancelled: true,
+                    status: 'cancelled',
+                    productId: prod.id,
+                    productName: prod.name,
+                    imageUrl: '',
+                  });
+                  break;
+                }
+
                 current++;
                 let status = 'failed';
                 let localImageUrl = '';
@@ -739,47 +959,78 @@ function createAiImageRouter({
                     await new Promise(r => setTimeout(r, bulkDelayMs));
                   }
 
-                  const results = await imageSearchFn(prod.name);
-                  if (Array.isArray(results) && results.length > 0) {
-                    let success = false;
-                    for (let i = 0; i < Math.min(results.length, 5); i++) {
-                      const imgUrl = results[i].image;
-                      let ext = path.extname(url.parse(imgUrl).pathname || '');
-                      if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
-                        ext = '.jpg';
-                      }
-                      const fileName = `product-${prod.id}-${Date.now()}${ext}`;
-                      const filePath = path.join(uploadDir, fileName);
-
-                      try {
-                        await imageDownloadFn(imgUrl, filePath);
-                        const finalPath = await processImage(filePath);
-                        localImageUrl = `/uploads/${path.basename(finalPath)}`;
-                        success = true;
-                        break;
-                      } catch (err) {
-                        console.warn(
-                          `Bulk download warning for image ${i}: ${imgUrl}. Error: ${err.message}`
+                  let success = false;
+                  const cleanBc = String(prod.barcode || '').trim();
+                  if (BARCODE_EAN_REGEX.test(cleanBc) && cleanBc !== '999999999') {
+                    try {
+                      const lookup = await barcodeLookupFn(cleanBc);
+                      if (lookup?.found && lookup.imageUrl) {
+                        localImageUrl = await downloadAndProcessRemoteImage(
+                          lookup.imageUrl,
+                          uploadDir,
+                          `product-${prod.id}`
                         );
+                        success = true;
                       }
-                    }
-
-                    if (success) {
-                      db.prepare(
-                        'UPDATE products SET imageUrl = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-                      ).run(localImageUrl, prod.id);
-                      updatedIds.push(prod.id);
-                      status = 'success';
+                    } catch {
+                      // fallback to name search below
                     }
                   }
+
+                  if (!success) {
+                    const results = await imageSearchFn(prod.name);
+                    if (Array.isArray(results) && results.length > 0) {
+                      for (let i = 0; i < Math.min(results.length, 5); i++) {
+                        const imgUrl = results[i].image;
+                        try {
+                          localImageUrl = await downloadAndProcessRemoteImage(
+                            imgUrl,
+                            uploadDir,
+                            `product-${prod.id}`
+                          );
+                          success = true;
+                          break;
+                        } catch (err) {
+                          console.warn(
+                            `Bulk download warning for image ${i}: ${imgUrl}. Error: ${err.message}`
+                          );
+                        }
+                      }
+                    }
+                  }
+
+                  if (success && localImageUrl) {
+                    db.prepare(
+                      'UPDATE products SET imageUrl = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+                    ).run(localImageUrl, prod.id);
+                    updatedIds.push(prod.id);
+                    status = 'success';
+                    succeeded++;
+                  } else {
+                    failed++;
+                  }
                 } catch (err) {
+                  failed++;
                   if (process.env.NODE_ENV !== 'test')
                     console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
                 }
 
+                bulkFetchProgress = {
+                  running: true,
+                  current,
+                  total,
+                  succeeded,
+                  failed,
+                  cancelled: false,
+                  lastProductName: prod.name || '',
+                };
+
                 io.emit('bulk_image_progress', {
                   current,
                   total,
+                  succeeded,
+                  failed,
+                  cancelled: false,
                   productId: prod.id,
                   productName: prod.name,
                   status,
@@ -805,7 +1056,11 @@ function createAiImageRouter({
                       'AI_BULK_IMAGE_FETCH_COMPLETED',
                       'products',
                       `bulk-img:${uniqueIds.length}`,
-                      { total, updatedCount: uniqueIds.length },
+                      {
+                        total,
+                        updatedCount: uniqueIds.length,
+                        cancelled: cancelBulkFetchRequested,
+                      },
                       reqIp
                     );
                   } catch {
@@ -818,11 +1073,13 @@ function createAiImageRouter({
                 console.error('Background bulk fetch error:', err);
             } finally {
               isBulkFetching = false;
+              bulkFetchProgress = { ...bulkFetchProgress, running: false };
             }
           })();
         } finally {
           if (!launchedBackground) {
             isBulkFetching = false;
+            bulkFetchProgress = { ...bulkFetchProgress, running: false };
           }
         }
       } catch (error) {
@@ -838,7 +1095,9 @@ function createAiImageRouter({
 
 module.exports = {
   EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+  BARCODE_LOOKUP_TIMEOUT_MS,
   createAiImageRouter,
+  lookupOpenProductFactsByBarcode,
   getHtml,
   getJson,
   searchDuckDuckGoImage,
