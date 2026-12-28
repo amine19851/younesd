@@ -18,6 +18,8 @@ const {
   emitLedgerDelta,
   emitSuppliersDelta,
 } = require('../services/realtimeDelta');
+const { uploadsDir } = require('../config/paths');
+const { persistDataUrlAsWebp } = require('../services/imageService');
 const purchaseService = require('../services/purchaseService');
 const {
   listPendingReceipts,
@@ -1874,6 +1876,109 @@ router.post('/live-scan', mobileDeviceAuthLimiter, requireMobileDeviceAuth, (req
     });
   } catch (error) {
     sendInternalError(res, error, 'POST /mobile/live-scan', { includeSuccessFalse: true });
+  }
+});
+
+// POST /api/mobile/products/:id/photo — walk-aisle mobile camera product photo update (WebP deduped on disk)
+router.post('/products/:id/photo', mobileDeviceAuthLimiter, async (req, res) => {
+  try {
+    const actorCtx = resolveMobileReadOrUserAuth(req, res);
+    if (!actorCtx) return;
+
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PRODUCT_ID',
+        error: 'معرّف المنتج غير صالح',
+      });
+    }
+
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        code: 'PRODUCT_NOT_FOUND',
+        error: 'المنتج غير موجود في الكتالوج',
+      });
+    }
+
+    const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const rawBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+    const rawMime =
+      typeof req.body?.mimeType === 'string' &&
+      /^image\/[a-z0-9.+-]+$/i.test(req.body.mimeType.trim())
+        ? req.body.mimeType.trim().toLowerCase()
+        : 'image/jpeg';
+
+    let dataUrl = rawDataUrl || rawBase64;
+    if (!dataUrl) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_IMAGE_PAYLOAD',
+        error: 'يرجى إرسال صورة صالحة لتحديث المنتج',
+      });
+    }
+    if (!/^data:image\//i.test(dataUrl)) {
+      dataUrl = `data:${rawMime};base64,${dataUrl}`;
+    }
+
+    let imageUrl;
+    try {
+      imageUrl = await persistDataUrlAsWebp(dataUrl, uploadsDir, 'prod');
+    } catch (imgErr) {
+      const status =
+        imgErr?.statusCode && imgErr.statusCode >= 400 && imgErr.statusCode < 500
+          ? imgErr.statusCode
+          : 400;
+      return res.status(status).json({
+        success: false,
+        code: imgErr?.code || 'INVALID_IMAGE_PAYLOAD',
+        error: imgErr?.message || 'تعذر معالجة صورة المنتج',
+      });
+    }
+
+    if (hasColumn(db, 'products', 'updated_at')) {
+      db.prepare(
+        'UPDATE products SET imageUrl = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+      ).run(imageUrl, productId);
+    } else {
+      db.prepare('UPDATE products SET imageUrl = ? WHERE id = ?').run(imageUrl, productId);
+    }
+
+    const updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    const actor =
+      actorCtx.mode === 'device'
+        ? `mobile:${actorCtx.device.device_id}`
+        : req.user?.username || req.user?.fullName || 'admin';
+
+    appendFromActor(db, {
+      actor,
+      action: 'MOBILE_PRODUCT_PHOTO_UPDATED',
+      entityType: 'product',
+      entityId: String(productId),
+      ip: req.ip,
+      details: { imageUrl, productName: product.name, barcode: product.barcode },
+    });
+
+    try {
+      if (updatedProduct) {
+        require('./ioShim').io.emit('products_delta', [updatedProduct]);
+      }
+    } catch {
+      // non-fatal socket broadcast
+    }
+
+    return res.json({
+      success: true,
+      productId,
+      imageUrl,
+      dbEpoch: getOrCreateDbEpoch(db),
+    });
+  } catch (error) {
+    return sendInternalError(res, error, 'POST /mobile/products/:id/photo', {
+      includeSuccessFalse: true,
+    });
   }
 });
 

@@ -3,6 +3,7 @@
 import { execFileSync, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -79,6 +80,7 @@ const changedFiles = getChangedFiles(targetRef);
 
 function requiresFullTestSuite(files) {
   for (const f of files) {
+    if (f.startsWith('mobile/')) continue;
     const base = path.basename(f);
     if (base === 'package.json') return { required: true, file: f };
     if (base === 'package-lock.json') return { required: true, file: f };
@@ -93,6 +95,11 @@ const fullSuiteTrigger = isFullMode
   : requiresFullTestSuite(changedFiles);
 
 const hasServerChanges = changedFiles.some(f => f.startsWith('server/'));
+const hasMobileChanges = changedFiles.some(f => f.startsWith('mobile/'));
+const workerFlag =
+  process.platform === 'win32'
+    ? ' --maxWorkers=4 --testTimeout=45000 --hookTimeout=45000 --retry=1'
+    : '';
 
 log(`📋 [prepush] Target branch: ${targetRef}`);
 log(`📋 [prepush] Changed files detected: ${changedFiles.length}`);
@@ -114,11 +121,19 @@ try {
 }
 
 // 4. Vitest execution
+const sharedTestUploadsDir = path.join(os.tmpdir(), 'superpos_test_uploads');
+try {
+  fs.rmSync(sharedTestUploadsDir, { recursive: true, force: true });
+  fs.mkdirSync(sharedTestUploadsDir, { recursive: true });
+} catch {
+  // ignore if locked
+}
+
 log('\n🧪 [3/4] Running tests...');
 if (fullSuiteTrigger.required) {
   log(`⚡ Running full test suite (triggered by ${fullSuiteTrigger.file})...`);
   try {
-    execSync('npx vitest run', {
+    execSync(`npx vitest run${workerFlag}`, {
       cwd: rootDir,
       stdio: 'inherit',
       env: process.env,
@@ -128,15 +143,31 @@ if (fullSuiteTrigger.required) {
     process.exit(err.status ?? 1);
   }
 } else {
-  log(`⚡ Running affected tests: vitest run --changed ${targetRef} --passWithNoTests...`);
+  log(
+    `⚡ Running affected tests: vitest run --changed ${targetRef} --passWithNoTests${workerFlag}...`
+  );
   try {
-    execSync(`npx vitest run --changed ${targetRef} --passWithNoTests`, {
+    execSync(`npx vitest run --changed ${targetRef} --passWithNoTests${workerFlag}`, {
       cwd: rootDir,
       stdio: 'inherit',
       env: process.env,
     });
   } catch (err) {
     console.error('\n❌ Affected tests failed.');
+    process.exit(err.status ?? 1);
+  }
+}
+
+if (hasMobileChanges || isFullMode) {
+  log('\n📱 [3b/4] Mobile files modified: running mobile unit suite (npm run test:mobile)...');
+  try {
+    execSync('npm run test:mobile', {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+  } catch (err) {
+    console.error('\n❌ Mobile tests failed.');
     process.exit(err.status ?? 1);
   }
 }

@@ -1634,3 +1634,84 @@ export const fetchMobileExpiringBatches = async (params?: {
     };
   }
 };
+
+export interface UploadMobileProductPhotoResult {
+  ok: boolean;
+  imageUrl?: string;
+  authCode?: string;
+  message: string;
+}
+
+export const uploadMobileProductPhoto = async (params: {
+  productId: number | string;
+  imageBase64: string;
+  mimeType?: string;
+}): Promise<UploadMobileProductPhotoResult> => {
+  const settings = useSettingsStore.getState();
+  if (settings.epochMismatch) {
+    return {
+      ok: false,
+      authCode: 'EPOCH_MISMATCH_QUARANTINED',
+      message: 'تم تصفير قاعدة بيانات الحاسوب للانطلاق — يرجى تأكيد التطهير أولاً.',
+    };
+  }
+  const baseUrl = settings.serverUrl?.trim().replace(/\/+$/, '');
+  const apiToken = settings.apiToken?.trim();
+  const activeDevId = settings.deviceId || settings.ensureUniqueDeviceId();
+  if (!baseUrl || !apiToken) {
+    return { ok: false, message: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.' };
+  }
+  const cleanPayload = (params.imageBase64 || '').trim();
+  if (!cleanPayload) {
+    return { ok: false, message: 'لم يتم التقاط صورة صالحة.' };
+  }
+
+  try {
+    const { response: res, data } = await fetchJsonWithTimeout<{
+      success?: boolean;
+      imageUrl?: string;
+      dbEpoch?: string;
+      code?: string;
+      error?: string;
+    }>(
+      `${baseUrl}/api/mobile/products/${encodeURIComponent(String(params.productId))}/photo`,
+      {
+        method: 'POST',
+        headers: buildMobileAuthHeaders({ apiToken, deviceId: activeDevId }),
+        body: JSON.stringify({
+          imageBase64: cleanPayload,
+          mimeType: params.mimeType || 'image/jpeg',
+        }),
+      },
+      20_000
+    );
+
+    if (!res.ok || !data?.success) {
+      const authFail = handleMobileAuthHttpFailure(res.status, data);
+      return {
+        ok: false,
+        ...(authFail.authCode ? { authCode: authFail.authCode } : {}),
+        message: authFail.handled
+          ? authFail.message
+          : data?.error || `تعذر رفع صورة المنتج (HTTP ${res.status})`,
+      };
+    }
+
+    clearMobileAuthFailure();
+    if (data.dbEpoch) {
+      await reconcileMobileDbEpoch(data.dbEpoch).catch(() => 'ignored');
+    }
+    return {
+      ok: true,
+      imageUrl: data.imageUrl,
+      message: 'تم تحديث صورة المنتج على الحاسوب بنجاح',
+    };
+  } catch (err) {
+    const reason =
+      err instanceof Error && err.message.includes('Timeout') ? ' (انتهت مهلة الاتصال)' : '';
+    return {
+      ok: false,
+      message: `تعذر إرسال صورة المنتج إلى الحاسوب عبر الشبكة${reason}`,
+    };
+  }
+};

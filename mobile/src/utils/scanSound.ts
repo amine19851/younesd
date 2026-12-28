@@ -27,13 +27,58 @@ export interface MinimalAudioContextLike {
 }
 
 type AudioContextFactory = () => MinimalAudioContextLike | null;
+type NativePosBeepModule = { play?: (kind: ScanSoundKind) => void };
 
 let testAudioFactory: AudioContextFactory | null | undefined;
+let testNativePosBeep: NativePosBeepModule | null | undefined;
 let cachedWebAudioCtx: MinimalAudioContextLike | null = null;
+let cachedRnModule: {
+  Platform?: { OS?: string };
+  NativeModules?: { PosBeep?: NativePosBeepModule };
+} | null | undefined;
 
 export function setAudioContextFactoryForTests(factory: AudioContextFactory | null | undefined): void {
   testAudioFactory = factory;
   cachedWebAudioCtx = null;
+}
+
+export function setNativePosBeepForTests(mod: NativePosBeepModule | null | undefined): void {
+  testNativePosBeep = mod;
+}
+
+function tryPlayNativeAndroidBeep(kind: ScanSoundKind): boolean {
+  if (testNativePosBeep !== undefined) {
+    if (typeof testNativePosBeep?.play === 'function') {
+      try {
+        testNativePosBeep.play(kind);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  try {
+    if (cachedRnModule === undefined) {
+      // Dynamic require keeps Node/Vitest unit runs free of react-native Flow syntax
+      // while Metro statically bundles react-native on Android for 0ms native calls.
+      cachedRnModule = require('react-native') as {
+        Platform?: { OS?: string };
+        NativeModules?: { PosBeep?: NativePosBeepModule };
+      };
+    }
+    if (
+      cachedRnModule?.Platform?.OS === 'android' &&
+      typeof cachedRnModule?.NativeModules?.PosBeep?.play === 'function'
+    ) {
+      cachedRnModule.NativeModules.PosBeep.play(kind);
+      return true;
+    }
+  } catch {
+    cachedRnModule = null;
+  }
+  return false;
 }
 
 function resolveAudioContext(): MinimalAudioContextLike | null {
@@ -86,6 +131,10 @@ function scheduleBeep(
 export function playScanFeedbackSound(kind: ScanSoundKind): boolean {
   if (!useSettingsStore.getState().scanSoundEnabled) {
     return false;
+  }
+
+  if (testAudioFactory === undefined && tryPlayNativeAndroidBeep(kind)) {
+    return true;
   }
 
   const ctx = resolveAudioContext();

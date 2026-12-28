@@ -721,7 +721,11 @@ export default function HardwareSettings() {
             </label>
             <button
               type="button"
-              onClick={() => posSounds.playAdd()}
+              onClick={() =>
+                typeof posSounds.playTestBeep === 'function'
+                  ? posSounds.playTestBeep()
+                  : posSounds.playAdd()
+              }
               data-testid="test-barcode-sound-btn"
               className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors shrink-0 flex items-center gap-1.5"
             >
