@@ -68,6 +68,61 @@ describe('SoundManager', () => {
     sm.playBeep();
     expect(createOscSpy).not.toHaveBeenCalled();
   });
+
+  it('respects barcodeSoundEnabled for playAdd while allowing playTestBeep unless muted', () => {
+    sm.init();
+    const createOscSpy = vi.spyOn(sm.audioCtx!, 'createOscillator');
+
+    sm.setBarcodeSoundEnabled(false);
+    sm.playAdd();
+    expect(createOscSpy).not.toHaveBeenCalled();
+
+    sm.playTestBeep();
+    expect(createOscSpy).toHaveBeenCalledTimes(1);
+
+    sm.isMuted = true;
+    sm.playTestBeep();
+    expect(createOscSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans up oscillator and gain nodes safely on onended callback', () => {
+    const oscDisconnect = vi.fn();
+    const gainDisconnect = vi.fn();
+    let capturedOsc: { onended?: () => void } | null = null;
+
+    class DisconnectMockAudioContext {
+      state = 'running';
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator = vi.fn().mockImplementation(() => {
+        const osc = {
+          connect: vi.fn(),
+          disconnect: oscDisconnect,
+          start: vi.fn(),
+          stop: vi.fn(),
+          onended: undefined as (() => void) | undefined,
+          frequency: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+          type: 'sine',
+        };
+        capturedOsc = osc;
+        return osc;
+      });
+      createGain = vi.fn().mockReturnValue({
+        connect: vi.fn(),
+        disconnect: gainDisconnect,
+        gain: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      });
+      destination = {};
+      currentTime = 0;
+    }
+
+    window.AudioContext = DisconnectMockAudioContext as unknown as typeof AudioContext;
+    const localSm = new SoundManager();
+    localSm.playAdd();
+    expect(capturedOsc).not.toBeNull();
+    capturedOsc!.onended?.();
+    expect(oscDisconnect).toHaveBeenCalledTimes(1);
+    expect(gainDisconnect).toHaveBeenCalledTimes(1);
+  });
 });
 
 import { posSounds } from '../audioUtils';

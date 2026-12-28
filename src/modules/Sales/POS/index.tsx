@@ -190,6 +190,7 @@ export default function POSModule({
         ]);
         cartLogic.clearCart();
         setSelectedCustomerId(null);
+        posSounds.playAdd();
       } else {
         notify.error('تعذر تعليق السلة');
       }
@@ -209,6 +210,7 @@ export default function POSModule({
       ]);
       cartLogic.clearCart();
       setSelectedCustomerId(null);
+      posSounds.playAdd();
       notify.info('تم تعليق السلة محلياً (وضع عدم الاتصال)');
     }
   }, [cartLogic, selectedCustomer, setHeldCarts]);
@@ -528,6 +530,14 @@ export default function POSModule({
     enterCheckoutModeRef.current = posEnterCheckoutMode;
   }, [posEnterCheckoutMode]);
 
+  const barcodeSoundEnabled =
+    (storeSettings as Record<string, unknown> | undefined)?.barcodeSound !== false;
+  useEffect(() => {
+    if (typeof posSounds.setBarcodeSoundEnabled === 'function') {
+      posSounds.setBarcodeSoundEnabled(barcodeSoundEnabled);
+    }
+  }, [barcodeSoundEnabled]);
+
   const promoEvaluation = useMemo(() => {
     if (cartLogic.isEffectiveReturn || cartLogic.isExchangeCart) {
       return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
@@ -562,7 +572,9 @@ export default function POSModule({
   });
 
   const cartLogicRef = useRef<
-    | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
+    | (ReturnType<typeof useCartLogic> & {
+        handleUpdateQty: (id: string, qty: number) => boolean | void;
+      })
     | null
   >(null);
   const activeCartItemIdRef = useRef(activeCartItemId);
@@ -570,9 +582,9 @@ export default function POSModule({
   const handleHoldSaleRef = useRef(handleHoldSale);
 
   const handleUpdateQty = useCallback(
-    (cartItemId: string, newQty: number) => {
+    (cartItemId: string, newQty: number): boolean => {
       const item = cartLogic.cart.find((i: CartItem) => i.cartItemId === cartItemId);
-      if (!item) return;
+      if (!item) return false;
 
       if (newQty > 0 && newQty > item.qty && item.barcode !== MISC_PRODUCT_BARCODE) {
         const candidateCart = cartLogic.cart.map((i: CartItem) =>
@@ -582,13 +594,14 @@ export default function POSModule({
         if (!stockCheck.ok) {
           posSounds.playError();
           notify.warning(stockCheck.message);
-          return;
+          return false;
         }
       }
 
       cartLogic.updateQty(cartItemId, newQty);
       setLastTouchedCartItemId(cartItemId);
       setLastTouchedPulseKey(prev => prev + 1);
+      return true;
     },
     [negativeStockPolicy, cartLogic, products]
   );
@@ -598,8 +611,8 @@ export default function POSModule({
     handleUpdateQtyImplRef.current = handleUpdateQty;
   }, [handleUpdateQty]);
 
-  const stableUpdateQty = useCallback((cartItemId: string, newQty: number) => {
-    handleUpdateQtyImplRef.current(cartItemId, newQty);
+  const stableUpdateQty = useCallback((cartItemId: string, newQty: number): boolean => {
+    return handleUpdateQtyImplRef.current(cartItemId, newQty);
   }, []);
 
   useEffect(() => {

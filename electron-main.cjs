@@ -1445,6 +1445,10 @@ function stopBackendGracefully() {
   });
 }
 
+if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function') {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {

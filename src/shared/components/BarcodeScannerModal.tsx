@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import type { Html5Qrcode } from 'html5-qrcode';
 import { Camera, X, AlertTriangle, RefreshCw } from 'lucide-react';
-import { posSounds } from '../utils/audioUtils';
 import { logger } from '../utils/logger';
 
 export interface BarcodeScannerModalProps {
@@ -59,11 +58,6 @@ export function BarcodeScannerModal({
           (decodedText: string) => {
             if (!mounted || isStoppingRef.current) return;
             isStoppingRef.current = true;
-            try {
-              posSounds.playAdd();
-            } catch {
-              // ignore audio errors
-            }
             onScanRef.current(decodedText.trim());
             stopScanner();
             onCloseRef.current();

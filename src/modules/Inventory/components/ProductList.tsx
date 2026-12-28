@@ -24,6 +24,7 @@ import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import { BarcodeScannerModal } from '../../../shared/components/BarcodeScannerModal';
+import { posSounds } from '../../../shared/utils/audioUtils';
 import type { Product } from '../../../shared/types';
 import { PRODUCT_CATEGORY_NAMES } from '../../../shared/constants/productCategories';
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
@@ -1287,6 +1288,7 @@ export function ProductList({
         isOpen={isCameraScannerOpen}
         onClose={() => setIsCameraScannerOpen(false)}
         onScan={barcode => {
+          posSounds.playAdd();
           setSearch(barcode);
           setCurrentPage(1);
         }}

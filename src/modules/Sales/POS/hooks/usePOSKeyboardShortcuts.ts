@@ -12,7 +12,9 @@ export const SCAN_CHECKOUT_COOLDOWN_MS = 450;
 
 interface UsePOSKeyboardShortcutsProps {
   cartLogicRef: MutableRefObject<
-    | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
+    | (ReturnType<typeof useCartLogic> & {
+        handleUpdateQty: (id: string, qty: number) => boolean | void;
+      })
     | null
   >;
   activeCartItemIdRef: MutableRefObject<string | null>;
@@ -137,8 +139,10 @@ export function usePOSKeyboardShortcuts({
         if (targetItem) {
           const isNeg = targetItem.qty < 0;
           const nextQty = isNeg ? targetItem.qty - 1 : targetItem.qty + 1;
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
-          posSounds.playAdd();
+          const updated = cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
+          if (updated !== false) {
+            posSounds.playAdd();
+          }
         }
         return;
       }
@@ -149,9 +153,11 @@ export function usePOSKeyboardShortcuts({
         if (targetItem) {
           const isNeg = targetItem.qty < 0;
           const nextQty = isNeg ? targetItem.qty + 1 : targetItem.qty - 1;
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
-          if (nextQty === 0 || (!isNeg && nextQty < 0)) posSounds.playRemove();
-          else posSounds.playAdd();
+          const updated = cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
+          if (updated !== false) {
+            if (nextQty === 0 || (!isNeg && nextQty < 0)) posSounds.playRemove();
+            else posSounds.playAdd();
+          }
         }
         return;
       }
@@ -487,9 +493,11 @@ export function usePOSKeyboardShortcuts({
             : isAdd
               ? targetItem.qty + 1
               : targetItem.qty - 1;
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
-          if (!isAdd && (newQty === 0 || (!isNeg && newQty < 0))) posSounds.playRemove();
-          else posSounds.playAdd();
+          const updated = cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
+          if (updated !== false) {
+            if (!isAdd && (newQty === 0 || (!isNeg && newQty < 0))) posSounds.playRemove();
+            else posSounds.playAdd();
+          }
         }
         return;
       }

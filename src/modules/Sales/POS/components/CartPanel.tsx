@@ -56,7 +56,7 @@ interface CartItemRowProps {
   setPriceEditItem: (item: CartItem) => void;
   setQtyEditItem: (item: CartItem) => void;
   removeFromCart: (id: string) => void;
-  updateQty: (id: string, qty: number) => void;
+  updateQty: (id: string, qty: number) => boolean | void;
   toggleItemPriceMode?: (id: string) => void;
   toggleItemReturnSign?: (id: string) => void;
   oversoldInfo?: CartOversoldItem;
@@ -236,12 +236,14 @@ const CartItemRow = React.memo(
                 type="button"
                 onClick={e => {
                   e.stopPropagation();
-                  posSounds.playAdd();
                   const pack = item.unitsPerPack!;
                   const cur = Math.abs(itemQty);
                   const next = cur < pack ? pack : cur + pack;
-                  updateQty(item.cartItemId, isNegative ? -next : next);
-                  notify.info(`تم تطبيق كرتونة (${next} حبة)`);
+                  const updated = updateQty(item.cartItemId, isNegative ? -next : next);
+                  if (updated !== false) {
+                    posSounds.playAdd();
+                    notify.info(`تم تطبيق كرتونة (${next} حبة)`);
+                  }
                 }}
                 title={`تحويل إلى كرتونة (${item.unitsPerPack} حبة)`}
                 aria-label={`إضافة كرتونة من ${item.name}`}
@@ -268,16 +270,27 @@ const CartItemRow = React.memo(
                 <button
                   onClick={e => {
                     e.stopPropagation();
-                    posSounds.playRemove();
                     if (item.isScale) {
                       const cur = Math.abs(item.qty);
                       const next = Math.round((cur - 0.1) * 1000) / 1000;
-                      if (next <= 0) removeFromCart(item.cartItemId);
-                      else updateQty(item.cartItemId, isNegative ? -next : next);
+                      if (next <= 0) {
+                        posSounds.playRemove();
+                        removeFromCart(item.cartItemId);
+                      } else {
+                        const updated = updateQty(item.cartItemId, isNegative ? -next : next);
+                        if (updated !== false) posSounds.playRemove();
+                      }
                     } else {
-                      if (Math.abs(itemQty) <= packStep) removeFromCart(item.cartItemId);
-                      else
-                        updateQty(item.cartItemId, itemQty - (isNegative ? -packStep : packStep));
+                      if (Math.abs(itemQty) <= packStep) {
+                        posSounds.playRemove();
+                        removeFromCart(item.cartItemId);
+                      } else {
+                        const updated = updateQty(
+                          item.cartItemId,
+                          itemQty - (isNegative ? -packStep : packStep)
+                        );
+                        if (updated !== false) posSounds.playRemove();
+                      }
                     }
                   }}
                   title={
@@ -310,13 +323,19 @@ const CartItemRow = React.memo(
                 <button
                   onClick={e => {
                     e.stopPropagation();
-                    posSounds.playAdd();
+                    let updated: boolean | void;
                     if (item.isScale) {
                       const cur = Math.abs(item.qty);
                       const next = Math.round((cur + 0.1) * 1000) / 1000;
-                      updateQty(item.cartItemId, isNegative ? -next : next);
+                      updated = updateQty(item.cartItemId, isNegative ? -next : next);
                     } else {
-                      updateQty(item.cartItemId, itemQty + (isNegative ? -packStep : packStep));
+                      updated = updateQty(
+                        item.cartItemId,
+                        itemQty + (isNegative ? -packStep : packStep)
+                      );
+                    }
+                    if (updated !== false) {
+                      posSounds.playAdd();
                     }
                   }}
                   title={
@@ -373,7 +392,7 @@ interface CartPanelProps {
   cart: CartItem[];
   total: number;
   itemCount: number;
-  updateQty: (id: string, qty: number) => void;
+  updateQty: (id: string, qty: number) => boolean | void;
   updatePrice: (id: string, price: number) => void;
   removeFromCart: (id: string) => void;
   selectedCustomer: Customer | null;

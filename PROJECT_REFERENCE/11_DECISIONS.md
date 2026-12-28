@@ -1603,3 +1603,33 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Eliminates silent Outbox deadletters on POS returns and cash outflows, brings single-transaction supermarket exchange parity with exact GL & `Z-Report` invariants, prevents damaged goods from silently re-entering sellable inventory or distorting net profit, and guarantees physical drawer cash solvency during active cashier shifts.
+
+---
+
+## ADR-POS-STUDIO-F3-CASHIER-01 — Shop Studio POS Layout, `F3` Next-Scan Exchange & Pro Cashier Workflows (Waves 1–3, PRs `#474`–`#476`)
+
+- **Date:** `2026-12-27`
+- **Status:** `Accepted & Merged (PR #474 @ d45bf2f, PR #475 @ cf032fc, PR #476 @ a5016e6 — 4/4 CI Green)`
+- **Scope:**
+  - `Wave 1 (POS-UI-1, PR #474, Closes #473)`: Approved Shop Studio POS redesign (`460px` right cart, pure light surface, `#4f46e5` indigo accent, `high_contrast_light` giant total banner, `h-[126px]` 3-column product cards).
+  - `Wave 2 (POS-F3-EXCHANGE, PR #475)`: `F3` toggles return mode for upcoming scans without mutating existing positive cart lines («المنتجات ناقص المرجوع»), unified exchange/return accounting and `80mm` receipt clarity, and upgraded `CustomerDisplay.tsx`.
+  - `Wave 3 (POS-CASHIER-PRO, PR #476)`: Quantity multiplier (`6*`, `4*barcode`, numpad `*`), persistent «آخر فاتورة والصرف المتبقي (`Rendu`)» banner + `CustomerDisplay` broadcast, scale-by-amount («بـ 200 دج») + `999999999` auto-price prompt, `PriceCheckModal` (`Alt+P`), zero-mouse `CheckoutModal`/`HeldCartsPanel` + `Shift+F8` quick swap, and mixed-cart hold sign preservation.
+
+### Decision
+
+1. Preserve existing cart line signs when toggling `F3` so cashiers scan returned items followed by replacement purchases in a single cart and automatically settle the net difference.
+2. Preserve default search placeholder text and Cart-First Focus invariants so keyboard, scanner, and existing test contracts remain 100% intact.
+
+---
+
+## ADR-SMART-IMAGES-OCR-AUDIO-01 — Deduped WebP Disk Images, Barcode-First Smart Lookup, OCR Capacity/Carton Guards, Audio Hardening, Native Android `0ms` Beep & Mobile Product Photo (`v1.4.1`, Waves 4–5, PRs `#477`–`#478`)
+
+- **Date:** `2026-12-28`
+- **Status:** `Accepted (PR #477 @ 49f5492 merged 4/4 CI Green; Wave 5 PR #478 in execution)`
+- **Scope:**
+  - `Wave 4 (SMART-IMAGES-AND-OCR, PR #477)`: `400x400 WebP` SHA-256 deduplicated disk storage (`server/services/imageService.js`, `persistDataUrlAsWebp`) replacing SQLite `Base64` bloat, barcode-first smart image/metadata lookup (`OpenFoodFacts` -> `OpenBeautyFacts` -> `OpenProductsFacts`) with bulk auto-fetch and broken-image fallback avatars, OCR capacity/weight mismatch guard (`1L != 2L`), carton `packUnits` extraction and 1-click unpack in `InvoiceOCRModal.tsx`, and `QuickAddProductModal` auto barcode lookup + label OCR.
+  - `Wave 5 (AUDIO-AND-MOBILE-PRO, PR #478)`: Electron `autoplay-policy` (`no-user-gesture-required`), higher-clarity `audioUtils.ts` with `barcodeSound` wiring and `onended` node cleanup, zero duplicate/contradictory POS beeps, zero-dependency Android Kotlin `ToneGenerator` native module (`PosBeepModule.kt` / `PosBeepPackage.kt` extending RN `0.86.3` `BaseReactPackage`) injected via `mobile/plugins/withAndroidHardening.js` without adding npm packages or `RECORD_AUDIO`, mobile walk-aisle photo upload (`POST /api/mobile/products/:id/photo` + `WarehouseLookupTab.tsx`), and mobile release bump to `v1.4.1 (vc10)`.
+
+### Consequences
+
+- Eliminates SQLite database bloat from product imagery, accelerates catalog image completion from barcode registries and mobile walk-aisle photography, prevents OCR volume/unit mis-matching on Algerian supermarket invoices, and delivers instant audible feedback on both Windows Electron cash registers and Android warehouse handsets.

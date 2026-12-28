@@ -3,10 +3,15 @@ import { logger } from './logger';
 
 export class SoundManager {
   public audioCtx: AudioContext | null = null;
-  public volume: number = 0.5;
+  public volume: number = 0.85;
   public profile: string = 'modern';
+  public barcodeSoundEnabled: boolean = true;
   public isMuted: boolean =
     typeof localStorage !== 'undefined' && localStorage.getItem('pos_audio_muted') === 'true';
+
+  public setBarcodeSoundEnabled(enabled: boolean) {
+    this.barcodeSoundEnabled = Boolean(enabled);
+  }
 
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
@@ -40,7 +45,7 @@ export class SoundManager {
     this.volume = Math.max(0, Math.min(1, vol)); // Clamp volume between 0 and 1
   }
 
-  public playBeep(freq = 800, type: OscillatorType = 'sine', duration = 0.1, vol = 0.1) {
+  public playBeep(freq = 800, type: OscillatorType = 'sine', duration = 0.1, vol = 0.18) {
     try {
       this.init();
       if (!this.audioCtx || this.volume <= 0 || this.isMuted) return;
@@ -59,6 +64,14 @@ export class SoundManager {
 
       oscillator.connect(gainNode);
       gainNode.connect(this.audioCtx.destination);
+      oscillator.onended = () => {
+        try {
+          oscillator.disconnect?.();
+          gainNode.disconnect?.();
+        } catch {
+          // Safe cleanup for already-disconnected nodes
+        }
+      };
 
       oscillator.start();
       oscillator.stop(this.audioCtx.currentTime + duration);
@@ -67,20 +80,26 @@ export class SoundManager {
     }
   }
 
-  // صوت الإضافة للسلة (ناعم واحترافي)
+  // صوت الإضافة للسلة / مسح الباركود (واضح واحترافي ويحترم إعداد barcodeSound)
   public playAdd() {
-    this.playBeep(1200, 'sine', 0.1, 0.1);
+    if (!this.barcodeSoundEnabled) return;
+    this.playBeep(1250, 'sine', 0.09, 0.24);
+  }
+
+  // تجربة نغمة الباركود من الإعدادات (يعمل طالما الصوت غير مكتوم حتى قبل الحفظ)
+  public playTestBeep() {
+    this.playBeep(1250, 'sine', 0.1, 0.28);
   }
 
   // صوت الخطأ أو الرصيد غير كافٍ
   public playError() {
-    this.playBeep(150, 'sawtooth', 0.3, 0.2);
-    setTimeout(() => this.playBeep(150, 'sawtooth', 0.4, 0.2), 150);
+    this.playBeep(150, 'sawtooth', 0.28, 0.28);
+    setTimeout(() => this.playBeep(150, 'sawtooth', 0.35, 0.28), 150);
   }
 
   // صوت الحذف من السلة
   public playRemove() {
-    this.playBeep(300, 'triangle', 0.15, 0.1);
+    this.playBeep(320, 'triangle', 0.14, 0.18);
   }
 
   public playDelete() {
@@ -89,9 +108,9 @@ export class SoundManager {
 
   // صوت الدفع / النجاح
   public playSuccess() {
-    this.playBeep(600, 'sine', 0.1, 0.1);
-    setTimeout(() => this.playBeep(800, 'sine', 0.15, 0.1), 100);
-    setTimeout(() => this.playBeep(1200, 'sine', 0.2, 0.1), 250);
+    this.playBeep(620, 'sine', 0.1, 0.2);
+    setTimeout(() => this.playBeep(840, 'sine', 0.14, 0.2), 100);
+    setTimeout(() => this.playBeep(1260, 'sine', 0.18, 0.2), 240);
   }
 
   public playCheckout() {

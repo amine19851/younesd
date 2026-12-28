@@ -28,6 +28,8 @@ interface WarehouseLookupTabProps {
   onOpenCamera: () => void;
   onSelectProduct: (p: CatalogProduct) => void;
   onOpenEditRequest: () => void;
+  onCaptureProductPhoto?: () => void;
+  isUploadingPhoto?: boolean;
   onRecordUnknownAsGhost: (barcode: string) => void;
 }
 
@@ -43,6 +45,8 @@ export function WarehouseLookupTab({
   onOpenCamera,
   onSelectProduct,
   onOpenEditRequest,
+  onCaptureProductPhoto,
+  isUploadingPhoto = false,
   onRecordUnknownAsGhost,
 }: WarehouseLookupTabProps) {
   const palette = useAppPalette();
@@ -167,6 +171,16 @@ export function WarehouseLookupTab({
             fullWidth
             onPress={onOpenEditRequest}
           />
+          {onCaptureProductPhoto ? (
+            <AppButton
+              label="تصوير وتحديث صورة المنتج"
+              icon="camera"
+              variant="secondary"
+              loading={isUploadingPhoto}
+              fullWidth
+              onPress={onCaptureProductPhoto}
+            />
+          ) : null}
         </AppCard>
       ) : null}
 

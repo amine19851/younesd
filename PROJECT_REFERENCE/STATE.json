@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-27T02:49:00.000Z",
+  "updatedAt": "2026-12-28T08:20:00.000Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,34 +21,64 @@
     "repoPrivate": false,
     "repoOwnerType": "User",
     "defaultBranch": "main",
-    "mainSha": "090b4293992c78d45c63ccb181cf856a765771cf",
-    "mainShaMeasuredAt": "2026-12-27T02:48:00Z",
+    "mainSha": "49f549223062b55465cd488685ff728122f0ba64",
+    "mainShaMeasuredAt": "2026-12-28T08:14:00Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "currentLocalMainSha": "090b4293992c78d45c63ccb181cf856a765771cf",
-    "localMainMeasuredAt": "2026-12-27T02:48:00Z",
-    "mainSyncNote": "Synced on home machine after PR #471 (POS-TX-3, 090b429) with public GitHub Actions CI active and green across all 4 workflows (4/4).",
+    "currentLocalMainSha": "49f549223062b55465cd488685ff728122f0ba64",
+    "localMainMeasuredAt": "2026-12-28T08:14:00Z",
+    "mainSyncNote": "Synced on home machine after PR #477 (SMART-IMAGES-AND-OCR, 49f5492) following Waves 1–4 (PRs #474–#477) with public GitHub Actions CI active and green across all 4 workflows (4/4).",
     "mainProtected": false,
-    "mainProtectedMeasuredAt": "2026-12-27T02:48:00Z",
+    "mainProtectedMeasuredAt": "2026-12-28T08:14:00Z",
     "mainProtectedNote": "Repository is public with unlimited GitHub Actions CI (4/4 workflows green); guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-27T02:48:00Z",
+    "openPullRequestsMeasuredAt": "2026-12-28T08:14:00Z",
     "remoteBranchCount": 2,
-    "branchListMeasuredAt": "2026-12-27T02:48:00Z",
+    "branchListMeasuredAt": "2026-12-28T08:14:00Z",
     "lastMerge": {
-      "pr": 471,
-      "mergeCommit": "090b4293992c78d45c63ccb181cf856a765771cf",
-      "base": "cc158c3",
-      "head": "6b09d64",
-      "mergedAt": "2026-12-26T23:28:31Z",
+      "pr": 477,
+      "mergeCommit": "49f549223062b55465cd488685ff728122f0ba64",
+      "base": "a5016e6",
+      "head": "2b74652",
+      "mergedAt": "2026-12-28T08:11:21Z",
       "mergedBy": "amine19851",
-      "title": "feat(returns): المرتجع الرسمي للكاشير بـ PIN وتصنيف التالف وإلغاء الفاتورة والطباعة الحرارية (POS-TX-3)",
+      "title": "feat(images,ocr): الموجة 4 — صور المنتجات WebP والجلب الذكي بالباركود وحارس السعة وتفكيك الكرتون في OCR",
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-26T23:30:39Z",
+      "checksCompletedAt": "2026-12-28T08:11:00Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 476,
+        "mergeCommit": "a5016e6ef106811723c3dcd10f7b4f825b890307",
+        "mergedAt": "2026-12-27T20:16:15Z",
+        "title": "feat(pos): الموجة 3 — سير عمل الكاشير الاحترافي (مضاعفة الكمية، الصرف الدائم، الميزان بالمبلغ، فحص السعر)"
+      },
+      {
+        "pr": 475,
+        "mergeCommit": "cf032fcc1e0a3e235bcdc689b91a0bd75c8fb708",
+        "mergedAt": "2026-12-27T19:28:06Z",
+        "title": "fix(pos): مفتاح F3 لمسح المرتجع القادم والاستبدال السريع وتحديث التذكرة وشاشة الزبون (POS-F3-EXCHANGE)"
+      },
+      {
+        "pr": 474,
+        "mergeCommit": "d45bf2f6dab165c3d6ec917f924b0655053bdd13",
+        "mergedAt": "2026-12-27T18:57:21Z",
+        "title": "feat(pos-ui): تطبيق تصميم استوديو المحل المعتمد لواجهة نقطة البيع (POS-UI-1)"
+      },
+      {
+        "pr": 472,
+        "mergeCommit": "a1681465d5b549ad3d1ba9e81e53b8a9e3e4139c",
+        "mergedAt": "2026-12-27T03:38:00Z",
+        "title": "fix(pos,treasury,gov): حارس سيولة درج الوردية وسندات 80mm وتنظيف الشيفرة وتحديث الحوكمة (POS-TX-4)"
+      },
+      {
+        "pr": 471,
+        "mergeCommit": "090b4293992c78d45c63ccb181cf856a765771cf",
+        "mergedAt": "2026-12-26T23:28:32Z",
+        "title": "feat(returns): المرتجع الرسمي للكاشير بـ PIN وتصنيف التالف وإلغاء الفاتورة والطباعة الحرارية (POS-TX-3)"
+      },
       {
         "pr": 470,
         "mergeCommit": "cc158c3",

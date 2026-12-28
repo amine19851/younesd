@@ -3,6 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Camera } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
 import { HardwareScannerWedge } from '@/components/scanner/HardwareScannerWedge';
 import { ProductEditRequestSheet } from '@/components/warehouse/ProductEditRequestSheet';
 import { WarehouseCameraModal } from '@/components/warehouse/WarehouseCameraModal';
@@ -36,6 +37,7 @@ import {
   fetchMobileExpiringBatches,
   fetchMobilePurchaseOrders,
   pushUnsyncedItems,
+  uploadMobileProductPhoto,
 } from '@/services/syncService';
 import { useCatalogStore, type CatalogProduct } from '@/store/catalogStore';
 import { createInventoryEventId, useInventoryStore } from '@/store/inventoryStore';
@@ -99,6 +101,7 @@ export default function WarehouseScreen() {
   const [editWholesalePrice, setEditWholesalePrice] = useState('');
   const [editAltBarcode, setEditAltBarcode] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
   // 2. PO Receiving state
   const [purchaseOrders, setPurchaseOrders] = useState<MobilePurchaseOrderCache[]>([]);
@@ -289,6 +292,80 @@ export default function WarehouseScreen() {
     setEditAltBarcode('');
     setEditNotes('');
     setEditModalOpen(true);
+  };
+
+  const handleCaptureProductPhoto = async () => {
+    if (!selectedProduct || isUploadingPhoto) return;
+    if (!isConfigured()) {
+      showMobileToast({
+        tone: 'warning',
+        message: 'يرجى ربط الهاتف بالخادم من شاشة الإعدادات أولاً.',
+      });
+      return;
+    }
+    if (!isOnline) {
+      showMobileToast({
+        tone: 'warning',
+        message: 'تحديث صورة المنتج يتطلب اتصالاً بالشبكة المحلية مع الحاسوب.',
+      });
+      return;
+    }
+
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (perm.status !== 'granted') {
+        showMobileToast({
+          tone: 'warning',
+          message: 'يرجى السماح بالوصول إلى الكاميرا لتصوير المنتج.',
+        });
+        return;
+      }
+
+      const picked = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.65,
+        base64: true,
+      });
+
+      if (picked.canceled || !picked.assets?.[0]?.base64) {
+        return;
+      }
+
+      const asset = picked.assets[0];
+      setIsUploadingPhoto(true);
+      const res = await uploadMobileProductPhoto({
+        productId: selectedProduct.id,
+        imageBase64: asset.base64!,
+        mimeType: asset.mimeType || 'image/jpeg',
+      });
+      setIsUploadingPhoto(false);
+
+      if (res.ok) {
+        playScanFeedbackSound('success');
+        triggerHaptic('success');
+        showMobileToast({
+          tone: 'success',
+          message: res.message,
+        });
+      } else {
+        playScanFeedbackSound('error');
+        triggerHaptic('error');
+        showMobileToast({
+          tone: 'danger',
+          message: res.message,
+        });
+      }
+    } catch (err) {
+      setIsUploadingPhoto(false);
+      playScanFeedbackSound('error');
+      triggerHaptic('error');
+      showMobileToast({
+        tone: 'danger',
+        message: err instanceof Error ? err.message : 'تعذر التقاط أو رفع صورة المنتج.',
+      });
+    }
   };
 
   const handleSubmitEditRequest = async () => {
@@ -829,6 +906,8 @@ export default function WarehouseScreen() {
             setUnknownScannedCode(null);
           }}
           onOpenEditRequest={openEditRequestModal}
+          onCaptureProductPhoto={() => void handleCaptureProductPhoto()}
+          isUploadingPhoto={isUploadingPhoto}
           onRecordUnknownAsGhost={barcode => {
             recordGhostItem({ barcode, notes: 'تم رصده من فحص المستودع' });
             setUnknownScannedCode(null);
