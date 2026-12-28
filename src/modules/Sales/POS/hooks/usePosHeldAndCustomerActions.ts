@@ -57,6 +57,7 @@ export function usePosHeldAndCustomerActions({
           isReturnMode: cartLogic.isReturnMode,
           paymentMethod: cartLogic.paymentMethod,
           globalDiscount: cartLogic.globalDiscount,
+          linkedOriginalDocId: cartLogic.linkedOriginalDocId ?? null,
         }
       );
       if (res?.ok && res.suspendedCartId) {
@@ -70,6 +71,7 @@ export function usePosHeldAndCustomerActions({
             isReturnMode: cartLogic.isReturnMode,
             paymentMethod: cartLogic.paymentMethod,
             globalDiscount: cartLogic.globalDiscount,
+            linkedOriginalDocId: cartLogic.linkedOriginalDocId ?? null,
           },
         ]);
         cartLogic.clearCart();
@@ -90,6 +92,7 @@ export function usePosHeldAndCustomerActions({
           isReturnMode: cartLogic.isReturnMode,
           paymentMethod: cartLogic.paymentMethod,
           globalDiscount: cartLogic.globalDiscount,
+          linkedOriginalDocId: cartLogic.linkedOriginalDocId ?? null,
         },
       ]);
       cartLogic.clearCart();
@@ -134,6 +137,8 @@ export function usePosHeldAndCustomerActions({
     const currentMethod = cartLogic.paymentMethod;
     const currentReturnMode = cartLogic.isReturnMode;
     const currentDiscount = cartLogic.globalDiscount;
+    const currentLinkedOriginalDocId = cartLogic.linkedOriginalDocId ?? null;
+    const swappedLocalId = `local_${uuid()}`;
 
     setHeldCarts((prev: HeldCart[]) => {
       const remaining = prev.filter(c => c.id !== targetCart.id);
@@ -141,13 +146,14 @@ export function usePosHeldAndCustomerActions({
         return [
           ...remaining,
           {
-            id: `local_${uuid()}`,
+            id: swappedLocalId,
             timestamp: Date.now(),
             cart: currentCartSnapshot,
             customer: currentCustomerSnapshot,
             paymentMethod: currentMethod,
             isReturnMode: currentReturnMode,
             globalDiscount: currentDiscount,
+            linkedOriginalDocId: currentLinkedOriginalDocId,
           },
         ];
       }
@@ -163,8 +169,19 @@ export function usePosHeldAndCustomerActions({
           isReturnMode: currentReturnMode,
           paymentMethod: currentMethod,
           globalDiscount: currentDiscount,
+          linkedOriginalDocId: currentLinkedOriginalDocId,
         }
-      ).catch(() => {});
+      )
+        .then(res => {
+          if (res?.ok && res.suspendedCartId) {
+            setHeldCarts((prev: HeldCart[]) =>
+              prev.map(item =>
+                item.id === swappedLocalId ? { ...item, id: res.suspendedCartId! } : item
+              )
+            );
+          }
+        })
+        .catch(() => {});
     }
 
     cartLogic.restoreCart(
@@ -172,6 +189,7 @@ export function usePosHeldAndCustomerActions({
       targetCart.paymentMethod,
       Boolean(targetCart.isReturnMode)
     );
+    cartLogic.setLinkedOriginalDocId?.(targetCart.linkedOriginalDocId ?? null);
     if (typeof targetCart.globalDiscount === 'number') {
       cartLogic.setGlobalDiscount(targetCart.globalDiscount);
     }
@@ -301,6 +319,9 @@ export function usePosHeldAndCustomerActions({
           resumedCart.paymentMethod || cartLogic.paymentMethod,
           targetReturnMode
         );
+        if (!cartLogic.linkedOriginalDocId && resumedCart.linkedOriginalDocId) {
+          cartLogic.setLinkedOriginalDocId?.(resumedCart.linkedOriginalDocId);
+        }
         if (typeof resumedCart.globalDiscount === 'number' && resumedCart.globalDiscount > 0) {
           cartLogic.setGlobalDiscount((cartLogic.globalDiscount || 0) + resumedCart.globalDiscount);
         }
@@ -324,6 +345,7 @@ export function usePosHeldAndCustomerActions({
           const currentMethod = cartLogic.paymentMethod;
           const currentReturnMode = cartLogic.isReturnMode;
           const currentDiscount = cartLogic.globalDiscount;
+          const currentLinkedOriginalDocId = cartLogic.linkedOriginalDocId ?? null;
           const localId = `local_${uuid()}`;
 
           setHeldCarts((prev: HeldCart[]) => [
@@ -336,6 +358,7 @@ export function usePosHeldAndCustomerActions({
               paymentMethod: currentMethod,
               isReturnMode: currentReturnMode,
               globalDiscount: currentDiscount,
+              linkedOriginalDocId: currentLinkedOriginalDocId,
             },
           ]);
 
@@ -348,8 +371,19 @@ export function usePosHeldAndCustomerActions({
               isReturnMode: currentReturnMode,
               paymentMethod: currentMethod,
               globalDiscount: currentDiscount,
+              linkedOriginalDocId: currentLinkedOriginalDocId,
             }
-          ).catch(() => {});
+          )
+            .then(res => {
+              if (res?.ok && res.suspendedCartId) {
+                setHeldCarts((prev: HeldCart[]) =>
+                  prev.map(item =>
+                    item.id === localId ? { ...item, id: res.suspendedCartId! } : item
+                  )
+                );
+              }
+            })
+            .catch(() => {});
           notify.info('تم حفظ السلة الحالية في السلات المعلقة');
         }
         cartLogic.restoreCart(
@@ -357,6 +391,7 @@ export function usePosHeldAndCustomerActions({
           resumedCart.paymentMethod,
           Boolean(resumedCart.isReturnMode)
         );
+        cartLogic.setLinkedOriginalDocId?.(resumedCart.linkedOriginalDocId ?? null);
         if (typeof resumedCart.globalDiscount === 'number') {
           cartLogic.setGlobalDiscount(resumedCart.globalDiscount);
         }

@@ -691,6 +691,7 @@ export type SuspendedCartSummary = {
   globalDiscount?: number;
   paymentMethod?: 'cash' | 'credit' | 'split';
   isReturnMode?: boolean;
+  linkedOriginalDocId?: string | null;
 };
 
 export const CartsAPI = {
@@ -702,6 +703,7 @@ export const CartsAPI = {
       globalDiscount?: number;
       paymentMethod?: 'cash' | 'credit' | 'split';
       isReturnMode?: boolean;
+      linkedOriginalDocId?: string | null;
     }
   ) =>
     apiFetch<{ ok: boolean; suspendedCartId?: string; code?: string }>('/api/carts/suspend', {

@@ -464,16 +464,41 @@ export const ProductGrid = React.memo(
       [onProductSelect, onReturnFocusToCart, onConsumePendingMultiplier]
     );
 
+    // Manage search input debounce locally via ref (must always be cleared alongside query reset)
+    const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const clearSearchInputAndDebounce = React.useCallback(() => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (searchInputRef.current) {
+        searchInputRef.current.value = '';
+      }
+      setDebouncedQuery('');
+    }, []);
+
+    React.useEffect(() => {
+      return () => {
+        if (debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+      };
+    }, []);
+
     const handleCameraScan = (scannedCode: string) => {
       onBarcodeScanned?.();
       const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
       if (result) {
         selectResolvedProduct(result);
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
+        clearSearchInputAndDebounce();
         setFocusedIndex(-1);
         onReturnFocusToCart?.();
       } else {
+        if (debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
         if (searchInputRef.current) {
           searchInputRef.current.value = scannedCode;
         }
@@ -511,14 +536,12 @@ export const ProductGrid = React.memo(
         const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
         if (result) {
           selectResolvedProduct(result);
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           onReturnFocusToCart?.();
         } else {
           posSounds.playError();
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           if (!canQuickAdd) {
             notify.warning(`الباركود "${scannedCode}" غير مسجل — إضافة الأصناف متاحة للمدير فقط`);
@@ -531,7 +554,14 @@ export const ProductGrid = React.memo(
         }
       },
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [products, scaleOptions, canQuickAdd, onBarcodeScanned, onReturnFocusToCart]
+      [
+        products,
+        scaleOptions,
+        canQuickAdd,
+        onBarcodeScanned,
+        onReturnFocusToCart,
+        clearSearchInputAndDebounce,
+      ]
     );
 
     // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
@@ -600,8 +630,7 @@ export const ProductGrid = React.memo(
           } else {
             selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
           }
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           onBarcodeScanned?.();
           onReturnFocusToCart?.();
@@ -651,8 +680,6 @@ export const ProductGrid = React.memo(
       };
     }, [scannerEnabled]);
 
-    // Manage debounce locally via ref
-    const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       let val = e.target.value;
 
@@ -671,15 +698,14 @@ export const ProductGrid = React.memo(
       if (latchMatch && onSetPendingMultiplier) {
         const parsedMul = Math.min(999, Math.max(1, parseInt(latchMatch[1]!, 10)));
         onSetPendingMultiplier(parsedMul);
-        e.target.value = '';
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        setDebouncedQuery('');
+        clearSearchInputAndDebounce();
         posSounds.playAdd();
         return;
       }
 
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
         setDebouncedQuery(trimmed);
       }, 300);
     };
@@ -691,17 +717,13 @@ export const ProductGrid = React.memo(
 
     React.useEffect(() => {
       if (resetSignal && resetSignal > 0) {
-        if (searchInputRef.current) {
-          searchInputRef.current.value = '';
-        }
-        // Intentional: Sync debounced query state on external reset signal
-        setDebouncedQuery('');
+        clearSearchInputAndDebounce();
         setSelectedCategory('الكل');
         setSortBy('default');
         setFocusedIndex(-1);
         onReturnFocusToCart?.();
       }
-    }, [resetSignal, onReturnFocusToCart]);
+    }, [resetSignal, onReturnFocusToCart, clearSearchInputAndDebounce]);
 
     const [viewportWidth, setViewportWidth] = useState<number>(() =>
       typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280
@@ -817,11 +839,8 @@ export const ProductGrid = React.memo(
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (searchInputRef.current) {
-          searchInputRef.current.value = '';
-          searchInputRef.current.blur();
-        }
-        setDebouncedQuery('');
+        clearSearchInputAndDebounce();
+        searchInputRef.current?.blur();
         setFocusedIndex(-1);
         onReturnFocusToCart?.();
       } else if (e.key === 'Tab') {
@@ -852,7 +871,10 @@ export const ProductGrid = React.memo(
             notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
             return;
           }
-          onProductSelect(selectedProduct, 1, isScaleProductFlag(selectedProduct));
+          const focusedIsScale = isScaleProductFlag(selectedProduct);
+          const qty =
+            !focusedIsScale && onConsumePendingMultiplier ? onConsumePendingMultiplier() : 1;
+          onProductSelect(selectedProduct, qty, focusedIsScale);
           // KEEP focusedIndex active on this product so cashier can press Enter again for +1 quantity!
           return;
         }
@@ -867,8 +889,7 @@ export const ProductGrid = React.memo(
         if (standaloneLatch && onSetPendingMultiplier) {
           const parsedMul = Math.min(999, Math.max(1, parseInt(standaloneLatch[1]!, 10)));
           onSetPendingMultiplier(parsedMul);
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           posSounds.playAdd();
           return;
@@ -904,8 +925,7 @@ export const ProductGrid = React.memo(
             return;
           }
           selectResolvedProduct(result, explicitMultiplier);
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           onBarcodeScanned?.();
           onReturnFocusToCart?.();
@@ -941,8 +961,7 @@ export const ProductGrid = React.memo(
               (onConsumePendingMultiplier ? onConsumePendingMultiplier() : 1))
             : 1;
           onProductSelect(singleProduct, mul, singleIsScale);
-          if (searchInputRef.current) searchInputRef.current.value = '';
-          setDebouncedQuery('');
+          clearSearchInputAndDebounce();
           setFocusedIndex(-1);
           onReturnFocusToCart?.();
           return;
@@ -1271,8 +1290,7 @@ export const ProductGrid = React.memo(
               {debouncedQuery && (
                 <button
                   onClick={() => {
-                    if (searchInputRef.current) searchInputRef.current.value = '';
-                    setDebouncedQuery('');
+                    clearSearchInputAndDebounce();
                     setFocusedIndex(-1);
                     setTimeout(() => searchInputRef.current?.focus(), 10);
                   }}

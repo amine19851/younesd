@@ -102,6 +102,7 @@ export interface HeldCart {
   paymentMethod?: 'cash' | 'credit' | 'split';
   globalDiscount?: number;
   isReturnMode?: boolean;
+  linkedOriginalDocId?: string | null;
   note?: string;
 }
 
