@@ -1,10 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const {
-  withAndroidManifest,
-  withDangerousMod,
-  withMainApplication,
-} = require('@expo/config-plugins');
 
 /**
  * Generates the native Android Kotlin ToneGenerator module (`PosBeepModule.kt`)
@@ -295,6 +290,11 @@ function applyExpoModulesCoreJniPatches(projectRoot) {
  * during prebuild to prevent native Android crashes during high-volume SQLite catalog syncs.
  */
 function withAndroidHardening(config) {
+  const {
+    withAndroidManifest,
+    withDangerousMod,
+    withMainApplication,
+  } = require('@expo/config-plugins');
   const androidPackage = config?.android?.package || 'com.younespos.mobile';
 
   const withManifest = withAndroidManifest(config, modConfig => {
