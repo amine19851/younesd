@@ -13,36 +13,28 @@ import {
   PauseCircle,
   Layers,
   Keyboard,
-  X,
   ScanBarcode,
 } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit, type LastCompletedSaleSummary } from './hooks/useCheckoutSubmit';
+import { usePosDrawerAndPayments } from './hooks/usePosDrawerAndPayments';
+import { usePosHeldAndCustomerActions } from './hooks/usePosHeldAndCustomerActions';
 import {
-  buildMergedHeldCart,
   evaluateCartStockPolicy,
   resolveNegativeStockPolicy,
   MISC_PRODUCT_BARCODE,
 } from './utils/stockAvailability';
-import type {
-  Product,
-  Customer,
-  CartItem,
-  CartAddOptions,
-  HeldCart,
-  LedgerEntry,
-  ErpDocument,
-} from '../../../shared/types';
+import type { Product, Customer, CartItem, CartAddOptions } from '../../../shared/types';
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { PosGiantTotalBanner } from './components/PosGiantTotalBanner';
+import { PosShortcutsBar } from './components/PosShortcutsBar';
 import { CheckoutModal } from './components/CheckoutModal';
 import { PriceCheckModal } from './components/PriceCheckModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { QuickPaymentModal } from '../Customers/components/QuickPaymentModal';
 import { ReturnsScreen } from '../../Returns';
-import { printerService, type PrinterConfig } from '../../../core/hardware/printerService';
 
 import { CashFlowModal } from './components/CashFlowModal';
 import { CustomerDisplayPairModal } from './components/CustomerDisplayPairModal';
@@ -60,20 +52,13 @@ import {
 import { evaluatePromotionsClient } from '../../../shared/utils/promotions';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
-import { db } from '../../../db/database';
-import * as ApiClient from '../../../api/client';
-import { CustomersAPI, CartsAPI } from '../../../api/client';
-import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
-import { isTransientNetworkError } from '../../../shared/utils/offlineMutation';
 import HeldCartsPanel from './HeldCartsPanel';
 import { UnsentSalesBadge } from '../../../components/UnsentSalesBadge';
 import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
 
 import { uuid } from '../../../lib/uuid';
-import type { Supplier } from '../../../data/procurementTypes';
 import { ClockDisplay } from './components/PosHeaderClock';
-import { computeCustomerDebtAfterPayment, isCustomer } from './utils/posCustomerMath';
 import { usePosShiftHandlers } from './hooks/usePosShiftHandlers';
 import { useDisplaySettings } from '../../../shared/utils/displaySettings';
 
@@ -158,62 +143,6 @@ export default function POSModule({
   const [isDebtPaymentModalOpen, setIsDebtPaymentModalOpen] = useState(false);
 
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
-
-  const handleHoldSale = useCallback(async () => {
-    if (cartLogic.cart.length === 0) {
-      setIsHeldCartsOpen(true);
-      return;
-    }
-    try {
-      const res = await CartsAPI.suspend(
-        cartLogic.cart,
-        selectedCustomer?.id as number | undefined,
-        undefined,
-        {
-          isReturnMode: cartLogic.isReturnMode,
-          paymentMethod: cartLogic.paymentMethod,
-          globalDiscount: cartLogic.globalDiscount,
-        }
-      );
-      if (res?.ok && res.suspendedCartId) {
-        setHeldCarts((prev: HeldCart[]) => [
-          ...prev,
-          {
-            id: res.suspendedCartId!,
-            timestamp: Date.now(),
-            cart: cartLogic.cart,
-            customer: selectedCustomer ?? null,
-            isReturnMode: cartLogic.isReturnMode,
-            paymentMethod: cartLogic.paymentMethod,
-            globalDiscount: cartLogic.globalDiscount,
-          },
-        ]);
-        cartLogic.clearCart();
-        setSelectedCustomerId(null);
-        posSounds.playAdd();
-      } else {
-        notify.error('تعذر تعليق السلة');
-      }
-    } catch {
-      // Offline fallback: suspend cart locally in Zustand + Dexie
-      setHeldCarts((prev: HeldCart[]) => [
-        ...prev,
-        {
-          id: `local_${uuid()}`,
-          timestamp: Date.now(),
-          cart: cartLogic.cart,
-          customer: selectedCustomer ?? null,
-          isReturnMode: cartLogic.isReturnMode,
-          paymentMethod: cartLogic.paymentMethod,
-          globalDiscount: cartLogic.globalDiscount,
-        },
-      ]);
-      cartLogic.clearCart();
-      setSelectedCustomerId(null);
-      posSounds.playAdd();
-      notify.info('تم تعليق السلة محلياً (وضع عدم الاتصال)');
-    }
-  }, [cartLogic, selectedCustomer, setHeldCarts]);
 
   const [isCashflowOpen, setIsCashflowOpen] = useState(false);
   const [isDisplayPairModalOpen, setIsDisplayPairModalOpen] = useState(false);
@@ -571,6 +500,50 @@ export default function POSModule({
     onSaleCompleted: setLastCompletedSale,
   });
 
+  const handleSelectCustomer = useCallback((customer: Customer) => {
+    setSelectedCustomerId(customer.id);
+    // إبقاء وضع الدفع الافتراضي (نقدي) حتى يختار الكاشير الآجل أو الدفع المفصل صراحةً
+    setIsCustomerModalOpen(false);
+  }, []);
+
+  const {
+    handleReprintLastReceipt,
+    handleOpenCashDrawer,
+    handleConfirmDebtPayment,
+    handleCashFlowConfirm,
+  } = usePosDrawerAndPayments({
+    customers,
+    setCustomers,
+    setLedger,
+    setDocuments,
+    isTrainingMode,
+    isOnline,
+    cashierName,
+    currentShiftId: currentShift?.id,
+    setIsDebtPaymentModalOpen,
+    setIsCashflowOpen,
+  });
+
+  const {
+    handleHoldSale,
+    handleQuickSwapHeldCart,
+    handleAddCustomer,
+    handleBeforeResumeHeldCart,
+    handleResumeHeldCart,
+  } = usePosHeldAndCustomerActions({
+    cartLogic,
+    heldCarts,
+    setHeldCarts,
+    products,
+    negativeStockPolicy,
+    selectedCustomer,
+    setSelectedCustomerId,
+    setCustomers,
+    setIsHeldCartsOpen,
+    handleSelectCustomer,
+    isOnline,
+  });
+
   const cartLogicRef = useRef<
     | (ReturnType<typeof useCartLogic> & {
         handleUpdateQty: (id: string, qty: number) => boolean | void;
@@ -621,163 +594,6 @@ export default function POSModule({
   useEffect(() => {
     activeCartItemIdRef.current = activeCartItemId;
   }, [activeCartItemId]);
-  const handleReprintLastReceipt = useCallback(async () => {
-    const raw = localStorage.getItem('superpos_last_receipt');
-    if (!raw) {
-      posSounds.playError();
-      notify.warning('لا توجد فاتورة سابقة لإعادة طباعتها');
-      return;
-    }
-    try {
-      const lastReceipt = JSON.parse(raw);
-      lastReceipt.date = new Date(lastReceipt.date);
-      notify.info('جاري إعادة طباعة آخر وصل...');
-      const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-      const res = await printerService.printReceipt(
-        lastReceipt,
-        storeSettings as unknown as PrinterConfig
-      );
-      if (res && !res.success) {
-        notify.error(res.error || 'تعذرت طباعة الفاتورة — تحقق من الطابعة');
-      } else {
-        posSounds.playSuccess();
-        notify.success('تمت إعادة طباعة الوصل بنجاح');
-      }
-    } catch {
-      notify.error('تعذرت قراءة بيانات الفاتورة السابقة');
-    }
-  }, []);
-
-  const handleOpenCashDrawer = useCallback(async () => {
-    try {
-      const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-      const res = await printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
-      if (!res.success) {
-        logger.error('Failed to open cash drawer:', res.error);
-        posSounds.playError();
-        notify.error(
-          res.error
-            ? `تعذر فتح درج النقود: ${res.error}`
-            : 'تعذر فتح درج النقود — تحقق من توصيل الطابعة/الدرج'
-        );
-        return;
-      }
-      posSounds.playSuccess();
-      notify.success('تم فتح درج النقود');
-    } catch (err) {
-      logger.error('Failed to open cash drawer:', err);
-      posSounds.playError();
-      notify.error('تعذر فتح درج النقود — تحقق من توصيل الطابعة/الدرج');
-    }
-  }, []);
-
-  const handleConfirmDebtPayment = useCallback(
-    async (customerId: string | number, amount: number, customIdempotencyKey?: string) => {
-      const customer = customers.find(c => c.id === customerId);
-      if (!customer) throw new Error('الزبون غير موجود');
-      const idempotencyKey = customIdempotencyKey || uuid();
-      const amountCents = Math.round(amount * 100);
-      const updatedCustomer = computeCustomerDebtAfterPayment(customer, amountCents);
-
-      const applyLocalPaymentUpdate = async (documentId?: string, queuedOffline = false) => {
-        await setCustomers((prev: Customer[]) =>
-          prev.map((c: Customer) => (c.id === customerId ? updatedCustomer : c))
-        );
-        await db.customers.put(updatedCustomer);
-
-        posSounds.playSuccess();
-        if (queuedOffline) {
-          notify.info(
-            `تم تسجيل سداد ${amount.toLocaleString('en-US')} دج محلياً للزبون ${customer.name} — ستتم المزامنة عند توفر السيرفر.`
-          );
-        } else {
-          notify.success(
-            `تم بنجاح سداد مبلغ ${amount.toLocaleString('en-US')} دج من دين الزبون ${customer.name}`
-          );
-        }
-        setIsDebtPaymentModalOpen(false);
-
-        const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-        if (
-          storeSettings.autoPrintInvoice !== false &&
-          typeof printerService.printCashVoucher === 'function'
-        ) {
-          const prevDebtCents = Math.round(
-            Number(customer.currentDebtCents ?? (customer.debt ?? customer.currentDebt ?? 0) * 100)
-          );
-          const nextDebtCents = Math.round(
-            Number(
-              updatedCustomer.currentDebtCents ??
-                (updatedCustomer.debt ?? updatedCustomer.currentDebt ?? 0) * 100
-            )
-          );
-          void printerService
-            .printCashVoucher(
-              {
-                voucherType: 'debt_payment',
-                reference: documentId || `PAY-${idempotencyKey.slice(0, 8)}`,
-                amountCents,
-                reason: `تسديد دفعة دين زبون - ${customer.name}`,
-                cashierName,
-                partyName: customer.name,
-                partyPhone: customer.phone,
-                previousDebtCents: prevDebtCents,
-                remainingDebtCents: nextDebtCents,
-              },
-              storeSettings as unknown as PrinterConfig
-            )
-            .catch(() => {});
-        } else if (storeSettings.autoOpenDrawer !== false) {
-          void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
-        }
-        return { documentId };
-      };
-
-      const queueOfflineDebtPayment = async () => {
-        const clientDocId = `tmp_pay_${idempotencyKey}`;
-        await enqueue({
-          endpoint: `/api/customers/${customerId}/payment`,
-          method: 'POST',
-          payload: {
-            amount,
-            amountCents,
-            paymentMethod: 'cash',
-            idempotencyKey,
-            clientDocId,
-          },
-          idempotencyKey,
-          rollback: {
-            type: 'checkout_optimistic',
-            clientDocId,
-            previousCustomer: customer,
-          },
-        });
-        return applyLocalPaymentUpdate(clientDocId, true);
-      };
-
-      if (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        return queueOfflineDebtPayment();
-      }
-
-      try {
-        const payRes = await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
-        const docId =
-          payRes && payRes.document && 'id' in payRes.document
-            ? String((payRes.document as { id: string | number }).id)
-            : undefined;
-        return applyLocalPaymentUpdate(docId, false);
-      } catch (err) {
-        if (isTransientNetworkError(err)) {
-          return queueOfflineDebtPayment();
-        }
-        logger.error('Error confirming debt payment from POS:', err);
-        posSounds.playError();
-        notify.error('فشل تسجيل الدفعة في الخادم. حاول مرة أخرى.');
-        throw err;
-      }
-    },
-    [customers, setCustomers, isOnline, cashierName]
-  );
 
   const handleReprintLastReceiptRef = useRef(handleReprintLastReceipt);
   const handleOpenCashDrawerRef = useRef(handleOpenCashDrawer);
@@ -869,99 +685,6 @@ export default function POSModule({
     }
   }, [isAnyModalOpen, focusCartPanel]);
 
-  const handleQuickSwapHeldCart = useCallback(async () => {
-    if (heldCarts.length === 0) {
-      if (cartLogic.cart.length > 0) {
-        await handleHoldSale();
-      } else {
-        notify.info('لا توجد سلات معلّقة للتبديل');
-      }
-      return;
-    }
-    const targetCart = heldCarts[heldCarts.length - 1];
-    if (!targetCart) return;
-
-    if (!targetCart.isReturnMode) {
-      const stockCheck = evaluateCartStockPolicy(targetCart.cart, products, negativeStockPolicy);
-      if (!stockCheck.ok) {
-        posSounds.playError();
-        notify.warning(stockCheck.message);
-        return;
-      }
-    }
-
-    const isLocalTarget = String(targetCart.id).startsWith('local_');
-    if (!isLocalTarget) {
-      try {
-        await CartsAPI.resume(String(targetCart.id));
-      } catch {
-        // Offline fallback: swap locally
-      }
-    }
-
-    const currentCartSnapshot = [...cartLogic.cart];
-    const currentCustomerSnapshot = selectedCustomer;
-    const currentMethod = cartLogic.paymentMethod;
-    const currentReturnMode = cartLogic.isReturnMode;
-    const currentDiscount = cartLogic.globalDiscount;
-
-    setHeldCarts((prev: HeldCart[]) => {
-      const remaining = prev.filter(c => c.id !== targetCart.id);
-      if (currentCartSnapshot.length > 0) {
-        return [
-          ...remaining,
-          {
-            id: `local_${uuid()}`,
-            timestamp: Date.now(),
-            cart: currentCartSnapshot,
-            customer: currentCustomerSnapshot,
-            paymentMethod: currentMethod,
-            isReturnMode: currentReturnMode,
-            globalDiscount: currentDiscount,
-          },
-        ];
-      }
-      return remaining;
-    });
-
-    if (currentCartSnapshot.length > 0) {
-      CartsAPI.suspend(
-        currentCartSnapshot,
-        currentCustomerSnapshot?.id as number | undefined,
-        undefined,
-        {
-          isReturnMode: currentReturnMode,
-          paymentMethod: currentMethod,
-          globalDiscount: currentDiscount,
-        }
-      ).catch(() => {});
-    }
-
-    cartLogic.restoreCart(
-      targetCart.cart,
-      targetCart.paymentMethod,
-      Boolean(targetCart.isReturnMode)
-    );
-    if (typeof targetCart.globalDiscount === 'number') {
-      cartLogic.setGlobalDiscount(targetCart.globalDiscount);
-    }
-    setSelectedCustomerId(targetCart.customer ? targetCart.customer.id : null);
-    posSounds.playSuccess();
-    notify.success(
-      currentCartSnapshot.length > 0
-        ? 'تم التبديل الفوري مع السلة المعلقة وحفظ السلة الحالية'
-        : 'تم استئناف آخر سلة معلقة بنجاح'
-    );
-  }, [
-    heldCarts,
-    cartLogic,
-    handleHoldSale,
-    products,
-    negativeStockPolicy,
-    selectedCustomer,
-    setHeldCarts,
-  ]);
-
   const handleQuickSwapHeldCartRef = useRef(handleQuickSwapHeldCart);
   useEffect(() => {
     handleQuickSwapHeldCartRef.current = handleQuickSwapHeldCart;
@@ -1009,396 +732,6 @@ export default function POSModule({
   const handleOpenCustomerSelect = useCallback(() => {
     setIsCustomerModalOpen(true);
   }, []);
-
-  const handleSelectCustomer = useCallback((customer: Customer) => {
-    setSelectedCustomerId(customer.id);
-    // إبقاء وضع الدفع الافتراضي (نقدي) حتى يختار الكاشير الآجل أو الدفع المفصل صراحةً
-    setIsCustomerModalOpen(false);
-  }, []);
-
-  const handleCashFlowConfirm = useCallback(
-    async (
-      amount: number,
-      reason: string,
-      type: 'in' | 'out',
-      supplierId?: string | number,
-      supplierName?: string
-    ) => {
-      if (isTrainingMode) {
-        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
-        setIsCashflowOpen(false);
-        return;
-      }
-
-      const date = new Date().toISOString();
-      const amountCents = Math.round(amount * 100);
-
-      // سداد دفعة مورد من نقدية الدرج (Décaissement Fournisseur)
-      if (type === 'out' && supplierId) {
-        const paymentDocId = `PAY-${uuid().substring(0, 8)}`;
-        const idempotencyKey = uuid();
-
-        const entries: LedgerEntry[] = [
-          {
-            id: `LED-${uuid()}-1`,
-            date,
-            account: 'cash',
-            debit: 0,
-            credit: amount,
-            debitCents: 0,
-            creditCents: amountCents,
-            description: reason || `تسديد دفعة للمورد - ${supplierName || supplierId}`,
-            documentRef: paymentDocId,
-          },
-          {
-            id: `LED-${uuid()}-2`,
-            date,
-            account: 'AccountsPayable',
-            debit: amount,
-            credit: 0,
-            debitCents: amountCents,
-            creditCents: 0,
-            description: reason || `تسديد دفعة للمورد - ${supplierName || supplierId}`,
-            documentRef: paymentDocId,
-          },
-        ];
-
-        const newDoc: ErpDocument = {
-          id: paymentDocId,
-          type: 'payment',
-          date,
-          amount,
-          amountCents,
-          status: 'مكتمل',
-          details: reason || `تسديد دفعة مورد - ${supplierName || supplierId}`,
-          metadata: {
-            supplierId: String(supplierId),
-            ...(currentShift?.id ? { shiftId: currentShift.id } : {}),
-          },
-        };
-
-        const supplierPayload = {
-          amount,
-          amountCents,
-          reference: `POS-${paymentDocId}`,
-          notes: reason,
-          paymentMethod: 'cash',
-          idempotencyKey,
-        };
-
-        try {
-          const runtimeSuppliersApi = (
-            ApiClient as {
-              SuppliersAPI?: {
-                pay?: (
-                  id: string | number,
-                  body: Record<string, unknown>
-                ) => Promise<{ success?: boolean; docId?: string; supplier?: unknown }>;
-              };
-            }
-          ).SuppliersAPI;
-          const canCallDirectSupplierPay =
-            isOnline !== false &&
-            (typeof navigator === 'undefined' || navigator.onLine !== false) &&
-            typeof runtimeSuppliersApi?.pay === 'function';
-
-          let finalDocId = paymentDocId;
-          if (canCallDirectSupplierPay && runtimeSuppliersApi?.pay) {
-            try {
-              const payRes = await runtimeSuppliersApi.pay(supplierId, supplierPayload);
-              if (payRes?.docId) finalDocId = String(payRes.docId);
-            } catch (payErr) {
-              if (isTransientNetworkError(payErr)) {
-                await enqueue({
-                  endpoint: `/api/suppliers/${supplierId}/payment`,
-                  method: 'POST',
-                  payload: supplierPayload,
-                  idempotencyKey,
-                });
-              } else {
-                const rawErr = payErr as
-                  { payload?: Record<string, unknown> } | Record<string, unknown>;
-                const apiErr = (
-                  rawErr && typeof rawErr === 'object' && 'payload' in rawErr && rawErr.payload
-                    ? rawErr.payload
-                    : rawErr
-                ) as Record<string, unknown>;
-                const errMsg =
-                  typeof apiErr?.error === 'string' && apiErr.error.trim()
-                    ? apiErr.error
-                    : 'حدث خطأ أثناء صرف دفعة المورد!';
-                posSounds.playError();
-                notify.error(errMsg);
-                throw new Error(errMsg);
-              }
-            }
-          } else {
-            await enqueue({
-              endpoint: `/api/suppliers/${supplierId}/payment`,
-              method: 'POST',
-              payload: supplierPayload,
-              idempotencyKey,
-            });
-          }
-
-          await setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
-          await setDocuments((prev: ErpDocument[]) => [{ ...newDoc, id: finalDocId }, ...prev]);
-
-          const setSuppliers = useStore.getState().setSuppliers;
-          if (typeof setSuppliers === 'function') {
-            await setSuppliers((prev: Supplier[]) =>
-              prev.map(s =>
-                String(s.id) === String(supplierId)
-                  ? {
-                      ...s,
-                      debt: Math.max(0, (s.debt ?? s.outstandingBalance ?? 0) - amount),
-                      outstandingBalance: Math.max(
-                        0,
-                        (s.outstandingBalance ?? s.debt ?? 0) - amount
-                      ),
-                    }
-                  : s
-              )
-            );
-          }
-
-          const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-          if (
-            storeSettings.autoPrintInvoice !== false &&
-            typeof printerService.printCashVoucher === 'function'
-          ) {
-            void printerService
-              .printCashVoucher(
-                {
-                  voucherType: 'voucher_out',
-                  reference: finalDocId,
-                  amountCents,
-                  reason: reason || `تسديد دفعة مورد - ${supplierName || supplierId}`,
-                  cashierName,
-                  partyName: supplierName,
-                },
-                storeSettings as unknown as PrinterConfig
-              )
-              .catch(() => {});
-          }
-
-          posSounds.playSuccess();
-          notify.success(
-            `تم صرف دفعة للمورد "${supplierName || ''}" بمبلغ ${amount.toLocaleString('ar-DZ')} دج بنجاح!`
-          );
-        } catch (err) {
-          logger.error('❌ Error recording supplier payout from cash drawer:', err);
-          posSounds.playError();
-          if (err instanceof Error && err.message) {
-            throw err;
-          }
-          notify.error('حدث خطأ أثناء صرف دفعة المورد!');
-          throw new Error('حدث خطأ أثناء صرف دفعة المورد!');
-        }
-        return;
-      }
-
-      const docId = `CF-tmp_${uuid().substring(0, 6)}`;
-
-      const entries: LedgerEntry[] = [
-        {
-          id: `LED-tmp_${uuid()}-1`,
-          date,
-          account: 'cash',
-          debit: type === 'in' ? amount : 0,
-          credit: type === 'out' ? amount : 0,
-          debitCents: type === 'in' ? amountCents : 0,
-          creditCents: type === 'out' ? amountCents : 0,
-          description: reason,
-          documentRef: docId,
-        },
-        {
-          id: `LED-tmp_${uuid()}-2`,
-          date,
-          account: type === 'in' ? 'equity' : 'expense',
-          debit: type === 'out' ? amount : 0,
-          credit: type === 'in' ? amount : 0,
-          debitCents: type === 'out' ? amountCents : 0,
-          creditCents: type === 'in' ? amountCents : 0,
-          description: reason,
-          documentRef: docId,
-        },
-      ];
-
-      const newDoc: ErpDocument = {
-        id: docId,
-        type: 'cashflow',
-        date,
-        amount,
-        amountCents,
-        status: 'مكتمل',
-        details: `${type === 'in' ? 'إيداع نقدي' : 'سحب مصروف'}: ${reason}`,
-        metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
-      };
-
-      try {
-        const idempotencyKey = uuid();
-        const cashflowPayload = {
-          cart: [],
-          total: amount,
-          totalCents: amountCents,
-          paymentMethod: 'cash',
-          newDoc,
-          entries,
-          idempotencyKey,
-          metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
-        };
-
-        const runtimePosApi = (
-          ApiClient as {
-            PosAPI?: {
-              checkout?: (body: Record<string, unknown>) => Promise<unknown>;
-            };
-          }
-        ).PosAPI;
-        const canCallDirectCashflow =
-          isOnline !== false &&
-          (typeof navigator === 'undefined' || navigator.onLine !== false) &&
-          typeof runtimePosApi?.checkout === 'function';
-
-        if (canCallDirectCashflow && runtimePosApi?.checkout) {
-          try {
-            await runtimePosApi.checkout(cashflowPayload);
-          } catch (cfErr) {
-            if (isTransientNetworkError(cfErr)) {
-              await enqueue({
-                endpoint: '/api/checkout',
-                method: 'POST',
-                payload: cashflowPayload,
-                idempotencyKey,
-              });
-            } else {
-              const rawErr = cfErr as
-                { payload?: Record<string, unknown> } | Record<string, unknown>;
-              const apiErr = (
-                rawErr && typeof rawErr === 'object' && 'payload' in rawErr && rawErr.payload
-                  ? rawErr.payload
-                  : rawErr
-              ) as Record<string, unknown>;
-              const errMsg =
-                typeof apiErr?.error === 'string' && apiErr.error.trim()
-                  ? apiErr.error
-                  : 'تعذر تسجيل حركة الصندوق. تحقق من رصيد درج الوردية.';
-              posSounds.playError();
-              notify.error(errMsg);
-              throw new Error(errMsg);
-            }
-          }
-        } else {
-          await enqueue({
-            endpoint: '/api/checkout', // cashflow is processed by checkout backend
-            method: 'POST',
-            payload: cashflowPayload,
-            idempotencyKey,
-          });
-        }
-
-        await setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
-        await setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
-
-        const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-        if (
-          storeSettings.autoPrintInvoice !== false &&
-          typeof printerService.printCashVoucher === 'function'
-        ) {
-          void printerService
-            .printCashVoucher(
-              {
-                voucherType: type === 'in' ? 'voucher_in' : 'voucher_out',
-                reference: docId,
-                amountCents,
-                reason,
-                cashierName,
-              },
-              storeSettings as unknown as PrinterConfig
-            )
-            .catch(() => {});
-        }
-
-        posSounds.playSuccess();
-        notify.success('تم تسجيل حركة الصندوق بنجاح!');
-      } catch (err) {
-        logger.error('❌ Error recording cashflow:', err);
-        posSounds.playError();
-        if (err instanceof Error && err.message) {
-          throw err;
-        }
-        notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
-        throw new Error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
-      }
-    },
-    [setLedger, setDocuments, isTrainingMode, currentShift, isOnline, cashierName]
-  );
-
-  const handleAddCustomer = useCallback(
-    async (newCust: Omit<Customer, 'id'>): Promise<boolean> => {
-      const queueOfflineCustomerCreate = async () => {
-        const idempotencyKey = uuid();
-        const tmpId = `tmp_${uuid()}`;
-        const optimisticCustomer: Customer = {
-          ...newCust,
-          id: tmpId,
-          debt: newCust.debt ?? 0,
-          currentDebt: newCust.currentDebt ?? newCust.debt ?? 0,
-          currentDebtCents:
-            newCust.currentDebtCents ??
-            Math.round((newCust.currentDebt ?? newCust.debt ?? 0) * 100),
-        };
-        await enqueue({
-          endpoint: '/api/customers',
-          method: 'POST',
-          payload: { ...newCust, id: tmpId, idempotencyKey },
-          idempotencyKey,
-          rollback: {
-            type: 'customer_create_optimistic',
-            clientCustomerId: tmpId,
-          },
-        });
-        await setCustomers((prev: Customer[]) => {
-          if (prev.some(c => c.id === optimisticCustomer.id)) return prev;
-          return [...prev, optimisticCustomer];
-        });
-        await db.customers.put(optimisticCustomer);
-        handleSelectCustomer(optimisticCustomer);
-        notify.info('تم تسجيل الزبون محلياً — ستتم المزامنة عند توفر السيرفر.');
-        return true;
-      };
-
-      if (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        return queueOfflineCustomerCreate();
-      }
-
-      try {
-        const result = await CustomersAPI.create(newCust);
-        if (result.success && isCustomer(result.customer)) {
-          const createdCustomer = result.customer;
-          await setCustomers((prev: Customer[]) => {
-            if (prev.some(c => c.id === createdCustomer.id)) return prev;
-            return [...prev, createdCustomer];
-          });
-          await db.customers.put(createdCustomer);
-          handleSelectCustomer(createdCustomer);
-          return true;
-        } else {
-          throw new Error('فشل تسجيل الزبون في السيرفر');
-        }
-      } catch (err) {
-        if (isTransientNetworkError(err)) {
-          return queueOfflineCustomerCreate();
-        }
-        logger.error('❌ Error adding customer:', err);
-        posSounds.playError();
-        notify.error('حدث خطأ أثناء حفظ الزبون في قاعدة البيانات بالسيرفر!');
-        return false;
-      }
-    },
-    [setCustomers, handleSelectCustomer, isOnline]
-  );
 
   const { setPaymentMethod: setCartPaymentMethod, setIsReturnMode: setCartIsReturnMode } =
     cartLogic;
@@ -1852,120 +1185,11 @@ export default function POSModule({
 
       {/* ── KEYBOARD SHORTCUTS HINT STRIP (قابل للطي - 24px) ── */}
       {isShortcutsBarVisible && (
-        <div
-          data-testid="pos-shortcuts-bar"
-          className="w-full h-6 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-3 px-2.5 text-[10px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20"
-        >
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-emerald-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                Enter
-              </kbd>
-              <span>إتمام البيع</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-violet-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F4
-              </kbd>
-              <span>دفع مفصّل</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-cyan-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                /
-              </kbd>
-              <span>بحث سريع</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-sky-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F1/F2
-              </kbd>
-              <span>الكمية (+/-)</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-rose-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F3
-              </kbd>
-              <span>وضع الإرجاع</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-indigo-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F5
-              </kbd>
-              <span>تحديد زبون</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-purple-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F6
-              </kbd>
-              <span>خصم السلة</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-teal-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F7
-              </kbd>
-              <span>حركة الصندوق</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-amber-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F8
-              </kbd>
-              <span>تعليق السلة</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-neutral-300 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F9
-              </kbd>
-              <span>السلات المعلقة</span>
-              {heldCarts.length > 0 && (
-                <span
-                  data-testid="bottom-held-carts-badge"
-                  className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[9px] font-black text-slate-950"
-                >
-                  {heldCarts.length}
-                </span>
-              )}
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-yellow-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                F10
-              </kbd>
-              <span>{currentShift ? 'إغلاق الوردية' : 'فتح وردية'}</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-red-400 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                Del
-              </kbd>
-              <span>حذف سلعة</span>
-            </span>
-            <span className="text-slate-700">|</span>
-            <span className="flex items-center gap-1">
-              <kbd className="bg-slate-800 text-slate-300 px-1 py-0.2 rounded border border-slate-700 font-mono text-[9px]">
-                Esc
-              </kbd>
-              <span>إفراغ السلة</span>
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleToggleShortcutsBar}
-            title="إخفاء شريط الاختصارات لتوفير مساحة إضافية"
-            aria-label="إغلاق شريط الاختصارات"
-            className="text-slate-400 hover:text-white p-0.5 rounded transition-colors shrink-0"
-          >
-            <X size={12} />
-          </button>
-        </div>
+        <PosShortcutsBar
+          heldCartsCount={heldCarts.length}
+          hasCurrentShift={Boolean(currentShift)}
+          onClose={handleToggleShortcutsBar}
+        />
       )}
       {/* Modal - Checkout */}
       <CheckoutModal
@@ -2034,120 +1258,8 @@ export default function POSModule({
         isOpen={isHeldCartsOpen}
         onClose={() => setIsHeldCartsOpen(false)}
         activeCartItemsCount={cartLogic.cart.length}
-        onBeforeResume={(resumedCart, mode = 'replace') => {
-          if (mode === 'merge' && cartLogic.cart.length > 0) {
-            if (cartLogic.isReturnMode) return true;
-            const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, false);
-            const stockCheck = evaluateCartStockPolicy(merged, products, negativeStockPolicy);
-            if (!stockCheck.ok) {
-              posSounds.playError();
-              notify.warning(stockCheck.message);
-              return false;
-            }
-            return true;
-          }
-          if (resumedCart.isReturnMode) return true;
-          const stockCheck = evaluateCartStockPolicy(
-            resumedCart.cart,
-            products,
-            negativeStockPolicy
-          );
-          if (!stockCheck.ok) {
-            posSounds.playError();
-            notify.warning(stockCheck.message);
-            return false;
-          }
-          return true;
-        }}
-        onResume={(resumedCart, mode = 'replace') => {
-          if (mode === 'merge' && cartLogic.cart.length > 0) {
-            const targetReturnMode = cartLogic.isReturnMode;
-            const merged = buildMergedHeldCart(cartLogic.cart, resumedCart.cart, targetReturnMode);
-            if (!targetReturnMode) {
-              const stockCheck = evaluateCartStockPolicy(merged, products, negativeStockPolicy);
-              if (!stockCheck.ok) {
-                posSounds.playError();
-                notify.warning(stockCheck.message);
-                return false;
-              }
-            }
-            cartLogic.restoreCart(
-              merged,
-              resumedCart.paymentMethod || cartLogic.paymentMethod,
-              targetReturnMode
-            );
-            if (typeof resumedCart.globalDiscount === 'number' && resumedCart.globalDiscount > 0) {
-              cartLogic.setGlobalDiscount(
-                (cartLogic.globalDiscount || 0) + resumedCart.globalDiscount
-              );
-            }
-          } else {
-            if (!resumedCart.isReturnMode) {
-              const stockCheck = evaluateCartStockPolicy(
-                resumedCart.cart,
-                products,
-                negativeStockPolicy
-              );
-              if (!stockCheck.ok) {
-                posSounds.playError();
-                notify.warning(stockCheck.message);
-                return false;
-              }
-            }
-            if (mode === 'hold_and_replace' && cartLogic.cart.length > 0) {
-              // Auto-suspend the current active cart to prevent item loss
-              const currentCartSnapshot = [...cartLogic.cart];
-              const currentCustomerSnapshot = selectedCustomer;
-              const currentMethod = cartLogic.paymentMethod;
-              const currentReturnMode = cartLogic.isReturnMode;
-              const currentDiscount = cartLogic.globalDiscount;
-              const localId = `local_${uuid()}`;
-
-              setHeldCarts((prev: HeldCart[]) => [
-                ...prev,
-                {
-                  id: localId,
-                  timestamp: Date.now(),
-                  cart: currentCartSnapshot,
-                  customer: currentCustomerSnapshot,
-                  paymentMethod: currentMethod,
-                  isReturnMode: currentReturnMode,
-                  globalDiscount: currentDiscount,
-                },
-              ]);
-
-              // Background sync with server if available
-              CartsAPI.suspend(
-                currentCartSnapshot,
-                currentCustomerSnapshot?.id as number | undefined,
-                undefined,
-                {
-                  isReturnMode: currentReturnMode,
-                  paymentMethod: currentMethod,
-                  globalDiscount: currentDiscount,
-                }
-              ).catch(() => {});
-              notify.info('تم حفظ السلة الحالية في السلات المعلقة');
-            }
-            cartLogic.restoreCart(
-              resumedCart.cart,
-              resumedCart.paymentMethod,
-              Boolean(resumedCart.isReturnMode)
-            );
-            if (typeof resumedCart.globalDiscount === 'number') {
-              cartLogic.setGlobalDiscount(resumedCart.globalDiscount);
-            }
-          }
-
-          if (resumedCart.customer) {
-            setSelectedCustomerId(resumedCart.customer.id);
-          } else if (mode !== 'merge') {
-            setSelectedCustomerId(null);
-          }
-
-          posSounds.playSuccess();
-          notify.success('تم استئناف السلة بنجاح!');
-        }}
+        onBeforeResume={handleBeforeResumeHeldCart}
+        onResume={handleResumeHeldCart}
       />
       <CashFlowModal
         isOpen={isCashflowOpen}

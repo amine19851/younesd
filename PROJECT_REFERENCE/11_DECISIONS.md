@@ -1633,3 +1633,28 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Eliminates SQLite database bloat from product imagery, accelerates catalog image completion from barcode registries and mobile walk-aisle photography, prevents OCR volume/unit mis-matching on Algerian supermarket invoices, and delivers instant audible feedback on both Windows Electron cash registers and Android warehouse handsets.
+
+---
+
+## ADR-CODEBASE-CLEANUP-AND-MODULARIZATION-01 — Full-Stack Dead-Code Removal, Dependency Hygiene & Monolith Modularization (`CLN-W1`..`CLN-W3`, PRs `#479`–`#481`)
+
+- **Date:** `2026-12-28`
+- **Status:** `Accepted (CLN-W1 PR #479 @ b03fe18 & CLN-W2 PR #480 @ 996d3e6 merged 4/4 CI Green; CLN-W3 PR #481 in execution)`
+- **Scope:**
+  - `CLN-W1 (PR #479 @ b03fe18)`: Removed `3.58 MB` of tracked obsolete exports and dead artifacts (`Retool_Vectors/`, `docs/CODEBASE_EXPORT/`, `capacitor.config.ts`, `schema_dump.sql`, `audit-stats.json`) plus 12 production-dead modules and orphaned tests, and cleaned `.prettierignore`.
+  - `CLN-W2 (PR #480 @ 996d3e6)`: Removed dead `src/core/auth/password.ts`, `password.test.ts`, and `tailwind.config.js`; uninstalled unused root dependencies (`@google/genai`, `dotenv`, `bcryptjs`) and mobile native dependencies (`expo-device`, `expo-image`, `expo-web-browser`); set `expo.updates.enabled: false` in `mobile/app.json`; enabled the `mobile` workspace and `"duplicates": "error"` in `knip.json`; removed duplicate default exports across 10 UI components and dead mobile DB/theme exports; and added `src/api/__tests__/apiDomainWrappers.test.ts` to maintain the coverage ratchet.
+  - `CLN-W3 (PR #481)`: Zero-behavior-change modularization of the 5 largest full-stack monoliths while preserving all route counts (`29` files in `server/routes/`), static test contracts (`syncService.ts` push lock, `posReturnsRoutes.js` cents helpers), and legacy compatibility routes (`server/routes/mobileRoutes.js`, `server/routes/authRoutes.js`):
+    - Mobile: split `mobile/src/services/syncService.ts` (`1,717` -> `664` lines) into `syncPairingService.ts` and `syncOperationsService.ts` with backward-compatible re-exports.
+    - Desktop POS: split `src/modules/Sales/POS/index.tsx` (`2,240` -> `1,352` lines) into `usePosDrawerAndPayments.ts`, `usePosHeldAndCustomerActions.ts`, and `PosShortcutsBar.tsx`.
+    - Desktop Mobile Audit: split `src/modules/Inventory/components/MobileAuditReview.tsx` (`2,053` -> `1,172` lines) into `MobilePairingPanel.tsx`, `MobilePendingCountsTab.tsx`, and `useMobilePairingManager.ts`.
+    - Server Mobile Sync: split `server/routes/mobileSyncRoutes.js` (`1,985` -> `1,149` lines) by extracting count review, submissions, live scan, and mobile photo handlers into `server/services/mobileSyncRouteService.js`.
+    - Server POS Returns: split `server/routes/posReturnsRoutes.js` (`3,178` -> `1,682` lines) by extracting return policy math into `server/services/posReturnsPolicyService.js` and quick return execution into `server/services/posQuickReturnService.js`.
+
+### Decision
+
+1. Keep legacy mounted compatibility routes (`server/routes/mobileRoutes.js` and `server/routes/authRoutes.js`) untouched per owner Option A.
+2. Enforce dead-file, unused-dependency, and duplicate-export hygiene across desktop, server, and mobile workspaces continuously via `knip.json` in CI.
+
+### Consequences
+
+- Smaller repository footprint, fewer native Android/root dependencies, faster comprehension and safer future edits across POS, Inventory Audit, Mobile Sync, and Returns without breaking any financial, inventory, or test contract.
