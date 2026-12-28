@@ -8,35 +8,14 @@ release/
 coverage/
 .vite/
 
-# تقارير ومخرجات مولّدة تلقائيًا (تشمل الملفين التالفين بترميز BOM)
+# تقارير ومخرجات مولّدة تلقائيًا
 audit-report/
-audit-stats.json
 lint-results.json
 lint-clean.json
 
-# تصديرات الكود المولّدة
-docs/CODEBASE_EXPORT/
-
-# سكربتات صيانة/هجرة لمرة واحدة
-audit.cjs
-batchA.cjs
-batchB.cjs
-batchC.cjs
-export_codebase.cjs
-parse_lint.cjs
-fix_ts.cjs
-fix_remaining_lint.cjs
-fixAiRoutes.cjs
-fixImports.cjs
-fixRoutes.cjs
-refactor_suppliers.cjs
-refactor_suppliers2.cjs
-replace_any.cjs
-
-# ملفات القفل
+# ملفات القفل والمناطق المستثناة
 package-lock.json
 server/package-lock.json
 server/__tests__/*.db*
-Retool_Vectors/
 mobile/**
 .agents/
