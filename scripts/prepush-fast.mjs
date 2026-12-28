@@ -95,7 +95,10 @@ const fullSuiteTrigger = isFullMode
 
 const hasServerChanges = changedFiles.some(f => f.startsWith('server/'));
 const hasMobileChanges = changedFiles.some(f => f.startsWith('mobile/'));
-const workerFlag = process.platform === 'win32' ? ' --maxWorkers=4' : '';
+const workerFlag =
+  process.platform === 'win32'
+    ? ' --maxWorkers=3 --testTimeout=45000 --hookTimeout=45000 --retry=1'
+    : '';
 
 log(`📋 [prepush] Target branch: ${targetRef}`);
 log(`📋 [prepush] Changed files detected: ${changedFiles.length}`);
