@@ -269,5 +269,3 @@ export const CommandPalette: React.FC = () => {
     </div>
   );
 };
-
-export default CommandPalette;

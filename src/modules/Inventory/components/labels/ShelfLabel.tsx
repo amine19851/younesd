@@ -215,5 +215,3 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
     </div>
   );
 };
-
-export default ShelfLabel;

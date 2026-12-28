@@ -7,6 +7,9 @@
     "icon": "./assets/images/icon.png",
     "scheme": "younespos",
     "userInterfaceStyle": "automatic",
+    "updates": {
+      "enabled": false
+    },
     "ios": {
       "bundleIdentifier": "com.younespos.mobile",
       "icon": "./assets/images/icon.png",

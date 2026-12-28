@@ -1438,5 +1438,3 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(
 );
 
 CartPanel.displayName = 'CartPanel';
-
-export default CartPanel;

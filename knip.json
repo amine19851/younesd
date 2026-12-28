@@ -16,16 +16,14 @@
     "server": {
       "entry": ["seed.js", "scripts/*.js"],
       "project": ["**/*.js"]
+    },
+    "mobile": {
+      "entry": ["src/app/**/*.{ts,tsx}", "src/components/**/*.web.tsx", "plugins/*.js"],
+      "project": ["src/**/*.{ts,tsx}", "plugins/*.js"],
+      "ignoreDependencies": ["@expo/config-plugins", "expo-file-system"]
     }
   },
-  "ignoreDependencies": [
-    "lint-staged",
-    "@google/genai",
-    "dotenv",
-    "supertest",
-    "@electron/asar",
-    "asar"
-  ],
+  "ignoreDependencies": ["lint-staged", "supertest", "tailwindcss", "@electron/asar", "asar"],
   "rules": {
     "files": "error",
     "dependencies": "error",
@@ -35,6 +33,6 @@
     "exports": "off",
     "types": "off",
     "enumMembers": "off",
-    "duplicates": "off"
+    "duplicates": "error"
   }
 }

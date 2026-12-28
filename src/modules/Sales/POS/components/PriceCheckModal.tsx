@@ -343,5 +343,3 @@ export const PriceCheckModal: React.FC<PriceCheckModalProps> = ({
     </div>
   );
 };
-
-export default PriceCheckModal;

@@ -563,15 +563,6 @@ export async function finalizeCatalogFullSyncSqlite(params: {
   return true;
 }
 
-export async function rebuildCatalogFtsSqlite(): Promise<boolean> {
-  const driver = await ensureMobileDatabaseReady();
-  if (!driver) return false;
-  await driver.withExclusiveTransactionAsync(async tx => {
-    await rebuildFtsInsideTx(tx);
-  });
-  return true;
-}
-
 export async function getCatalogSyncCheckpointSqlite(): Promise<CatalogSyncCheckpoint | null> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return null;
@@ -885,22 +876,6 @@ export async function loadCatalogProductsSliceSqlite(
   const rows = await driver.getAllAsync<{ raw_json: string }>(
     'SELECT raw_json FROM catalog_products ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?',
     [safeLimit, safeOffset]
-  );
-  return rows
-    .map(r => parseRawProduct(r.raw_json))
-    .filter((p): p is MobileCatalogProductLike => p !== null);
-}
-
-export async function loadAllCatalogProductsSqlite(
-  maxRows?: number
-): Promise<MobileCatalogProductLike[] | null> {
-  if (typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0) {
-    return loadCatalogProductsSliceSqlite(maxRows, 0);
-  }
-  const driver = await ensureMobileDatabaseReady();
-  if (!driver) return null;
-  const rows = await driver.getAllAsync<{ raw_json: string }>(
-    'SELECT raw_json FROM catalog_products'
   );
   return rows
     .map(r => parseRawProduct(r.raw_json))
