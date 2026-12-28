@@ -92,13 +92,33 @@ function openingDebtLockDateGuard(req, res, next) {
 // ==========================================
 router.post(
   '/customers',
-  requireRole('admin', 'manager'),
+  requireRole('admin', 'manager', 'cashier'),
   validateCustomer,
   openingDebtLockDateGuard,
   (req, res) => {
     const idempotencyKey = extractIdempotencyKey(req);
     try {
       const c = req.body;
+      const actorRole =
+        typeof req.user?.role === 'string'
+          ? req.user.role.trim().toLowerCase()
+          : String(req.user?.role?.name || '')
+              .trim()
+              .toLowerCase();
+      if (actorRole === 'cashier') {
+        const hasOpeningBalance =
+          Number(c.debt || 0) !== 0 ||
+          Number(c.currentDebtCents || 0) !== 0 ||
+          Number(c.creditBalance || 0) !== 0 ||
+          Number(c.creditBalanceCents || 0) !== 0;
+        if (hasOpeningBalance) {
+          return res.status(403).json({
+            success: false,
+            code: 'OPENING_BALANCE_FORBIDDEN_FOR_CASHIER',
+            error: 'لا يملك الكاشير صلاحية إدخال رصيد دين أو رصيد افتتاحي عند إنشاء زبون جديد',
+          });
+        }
+      }
       const rejected = rejectNonWholeDinars(res, {
         creditLimit: c.creditLimit,
         debt: c.debt,

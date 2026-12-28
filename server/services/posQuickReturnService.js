@@ -290,7 +290,12 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
           ...packTierPricesCents
         );
         let lineSellCents = catalogSellCents;
-        if (item.packBarcode && Array.isArray(prodMeta.packTiers)) {
+        let matchedPackPriceApplied = false;
+        if (
+          item.packBarcode &&
+          Array.isArray(prodMeta.packTiers) &&
+          prodMeta.packTiers.length > 0
+        ) {
           const matchedPack = prodMeta.packTiers.find(t => t && t.barcode === item.packBarcode);
           if (matchedPack) {
             const packCents =
@@ -299,7 +304,17 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
                 : typeof matchedPack.unitPrice === 'number' && matchedPack.unitPrice > 0
                   ? toCents(matchedPack.unitPrice)
                   : 0;
-            if (packCents > 0) lineSellCents = packCents;
+            if (packCents > 0) {
+              lineSellCents = packCents;
+              matchedPackPriceApplied = true;
+            }
+          }
+        }
+        if (!matchedPackPriceApplied) {
+          if (item.isWholesale && Number(prod.wholesalePriceCents || 0) > 0) {
+            lineSellCents = Number(prod.wholesalePriceCents);
+          } else if (item.isSemiWholesale && Number(prod.semiWholesalePriceCents || 0) > 0) {
+            lineSellCents = Number(prod.semiWholesalePriceCents);
           }
         }
         if (item.priceCents !== undefined || item.price !== undefined) {
@@ -482,12 +497,27 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
               : 'cash';
 
       let forcedCreditOverride = false;
-      const effectiveCustomerId = customerId ?? linkedOrigCustomerId ?? null;
+      const hasExplicitCustomerId =
+        customerId !== null && customerId !== undefined && String(customerId).trim() !== '';
+      let effectiveCustomerId = hasExplicitCustomerId ? customerId : (linkedOrigCustomerId ?? null);
       let customerRow = null;
       let customerCurDebtCents = 0;
-      if (effectiveCustomerId) {
+      if (
+        effectiveCustomerId !== null &&
+        effectiveCustomerId !== undefined &&
+        String(effectiveCustomerId).trim() !== ''
+      ) {
         customerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(effectiveCustomerId);
-        if (customerRow) {
+        if (!customerRow) {
+          if (hasExplicitCustomerId) {
+            throw new AppError(
+              'الزبون المحدد غير موجود في قاعدة البيانات',
+              404,
+              'CUSTOMER_NOT_FOUND'
+            );
+          }
+          effectiveCustomerId = null;
+        } else {
           customerCurDebtCents = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
         }
       }
@@ -658,6 +688,29 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
         }
       }
 
+      const shiftLookupId = verifiedActorId ?? candidateActorId;
+      const shiftRepo = new ShiftsRepository(db);
+      const shift = shiftLookupId ? shiftRepo.findOpenShiftForCashier(shiftLookupId) : undefined;
+
+      if (refundMethod === 'cash' && refundAmountCents > 0 && shift) {
+        const recon = shiftRepo.getShiftReconciliation(shift.id);
+        const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+        if (refundAmountCents > availableCashCents) {
+          throw new AppError(
+            `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي للرد النقدي (${fromCents(refundAmountCents)} دج) — سجّل تغذية صندوق (F7) أولاً أو اختر الإرجاع لرصيد الزبون/البنك`,
+            409,
+            'INSUFFICIENT_CASH_FLOAT',
+            undefined,
+            {
+              availableCashCents,
+              requestedCents: refundAmountCents,
+              availableCash: fromCents(availableCashCents),
+              requested: fromCents(refundAmountCents),
+            }
+          );
+        }
+      }
+
       const returnDetails = [];
       parsedLines.forEach((line, idx) => {
         const { prod, qty, lineBuyCents } = line;
@@ -667,6 +720,10 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
 
         const meta = safeJsonParse(prod.metadata, {});
         const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+        const isVirtualMiscNoStock =
+          String(prod.barcode || '').trim() === '999999999' &&
+          Number(prod.shopStock || 0) <= 0 &&
+          lineBuyCents === 0;
 
         if (isComposite) {
           updateDailySalesReturn.run(qty, prod.id, todayStr);
@@ -691,6 +748,8 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
             const updatedSub = getProduct.get(subProd.id);
             if (updatedSub) updatedProducts.push(updatedSub);
           });
+        } else if (isVirtualMiscNoStock) {
+          updateDailySalesReturn.run(qty, prod.id, todayStr);
         } else {
           updateStock.run(qty, prod.id);
           restoreBatchFEFO(db, prod.id, qty, [], { location: 'shop' });
@@ -811,11 +870,6 @@ async function executeQuickReturn({ db, io, broadcastLiveTicker, req, res }) {
           docId
         );
       }
-
-      const shiftLookupId = verifiedActorId ?? candidateActorId;
-      const shift = shiftLookupId
-        ? new ShiftsRepository(db).findOpenShiftForCashier(shiftLookupId)
-        : undefined;
 
       const docDetails = {
         source: 'POS Quick Return',

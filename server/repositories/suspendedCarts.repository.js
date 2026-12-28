@@ -11,6 +11,8 @@ class SuspendedCartsRepository {
     if (extras.paymentMethod !== undefined) detailsPayload.paymentMethod = extras.paymentMethod;
     if (extras.isReturnMode !== undefined)
       detailsPayload.isReturnMode = Boolean(extras.isReturnMode);
+    if (extras.linkedOriginalDocId !== undefined && extras.linkedOriginalDocId !== null)
+      detailsPayload.linkedOriginalDocId = String(extras.linkedOriginalDocId);
     this.db
       .prepare(
         `

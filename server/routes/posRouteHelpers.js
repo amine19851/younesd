@@ -53,7 +53,7 @@ async function enforceVoidPinPolicy(dbInstance, reqBody) {
     }
     return {
       ok: false,
-      status: 401,
+      status: 403,
       code: 'INVALID_SUPERVISOR_PIN',
       error: 'رمز المشرف غير صحيح',
     };

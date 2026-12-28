@@ -526,9 +526,20 @@ function createSale(payload, ctx) {
       const todayStr = getTodayAlgiers();
 
       let customerCategory = null;
-      if (customerId) {
-        const custRow = db.prepare('SELECT category FROM customers WHERE id = ?').get(customerId);
-        customerCategory = custRow?.category ?? null;
+      let verifiedCustomerRow = null;
+      const hasExplicitCustomerId =
+        customerId !== null && customerId !== undefined && String(customerId).trim() !== '';
+      if (hasExplicitCustomerId) {
+        const custRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        if (!custRow) {
+          throw new AppError(
+            'الزبون المحدد غير موجود في قاعدة البيانات',
+            404,
+            'CUSTOMER_NOT_FOUND'
+          );
+        }
+        verifiedCustomerRow = custRow;
+        customerCategory = custRow.category ?? null;
       }
 
       const realCart = [];
@@ -575,8 +586,11 @@ function createSale(payload, ctx) {
           /* ignore */
         }
         const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+        const isMiscOpenItem = String(prod.barcode || '').trim() === '999999999';
 
         let lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
+        const isVirtualMiscNoStock =
+          isMiscOpenItem && Number(prod.shopStock || 0) <= 0 && lineBuyCents === 0;
         let compositeComponents = [];
         let lineOversoldMeta = null;
 
@@ -650,7 +664,7 @@ function createSale(payload, ctx) {
               stockAfter: Math.round(after * 1e6) / 1e6,
             });
           });
-        } else {
+        } else if (!isMiscOpenItem) {
           const currentProdStock = getLiveShopStock(prod);
           const { before, after, isOversold } = evaluateLineStock(
             { shopStock: currentProdStock },
@@ -783,6 +797,8 @@ function createSale(payload, ctx) {
           });
           // Update main composite product history only, zero stock deduction
           upsertDailySales.run(prod.id, todayStr, qty);
+        } else if (isVirtualMiscNoStock) {
+          upsertDailySales.run(prod.id, todayStr, qty);
         } else {
           updateStock.run(qty, prod.id);
           upsertDailySales.run(prod.id, todayStr, qty);
@@ -844,7 +860,7 @@ function createSale(payload, ctx) {
           ...(lineBatchAllocations.length > 0 ? { batchAllocations: lineBatchAllocations } : {}),
           ...(componentBatchAllocations.length > 0 ? { componentBatchAllocations } : {}),
         });
-        if (!isComposite) {
+        if (!isComposite && !isVirtualMiscNoStock) {
           dbModule.recordStockLedgerEntry(db, {
             productId: prod.id,
             location: 'shop',
@@ -889,14 +905,21 @@ function createSale(payload, ctx) {
 
       let customerDebtCents = 0;
       let customerCreditBalanceCents = 0;
-      let customerRow = null;
-      if (customerId) {
-        const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
-        customerRow = c;
-        if (c) {
-          customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
-          customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
+      let customerRow = verifiedCustomerRow;
+      if (hasExplicitCustomerId && !customerRow) {
+        customerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        if (!customerRow) {
+          throw new AppError(
+            'الزبون المحدد غير موجود في قاعدة البيانات',
+            404,
+            'CUSTOMER_NOT_FOUND'
+          );
         }
+      }
+      if (customerRow) {
+        const c = customerRow;
+        customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
+        customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
       }
 
       const loyaltyPolicy = getLoyaltyPolicy(db);
@@ -1478,9 +1501,13 @@ function createSale(payload, ctx) {
         .values()
     );
     io.emit('products_delta', uniqueChangedProducts);
+    let updatedCustomerForResponse = null;
     if (customerId) {
       const updatedCustomer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
-      if (updatedCustomer) emitCustomersDelta(io, [updatedCustomer]);
+      if (updatedCustomer) {
+        updatedCustomerForResponse = updatedCustomer;
+        emitCustomersDelta(io, [updatedCustomer]);
+      }
     }
     if (broadcastLiveTicker) broadcastLiveTicker();
     emitDocumentsDelta(io, [resultDoc]);
@@ -1489,7 +1516,13 @@ function createSale(payload, ctx) {
       clientDocId && typeof clientDocId === 'string' && clientDocId !== resultDoc.id
         ? { [clientDocId]: resultDoc.id }
         : undefined;
-    return { success: true, document: resultDoc, ...(idMap ? { idMap } : {}) };
+    return {
+      success: true,
+      document: resultDoc,
+      products: uniqueChangedProducts,
+      ...(updatedCustomerForResponse ? { customer: updatedCustomerForResponse } : {}),
+      ...(idMap ? { idMap } : {}),
+    };
   } catch (error) {
     if (error && error.code === 'INSUFFICIENT_STOCK') {
       const e = new AppError(
