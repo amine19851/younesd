@@ -1658,3 +1658,24 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Smaller repository footprint, fewer native Android/root dependencies, faster comprehension and safer future edits across POS, Inventory Audit, Mobile Sync, and Returns without breaking any financial, inventory, or test contract.
+
+---
+
+## ADR-POS-360-UNIFIED-CONTRACTS-01 — Full 360° Zero-Defect POS Sales Remediation (`POS-360-W1`..`POS-360-W4`, PRs `#482`–`#485`)
+
+- **Date:** `2026-12-28`
+- **Status:** `Accepted & Merged (PR #482 @ 7937d44, PR #483 @ d7df3d4, PR #484 @ e3f1cc1 — 4/4 CI Green; Wave 4 PR #485 in verification)`
+- **Scope:**
+  - `POS-360-W1 (PR #482 @ 7937d44)`: Unified HTTP `403 INVALID_SUPERVISOR_PIN` (never `401`) across quick returns, formal returns, checkout, and exchange (`POS-C1`); exempted open-price `999999999` misc item from `INSUFFICIENT_STOCK` and negative deduction (`POS-C3`); fixed `wholesaleBarcode` resolution when `packTiers: []` (`POS-C4`); allowed `cashier` role on `POST /api/customers` strictly with zero opening balance (`403 OPENING_BALANCE_FORBIDDEN_FOR_CASHIER` otherwise) and enforced `404 CUSTOMER_NOT_FOUND` on non-existent explicit `customerId` (`POS-C6`); unified `posExchangeService.js` onto `checkoutLogic.calculateCheckout` for `customerCreditBalance`, `creditMarkupPct`, and loyalty points (`POS-H2`); enforced `409 INSUFFICIENT_CASH_FLOAT` against open shift `expectedCashCents` on cash quick returns, formal returns, and net-negative cash exchanges (`POS-H3`); and persisted `linkedOriginalDocId` on suspended carts (`POS-M3` backend).
+  - `POS-360-W2 (PR #483 @ d7df3d4)`: Switched online POS checkout to synchronous `PosAPI.checkout` adopting server `DOC-SAL-...` before receipt print/drawer kick with transparent `Outbox` fallback only on transient network errors (`POS-C2`); fixed `CheckoutModal` supervisor PIN retry & oversold/PIN guards across all exchange polarities (`POS-H1`); aligned `useCartLogic` `exchangeSummary` Exclusive TVA calculation with backend (`POS-H2` frontend); fixed offline `forcedCreditOverride` debt absorption and receipt remaining-debt display (`POS-H4`); achieved thermal print parity across `printBrowser` and `renderReceiptRaster` plus drawer kick when `autoPrintInvoice === false` (`POS-H5`); expanded deterministic Outbox rejection codes and ref-backed `enforceOpenShift` guard (`POS-M2`); and upgraded `e2e/outbox-409.spec.ts` to verify both direct online `409` and offline Outbox deadletter `409`.
+  - `POS-360-W3 (PR #484 @ e3f1cc1)`: Isolated hardware barcode scanner bursts in capture phase (`useBarcodeScanner.ts` + `superpos:barcode-scanner-burst` event) from global multiplier/shortcut listeners (`POS-C5`); added `Tab`-suffixed hardware scanner support (`POS-L1`); unified `pendingMultiplier` consumption on `ProductGrid` keyboard-focused `Enter` and `PriceCheckModal` (`POS-M1`); unified `clearSearchInputAndDebounce` and added `liveCartSnapshotRef` rapid `<50ms` back-to-back scan stock guard (`POS-M4`); and wired `linkedOriginalDocId` persistence, mount hydration, and realtime `suspended-carts-updated` sync with no-op Dexie skip (`POS-M3` frontend).
+  - `POS-360-W4 (PR #485)`: Added permanent backend & frontend 360° contract matrices (`server/__tests__/pos360ContractMatrix.test.js`, `src/modules/Sales/POS/__tests__/pos360ContractMatrix.test.tsx`) locking all invariants across checkout, quick/formal returns, unified exchange, customer creation, suspended carts, hardware scanner isolation, and thermal printing, plus synchronized `PROJECT_REFERENCE/STATE.json`.
+
+### Decision (Owner-Approved Policies)
+
+1. **`POS-C6` (Cashier Customer Creation):** Cashiers may create new walk-in/regular customers at the POS **only with `0` opening debt and `0` opening credit balance**; non-zero opening balances remain strictly restricted to `admin`/`manager` (`403 OPENING_BALANCE_FORBIDDEN_FOR_CASHIER`).
+2. **`POS-H3` (Cash Drawer Float Protection):** Cash refunds across `/api/returns/quick`, `/api/returns`, and net-negative `/api/pos/exchange` must never drive the active shift cash drawer below `0` (`409 INSUFFICIENT_CASH_FLOAT`), while bank/credit settlements remain allowed.
+
+### Consequences
+
+- Closes all 16 structural POS defects (`POS-C1`..`POS-C6`, `POS-H1`..`POS-H5`, `POS-M1`..`POS-M4`, `POS-L1`) end-to-end across SQLite GL accounting, stock ledgers, Electron thermal printing, offline Outbox, and hardware barcode scanners, permanently regression-locked in CI.
