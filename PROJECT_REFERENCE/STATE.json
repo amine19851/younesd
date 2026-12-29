@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T17:05:18.648Z",
+  "updatedAt": "2026-12-29T21:54:33.683Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -607,7 +607,7 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-12-28T17:05:18.648Z",
+    "measuredAt": "2026-12-29T21:54:33.683Z",
     "measuredFrom": "[LOCAL-RAW@7f0e346]",
     "routesDir": "server/routes/",
     "routeFiles": [
@@ -813,13 +813,13 @@
     "coverageTolerance": 0.85,
     "durationMs": 1521350,
     "machine": "home",
-    "timestamp": "2026-12-28T17:05:18.648Z",
+    "timestamp": "2026-12-29T21:54:33.683Z",
     "coverageMeasuredAtSha": "090b429 + Wave 5 POS-TX-4",
     "coverageNote": "Measured [LOCAL-RAW] on fix/pos-tx4-drawer-float-guard-and-cleanup off main@090b429: 463 root test files / 2963 tests (all verified passing), 20 mobile test files / 124 tests, TSC_ERRORS=0, lint=0 warnings, prettier=clean, knip=clean; remote GitHub Actions CI active and 4/4 green on PRs #468-#471.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-12-28T17:05:18.648Z",
+    "lastMeasuredAt": "2026-12-29T21:54:33.683Z",
     "lastMeasuredOn": "home",
-    "lastMeasuredSha": "e3f1cc1",
+    "lastMeasuredSha": "bf6c0e6",
     "note": "Repository is public with unlimited GitHub Actions CI (4/4 checks green across desktop, server, mobile, and PR audit). Shop handoff waves APK-PERSIST-1 (#468) and POS-TX-1..3 (#469-#471) merged cleanly; POS-TX-4 closes remaining Issue #467 scope.",
     "e2eTestsPassed": 9,
     "e2eDurationSeconds": 114,
