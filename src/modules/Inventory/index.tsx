@@ -62,6 +62,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   const [isProductFormOpen, setIsProductFormOpen] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | number | null>(null);
+  const [operationsProductId, setOperationsProductId] = useState<string | number | null>(null);
 
   // Mini modal for adding a batch from ProductList
   const [batchModalProductId, setBatchModalProductId] = useState<string | number | null>(null);
@@ -391,7 +392,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             onPrintLabel={p => openBarcodeLabels([p])}
           />
         )}
-        {activeTab === 'operations' && <StockOperations />}
+        {activeTab === 'operations' && <StockOperations initialProductId={operationsProductId} />}
         {activeTab === 'batches' && <BatchManager />}
         {activeTab === 'reports' && <InventoryReportsPage />}
         {activeTab === 'mobile_audit' && <MobileAuditReview lang={lang} />}
@@ -402,8 +403,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         isOpen={isProductFormOpen}
         onClose={() => setIsProductFormOpen(false)}
         productId={editingProductId}
-        onOpenStockOperations={() => {
+        onOpenStockOperations={pid => {
           setIsProductFormOpen(false);
+          setOperationsProductId(pid ?? null);
           setActiveTab('operations');
         }}
       />

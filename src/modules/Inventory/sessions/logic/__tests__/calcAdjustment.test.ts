@@ -76,7 +76,7 @@ describe('calcAdjustment', () => {
           countedWarehouse: 4,
           buyPrice: 50,
         },
-        // Item 3: system=10 (5+5), counted=10 (7+3) -> diff = 0 (no change)
+        // Item 3: system=10 (5+5), counted=10 (7+3) -> net diff = 0, but shop/warehouse shifted (+2/-2) so counted as changed
         {
           systemShop: 5,
           systemWarehouse: 5,
@@ -89,7 +89,7 @@ describe('calcAdjustment', () => {
       const summary = computeBulkReconciliationSummary(items);
       expect(summary).toEqual({
         totalItems: 3,
-        changedItemsCount: 2,
+        changedItemsCount: 3,
         totalSurplusQty: 3,
         totalDeficitQty: 4,
         netVarianceValue: 100, // +300 - 200 = +100

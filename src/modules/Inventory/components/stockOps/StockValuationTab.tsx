@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, AlertTriangle } from 'lucide-react';
 
 export type StockValuationData = {
   totalValue: number;
@@ -7,6 +7,8 @@ export type StockValuationData = {
   expectedProfit?: number;
   marginPercent?: number;
   totalQty: number;
+  negativeLiabilityValue?: number;
+  negativeLiabilityCents?: number;
   categoryBreakdown: Record<
     string,
     { qty: number; value: number; retailValue?: number; profit?: number }
@@ -16,14 +18,22 @@ export type StockValuationData = {
 interface StockValuationTabProps {
   valuationData: StockValuationData | null;
   isValuationLoading: boolean;
+  valuationError?: string | null;
   onRefreshValuation: () => void;
 }
 
 export function StockValuationTab({
   valuationData,
   isValuationLoading,
+  valuationError,
   onRefreshValuation,
 }: StockValuationTabProps) {
+  const negativeLiability =
+    valuationData?.negativeLiabilityValue ??
+    (typeof valuationData?.negativeLiabilityCents === 'number'
+      ? valuationData.negativeLiabilityCents / 100
+      : 0);
+
   return (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
@@ -44,12 +54,30 @@ export function StockValuationTab({
         </button>
       </div>
 
+      {valuationError && (
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-sm font-bold flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{valuationError}</span>
+        </div>
+      )}
+
       {isValuationLoading ? (
         <div className="py-20 text-center text-slate-400 dark:text-slate-500">
           جاري احتساب قيم المخازن والمنتجات...
         </div>
       ) : valuationData ? (
         <div className="space-y-6">
+          {negativeLiability > 0 && (
+            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-sm flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>التزام المخزون السالب (بانتظار فواتير شراء — منفصل عن الأصول الموجبة):</span>
+              </div>
+              <span className="font-mono font-black text-base">
+                {negativeLiability.toLocaleString()} دج
+              </span>
+            </div>
+          )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700 p-5 rounded-2xl">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">

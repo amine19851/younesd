@@ -61,8 +61,10 @@ type AdjustmentHistoryRow = {
   oldWarehouse: number;
   newShop: number;
   newWarehouse: number;
-  shopDiff: number;
-  warehouseDiff: number;
+  shopDiff?: number;
+  warehouseDiff?: number;
+  diffShop?: number;
+  diffWarehouse?: number;
   valueDiff: number;
   reason?: string;
   created_at: string;
@@ -91,7 +93,11 @@ const parseScrapDetails = (details: ErpDocument['details']): ParsedScrapDetails 
   return details && typeof details === 'object' ? (details as ParsedScrapDetails) : {};
 };
 
-export function StockOperations() {
+export function StockOperations({
+  initialProductId = null,
+}: {
+  initialProductId?: string | number | null;
+} = {}) {
   const { products } = useInventory();
   const documents = useStore((state: AppState) => state.documents) as ErpDocument[];
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
@@ -103,6 +109,31 @@ export function StockOperations() {
   const [search, setSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<string | number | null>(null);
   const [singleIdempotencyKey, setSingleIdempotencyKey] = useState<string>(() => uuid());
+  const scannerBurstRef = React.useRef<{ lastTs: number; rapidCount: number }>({
+    lastTs: 0,
+    rapidCount: 0,
+  });
+
+  const guardNumericInputAgainstScannerBurst = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const now = performance.now();
+    if (/^\d$/.test(e.key)) {
+      const delta = now - scannerBurstRef.current.lastTs;
+      if (delta > 0 && delta < 55) {
+        scannerBurstRef.current.rapidCount += 1;
+      } else {
+        scannerBurstRef.current.rapidCount = 1;
+      }
+      scannerBurstRef.current.lastTs = now;
+      if (scannerBurstRef.current.rapidCount >= 6) {
+        e.preventDefault();
+      }
+    } else if (e.key === 'Enter' && scannerBurstRef.current.rapidCount >= 5) {
+      e.preventDefault();
+      scannerBurstRef.current.rapidCount = 0;
+    } else {
+      scannerBurstRef.current.rapidCount = 0;
+    }
+  };
 
   // Internal Stock Transfer State (Shop <-> Warehouse)
   const [transferSearch, setTransferSearch] = useState('');
@@ -137,10 +168,12 @@ export function StockOperations() {
   const [ledgerEntries, setLedgerEntries] = useState<LedgerRow[]>([]);
   const [ledgerFilter, setLedgerFilter] = useState('');
   const [isLedgerLoading, setIsLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
 
   // Valuation State
   const [valuationData, setValuationData] = useState<ValuationData | null>(null);
   const [isValuationLoading, setIsValuationLoading] = useState(false);
+  const [valuationError, setValuationError] = useState<string | null>(null);
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
 
   const normSearch = normalizeArabic(search);
@@ -213,6 +246,15 @@ export function StockOperations() {
     setSearch(p.name);
   }, []);
 
+  useEffect(() => {
+    if (initialProductId == null) return;
+    const match = products.find((p: Product) => String(p.id) === String(initialProductId));
+    if (match) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      selectProductRecord(match);
+    }
+  }, [initialProductId, products, selectProductRecord]);
+
   const handleSelect = (id: string | number) => {
     const p = products.find((prod: Product) => prod.id === id);
     if (p) {
@@ -245,7 +287,7 @@ export function StockOperations() {
       ...p,
       shopStock: auditForm.actualShopStock,
       warehouseStock: auditForm.actualWarehouseStock,
-      status: nextTotal === 0 ? 'out' : nextTotal <= threshold ? 'low' : 'good',
+      status: nextTotal <= 0 ? 'out' : threshold > 0 && nextTotal <= threshold ? 'low' : 'good',
     };
 
     try {
@@ -267,6 +309,7 @@ export function StockOperations() {
           method: 'POST',
           payload,
           idempotencyKey: singleIdempotencyKey,
+          rollback: { type: 'product_update_optimistic', previousProduct: p },
         });
         await upsertProduct(optimisticProduct);
         setSuccessMsg(true);
@@ -427,6 +470,8 @@ export function StockOperations() {
         productId: item.productId,
         shopStock: item.shopStock,
         warehouseStock: item.warehouseStock,
+        baseShop: item.product.shopStock,
+        baseWarehouse: item.product.warehouseStock,
         buyPrice: item.buyPrice,
       })),
     };
@@ -438,7 +483,7 @@ export function StockOperations() {
         ...item.product,
         shopStock: item.shopStock,
         warehouseStock: item.warehouseStock,
-        status: nextTotal === 0 ? 'out' : nextTotal <= threshold ? 'low' : 'good',
+        status: nextTotal <= 0 ? 'out' : threshold > 0 && nextTotal <= threshold ? 'low' : 'good',
       };
     });
 
@@ -489,11 +534,22 @@ export function StockOperations() {
   // Fetch Ledger Log
   const fetchLedger = useCallback(async () => {
     setIsLedgerLoading(true);
+    setLedgerError(null);
     try {
-      const data = await apiFetch<LedgerRow[]>('/api/inventory/ledger');
-      setLedgerEntries(Array.isArray(data) ? data : []);
+      const data = await apiFetch<LedgerRow[] | { items?: LedgerRow[]; entries?: LedgerRow[] }>(
+        '/api/inventory/ledger'
+      );
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data?.entries)
+            ? data.entries
+            : [];
+      setLedgerEntries(list);
     } catch (err) {
       logger.error(err);
+      setLedgerError(err instanceof Error ? err.message : 'تعذر تحميل دفتر قيود المخزن من الخادم');
     } finally {
       setIsLedgerLoading(false);
     }
@@ -546,6 +602,7 @@ export function StockOperations() {
           method: 'POST',
           payload,
           idempotencyKey: transferIdemKey,
+          rollback: { type: 'product_update_optimistic', previousProduct: selectedTransferProduct },
         });
         await upsertProduct(optimisticProduct);
         notify.info('تم حفظ التحويل محلياً وسيتم ترحيله فور عودة الاتصال');
@@ -553,6 +610,31 @@ export function StockOperations() {
         setTransferBatchNo('');
         setTransferIdemKey(uuid());
       } else {
+        const apiErr = err as { status?: number; payload?: { code?: string } | null } | null;
+        if (apiErr?.status === 409 && apiErr?.payload?.code === 'EXPIRED_BATCH_TRANSFER_BLOCKED') {
+          const confirmed = await notify.confirm(
+            'تنبيه: الدفعة المحددة منتهية الصلاحية. هل تريد تأكيد تحويلها على مسؤوليتك؟'
+          );
+          if (confirmed) {
+            try {
+              const forcedKey = uuid();
+              const forcedRes = (await InventoryAPI.packUnpack({
+                ...payload,
+                allowExpired: true,
+                idempotencyKey: forcedKey,
+              })) as { product?: Product };
+              await upsertProduct(forcedRes?.product ?? optimisticProduct);
+              notify.success('تم تنفيذ التحويل الداخلي وتحديث المخزون بنجاح');
+              setTransferQty('');
+              setTransferBatchNo('');
+              setTransferReason('');
+              setTransferIdemKey(uuid());
+            } catch (forcedErr) {
+              notifyError(forcedErr, 'تعذر تنفيذ التحويل الداخلي');
+            }
+          }
+          return;
+        }
         notifyError(err, 'تعذر تنفيذ التحويل الداخلي');
       }
     } finally {
@@ -563,11 +645,13 @@ export function StockOperations() {
   // Fetch Valuation Data
   const fetchValuation = async () => {
     setIsValuationLoading(true);
+    setValuationError(null);
     try {
       const data = await apiFetch<ValuationData>('/api/inventory/valuation');
       setValuationData(data);
     } catch (err) {
       logger.error(err);
+      setValuationError(err instanceof Error ? err.message : 'تعذر تحميل تقييم المخزون المالي');
     } finally {
       setIsValuationLoading(false);
     }
@@ -739,9 +823,11 @@ export function StockOperations() {
                       step="any"
                       required
                       value={auditForm.actualShopStock}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setAuditForm({ ...auditForm, actualShopStock: Number(e.target.value) })
-                      }
+                      onKeyDown={guardNumericInputAgainstScannerBurst}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        if (scannerBurstRef.current.rapidCount >= 6) return;
+                        setAuditForm({ ...auditForm, actualShopStock: Number(e.target.value) });
+                      }}
                       className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800 dark:text-slate-100"
                     />
                   </div>
@@ -754,9 +840,14 @@ export function StockOperations() {
                       step="any"
                       required
                       value={auditForm.actualWarehouseStock}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setAuditForm({ ...auditForm, actualWarehouseStock: Number(e.target.value) })
-                      }
+                      onKeyDown={guardNumericInputAgainstScannerBurst}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        if (scannerBurstRef.current.rapidCount >= 6) return;
+                        setAuditForm({
+                          ...auditForm,
+                          actualWarehouseStock: Number(e.target.value),
+                        });
+                      }}
                       className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800 dark:text-slate-100"
                     />
                   </div>
@@ -844,7 +935,9 @@ export function StockOperations() {
                     const matchedProd = products.find(
                       (pr: Product) => String(pr.id) === String(adj.productId)
                     );
-                    const totalDiff = (adj.shopDiff || 0) + (adj.warehouseDiff || 0);
+                    const totalDiff =
+                      (adj.diffShop ?? adj.shopDiff ?? 0) +
+                      (adj.diffWarehouse ?? adj.warehouseDiff ?? 0);
                     return (
                       <div
                         key={adj.id}
@@ -1010,13 +1103,15 @@ export function StockOperations() {
                             type="number"
                             step="any"
                             value={item.shopStock}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            onKeyDown={guardNumericInputAgainstScannerBurst}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                              if (scannerBurstRef.current.rapidCount >= 6) return;
                               updateBulkItemStock(
                                 item.productId,
                                 'shopStock',
                                 Number(e.target.value)
-                              )
-                            }
+                              );
+                            }}
                             className="w-20 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-indigo-500"
                           />
                         </td>
@@ -1025,13 +1120,15 @@ export function StockOperations() {
                             type="number"
                             step="any"
                             value={item.warehouseStock}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            onKeyDown={guardNumericInputAgainstScannerBurst}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                              if (scannerBurstRef.current.rapidCount >= 6) return;
                               updateBulkItemStock(
                                 item.productId,
                                 'warehouseStock',
                                 Number(e.target.value)
-                              )
-                            }
+                              );
+                            }}
                             className="w-20 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-indigo-500"
                           />
                         </td>
@@ -1212,6 +1309,7 @@ export function StockOperations() {
         <StockLedgerTab
           ledgerEntries={ledgerEntries}
           isLedgerLoading={isLedgerLoading}
+          ledgerError={ledgerError}
           ledgerFilter={ledgerFilter}
           setLedgerFilter={setLedgerFilter}
           onRefreshLedger={fetchLedger}
@@ -1223,6 +1321,7 @@ export function StockOperations() {
         <StockValuationTab
           valuationData={valuationData}
           isValuationLoading={isValuationLoading}
+          valuationError={valuationError}
           onRefreshValuation={fetchValuation}
         />
       )}
