@@ -1,5 +1,4 @@
 import { apiFetch, AppError } from '../../../../api/client';
-import { DEFAULT_LOW_STOCK_THRESHOLD } from '../../constants';
 import type { Product } from '../../../../shared/types';
 import type {
   InventorySession,
@@ -8,6 +7,7 @@ import type {
   Adjustment,
   NewSessionDraft,
   SubmitSessionError,
+  SubmitSessionConflictInfo,
 } from '../types';
 import { enqueue } from '../../../../db/outbox';
 import { useStore } from '../../../../store/useStore';
@@ -40,8 +40,7 @@ export const inventoryApi = {
       const shopStock = p.shopStock || 0;
       const warehouseStock = p.warehouseStock || 0;
       const totalStock = shopStock + warehouseStock;
-      const minStock =
-        typeof p.minStock === 'number' && p.minStock > 0 ? p.minStock : DEFAULT_LOW_STOCK_THRESHOLD;
+      const minStock = getProductThreshold(p);
       const deficit = Math.max(0, minStock - totalStock);
       return {
         id: Number(p.id),
@@ -76,14 +75,14 @@ export const inventoryApi = {
 
     // Optimistic local state update so Inventory reflects the counted quantities immediately
     const storeState = useStore.getState();
-    const localProduct = storeState.products.find(p => Number(p.id) === Number(payload.productId));
+    const localProduct = storeState.products.find(p => String(p.id) === String(payload.productId));
     if (localProduct) {
       const nextShop = payload.countedShop ?? localProduct.shopStock ?? 0;
       const nextWarehouse = payload.countedWarehouse ?? localProduct.warehouseStock ?? 0;
       if (nextShop !== localProduct.shopStock || nextWarehouse !== localProduct.warehouseStock) {
         const total = nextShop + nextWarehouse;
         const threshold = getProductThreshold(localProduct);
-        const status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+        const status = total <= 0 ? 'out' : threshold > 0 && total <= threshold ? 'low' : 'good';
         await storeState.upsertProduct({
           ...localProduct,
           shopStock: nextShop,
@@ -101,12 +100,18 @@ export const inventoryApi = {
     draft: NewSessionDraft,
     onProgress?: (completed: number, total: number) => void,
     options?: { force?: boolean }
-  ): Promise<{ success: boolean; errors: SubmitSessionError[]; queuedOffline?: boolean }> => {
+  ): Promise<{
+    success: boolean;
+    errors: SubmitSessionError[];
+    queuedOffline?: boolean;
+    conflictInfo?: SubmitSessionConflictInfo;
+  }> => {
     const rowsToSubmit = draft.rows;
     if (rowsToSubmit.length === 0) {
       return { success: true, errors: [], queuedOffline: false };
     }
 
+    const scope = draft.locationScope ?? 'both';
     const reconcilePayload = {
       sessionId: draft.sessionId,
       reason: draft.reason,
@@ -115,8 +120,8 @@ export const inventoryApi = {
       idempotencyKey: draft.sessionId,
       reconciliationItems: rowsToSubmit.map(r => ({
         productId: r.productId,
-        shopStock: r.countedShop,
-        warehouseStock: r.countedWarehouse,
+        shopStock: scope === 'warehouse' ? r.oldShop : r.countedShop,
+        warehouseStock: scope === 'shop' ? r.oldWarehouse : r.countedWarehouse,
         baseShop: r.oldShop,
         baseWarehouse: r.oldWarehouse,
         reason: draft.reason,
@@ -152,16 +157,19 @@ export const inventoryApi = {
         if (typeof storeState?.upsertProduct === 'function') {
           for (const row of rowsToSubmit) {
             const localProduct = storeState.products.find(
-              p => Number(p.id) === Number(row.productId)
+              p => String(p.id) === String(row.productId)
             );
             if (localProduct) {
-              const total = row.countedShop + row.countedWarehouse;
+              const nextShop = scope === 'warehouse' ? row.oldShop : row.countedShop;
+              const nextWh = scope === 'shop' ? row.oldWarehouse : row.countedWarehouse;
+              const total = nextShop + nextWh;
               const threshold = getProductThreshold(localProduct);
-              const status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
+              const status =
+                total <= 0 ? 'out' : threshold > 0 && total <= threshold ? 'low' : 'good';
               await storeState.upsertProduct({
                 ...localProduct,
-                shopStock: row.countedShop,
-                warehouseStock: row.countedWarehouse,
+                shopStock: nextShop,
+                warehouseStock: nextWh,
                 status,
               });
             }
@@ -171,10 +179,37 @@ export const inventoryApi = {
         return { success: true, errors: [], queuedOffline: true };
       }
 
+      const isConflict409 =
+        err instanceof AppError &&
+        err.status === 409 &&
+        ((err.payload as { code?: string } | undefined)?.code === 'CONCURRENT_STOCK_CHANGE' ||
+          err.status === 409);
+      const conflictPayload =
+        err instanceof AppError && err.payload && typeof err.payload === 'object'
+          ? (err.payload as {
+              code?: string;
+              error?: string;
+              conflicts?: SubmitSessionConflictInfo['conflicts'];
+            })
+          : undefined;
+
       return {
         success: false,
         queuedOffline: false,
         errors: rowsToSubmit.map(row => ({ row, error: err })),
+        ...(isConflict409
+          ? {
+              conflictInfo: {
+                message:
+                  conflictPayload?.error ||
+                  (err instanceof Error ? err.message : 'تغيّر رصيد المخزون أثناء الجرد'),
+                code: conflictPayload?.code || 'CONCURRENT_STOCK_CHANGE',
+                conflicts: Array.isArray(conflictPayload?.conflicts)
+                  ? conflictPayload.conflicts
+                  : undefined,
+              },
+            }
+          : {}),
       };
     }
   },

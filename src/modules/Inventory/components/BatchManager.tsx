@@ -86,6 +86,37 @@ export function BatchManager() {
       }
       notify.success(`تم نقل الدفعة ${b.batchNo} إلى ${toLocLabel} بنجاح`);
     } catch (err) {
+      const apiErr = err as { status?: number; payload?: { code?: string } | null } | null;
+      if (apiErr?.status === 409 && apiErr?.payload?.code === 'EXPIRED_BATCH_TRANSFER_BLOCKED') {
+        const confirmed = await notify.confirm(
+          `تنبيه: الدفعة ${b.batchNo} منتهية الصلاحية (${b.expiryDate}). هل تريد تأكيد نقلها إلى ${toLocLabel} على مسؤوليتك؟`
+        );
+        if (confirmed) {
+          try {
+            const forcedPayload = {
+              ...buildStockTransferPayload({
+                productId: b.productId,
+                fromLocation: fromLoc,
+                quantity: qty,
+                batchNumber: b.batchNo,
+                reason: `نقل دفعة منتهية إلى ${toLocLabel}`,
+                idempotencyKey: `BATCH-TRF-EXP-${b.productId}-${b.batchNo}-${uuid()}`,
+              }),
+              allowExpired: true,
+            };
+            const forcedRes = (await InventoryAPI.packUnpack(forcedPayload)) as {
+              product?: unknown;
+            };
+            if (forcedRes && forcedRes.product && typeof upsertProduct === 'function') {
+              await upsertProduct(forcedRes.product as never);
+            }
+            notify.success(`تم نقل الدفعة ${b.batchNo} إلى ${toLocLabel} بنجاح`);
+          } catch (forcedErr) {
+            notifyError(forcedErr, 'تعذر نقل الدفعة');
+          }
+        }
+        return;
+      }
       notifyError(err, 'تعذر نقل الدفعة');
     } finally {
       setBusyBatchKey(null);

@@ -8,18 +8,21 @@ import { notify } from '../../../../shared/notify';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { Product } from '../../../../shared/types';
 import type { CountRow } from '../types';
+import {
+  getAdditionalBarcodes,
+  getPackTiers,
+  toProductMetadata,
+} from '../../../../shared/utils/scaleBarcode';
 
-type ProductMetadata = { additionalBarcodes?: string[] };
+interface ResolvedBarcodeHit {
+  product: Product;
+  scanQty: number;
+}
 
-const getAdditionalBarcodes = (product: Product): string[] => {
-  const metadata = product.metadata;
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return [];
-
-  const additionalBarcodes = (metadata as ProductMetadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
-    : [];
-};
+const isCountablePhysicalProduct = (p: Product): boolean =>
+  p.status !== 'deleted' &&
+  p.status !== 'archived' &&
+  toProductMetadata(p.metadata).isComposite !== true;
 
 export const ProductPicker: React.FC = () => {
   const products = useStore((state: AppState) => state.products);
@@ -31,33 +34,53 @@ export const ProductPicker: React.FC = () => {
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const findProductByBarcode = useCallback(
-    (code: string): Product | undefined => {
+  const resolveBarcodeHit = useCallback(
+    (code: string): ResolvedBarcodeHit | undefined => {
       const normalized = code.trim();
       if (!normalized) return undefined;
-      return products.find(
-        (p: Product) =>
-          p.barcode === normalized ||
-          p.wholesaleBarcode === normalized ||
-          getAdditionalBarcodes(p).includes(normalized)
-      );
+      for (const p of products) {
+        if (!isCountablePhysicalProduct(p)) continue;
+        if (p.barcode === normalized || getAdditionalBarcodes(p).includes(normalized)) {
+          return { product: p, scanQty: 1 };
+        }
+        if (p.wholesaleBarcode === normalized) {
+          const units =
+            typeof p.unitsPerPack === 'number' &&
+            Number.isFinite(p.unitsPerPack) &&
+            p.unitsPerPack > 1
+              ? Math.round(p.unitsPerPack)
+              : 1;
+          return { product: p, scanQty: units };
+        }
+        const matchedTier = getPackTiers(p).find(t => t.barcode === normalized);
+        if (matchedTier) {
+          const units =
+            typeof matchedTier.units === 'number' &&
+            Number.isFinite(matchedTier.units) &&
+            matchedTier.units > 0
+              ? Number(matchedTier.units)
+              : 1;
+          return { product: p, scanQty: units };
+        }
+      }
+      return undefined;
     },
     [products]
   );
 
   const handleScannedBarcode = useCallback(
     (scannedCode: string) => {
-      const matched = findProductByBarcode(scannedCode);
-      if (matched) {
+      const hit = resolveBarcodeHit(scannedCode);
+      if (hit) {
         posSounds.playAdd();
-        addProduct(matched, { isScan: true });
+        void addProduct(hit.product, { isScan: true, scanQty: hit.scanQty });
         setSearchTerm('');
       } else {
         posSounds.playError();
         notify.warning(`لم يتم العثور على منتج بالباركود: ${scannedCode}`);
       }
     },
-    [findProductByBarcode, addProduct]
+    [resolveBarcodeHit, addProduct]
   );
 
   useBarcodeScanner(scannedCode => {
@@ -79,13 +102,31 @@ export const ProductPicker: React.FC = () => {
       ) {
         return;
       }
-      const detail = (event as CustomEvent<(Product & { notFound?: boolean }) | undefined>).detail;
+      const detail = (
+        event as CustomEvent<
+          (Product & { notFound?: boolean; scannedBarcode?: string }) | undefined
+        >
+      ).detail;
       if (!detail) return;
+      if (detail.scannedBarcode) {
+        const byScan = resolveBarcodeHit(detail.scannedBarcode);
+        if (byScan) {
+          posSounds.playAdd();
+          void addProduct(byScan.product, { isScan: true, scanQty: byScan.scanQty });
+          setSearchTerm('');
+          return;
+        }
+      }
       if (detail.id != null) {
         const localMatch =
           products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
+        if (!isCountablePhysicalProduct(localMatch)) {
+          posSounds.playError();
+          notify.warning('الأصناف المركّبة أو المؤرشفة لا تُضاف إلى جلسة الجرد الفعلي');
+          return;
+        }
         posSounds.playAdd();
-        addProduct(localMatch, { isScan: true });
+        void addProduct(localMatch, { isScan: true, scanQty: 1 });
         setSearchTerm('');
         return;
       }
@@ -95,31 +136,37 @@ export const ProductPicker: React.FC = () => {
     };
     window.addEventListener('phone_scan_barcode', handlePhoneScan);
     return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
-  }, [isCameraScannerOpen, products, addProduct, handleScannedBarcode]);
+  }, [isCameraScannerOpen, products, addProduct, handleScannedBarcode, resolveBarcodeHit]);
 
-  // Auto-add if exact barcode matches typed input
-  useEffect(() => {
-    if (searchTerm && products.length > 0) {
-      const exactMatch = findProductByBarcode(searchTerm);
-      if (exactMatch) {
-        addProduct(exactMatch, { isScan: true });
-        // eslint-disable-next-line react-hooks/set-state-in-effect
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      const trimmed = searchTerm.trim();
+      if (!trimmed) return;
+      const hit = resolveBarcodeHit(trimmed);
+      if (hit) {
+        e.preventDefault();
+        posSounds.playAdd();
+        void addProduct(hit.product, { isScan: true, scanQty: hit.scanQty });
         setSearchTerm('');
       }
     }
-  }, [searchTerm, products, findProductByBarcode, addProduct]);
+  };
 
   const searchLower = searchTerm.toLowerCase();
   const results = searchTerm
     ? products
         .filter((p: Product) => {
+          if (!isCountablePhysicalProduct(p)) return false;
           // Exclude already added products
-          if (draft && draft.rows.some((r: CountRow) => r.productId === Number(p.id))) return false;
+          if (draft && draft.rows.some((r: CountRow) => String(r.productId) === String(p.id)))
+            return false;
 
           return (
             p.name.toLowerCase().includes(searchLower) ||
             p.barcode?.includes(searchTerm) ||
-            p.wholesaleBarcode?.includes(searchTerm)
+            p.wholesaleBarcode?.includes(searchTerm) ||
+            getAdditionalBarcodes(p).some(b => b.includes(searchTerm)) ||
+            getPackTiers(p).some(t => t.barcode.includes(searchTerm))
           );
         })
         .slice(0, 10)
@@ -136,6 +183,7 @@ export const ProductPicker: React.FC = () => {
           type="text"
           value={searchTerm}
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchTerm(e.target.value)}
+          onKeyDown={handleInputKeyDown}
           onFocus={() => setIsFocused(true)}
           onBlur={() => setTimeout(() => setIsFocused(false), 200)}
           placeholder="ابحث بالاسم أو امسح الباركود لإضافة منتج..."

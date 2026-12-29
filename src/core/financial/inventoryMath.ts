@@ -18,6 +18,7 @@ export interface InventoryValuationResult {
   totalRetailValue: number;
   expectedGrossProfit: number;
   expectedMarginPercent: number;
+  negativeLiabilityCost?: number;
   categoryBreakdown: Record<string, CategoryValuationSummary>;
 }
 
@@ -28,6 +29,7 @@ export interface InventoryValuationResult {
  * - Total Retail Potential (القيمة البيعية المتوقعة)
  * - Expected Gross Profit (إجمالي الأرباح المتوقعة)
  * - Profit Margin Percentage (نسبة هامش الربح)
+ * - Negative stock liability cost (separated from positive assets)
  * - Per-category distribution and margin breakdown
  */
 export function calculateInventoryValuation(
@@ -35,7 +37,9 @@ export function calculateInventoryValuation(
 ): InventoryValuationResult {
   let totalCostCents = 0;
   let totalRetailCents = 0;
+  let negativeLiabilityCents = 0;
   let totalStockQty = 0;
+  let activePhysicalCount = 0;
   const categoryMap: Record<
     string,
     {
@@ -47,18 +51,28 @@ export function calculateInventoryValuation(
   > = {};
 
   for (const p of products) {
+    if (p.status === 'deleted' || p.status === 'archived') continue;
+    if (toProductMetadata(p.metadata).isComposite === true) continue;
+    activePhysicalCount += 1;
+
     const shopStock = typeof p.shopStock === 'number' ? p.shopStock : 0;
     const warehouseStock = typeof p.warehouseStock === 'number' ? p.warehouseStock : 0;
-    const qty = Math.max(0, shopStock + warehouseStock);
-    if (qty === 0) continue;
-
-    totalStockQty += qty;
 
     const buyPrice = typeof p.buyPrice === 'number' ? Math.max(0, p.buyPrice) : 0;
     const buyPriceCents =
       typeof p.buyPriceCents === 'number' && Number.isFinite(p.buyPriceCents)
         ? Math.max(0, p.buyPriceCents)
         : toCents(buyPrice);
+
+    const negQty = Math.abs(Math.min(0, shopStock)) + Math.abs(Math.min(0, warehouseStock));
+    if (negQty > 0 && buyPriceCents > 0) {
+      negativeLiabilityCents = addCents(negativeLiabilityCents, mulCents(buyPriceCents, negQty));
+    }
+
+    const qty = Math.max(0, shopStock) + Math.max(0, warehouseStock);
+    if (qty === 0) continue;
+
+    totalStockQty += qty;
 
     const sellPrice = typeof p.sellPrice === 'number' ? Math.max(0, p.sellPrice) : 0;
     const sellPriceCents =
@@ -87,6 +101,7 @@ export function calculateInventoryValuation(
 
   const totalCost = fromCents(totalCostCents);
   const totalRetailValue = fromCents(totalRetailCents);
+  const negativeLiabilityCost = fromCents(negativeLiabilityCents);
   const expectedGrossProfit = Math.round((totalRetailValue - totalCost) * 100) / 100;
   const expectedMarginPercent =
     totalRetailValue > 0
@@ -111,12 +126,13 @@ export function calculateInventoryValuation(
   }
 
   return {
-    totalItems: products.length,
+    totalItems: activePhysicalCount,
     totalStockQty,
     totalCost,
     totalRetailValue,
     expectedGrossProfit,
     expectedMarginPercent,
+    negativeLiabilityCost,
     categoryBreakdown,
   };
 }

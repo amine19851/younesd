@@ -17,8 +17,43 @@ export const CountTable: React.FC = () => {
   const updateCount = useNewSessionStore((state: NewSessionState) => state.updateCount);
   const removeRow = useNewSessionStore((state: NewSessionState) => state.removeRow);
   const parentRef = useRef<HTMLDivElement>(null);
+  const scannerBurstRef = useRef<{ lastTs: number; rapidCount: number; preBurstValue: number }>({
+    lastTs: 0,
+    rapidCount: 0,
+    preBurstValue: 0,
+  });
+
+  const handleNumberInputKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    productId: number | string,
+    field: 'countedShop' | 'countedWarehouse',
+    currentValue: number
+  ) => {
+    const now = performance.now();
+    if (/^\d$/.test(e.key)) {
+      const delta = now - scannerBurstRef.current.lastTs;
+      if (delta > 0 && delta < 55) {
+        scannerBurstRef.current.rapidCount += 1;
+      } else {
+        scannerBurstRef.current.rapidCount = 1;
+        scannerBurstRef.current.preBurstValue = currentValue;
+      }
+      scannerBurstRef.current.lastTs = now;
+      if (scannerBurstRef.current.rapidCount >= 6) {
+        e.preventDefault();
+        void updateCount(productId, field, scannerBurstRef.current.preBurstValue);
+      }
+    } else if (e.key === 'Enter' && scannerBurstRef.current.rapidCount >= 5) {
+      e.preventDefault();
+      void updateCount(productId, field, scannerBurstRef.current.preBurstValue);
+      scannerBurstRef.current.rapidCount = 0;
+    } else {
+      scannerBurstRef.current.rapidCount = 0;
+    }
+  };
 
   const rows = draft?.rows ?? [];
+  const locationScope = draft?.locationScope ?? 'both';
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
@@ -124,15 +159,22 @@ export const CountTable: React.FC = () => {
                       type="number"
                       min="0"
                       step="any"
+                      disabled={locationScope === 'warehouse'}
                       value={row.countedShop}
                       onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
+                        scannerBurstRef.current.preBurstValue = row.countedShop;
+                        scannerBurstRef.current.rapidCount = 0;
                         e.target.select();
                       }}
+                      onKeyDown={e =>
+                        handleNumberInputKeyDown(e, row.productId, 'countedShop', row.countedShop)
+                      }
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        if (scannerBurstRef.current.rapidCount >= 6) return;
                         const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
-                        updateCount(row.productId, 'countedShop', isNaN(val) ? 0 : val);
+                        void updateCount(row.productId, 'countedShop', isNaN(val) ? 0 : val);
                       }}
-                      className="w-full px-3 py-2 bg-indigo-50/50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none"
+                      className="w-full px-3 py-2 bg-indigo-50/50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -142,15 +184,27 @@ export const CountTable: React.FC = () => {
                       type="number"
                       min="0"
                       step="any"
+                      disabled={locationScope === 'shop'}
                       value={row.countedWarehouse}
                       onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
+                        scannerBurstRef.current.preBurstValue = row.countedWarehouse;
+                        scannerBurstRef.current.rapidCount = 0;
                         e.target.select();
                       }}
+                      onKeyDown={e =>
+                        handleNumberInputKeyDown(
+                          e,
+                          row.productId,
+                          'countedWarehouse',
+                          row.countedWarehouse
+                        )
+                      }
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        if (scannerBurstRef.current.rapidCount >= 6) return;
                         const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
-                        updateCount(row.productId, 'countedWarehouse', isNaN(val) ? 0 : val);
+                        void updateCount(row.productId, 'countedWarehouse', isNaN(val) ? 0 : val);
                       }}
-                      className="w-full px-3 py-2 bg-indigo-50/50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none"
+                      className="w-full px-3 py-2 bg-indigo-50/50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                   </div>
 

@@ -44,7 +44,7 @@ export interface LowStockProduct {
 }
 
 export interface CountRow {
-  productId: number;
+  productId: number | string;
   productName: string;
   barcode: string;
   oldShop: number;
@@ -57,14 +57,30 @@ export interface CountRow {
   unitCost: number;
 }
 
+export type InventoryLocationScope = 'shop' | 'warehouse' | 'both';
+
 export interface NewSessionDraft {
   sessionId: string;
   reason: string;
   createdBy: string;
+  locationScope?: InventoryLocationScope;
   rows: CountRow[];
   status: 'draft' | 'submitting' | 'done';
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface SubmitSessionConflictInfo {
+  message: string;
+  code?: string;
+  conflicts?: Array<{
+    productId?: number | string;
+    name?: string;
+    baseShop?: number;
+    currentShop?: number;
+    baseWarehouse?: number;
+    currentWarehouse?: number;
+  }>;
 }
 
 export interface SubmitSessionError {

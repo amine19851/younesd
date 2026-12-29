@@ -56,11 +56,13 @@ export function computeBulkReconciliationSummary(
   let changedItemsCount = 0;
 
   items.forEach(item => {
-    const systemTotal = Number(item.systemShop || 0) + Number(item.systemWarehouse || 0);
-    const actualTotal = Number(item.countedShop || 0) + Number(item.countedWarehouse || 0);
-    const diff = actualTotal - systemTotal;
-    if (diff !== 0) {
+    const diffShop = Number(item.countedShop || 0) - Number(item.systemShop || 0);
+    const diffWarehouse = Number(item.countedWarehouse || 0) - Number(item.systemWarehouse || 0);
+    const diff = diffShop + diffWarehouse;
+    if (diffShop !== 0 || diffWarehouse !== 0) {
       changedItemsCount++;
+    }
+    if (diff !== 0) {
       if (diff > 0) {
         totalSurplusQty += diff;
       } else {
