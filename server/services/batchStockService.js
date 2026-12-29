@@ -1,7 +1,13 @@
 const crypto = require('crypto');
 const dbModule = require('../db');
-const { toCents } = require('../money');
+const AppError = require('../errors/AppError');
+const { toCents, fromCents } = require('../money');
 const { syncProductExpiryBatchesMirror } = require('./fefoService');
+const {
+  computePurchaseCostingAndVariance,
+  reconcileBatchesAfterStockChange,
+} = require('./costingService');
+const { isCompositeProductRow, isProductDeletedOrArchived } = require('./barcodeUniquenessService');
 const { recordInventoryVarianceDocAndLedger, hasTable } = require('./inventoryAdjustmentLedger');
 const { appendFromActor } = require('./auditLog.service');
 
@@ -123,6 +129,16 @@ function upsertDirectProductBatch(
       notFound = true;
       return;
     }
+    if (isProductDeletedOrArchived(product)) {
+      throw new AppError('لا يمكن تعديل دفعات منتج محذوف أو مؤرشف', 400, 'PRODUCT_NOT_ACTIVE');
+    }
+    if (isCompositeProductRow(product)) {
+      throw new AppError(
+        'لا يمكن إدارة دفعات صلاحية لمنتج مركّب (تُدار الدفعات على مكوّناته)',
+        400,
+        'COMPOSITE_PRODUCT_NOT_ALLOWED'
+      );
+    }
 
     const existing = dbInstance
       .prepare(
@@ -145,9 +161,9 @@ function upsertDirectProductBatch(
     if (existing) {
       dbInstance
         .prepare(
-          'UPDATE product_batches SET quantityCents = ?, expiryDate = ?, location = ? WHERE id = ?'
+          'UPDATE product_batches SET quantityCents = ?, expiryDate = ?, location = ?, costCents = ? WHERE id = ?'
         )
-        .run(qtyCents, expiryDate, loc, existing.id);
+        .run(qtyCents, expiryDate, loc, effectiveCostCents, existing.id);
     } else {
       const batchId = 'BATCH-' + crypto.randomUUID();
       dbInstance
@@ -173,6 +189,22 @@ function upsertDirectProductBatch(
     const deltaShop = clampNonNegativeDelta(product.shopStock, rawDeltaShop);
     const deltaWarehouse = clampNonNegativeDelta(product.warehouseStock, rawDeltaWarehouse);
 
+    if (deltaQty > 0 && effectiveCostCents > 0 && effectiveCostCents !== productCostCents) {
+      const costing = computePurchaseCostingAndVariance({
+        existingShopStock: product.shopStock || 0,
+        existingWarehouseStock: product.warehouseStock || 0,
+        targetLocation: loc,
+        existingCostCents: productCostCents,
+        addedQty: deltaQty,
+        addedCostCents: effectiveCostCents,
+      });
+      if (costing.wacCostCents > 0 && costing.wacCostCents !== productCostCents) {
+        dbInstance
+          .prepare('UPDATE products SET buyPrice = ?, buyPriceCents = ? WHERE id = ?')
+          .run(fromCents(costing.wacCostCents), costing.wacCostCents, product.id);
+      }
+    }
+
     varianceDoc = applyBatchStockAndLedgerVariance(dbInstance, {
       product,
       deltaShop,
@@ -181,6 +213,12 @@ function upsertDirectProductBatch(
       batchRef: batchNo,
       actor,
       actorId,
+    });
+
+    reconcileBatchesAfterStockChange(dbInstance, {
+      productId: product.id,
+      newShopStock: (Number(product.shopStock) || 0) + deltaShop,
+      newWarehouseStock: (Number(product.warehouseStock) || 0) + deltaWarehouse,
     });
 
     appendFromActor(dbInstance, {
@@ -224,6 +262,16 @@ function deleteDirectProductBatch(
     if (!product) {
       notFound = true;
       return;
+    }
+    if (isProductDeletedOrArchived(product)) {
+      throw new AppError('لا يمكن حذف دفعات منتج محذوف أو مؤرشف', 400, 'PRODUCT_NOT_ACTIVE');
+    }
+    if (isCompositeProductRow(product)) {
+      throw new AppError(
+        'لا يمكن إدارة دفعات صلاحية لمنتج مركّب',
+        400,
+        'COMPOSITE_PRODUCT_NOT_ALLOWED'
+      );
     }
 
     const scopedLoc =
@@ -296,6 +344,12 @@ function deleteDirectProductBatch(
         deltaWarehouse: clampedWhDelta,
         varianceDocId: varianceDoc?.docId || null,
       },
+    });
+
+    reconcileBatchesAfterStockChange(dbInstance, {
+      productId: product.id,
+      newShopStock: (Number(product.shopStock) || 0) + clampedShopDelta,
+      newWarehouseStock: (Number(product.warehouseStock) || 0) + clampedWhDelta,
     });
 
     batches = formatProductBatchesMirror(dbInstance, productId);

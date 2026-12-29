@@ -63,15 +63,23 @@ describe('Phase 4 Inventory Integrity, Concurrency, Delete Guard, Merge WAC & Lo
     expect(forcedRec.body.products[0].shopStock).toBe(9);
   });
 
-  it('2. /api/inventory/low-stock matches /api/reports/low-stock definition (<= threshold, 0->10, excludes composites/archived)', async () => {
+  it('2. /api/inventory/low-stock matches /api/reports/low-stock definition (<= threshold, null->10, 0 disables alert, excludes composites/archived)', async () => {
     const pEq = await request(app).post('/api/products').set('x-test-role', 'admin').send({
       name: 'منتج مساوي للحد',
       barcode: '6137700001002',
       buyPrice: 50,
       sellPrice: 80,
       shopStock: 4,
-      warehouseStock: 6, // total = 10 <= 10 (minStock: 0 -> default 10)
-      minStock: 0,
+      warehouseStock: 6, // total = 10 <= 10 (minStock omitted -> default 10)
+    });
+    const pMuted = await request(app).post('/api/products').set('x-test-role', 'admin').send({
+      name: 'منتج موسمي بلا تنبيه',
+      barcode: '6137700001009',
+      buyPrice: 50,
+      sellPrice: 80,
+      shopStock: 2,
+      warehouseStock: 0,
+      minStock: 0, // Owner Decision 3: minStock = 0 explicitly disables low-stock alert
     });
     const pComp = await request(app)
       .post('/api/products')
@@ -96,6 +104,8 @@ describe('Phase 4 Inventory Integrity, Concurrency, Delete Guard, Merge WAC & Lo
 
     expect(invIds).toContain(pEq.body.product.id);
     expect(repIds).toContain(pEq.body.product.id);
+    expect(invIds).not.toContain(pMuted.body.product.id);
+    expect(repIds).not.toContain(pMuted.body.product.id);
     expect(invIds).not.toContain(pComp.body.product.id);
     expect(repIds).not.toContain(pComp.body.product.id);
   });

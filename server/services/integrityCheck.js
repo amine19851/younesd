@@ -463,10 +463,14 @@ module.exports = {
         SELECT p.id as productId, 'shop' as location, p.shopStock as stock, 
                COALESCE((SELECT SUM(qty_change) FROM stock_ledger WHERE product_id = p.id AND location = 'shop'), 0) as ledger
         FROM products p
+        WHERE (p.status IS NULL OR p.status != 'deleted')
+          AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
         UNION ALL
         SELECT p.id as productId, 'warehouse' as location, p.warehouseStock as stock,
                COALESCE((SELECT SUM(qty_change) FROM stock_ledger WHERE product_id = p.id AND location = 'warehouse'), 0) as ledger
         FROM products p
+        WHERE (p.status IS NULL OR p.status != 'deleted')
+          AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
       `
         )
         .all();
@@ -475,7 +479,7 @@ module.exports = {
       return {
         count: drift.length,
         samples: drift,
-        note: 'products created with an initial stock have no opening ledger entry, so drift is expected and informational only.',
+        note: 'Excludes composite bundles and soft-deleted products; highlights any unrecorded stock mutation.',
       };
     });
 
@@ -592,6 +596,34 @@ module.exports = {
         const rows = db
           .prepare(
             'SELECT id, productId, batchNumber, quantityCents FROM product_batches WHERE quantityCents < 0'
+          )
+          .all();
+        return { count: rows.length, samples: rows };
+      }
+    );
+
+    addCheck(
+      'product_batches_exceed_stock',
+      'Active product_batches totals exceeding location stock',
+      'warning',
+      () => {
+        if (!hasTable('product_batches')) {
+          return { skipped: true, note: 'product_batches not available' };
+        }
+        const rows = db
+          .prepare(
+            `SELECT pb.productId, COALESCE(pb.location, 'shop') AS location,
+                    SUM(pb.quantityCents) AS batchCents,
+                    CASE WHEN COALESCE(pb.location, 'shop') = 'warehouse'
+                      THEN COALESCE(p.warehouseStock, 0)
+                      ELSE COALESCE(p.shopStock, 0)
+                    END AS locStock
+             FROM product_batches pb
+             JOIN products p ON p.id = pb.productId
+             WHERE pb.quantityCents > 0
+               AND (p.status IS NULL OR (p.status != 'deleted' AND p.status != 'archived'))
+             GROUP BY pb.productId, COALESCE(pb.location, 'shop')
+             HAVING SUM(pb.quantityCents) > CAST(ROUND(MAX(0, CASE WHEN COALESCE(pb.location, 'shop') = 'warehouse' THEN COALESCE(p.warehouseStock, 0) ELSE COALESCE(p.shopStock, 0) END) * 100) AS INTEGER) + 1`
           )
           .all();
         return { count: rows.length, samples: rows };

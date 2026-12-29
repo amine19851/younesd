@@ -79,12 +79,20 @@ function mergeProductMetadata(existingRaw, incomingRaw) {
     return base;
   }
   const patch = parseMetadataObject(incomingRaw);
-  const merged = { ...base, ...patch };
+  const merged = { ...base };
+  for (const [key, val] of Object.entries(patch)) {
+    if (val === null) {
+      delete merged[key];
+    } else {
+      merged[key] = val;
+    }
+  }
   if (Array.isArray(merged.additionalBarcodes)) {
     const deduped = [];
     const seen = new Set();
     for (const entry of merged.additionalBarcodes) {
-      const clean = typeof entry === 'string' ? entry.trim() : '';
+      const clean =
+        typeof entry === 'string' || typeof entry === 'number' ? String(entry).trim() : '';
       if (clean && !seen.has(clean)) {
         seen.add(clean);
         deduped.push(clean);
@@ -97,21 +105,35 @@ function mergeProductMetadata(existingRaw, incomingRaw) {
 
 /**
  * Asserts that none of the supplied barcodes belong to another non-deleted product across
- * `barcode`, `wholesaleBarcode`, `metadata.additionalBarcodes`, or `metadata.packTiers`.
+ * `barcode`, `wholesaleBarcode`, `metadata.additionalBarcodes`, or `metadata.packTiers`,
+ * and that the same barcode is not duplicated across different fields of the same product.
  */
 function assertBarcodesUniqueAcrossProducts(
   dbInstance,
-  { excludeProductId = null, barcodes = [] } = {}
+  { excludeProductId = null, barcodes = [], checkWithinProduct = true } = {}
 ) {
   const normalized = [];
-  const seenCandidates = new Set();
+  const seenCandidates = new Map();
   for (const item of barcodes) {
     const rawBc = typeof item === 'string' ? item : item?.barcode;
     const field = typeof item === 'object' && item?.field ? item.field : 'barcode';
     const clean =
       typeof rawBc === 'string' || typeof rawBc === 'number' ? String(rawBc).trim() : '';
-    if (!clean || seenCandidates.has(clean)) continue;
-    seenCandidates.add(clean);
+    if (!clean) continue;
+    const existingField = seenCandidates.get(clean);
+    if (existingField) {
+      if (checkWithinProduct && (existingField !== field || field === 'packTiers')) {
+        throw new AppError(
+          `لا يمكن تكرار نفس الباركود "${clean}" في أكثر من حقل لنفس المنتج`,
+          409,
+          'DUPLICATE_BARCODE_WITHIN_PRODUCT',
+          field,
+          { barcode: clean, existingField, conflictingField: field }
+        );
+      }
+      continue;
+    }
+    seenCandidates.set(clean, field);
     normalized.push({ barcode: clean, field });
   }
 
@@ -171,12 +193,17 @@ function assertBarcodesUniqueAcrossProducts(
       const inAdditional =
         Array.isArray(rowMeta.additionalBarcodes) &&
         rowMeta.additionalBarcodes.some(
-          b => typeof b === 'string' && b.trim() === candidate.barcode
+          b =>
+            (typeof b === 'string' || typeof b === 'number') &&
+            String(b).trim() === candidate.barcode
         );
       const inPackTiers =
         Array.isArray(rowMeta.packTiers) &&
         rowMeta.packTiers.some(
-          t => t && typeof t.barcode === 'string' && t.barcode.trim() === candidate.barcode
+          t =>
+            t &&
+            (typeof t.barcode === 'string' || typeof t.barcode === 'number') &&
+            String(t.barcode).trim() === candidate.barcode
         );
       if (inAdditional || inPackTiers) {
         throw new AppError(

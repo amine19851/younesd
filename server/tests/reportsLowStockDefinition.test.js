@@ -38,10 +38,10 @@ describe('INV-CLEAN-1: server /api/reports/low-stock definition and boundary rul
     const returnedProducts = res.body.items;
     const returnedIds = returnedProducts.map(p => p.id).sort((a, b) => a - b);
 
-    // Hard-coded expected count (written by hand: 9 of 14 cases match shortage)
-    const EXPECTED_COUNT = 9;
-    const EXPECTED_IDS = [101, 103, 105, 107, 109, 110, 111, 113, 114];
-    const EXCLUDED_IDS = [102, 104, 106, 108, 112];
+    // Hard-coded expected count (Owner Decision 3: minStock = 0 disables low-stock alerts -> 8 of 14 match)
+    const EXPECTED_COUNT = 8;
+    const EXPECTED_IDS = [101, 103, 107, 109, 110, 111, 113, 114];
+    const EXCLUDED_IDS = [102, 104, 105, 106, 108, 112];
 
     expect(returnedProducts.length).toBe(EXPECTED_COUNT);
     expect(returnedIds).toEqual(EXPECTED_IDS);
@@ -59,8 +59,8 @@ describe('INV-CLEAN-1: server /api/reports/low-stock definition and boundary rul
     expect(returnedIds).toContain(103);
     expect(returnedIds).not.toContain(104);
 
-    // 3. minStock 0 (default 10: 105 included, 106 excluded)
-    expect(returnedIds).toContain(105);
+    // 3. minStock 0 (explicitly disables alerts: both 105 and 106 excluded)
+    expect(returnedIds).not.toContain(105);
     expect(returnedIds).not.toContain(106);
 
     // 4. minStock negative (default 10: 107 included, 108 excluded)
