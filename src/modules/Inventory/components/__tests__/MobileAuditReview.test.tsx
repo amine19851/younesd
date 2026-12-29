@@ -233,7 +233,10 @@ describe('MobileAuditReview UI Component', () => {
 
     await waitFor(() => {
       expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(1, 101);
-      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, { force: true });
+      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, {
+        force: true,
+        resolutionMode: 'variance',
+      });
     });
   });
 
