@@ -44,7 +44,7 @@ describe('Phase 4 Frontend Inventory Guards & Session Draft Preservation', () =>
       linkMargin: false,
       shopStock: 15,
       warehouseStock: 0,
-      minStock: 0,
+      minStock: 10,
       salesHistory: [],
       expiryBatches: [],
     } as unknown as Product;

@@ -104,7 +104,7 @@ export function StockAdjustmentModal({
     const total = newShop + newWarehouse;
     const threshold = getProductThreshold(product);
     const optimisticStatus: Product['status'] =
-      total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
+      total <= 0 ? 'out' : threshold > 0 && total <= threshold ? 'low' : 'good';
     const optimisticProduct: Product = {
       ...product,
       shopStock: newShop,
@@ -131,6 +131,7 @@ export function StockAdjustmentModal({
           method: 'POST',
           payload,
           idempotencyKey,
+          rollback: { type: 'product_update_optimistic', previousProduct: product },
         });
         await useStore.getState().upsertProduct(optimisticProduct);
         setIdempotencyKey(uuid());

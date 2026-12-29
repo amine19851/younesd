@@ -139,6 +139,10 @@ export function ProductList({
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(50);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter]);
+
   type ProductSortField =
     | 'name'
     | 'barcode'
@@ -202,15 +206,20 @@ export function ProductList({
 
     const matched: Array<{ item: Product; score: number }> = [];
     for (const { item, normName, normBarcode, searchKey } of searchIndexedProducts) {
+      const isInactiveOrComposite =
+        item.status === 'deleted' ||
+        item.status === 'archived' ||
+        toProductMetadata(item.metadata).isComposite === true;
       if (statusFilter === 'low') {
         if (!isLowStock(item)) continue;
       }
       if (statusFilter === 'out') {
-        const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
-        if (total > 0) continue;
+        const shop = Number(item.shopStock) || 0;
+        const wh = Number(item.warehouseStock) || 0;
+        if (isInactiveOrComposite || shop < 0 || wh < 0 || shop + wh !== 0) continue;
       }
       if (statusFilter === 'negative') {
-        if (!hasNegativeStock(item)) continue;
+        if (isInactiveOrComposite || !hasNegativeStock(item)) continue;
       }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) continue;
@@ -370,6 +379,7 @@ export function ProductList({
   );
 
   const isMountedRef = useRef(true);
+  const isCommittingCellRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -378,23 +388,33 @@ export function ProductList({
   }, []);
 
   const commitCellEdit = (id: string | number, field: string, val: string) => {
+    if (isCommittingCellRef.current) return;
+    isCommittingCellRef.current = true;
     setEditingCell(null);
     const result = saveCellEdit(id, field, val);
     if (result && typeof (result as Promise<unknown>)?.then === 'function') {
       setSavingCell({ id, field });
       (result as Promise<unknown>).finally(() => {
+        isCommittingCellRef.current = false;
         if (isMountedRef.current) {
           setSavingCell(null);
         }
       });
+    } else {
+      isCommittingCellRef.current = false;
     }
   };
 
   const handleSpreadsheetKeyDown = (e: React.KeyboardEvent, id: string | number, field: string) => {
     if (e.key === 'Enter') {
+      e.preventDefault();
       commitCellEdit(id, field, editValue);
     } else if (e.key === 'Escape') {
+      isCommittingCellRef.current = true;
       setEditingCell(null);
+      setTimeout(() => {
+        isCommittingCellRef.current = false;
+      }, 0);
     }
   };
 
@@ -407,7 +427,7 @@ export function ProductList({
         className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 dark:hover:bg-slate-800 ${
           val < 0
             ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
-            : val <= threshold
+            : threshold > 0 && val <= threshold
               ? 'text-rose-600 dark:text-rose-400'
               : 'text-slate-800 dark:text-slate-200'
         }`}
@@ -458,6 +478,7 @@ export function ProductList({
     return (
       <div
         onClick={() => {
+          isCommittingCellRef.current = false;
           setEditingCell({ id: p.id, field });
           setEditValue(String(displayValue ?? ''));
         }}

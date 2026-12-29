@@ -24,15 +24,38 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
   includeDate = false,
   className = '',
 }) => {
-  const barcodeValue = product.barcode?.trim() || String(product.id);
-  const sellPrice = Math.round(product.sellPrice ?? 0);
-  const wholesalePrice = Math.round(product.wholesalePrice ?? 0);
+  const barcodeValue = product.barcode?.trim() || '';
+  const sellPrice = Number(product.sellPrice ?? 0);
+  const wholesalePrice = Number(product.wholesalePrice ?? 0);
   const formatLabelPrice = (val: number): string => {
-    if (Number.isInteger(val)) {
-      return val.toLocaleString('fr-FR');
+    const safeVal = Number.isFinite(val) ? val : 0;
+    if (Number.isInteger(safeVal)) {
+      return safeVal.toLocaleString('fr-FR');
     }
-    return formatDZDPlain(val);
+    return formatDZDPlain(safeVal);
   };
+  const renderBarcodeSlot = (
+    height: number,
+    width: string,
+    textClassName: string,
+    wrapperClass = 'w-full flex justify-center'
+  ) => (
+    <div className={wrapperClass}>
+      {barcodeValue ? (
+        <Barcode128
+          value={barcodeValue}
+          height={height}
+          width={width}
+          preserveAspectRatio="none"
+          textClassName={textClassName}
+        />
+      ) : (
+        <span className="text-[8px] font-bold text-slate-500 border border-dashed border-slate-300 rounded px-1.5 py-0.5">
+          بدون باركود
+        </span>
+      )}
+    </div>
+  );
   const dateStr = new Date().toLocaleDateString('fr-DZ', {
     day: '2-digit',
     month: '2-digit',
@@ -64,15 +87,12 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
           </div>
         </div>
 
-        <div className="w-full flex justify-center mt-0.5">
-          <Barcode128
-            value={barcodeValue}
-            height={18}
-            width="96%"
-            preserveAspectRatio="none"
-            textClassName="text-[8px] font-mono tracking-tighter text-black font-bold leading-none"
-          />
-        </div>
+        {renderBarcodeSlot(
+          18,
+          '96%',
+          'text-[8px] font-mono tracking-tighter text-black font-bold leading-none',
+          'w-full flex justify-center mt-0.5'
+        )}
       </div>
     );
   }
@@ -113,15 +133,11 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
           )}
         </div>
 
-        <div className="w-full flex justify-center">
-          <Barcode128
-            value={barcodeValue}
-            height={22}
-            width="96%"
-            preserveAspectRatio="none"
-            textClassName="text-[9px] font-mono tracking-widest text-black font-bold leading-none mt-0.5"
-          />
-        </div>
+        {renderBarcodeSlot(
+          22,
+          '96%',
+          'text-[9px] font-mono tracking-widest text-black font-bold leading-none mt-0.5'
+        )}
       </div>
     );
   }
@@ -162,15 +178,12 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
           </div>
         )}
 
-        <div className="w-full flex justify-center mt-1">
-          <Barcode128
-            value={barcodeValue}
-            height={26}
-            width="96%"
-            preserveAspectRatio="none"
-            textClassName="text-[10px] font-mono tracking-widest text-black font-bold mt-0.5"
-          />
-        </div>
+        {renderBarcodeSlot(
+          26,
+          '96%',
+          'text-[10px] font-mono tracking-widest text-black font-bold mt-0.5',
+          'w-full flex justify-center mt-1'
+        )}
       </div>
     );
   }
@@ -203,15 +216,11 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
         </div>
       </div>
 
-      <div className="w-full flex justify-center">
-        <Barcode128
-          value={barcodeValue}
-          height={isA4_24 ? 24 : 18}
-          width="94%"
-          preserveAspectRatio="none"
-          textClassName="text-[8px] font-mono tracking-wider text-black font-bold mt-0.5"
-        />
-      </div>
+      {renderBarcodeSlot(
+        isA4_24 ? 24 : 18,
+        '94%',
+        'text-[8px] font-mono tracking-wider text-black font-bold mt-0.5'
+      )}
     </div>
   );
 };

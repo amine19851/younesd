@@ -95,9 +95,60 @@ export function ProductForm({
     allowNegativeStock: false,
   });
 
+  const [newBarcode, setNewBarcode] = useState('');
+  const [newPackTier, setNewPackTier] = useState<{
+    label: string;
+    units: string;
+    barcode: string;
+    unitPrice: string;
+  }>({ label: '', units: '6', barcode: '', unitPrice: '' });
+
+  const applyScannedBarcodeToActiveField = React.useCallback(
+    (rawCode: string) => {
+      const code = String(rawCode || '').trim();
+      if (!code) return;
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const targetField = activeEl?.getAttribute?.('data-barcode-field');
+      if (targetField === 'wholesale') {
+        setFormData(prev => ({ ...prev, wholesaleBarcode: code }));
+        return;
+      }
+      if (targetField === 'additional') {
+        setFormData(prev => {
+          if (
+            prev.additionalBarcodes.includes(code) ||
+            prev.barcode.trim() === code ||
+            prev.wholesaleBarcode.trim() === code ||
+            prev.packTiers.some(t => t.barcode === code)
+          ) {
+            notify.warning('هذا الباركود مضاف بالفعل لهذا المنتج.');
+            return prev;
+          }
+          const conflict = products.find(p => {
+            if (productId && String(p.id) === String(productId)) return false;
+            return getAllProductBarcodes(p).includes(code);
+          });
+          if (conflict) {
+            notify.error(`الباركود "${code}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+            return prev;
+          }
+          return { ...prev, additionalBarcodes: [...prev.additionalBarcodes, code] };
+        });
+        setNewBarcode('');
+        return;
+      }
+      if (targetField === 'packTier') {
+        setNewPackTier(prev => ({ ...prev, barcode: code }));
+        return;
+      }
+      setFormData(prev => ({ ...prev, barcode: code }));
+    },
+    [products, productId]
+  );
+
   useBarcodeScanner(scannedBarcode => {
     if (isOpen) {
-      setFormData(prev => ({ ...prev, barcode: scannedBarcode }));
+      applyScannedBarcodeToActiveField(scannedBarcode);
     }
   }, isOpen);
 
@@ -106,20 +157,12 @@ export function ProductForm({
     const handlePhoneScan = (event: Event) => {
       const detail = (event as CustomEvent<{ barcode?: string } | undefined>).detail;
       if (detail?.barcode) {
-        setFormData(prev => ({ ...prev, barcode: detail.barcode as string }));
+        applyScannedBarcodeToActiveField(detail.barcode);
       }
     };
     window.addEventListener('phone_scan_barcode', handlePhoneScan);
     return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
-  }, [isOpen]);
-
-  const [newBarcode, setNewBarcode] = useState('');
-  const [newPackTier, setNewPackTier] = useState<{
-    label: string;
-    units: string;
-    barcode: string;
-    unitPrice: string;
-  }>({ label: '', units: '6', barcode: '', unitPrice: '' });
+  }, [isOpen, applyScannedBarcodeToActiveField]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [isCompressingImage, setIsCompressingImage] = useState(false);
@@ -295,12 +338,18 @@ export function ProductForm({
   };
 
   const computedTotalStock = Number(formData.shopStock || 0) + Number(formData.warehouseStock || 0);
+  const parsedMinStockThreshold =
+    typeof formData.minStock === 'number' &&
+    Number.isFinite(formData.minStock) &&
+    formData.minStock >= 0
+      ? formData.minStock
+      : DEFAULT_LOW_STOCK_THRESHOLD;
   const stockStatusPreview: 'negative' | 'out' | 'low' | 'good' =
     computedTotalStock < 0
       ? 'negative'
       : computedTotalStock === 0
         ? 'out'
-        : computedTotalStock <= Number(formData.minStock || 0)
+        : parsedMinStockThreshold > 0 && computedTotalStock <= parsedMinStockThreshold
           ? 'low'
           : 'good';
 
@@ -351,7 +400,10 @@ export function ProductForm({
           semiWholesalePrice: Number(p.semiWholesalePrice || 0),
           shopStock: p.shopStock || 0,
           warehouseStock: p.warehouseStock || 0,
-          minStock: p.minStock || DEFAULT_LOW_STOCK_THRESHOLD,
+          minStock:
+            typeof p.minStock === 'number' && Number.isFinite(p.minStock) && p.minStock >= 0
+              ? p.minStock
+              : DEFAULT_LOW_STOCK_THRESHOLD,
           expiryDate: p.expiryBatches?.[0]?.expiryDate || '',
           batchNo:
             p.expiryBatches?.[0]?.batchNo ||
@@ -685,21 +737,32 @@ export function ProductForm({
     const cPrice = Number(formData.creditPrice || 0);
 
     // Instead of mutating formData, we create a normalized version
+    const normalizedMinStock =
+      typeof formData.minStock === 'number' &&
+      Number.isFinite(formData.minStock) &&
+      formData.minStock >= 0
+        ? formData.minStock
+        : Number(formData.minStock) >= 0 && String(formData.minStock) !== ''
+          ? Number(formData.minStock)
+          : DEFAULT_LOW_STOCK_THRESHOLD;
     const normalizedFormData = {
       ...formData,
+      minStock: normalizedMinStock,
       sellPrice: sPrice,
       sellPriceCents: toCents(sPrice),
-      creditPrice: cPrice || undefined,
-      creditPriceCents: cPrice ? toCents(cPrice) : undefined,
-      wholesalePrice: wholesalePrice || undefined,
-      wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
-      semiWholesalePrice: semiWholesalePrice || undefined,
-      semiWholesalePriceCents: semiWholesalePrice ? toCents(semiWholesalePrice) : undefined,
+      creditPrice: cPrice,
+      creditPriceCents: toCents(cPrice),
+      wholesalePrice,
+      wholesalePriceCents: toCents(wholesalePrice),
+      semiWholesalePrice,
+      semiWholesalePriceCents: toCents(semiWholesalePrice),
       buyPrice: bPrice,
       buyPriceCents: toCents(bPrice),
     };
 
-    const totalStock = Number(formData.shopStock) + Number(formData.warehouseStock);
+    const totalStock = normalizedFormData.isComposite
+      ? 0
+      : Number(formData.shopStock) + Number(formData.warehouseStock);
 
     if (productId) {
       // Edit mode
@@ -710,60 +773,85 @@ export function ProductForm({
       }
 
       const existingBatches = Array.isArray(existing.expiryBatches) ? existing.expiryBatches : [];
+      const expiryChanged = Boolean(
+        initialData &&
+        (normalizedFormData.expiryDate !== initialData.expiryDate ||
+          normalizedFormData.batchNo !== initialData.batchNo)
+      );
       const firstBatchLoc =
         existingBatches[0]?.location ||
         (Number(formData.warehouseStock) > 0 && Number(formData.shopStock) === 0
           ? 'warehouse'
           : 'shop');
-      const updatedExpiryBatches = normalizedFormData.expiryDate
-        ? existingBatches.length > 1
-          ? [
-              {
-                ...existingBatches[0],
-                batchNo:
-                  normalizedFormData.batchNo ||
-                  existingBatches[0]?.batchNo ||
-                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
-                expiryDate: normalizedFormData.expiryDate,
-              },
-              ...existingBatches.slice(1),
-            ]
-          : [
-              {
-                batchNo:
-                  normalizedFormData.batchNo ||
-                  existingBatches[0]?.batchNo ||
-                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
-                qty: totalStock,
-                expiryDate: normalizedFormData.expiryDate,
-                location: firstBatchLoc,
-              },
-            ]
-        : existingBatches;
+      const firstBatchQty =
+        existingBatches[0]?.qty !== undefined && Number.isFinite(Number(existingBatches[0].qty))
+          ? Number(existingBatches[0].qty)
+          : totalStock;
+      const updatedExpiryBatches = normalizedFormData.isComposite
+        ? []
+        : normalizedFormData.expiryDate
+          ? existingBatches.length > 1
+            ? [
+                {
+                  ...existingBatches[0],
+                  batchNo:
+                    normalizedFormData.batchNo ||
+                    existingBatches[0]?.batchNo ||
+                    `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                  expiryDate: normalizedFormData.expiryDate,
+                },
+                ...existingBatches.slice(1),
+              ]
+            : [
+                {
+                  batchNo:
+                    normalizedFormData.batchNo ||
+                    existingBatches[0]?.batchNo ||
+                    `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                  qty: firstBatchQty,
+                  expiryDate: normalizedFormData.expiryDate,
+                  location: firstBatchLoc,
+                },
+              ]
+          : [];
+
+      const {
+        shopStock: _omittedShopStock,
+        warehouseStock: _omittedWarehouseStock,
+        expiryBatches: _omittedExistingBatches,
+        ...existingWithoutMutableStock
+      } = existing;
+      const {
+        shopStock: _formShopStock,
+        warehouseStock: _formWarehouseStock,
+        taxRatePct: _formTaxRatePct,
+        ...formWithoutMutableStock
+      } = normalizedFormData;
+
+      const updatedMetadata: Record<string, unknown> = {
+        ...toProductMetadata(existing.metadata),
+        additionalBarcodes: normalizedFormData.additionalBarcodes,
+        packTiers: normalizedFormData.packTiers,
+        taxRatePct:
+          normalizedFormData.taxRatePct.trim() !== ''
+            ? Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0))
+            : null,
+        isComposite: normalizedFormData.isComposite,
+        components: normalizedFormData.components,
+      };
 
       const updated = {
-        ...existing,
-        ...normalizedFormData,
+        ...existingWithoutMutableStock,
+        ...formWithoutMutableStock,
         creditPrice: normalizedFormData.creditPrice,
         creditPriceCents: normalizedFormData.creditPriceCents,
-        expiryBatches: updatedExpiryBatches,
-        metadata: {
-          ...toProductMetadata(existing.metadata),
-          additionalBarcodes: normalizedFormData.additionalBarcodes,
-          packTiers: normalizedFormData.packTiers,
-          taxRatePct:
-            normalizedFormData.taxRatePct.trim() !== ''
-              ? Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0))
-              : undefined,
-          isComposite: normalizedFormData.isComposite,
-          components: normalizedFormData.components,
-        },
+        ...(normalizedFormData.isComposite
+          ? { shopStock: 0, warehouseStock: 0, expiryBatches: [] }
+          : expiryChanged
+            ? { expiryBatches: updatedExpiryBatches }
+            : {}),
+        metadata: updatedMetadata,
         allowNegativeStock: Boolean(normalizedFormData.allowNegativeStock),
-        status: (totalStock <= 0
-          ? 'out'
-          : totalStock <= Number(normalizedFormData.minStock)
-            ? 'low'
-            : 'good') as 'out' | 'low' | 'good',
       };
 
       try {
@@ -806,6 +894,39 @@ export function ProductForm({
     } else {
       const newId = `tmp_${uuid()}`;
       const generatedBarcode = Math.floor(10000000 + Math.random() * 90000000).toString();
+      const initShop = normalizedFormData.isComposite
+        ? 0
+        : Number(normalizedFormData.shopStock) || 0;
+      const initWarehouse = normalizedFormData.isComposite
+        ? 0
+        : Number(normalizedFormData.warehouseStock) || 0;
+      const initialBatches =
+        !normalizedFormData.isComposite && normalizedFormData.expiryDate
+          ? initShop > 0 && initWarehouse > 0
+            ? [
+                {
+                  batchNo: normalizedFormData.batchNo,
+                  qty: initShop,
+                  expiryDate: normalizedFormData.expiryDate,
+                  location: 'shop' as const,
+                },
+                {
+                  batchNo: normalizedFormData.batchNo,
+                  qty: initWarehouse,
+                  expiryDate: normalizedFormData.expiryDate,
+                  location: 'warehouse' as const,
+                },
+              ]
+            : [
+                {
+                  batchNo: normalizedFormData.batchNo,
+                  qty: totalStock,
+                  expiryDate: normalizedFormData.expiryDate,
+                  location: (initWarehouse > 0 && initShop === 0 ? 'warehouse' : 'shop') as
+                    'shop' | 'warehouse',
+                },
+              ]
+          : [];
       const item: Product & { idempotencyKey?: string } = {
         id: newId,
         idempotencyKey,
@@ -823,27 +944,19 @@ export function ProductForm({
         sellPriceCents: toCents(sPrice),
         creditPrice: normalizedFormData.creditPrice,
         creditPriceCents: normalizedFormData.creditPriceCents,
-        wholesalePrice: wholesalePrice || undefined,
-        wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
-        semiWholesalePrice: semiWholesalePrice || undefined,
-        semiWholesalePriceCents: semiWholesalePrice ? toCents(semiWholesalePrice) : undefined,
-        shopStock: Number(normalizedFormData.shopStock),
-        warehouseStock: Number(normalizedFormData.warehouseStock),
-        minStock: Number(normalizedFormData.minStock),
-        expiryBatches: normalizedFormData.expiryDate
-          ? [
-              {
-                batchNo: normalizedFormData.batchNo,
-                qty: totalStock,
-                expiryDate: normalizedFormData.expiryDate,
-              },
-            ]
-          : [],
+        wholesalePrice,
+        wholesalePriceCents: toCents(wholesalePrice),
+        semiWholesalePrice,
+        semiWholesalePriceCents: toCents(semiWholesalePrice),
+        shopStock: initShop,
+        warehouseStock: initWarehouse,
+        minStock: normalizedMinStock,
+        expiryBatches: initialBatches,
         salesHistory: [],
         allowNegativeStock: Boolean(normalizedFormData.allowNegativeStock),
         status: (totalStock <= 0
           ? 'out'
-          : totalStock <= Number(normalizedFormData.minStock)
+          : normalizedMinStock > 0 && totalStock <= normalizedMinStock
             ? 'low'
             : 'good') as 'out' | 'low' | 'good',
         linkMargin: true,
@@ -906,7 +1019,12 @@ export function ProductForm({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        dir="rtl"
+      >
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -1084,6 +1202,7 @@ export function ProductForm({
                       <FieldLabel>الباركود الرئيسي</FieldLabel>
                       <input
                         type="text"
+                        data-barcode-field="primary"
                         value={formData.barcode}
                         onChange={e => setFormData({ ...formData, barcode: e.target.value })}
                         placeholder="مسح الباركود..."
@@ -1094,6 +1213,7 @@ export function ProductForm({
                       <FieldLabel optional>باركود الكرتون</FieldLabel>
                       <input
                         type="text"
+                        data-barcode-field="wholesale"
                         value={formData.wholesaleBarcode}
                         onChange={e =>
                           setFormData({ ...formData, wholesaleBarcode: e.target.value })
@@ -1110,6 +1230,7 @@ export function ProductForm({
                     <div className="flex gap-2">
                       <input
                         type="text"
+                        data-barcode-field="additional"
                         value={newBarcode}
                         onChange={e => setNewBarcode(e.target.value)}
                         onKeyDown={handleAddBarcode}
@@ -1168,6 +1289,7 @@ export function ProductForm({
                       />
                       <input
                         type="text"
+                        data-barcode-field="packTier"
                         value={newPackTier.barcode}
                         onChange={e => setNewPackTier(p => ({ ...p, barcode: e.target.value }))}
                         placeholder="باركود العبوة..."
@@ -1241,9 +1363,16 @@ export function ProductForm({
                           type="checkbox"
                           className="sr-only peer"
                           checked={formData.isComposite}
-                          onChange={e =>
-                            setFormData({ ...formData, isComposite: e.target.checked })
-                          }
+                          onChange={e => {
+                            const checked = e.target.checked;
+                            setFormData(prev => ({
+                              ...prev,
+                              isComposite: checked,
+                              ...(checked
+                                ? { shopStock: 0, warehouseStock: 0, expiryDate: '' }
+                                : {}),
+                            }));
+                          }}
                         />
                         <div className="w-11 h-6 bg-slate-200 dark:bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-500"></div>
                       </label>

@@ -16,6 +16,9 @@ const {
 const { reconcileBatchesAfterStockChange } = require('../services/costingService');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+const { calculateEan13Checksum } = require('../utils/scaleBarcode');
 const { appendFromActor } = require('../services/auditLog.service');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { getNowAlgiersStamp } = require('../utils/time');
@@ -892,128 +895,178 @@ function isNegativeStockPolicyActive(dbInstance) {
   return getNegativeStockPolicy(dbInstance).allowNegativeStock;
 }
 
-router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req, res) => {
-  const { type } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
-  try {
-    if (
-      type === 'negativeStock' &&
-      isNegativeStockPolicyActive(db) &&
-      req.body?.confirmAccountingVariance !== true
-    ) {
-      return res.status(409).json({
-        success: false,
-        code: 'NEGATIVE_STOCK_POLICY_ACTIVE',
-        requiresConfirmation: true,
-        error:
-          'البيع بالسالب مفعّل حالياً؛ تصفير الأرصدة السالبة تلقائياً ينشئ أرباح مخزون وهمية قبل وصول فواتير الموردين. لتنفيذ التصفير القسري يرجى إرسال confirmAccountingVariance: true.',
-      });
+function generateUniqueInternalEan13(dbInstance, usedSet) {
+  const existsStmt = dbInstance.prepare(
+    'SELECT 1 FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1'
+  );
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const body = String(crypto.randomInt(0, 1_000_000_000)).padStart(9, '0');
+    const first12 = `299${body}`;
+    const checkDigit = calculateEan13Checksum(first12);
+    if (checkDigit < 0) continue;
+    const ean13 = `${first12}${checkDigit}`;
+    if (usedSet.has(ean13)) continue;
+    if (!existsStmt.get(ean13, ean13)) {
+      usedSet.add(ean13);
+      return ean13;
     }
-    const updateBarcodeStmt = db.prepare('UPDATE products SET barcode = ? WHERE id = ?');
+  }
+  const fallbackBody = String(Date.now()).slice(-9).padStart(9, '0');
+  const first12 = `299${fallbackBody}`;
+  const checkDigit = Math.max(0, calculateEan13Checksum(first12));
+  const fallback = `${first12}${checkDigit}`;
+  usedSet.add(fallback);
+  return fallback;
+}
 
-    db.transaction(() => {
-      if (type === 'negativeStock') {
-        const negativeProducts = db
-          .prepare(
-            `SELECT id, warehouseStock, shopStock, buyPrice, buyPriceCents FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND (warehouseStock < 0 OR shopStock < 0)`
-          )
-          .all();
+router.post(
+  '/system/doctor/fix',
+  requireRole('admin'),
+  lockDateGuard,
+  requireIdempotency,
+  (req, res) => {
+    const { type } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
+    try {
+      if (
+        type === 'negativeStock' &&
+        isNegativeStockPolicyActive(db) &&
+        req.body?.confirmAccountingVariance !== true
+      ) {
+        return res.status(409).json({
+          success: false,
+          code: 'NEGATIVE_STOCK_POLICY_ACTIVE',
+          requiresConfirmation: true,
+          error:
+            'البيع بالسالب مفعّل حالياً؛ تصفير الأرصدة السالبة تلقائياً ينشئ أرباح مخزون وهمية قبل وصول فواتير الموردين. لتنفيذ التصفير القسري يرجى إرسال confirmAccountingVariance: true.',
+        });
+      }
+      const updateBarcodeStmt = db.prepare('UPDATE products SET barcode = ? WHERE id = ?');
+      const generatedBarcodesSet = new Set();
+      let fixDocId = null;
 
-        const updateWh = db.prepare('UPDATE products SET warehouseStock = 0 WHERE id = ?');
-        const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
-        let totalFixValueCents = 0;
-
-        for (const prod of negativeProducts) {
-          const buyCents =
-            typeof prod.buyPriceCents === 'number'
-              ? prod.buyPriceCents
-              : toCents(Number(prod.buyPrice) || 0);
-          if (prod.warehouseStock < 0) {
-            totalFixValueCents = addCents(
-              totalFixValueCents,
-              mulCents(buyCents, Math.abs(prod.warehouseStock))
-            );
-          }
-          if (prod.shopStock < 0) {
-            totalFixValueCents = addCents(
-              totalFixValueCents,
-              mulCents(buyCents, Math.abs(prod.shopStock))
-            );
-          }
-        }
-
-        const fixDoc =
-          totalFixValueCents > 0
-            ? recordInventoryVarianceDocAndLedger(db, {
-                rawValueCents: totalFixValueCents,
-                docPrefix: 'DOC-INV-FIX',
-                voucherType: 'Data Doctor Negative Stock Fix',
-                reference: 'Auto-fix: negative stock',
-                description: 'تصحيح تلقائي للمخزون السالب',
-                metadata: { fixedProductsCount: negativeProducts.length },
-                actorId: req.user?.id ?? null,
-              })
-            : null;
-        const fixVoucherRef = fixDoc?.docId || 'Auto-fix: negative stock';
-
-        for (const prod of negativeProducts) {
-          const buyCents =
-            typeof prod.buyPriceCents === 'number'
-              ? prod.buyPriceCents
-              : toCents(Number(prod.buyPrice) || 0);
-
-          if (prod.warehouseStock < 0) {
-            dbModule.recordStockLedgerEntry(db, {
-              productId: prod.id,
-              location: 'warehouse',
-              qtyChange: Math.abs(prod.warehouseStock),
-              valuationRateCents: buyCents,
-              voucherType: 'تصحيح',
-              voucherRef: fixVoucherRef,
-              createdBy: String(req.user?.id || req.user?.username || 'system'),
-            });
-            updateWh.run(prod.id);
-          }
-          if (prod.shopStock < 0) {
-            dbModule.recordStockLedgerEntry(db, {
-              productId: prod.id,
-              location: 'shop',
-              qtyChange: Math.abs(prod.shopStock),
-              valuationRateCents: buyCents,
-              voucherType: 'تصحيح',
-              voucherRef: fixVoucherRef,
-              createdBy: String(req.user?.id || req.user?.username || 'system'),
-            });
-            updateShop.run(prod.id);
-          }
-          reconcileBatchesAfterStockChange(db, {
-            productId: prod.id,
-            newShopStock: Math.max(0, Number(prod.shopStock) || 0),
-            newWarehouseStock: Math.max(0, Number(prod.warehouseStock) || 0),
-          });
-        }
-
-        if (hasTable(db, 'product_batches')) {
-          const negBatches = db
-            .prepare('SELECT DISTINCT productId FROM product_batches WHERE quantityCents < 0')
+      db.transaction(() => {
+        if (type === 'negativeStock') {
+          const negativeProducts = db
+            .prepare(
+              `SELECT id, warehouseStock, shopStock, buyPrice, buyPriceCents FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND (warehouseStock < 0 OR shopStock < 0)`
+            )
             .all();
-          if (negBatches.length > 0) {
-            db.prepare('DELETE FROM product_batches WHERE quantityCents < 0').run();
-            for (const row of negBatches) {
-              syncProductExpiryBatchesMirror(db, row.productId);
+
+          const updateWh = db.prepare('UPDATE products SET warehouseStock = 0 WHERE id = ?');
+          const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
+          let totalFixValueCents = 0;
+
+          for (const prod of negativeProducts) {
+            const buyCents =
+              typeof prod.buyPriceCents === 'number'
+                ? prod.buyPriceCents
+                : toCents(Number(prod.buyPrice) || 0);
+            if (prod.warehouseStock < 0) {
+              totalFixValueCents = addCents(
+                totalFixValueCents,
+                mulCents(buyCents, Math.abs(prod.warehouseStock))
+              );
+            }
+            if (prod.shopStock < 0) {
+              totalFixValueCents = addCents(
+                totalFixValueCents,
+                mulCents(buyCents, Math.abs(prod.shopStock))
+              );
             }
           }
-        }
-      } else if (type === 'missingBarcode' || type === 'barcode') {
-        const missing = db
-          .prepare(
-            `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
-          )
-          .all();
-        for (const prod of missing) {
-          const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-          updateBarcodeStmt.run(genBarcode, prod.id);
-        }
-        if (type === 'barcode') {
+
+          const fixDoc =
+            totalFixValueCents > 0
+              ? recordInventoryVarianceDocAndLedger(db, {
+                  rawValueCents: totalFixValueCents,
+                  docPrefix: 'DOC-INV-FIX',
+                  voucherType: 'Data Doctor Negative Stock Fix',
+                  reference: 'Auto-fix: negative stock',
+                  description: 'تصحيح تلقائي للمخزون السالب',
+                  metadata: { fixedProductsCount: negativeProducts.length },
+                  actorId: req.user?.id ?? null,
+                })
+              : null;
+          fixDocId = fixDoc?.docId || null;
+          const fixVoucherRef = fixDocId || 'Auto-fix: negative stock';
+
+          for (const prod of negativeProducts) {
+            const buyCents =
+              typeof prod.buyPriceCents === 'number'
+                ? prod.buyPriceCents
+                : toCents(Number(prod.buyPrice) || 0);
+
+            if (prod.warehouseStock < 0) {
+              dbModule.recordStockLedgerEntry(db, {
+                productId: prod.id,
+                location: 'warehouse',
+                qtyChange: Math.abs(prod.warehouseStock),
+                valuationRateCents: buyCents,
+                voucherType: 'تصحيح',
+                voucherRef: fixVoucherRef,
+                createdBy: String(req.user?.id || req.user?.username || 'system'),
+              });
+              updateWh.run(prod.id);
+            }
+            if (prod.shopStock < 0) {
+              dbModule.recordStockLedgerEntry(db, {
+                productId: prod.id,
+                location: 'shop',
+                qtyChange: Math.abs(prod.shopStock),
+                valuationRateCents: buyCents,
+                voucherType: 'تصحيح',
+                voucherRef: fixVoucherRef,
+                createdBy: String(req.user?.id || req.user?.username || 'system'),
+              });
+              updateShop.run(prod.id);
+            }
+            reconcileBatchesAfterStockChange(db, {
+              productId: prod.id,
+              newShopStock: Math.max(0, Number(prod.shopStock) || 0),
+              newWarehouseStock: Math.max(0, Number(prod.warehouseStock) || 0),
+            });
+          }
+
+          if (hasTable(db, 'product_batches')) {
+            const negBatches = db
+              .prepare('SELECT DISTINCT productId FROM product_batches WHERE quantityCents < 0')
+              .all();
+            if (negBatches.length > 0) {
+              db.prepare('DELETE FROM product_batches WHERE quantityCents < 0').run();
+              for (const row of negBatches) {
+                syncProductExpiryBatchesMirror(db, row.productId);
+              }
+            }
+          }
+        } else if (type === 'missingBarcode' || type === 'barcode') {
+          const missing = db
+            .prepare(
+              `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
+            )
+            .all();
+          for (const prod of missing) {
+            const genBarcode = generateUniqueInternalEan13(db, generatedBarcodesSet);
+            updateBarcodeStmt.run(genBarcode, prod.id);
+          }
+          if (type === 'barcode') {
+            const duplicateBarcodesList = db
+              .prepare(
+                `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
+              )
+              .all();
+            for (const row of duplicateBarcodesList) {
+              const duplicates = db
+                .prepare(
+                  `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode = ? ORDER BY id ASC`
+                )
+                .all(row.barcode);
+              for (let i = 1; i < duplicates.length; i++) {
+                const genBarcode = generateUniqueInternalEan13(db, generatedBarcodesSet);
+                updateBarcodeStmt.run(genBarcode, duplicates[i].id);
+              }
+            }
+          }
+        } else if (type === 'duplicateBarcode') {
           const duplicateBarcodesList = db
             .prepare(
               `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
@@ -1026,65 +1079,52 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
               )
               .all(row.barcode);
             for (let i = 1; i < duplicates.length; i++) {
-              const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+              const genBarcode = generateUniqueInternalEan13(db, generatedBarcodesSet);
               updateBarcodeStmt.run(genBarcode, duplicates[i].id);
             }
           }
+        } else if (type === 'zeroPrice') {
+          // requires manual value from frontend for each, or a flat default
         }
-      } else if (type === 'duplicateBarcode') {
-        const duplicateBarcodesList = db
-          .prepare(
-            `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
-          )
-          .all();
-        for (const row of duplicateBarcodesList) {
-          const duplicates = db
-            .prepare(
-              `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode = ? ORDER BY id ASC`
-            )
-            .all(row.barcode);
-          for (let i = 1; i < duplicates.length; i++) {
-            const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-            updateBarcodeStmt.run(genBarcode, duplicates[i].id);
-          }
-        }
-      } else if (type === 'zeroPrice') {
-        // requires manual value from frontend for each, or a flat default
+      })();
+
+      io.emit('products_updated', { refresh: true });
+      io.emit('stock_ledger_updated', true);
+      if (fixDocId) {
+        emitDocumentsDelta(io, db, [fixDocId]);
+        emitLedgerDelta(io, db, fixDocId);
       }
-    })();
 
-    io.emit('products_updated', { refresh: true });
-    io.emit('stock_ledger_updated', true);
+      try {
+        logAudit(
+          req.user?.username || 'system',
+          'DATA_DOCTOR_FIX',
+          'inventory',
+          String(type),
+          { type },
+          req.ip
+        );
+      } catch {
+        /* ignore audit logging failure */
+      }
 
-    try {
-      logAudit(
-        req.user?.username || 'system',
-        'DATA_DOCTOR_FIX',
-        'inventory',
-        String(type),
-        { type },
-        req.ip
-      );
-    } catch {
-      /* ignore audit logging failure */
-    }
-
-    const responseData = { success: true };
-    sealIdempotencyKey(res, req.user?.id || 1, responseData);
-    res.json(responseData);
-  } catch (err) {
-    if (isStockLedgerError(err)) {
-      return res.status(500).json({
-        success: false,
-        error: 'فشل تسجيل حركة تصحيح المخزون السالب في الدفتر.',
-        code: 'LEDGER_WRITE_FAILED',
+      const responseData = { success: true };
+      sealIdempotencyKey(res, req.user?.id || 1, responseData);
+      res.json(responseData);
+    } catch (err) {
+      if (isStockLedgerError(err)) {
+        return res.status(500).json({
+          success: false,
+          error: 'فشل تسجيل حركة تصحيح المخزون السالب في الدفتر.',
+          code: 'LEDGER_WRITE_FAILED',
+        });
+      }
+      sendInternalError(res, err, 'POST /system/doctor/fix-negative-stock', {
+        includeSuccessFalse: true,
       });
     }
-    sendInternalError(res, err, 'POST /system/doctor/fix-negative-stock', {
-      includeSuccessFalse: true,
-    });
   }
-});
+);
 
 router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
   const targetProductId = req.body.targetProductId ?? req.body.masterId;

@@ -64,10 +64,22 @@ async function quarantineToDeadletter(
   notifyDeadletterQuarantine(finalEndpoint, displayReason, freshItem.idempotencyKey);
 }
 
+const CONFIRMED_IDEMPOTENT_REPLAY_CODES = new Set([
+  'DUPLICATE_REQUEST',
+  'DUPLICATE_OPERATION',
+  'DUPLICATE_PURCHASE',
+  'DUPLICATE_PAYMENT',
+  'DUPLICATE_CHECKOUT',
+  'DUPLICATE_SALE',
+  'IDEMPOTENT_REPLAY',
+]);
+
 function isConfirmedDuplicate409(body: { duplicate?: unknown; code?: unknown } | null): boolean {
   if (!body) return false;
   if (body.duplicate === true) return true;
-  if (typeof body.code === 'string' && body.code.startsWith('DUPLICATE_')) return true;
+  if (typeof body.code === 'string' && CONFIRMED_IDEMPOTENT_REPLAY_CODES.has(body.code)) {
+    return true;
+  }
   return false;
 }
 

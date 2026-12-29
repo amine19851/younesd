@@ -205,8 +205,14 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
   };
 
   const handleSaveEdit = async (updatedProduct: Product) => {
+    const {
+      shopStock: _omitShop,
+      warehouseStock: _omitWh,
+      expiryBatches: _omitBatches,
+      ...safePayload
+    } = updatedProduct;
     try {
-      const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
+      const res = await ProductsAPI.update(updatedProduct.id, safePayload);
       if (res && res.product) {
         await useStore.getState().upsertProduct(res.product);
         setEditingProduct(null);
@@ -227,7 +233,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
         if (confirmed) {
           try {
             const resForce = await ProductsAPI.update(updatedProduct.id, {
-              ...updatedProduct,
+              ...safePayload,
               forcePrice: true,
             });
             if (resForce && resForce.product) {
