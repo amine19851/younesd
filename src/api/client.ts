@@ -913,6 +913,8 @@ export type PendingMobileCount = {
   buyPriceCents?: number;
   counted_quantity: number;
   baseline_stock?: number | null;
+  historical_baseline?: number | null;
+  net_after_scan?: number;
   session_id?: string | null;
   session_name?: string | null;
   location?: 'shop' | 'warehouse';
@@ -1086,6 +1088,25 @@ export type PendingMobileProductEdit = {
   created_at: number;
 };
 
+export type PendingMobileWriteoff = {
+  event_id: string;
+  device_id: string;
+  device_name?: string | null;
+  product_id: number | string | null;
+  product_name?: string | null;
+  barcode?: string | null;
+  location: 'shop' | 'warehouse';
+  requested_quantity: number;
+  current_stock?: number | null;
+  unit_cost_cents: number;
+  estimated_loss_cents: number;
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  reason?: string | null;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  created_at: number;
+};
+
 export const MobileAPI = {
   getPendingCounts: () =>
     apiFetch<{
@@ -1094,10 +1115,18 @@ export const MobileAPI = {
       failedEvents?: MobileFailedSyncEvent[];
       sessions?: MobileAuditSession[];
     }>('/api/mobile/counts/pending'),
-  approveCount: (id: number | string, opts?: { force?: boolean; countedQuantity?: number }) => {
+  approveCount: (
+    id: number | string,
+    opts?: {
+      force?: boolean;
+      countedQuantity?: number;
+      resolutionMode?: 'variance' | 'overwrite';
+    }
+  ) => {
     const bodyObj: Record<string, unknown> = {};
     if (opts?.force) bodyObj.force = true;
     if (opts?.countedQuantity !== undefined) bodyObj.countedQuantity = opts.countedQuantity;
+    if (opts?.resolutionMode) bodyObj.resolutionMode = opts.resolutionMode;
     const hasBody = Object.keys(bodyObj).length > 0;
     return apiFetch<{ success: boolean; approved: boolean; newStock: number; product?: Product }>(
       `/api/mobile/counts/${id}/approve`,
@@ -1139,11 +1168,18 @@ export const MobileAPI = {
       category?: string;
     }
   ) =>
-    apiFetch<{ success: boolean; resolved: boolean; action: string; productId?: number }>(
-      `/api/ghost-items/${id}/resolve`,
-      { method: 'POST', body: JSON.stringify(body) }
-    ),
-  bulkApproveCounts: (body: { ids?: (number | string)[]; force?: boolean }) =>
+    apiFetch<{
+      success: boolean;
+      resolved: boolean;
+      action: string;
+      productId?: number;
+      product?: Product;
+    }>(`/api/ghost-items/${id}/resolve`, { method: 'POST', body: JSON.stringify(body) }),
+  bulkApproveCounts: (body: {
+    ids?: (number | string)[];
+    force?: boolean;
+    resolutionMode?: 'variance' | 'overwrite';
+  }) =>
     apiFetch<{
       success: boolean;
       approvedCount: number;
@@ -1223,6 +1259,7 @@ export const MobileAPI = {
     id: number | string,
     body: {
       idempotencyKey?: string;
+      supplierId?: string | number;
       location?: 'shop' | 'warehouse';
       allowZeroCost?: boolean;
       allowOverReceipt?: boolean;
@@ -1239,6 +1276,8 @@ export const MobileAPI = {
       success: boolean;
       receipt?: { id: number; status: string };
       purchaseOrder?: unknown;
+      supplierInvoice?: unknown;
+      changedProductIds?: number[];
       duplicate?: boolean;
     }>(`/api/mobile/receipts/${id}/approve`, {
       method: 'POST',
@@ -1296,6 +1335,38 @@ export const MobileAPI = {
       method: 'POST',
       body: JSON.stringify(reason ? { reason } : {}),
     }),
+  getPendingWriteoffs: () =>
+    apiFetch<{ success: boolean; writeoffs: PendingMobileWriteoff[] }>(
+      '/api/mobile/writeoffs/pending'
+    ),
+  approveWriteoff: (
+    eventId: string,
+    body: {
+      quantity?: number;
+      batchNumber?: string;
+      location?: 'shop' | 'warehouse';
+      reason?: string;
+    } = {}
+  ) =>
+    apiFetch<{
+      success: boolean;
+      approved: boolean;
+      eventId: string;
+      documentId?: string | null;
+      amountCents?: number;
+      product?: Product;
+    }>(`/api/mobile/writeoffs/${encodeURIComponent(eventId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  rejectWriteoff: (eventId: string, reason?: string) =>
+    apiFetch<{ success: boolean; rejected: boolean; eventId: string }>(
+      `/api/mobile/writeoffs/${encodeURIComponent(eventId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify(reason ? { reason } : {}),
+      }
+    ),
 };
 
 export const PurchaseOrdersAPI = {

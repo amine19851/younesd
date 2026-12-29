@@ -10,6 +10,7 @@ const {
   isCompositeProductRow,
   isProductDeletedOrArchived,
 } = require('../services/barcodeUniquenessService');
+const { resolveMergedProductId } = require('../services/productMergeService');
 const { logAudit } = require('../services/auditService');
 const { appendFromActor } = require('../services/auditLog.service');
 const { io } = require('./ioShim');
@@ -1127,7 +1128,8 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       const conflicts = [];
       if (force !== true) {
         for (const item of reconciliationItems) {
-          const prodRow = getProduct.get(item.productId);
+          const resolvedPid = resolveMergedProductId(db, item.productId);
+          const prodRow = getProduct.get(resolvedPid);
           if (!prodRow) continue;
           const curShop = prodRow.shopStock || 0;
           const curWh = prodRow.warehouseStock || 0;
@@ -1159,7 +1161,8 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       }
 
       reconciliationItems.forEach((item, idx) => {
-        const p = getProduct.get(item.productId);
+        const resolvedPid = resolveMergedProductId(db, item.productId);
+        const p = getProduct.get(resolvedPid);
         if (p) {
           if (isProductDeletedOrArchived(p)) {
             throw new AppError('لا يمكن جرد منتج محذوف أو مؤرشف', 400, 'PRODUCT_NOT_ACTIVE');
@@ -1224,7 +1227,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
             });
           }
 
-          updateProduct.run(newShop, newWarehouse, item.productId);
+          updateProduct.run(newShop, newWarehouse, p.id);
           reconcileBatchesAfterStockChange(db, {
             productId: p.id,
             newShopStock: newShop,

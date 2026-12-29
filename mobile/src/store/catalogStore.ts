@@ -344,6 +344,9 @@ function buildProductBarcodeMap(
       if (digits.length >= 1 && digits.length <= 5) {
         const pluKey = `PLU:${digits.padStart(5, '0')}`;
         if (!map[pluKey]) map[pluKey] = p;
+      } else if (digits.length === 13 && /^2[0-9]/.test(digits)) {
+        const pluKey = `PLU:${digits.slice(2, 7)}`;
+        if (!map[pluKey]) map[pluKey] = p;
       }
     }
     if (typeof p.wholesaleBarcode === 'string' && p.wholesaleBarcode.trim()) {
@@ -700,6 +703,7 @@ export const useCatalogStore = create<CatalogState>()(
             // Only accumulate in RAM when SQLite is unavailable (web/legacy unit test fallback)
             const memoryFallbackProducts: CatalogProduct[] = [];
             const deltaProductsForHotCache: CatalogProduct[] = [];
+            const upsertedDeltaProductIds = new Set<string>();
             const allDeletedIds = new Set<string>();
             const allDeletedBarcodes = new Set<string>();
             let latestServerTime = '';
@@ -839,11 +843,25 @@ export const useCatalogStore = create<CatalogState>()(
                 if (!wrote) {
                   throw new Error('تعذر حفظ دفعة الكتالوج في قاعدة البيانات المحلية SQLite');
                 }
-                if (isDelta && pageProducts.length > 0 && deltaProductsForHotCache.length < CATALOG_IN_MEMORY_CAP) {
-                  deltaProductsForHotCache.push(...pageProducts);
+                if (isDelta && pageProducts.length > 0) {
+                  for (const prod of pageProducts) {
+                    if (prod?.id !== undefined && prod?.id !== null) {
+                      upsertedDeltaProductIds.add(String(prod.id));
+                    }
+                  }
+                  if (deltaProductsForHotCache.length < CATALOG_IN_MEMORY_CAP) {
+                    deltaProductsForHotCache.push(...pageProducts);
+                  }
                 }
               } else {
                 memoryFallbackProducts.push(...pageProducts);
+                if (isDelta) {
+                  for (const prod of pageProducts) {
+                    if (prod?.id !== undefined && prod?.id !== null) {
+                      upsertedDeltaProductIds.add(String(prod.id));
+                    }
+                  }
+                }
               }
 
               syncedCount += pageProducts.length;
@@ -978,7 +996,11 @@ export const useCatalogStore = create<CatalogState>()(
                 });
               } else {
                 if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
-                  await deleteCatalogProductsSqlite(allDeletedIds, allDeletedBarcodes);
+                  await deleteCatalogProductsSqlite(
+                    allDeletedIds,
+                    allDeletedBarcodes,
+                    upsertedDeltaProductIds
+                  );
                 }
                 await setCatalogMetaSqlite({
                   syncCursorSince: nextSyncCursorSince,
@@ -997,7 +1019,11 @@ export const useCatalogStore = create<CatalogState>()(
                   nextMap = buildProductBarcodeMap(deltaProductsForHotCache, currentMap);
                   if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
                     for (const [bc, prod] of Object.entries(nextMap)) {
-                      if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                      const prodIdStr = String(prod.id);
+                      if (upsertedDeltaProductIds.has(prodIdStr)) {
+                        continue;
+                      }
+                      if (allDeletedIds.has(prodIdStr) || allDeletedBarcodes.has(bc)) {
                         delete nextMap[bc];
                       }
                     }
@@ -1043,7 +1069,11 @@ export const useCatalogStore = create<CatalogState>()(
                 );
                 if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
                   for (const [bc, prod] of Object.entries(nextMap)) {
-                    if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                    const prodIdStr = String(prod.id);
+                    if (upsertedDeltaProductIds.has(prodIdStr)) {
+                      continue;
+                    }
+                    if (allDeletedIds.has(prodIdStr) || allDeletedBarcodes.has(bc)) {
                       delete nextMap[bc];
                     }
                   }

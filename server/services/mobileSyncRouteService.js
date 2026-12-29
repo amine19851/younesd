@@ -1,6 +1,6 @@
 const { db } = require('../db');
 const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
-const { findProductByBarcode } = require('./mobileCountService');
+const { findProductByBarcode, detectStaleMobileCount } = require('./mobileCountService');
 const { applyApprovedMobileCount } = require('./mobileCountApprovalService');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('./auditLog.service');
@@ -28,7 +28,9 @@ function handleGetPendingCounts(req, res) {
     }
 
     const selectBaseline = hasColumn(db, 'pending_mobile_counts', 'baseline_stock')
-      ? ', c.baseline_stock'
+      ? hasColumn(db, 'pending_mobile_counts', 'baseline_ledger_id')
+        ? ', c.baseline_stock, c.baseline_ledger_id'
+        : ', c.baseline_stock'
       : '';
     const hasSessionCols = hasColumn(db, 'pending_mobile_counts', 'session_id');
     const hasSessionsTable = hasTable(db, 'mobile_audit_sessions');
@@ -68,27 +70,45 @@ function handleGetPendingCounts(req, res) {
 
     // Enrich any counts unlinked by primary/wholesale barcode & compute buyPriceCents + stale conflict hints
     counts.forEach(c => {
+      let matchedProduct = null;
       if (!c.product_id && c.barcode) {
-        const matched = findProductByBarcode(db, c.barcode);
-        if (matched) {
-          c.product_id = matched.id;
-          c.product_name = matched.name;
-          c.shopStock = matched.shopStock;
-          c.warehouseStock = matched.warehouseStock;
-          c.current_stock = c.location === 'warehouse' ? matched.warehouseStock : matched.shopStock;
+        matchedProduct = findProductByBarcode(db, c.barcode);
+        if (matchedProduct) {
+          c.product_id = matchedProduct.id;
+          c.product_name = matchedProduct.name;
+          c.shopStock = matchedProduct.shopStock;
+          c.warehouseStock = matchedProduct.warehouseStock;
+          c.current_stock =
+            c.location === 'warehouse' ? matchedProduct.warehouseStock : matchedProduct.shopStock;
           c.buyPriceCents =
-            matched.buyPriceCents != null ? matched.buyPriceCents : toCents(matched.buyPrice || 0);
+            matchedProduct.buyPriceCents != null
+              ? matchedProduct.buyPriceCents
+              : toCents(matchedProduct.buyPrice || 0);
         }
       } else if (c.product_id) {
         c.buyPriceCents = c.buyPriceCents != null ? c.buyPriceCents : toCents(c.buyPrice || 0);
+        matchedProduct = {
+          id: c.product_id,
+          shopStock: c.shopStock,
+          warehouseStock: c.warehouseStock,
+        };
       }
-      c.is_stale_hint = Boolean(
-        c.baseline_stock !== null &&
-        c.baseline_stock !== undefined &&
-        c.current_stock !== null &&
-        c.current_stock !== undefined &&
-        Math.abs(Number(c.baseline_stock) - Number(c.current_stock)) > 1e-6
-      );
+      if (matchedProduct) {
+        const staleInfo = detectStaleMobileCount(db, c, matchedProduct);
+        c.is_stale_hint = staleInfo.stale;
+        c.historical_baseline = staleInfo.historicalBaseline ?? c.baseline_stock ?? null;
+        c.net_after_scan = staleInfo.netAfterScan ?? 0;
+      } else {
+        c.is_stale_hint = Boolean(
+          c.baseline_stock !== null &&
+          c.baseline_stock !== undefined &&
+          c.current_stock !== null &&
+          c.current_stock !== undefined &&
+          Math.abs(Number(c.baseline_stock) - Number(c.current_stock)) > 1e-6
+        );
+        c.historical_baseline = c.baseline_stock ?? null;
+        c.net_after_scan = 0;
+      }
     });
 
     const failedEvents = hasTable(db, 'sync_events')
@@ -125,6 +145,10 @@ function handleGetPendingCounts(req, res) {
 function handleBulkApproveCounts(req, res) {
   try {
     const forceApprove = req.body?.force === true;
+    const resolutionMode =
+      req.body?.resolutionMode === 'variance' || req.body?.resolutionMode === 'overwrite'
+        ? req.body.resolutionMode
+        : null;
     const hasExplicitIds = req.body?.ids !== undefined;
     let requestedIds = null;
 
@@ -206,6 +230,7 @@ function handleBulkApproveCounts(req, res) {
           product,
           actor,
           forceApprove,
+          resolutionMode,
           sourceLabel: 'Mobile Bulk Count Approval',
         });
 
@@ -341,6 +366,10 @@ function handleApproveCount(req, res) {
   try {
     const { id } = req.params;
     const forceApprove = req.body?.force === true;
+    const resolutionMode =
+      req.body?.resolutionMode === 'variance' || req.body?.resolutionMode === 'overwrite'
+        ? req.body.resolutionMode
+        : null;
     const countedQuantityOverride = req.body?.countedQuantity;
     const actor = req.user?.username || req.user?.fullName || 'admin';
     let approvedProductId = null;
@@ -372,6 +401,7 @@ function handleApproveCount(req, res) {
         product,
         actor,
         forceApprove,
+        resolutionMode,
         countedQuantityOverride,
         sourceLabel: 'Mobile Count Approval',
       });

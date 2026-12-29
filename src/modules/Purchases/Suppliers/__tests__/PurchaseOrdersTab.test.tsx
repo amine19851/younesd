@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import PurchaseOrdersTab from '../PurchaseOrdersTab';
 import { useStore } from '../../../../store/useStore';
+import { MobileAPI } from '../../../../api/client';
 
 vi.mock('../../../../shared/notify', () => ({
   notify: {
@@ -12,7 +13,9 @@ vi.mock('../../../../shared/notify', () => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    confirm: vi.fn().mockResolvedValue(true),
   },
+  notifyError: vi.fn(),
 }));
 
 vi.mock('framer-motion', () => ({
@@ -269,5 +272,87 @@ describe('PurchaseOrdersTab', () => {
     expect(updatedProducts).toHaveLength(1);
     // With warehouseEnabled=false by default, shopStock is updated: 5 + 10 + 8 = 23
     expect(updatedProducts[0]?.shopStock).toBe(23);
+  });
+
+  it('[INV-360-W4] supports free mobile receipt supplier selection, supplierInvoice sync, and 409 PO_OVER_RECEIPT confirmation retry', async () => {
+    const getReceiptsSpy = vi.spyOn(MobileAPI, 'getPendingReceipts').mockResolvedValue({
+      success: true,
+      receipts: [
+        {
+          id: 901,
+          event_id: 'ev-free-901',
+          device_id: 'DEV-MOB-1',
+          device_name: 'هاتف الاستلام',
+          po_id: null,
+          supplier_id: null,
+          location: 'warehouse',
+          items: [
+            {
+              productId: 12,
+              productName: 'سكر أبيض',
+              barcode: '61300012',
+              qty: 10,
+              derivedUnitCostCents: 9000,
+              derivedUnitCost: 90,
+              missingCostWarning: false,
+              orderedQty: null,
+              alreadyReceivedQty: null,
+              isUnlisted: false,
+            },
+          ],
+          status: 'pending',
+          created_at: Math.floor(Date.now() / 1000),
+        },
+      ],
+    });
+    const overErr = Object.assign(new Error('الكمية تتجاوز أمر الشراء'), {
+      status: 409,
+      payload: { code: 'PO_OVER_RECEIPT' },
+    });
+    const approveReceiptSpy = vi
+      .spyOn(MobileAPI, 'approveReceipt')
+      .mockRejectedValueOnce(overErr)
+      .mockResolvedValueOnce({
+        success: true,
+        receipt: { id: 901, status: 'approved' },
+        supplierInvoice: {
+          id: 'INV-MOB-901',
+          invoiceNumber: 'FAC-MOB-901',
+          supplierId: 'sup-uuid-1',
+          date: '2026-12-29',
+          totalAmount: 900,
+          paidAmount: 0,
+          status: 'غير مدفوعة',
+          items: [],
+          isOCR: false,
+        },
+      });
+
+    try {
+      useStore.setState({ supplierInvoices: [] });
+      render(<PurchaseOrdersTab />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/سكر أبيض/)).toBeInTheDocument();
+      });
+
+      const supSelect = screen.getByLabelText('اختيار المورد للاستلام الحر');
+      fireEvent.change(supSelect, { target: { value: 'sup-uuid-1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'اعتماد الاستلام' }));
+
+      await waitFor(() => {
+        expect(approveReceiptSpy).toHaveBeenCalledTimes(2);
+      });
+      expect(approveReceiptSpy.mock.calls[0]?.[1]).toEqual(
+        expect.objectContaining({ supplierId: 'sup-uuid-1' })
+      );
+      expect(approveReceiptSpy.mock.calls[1]?.[1]).toEqual(
+        expect.objectContaining({ supplierId: 'sup-uuid-1', allowOverReceipt: true })
+      );
+      expect(useStore.getState().supplierInvoices.some(inv => inv.id === 'INV-MOB-901')).toBe(true);
+    } finally {
+      getReceiptsSpy.mockRestore();
+      approveReceiptSpy.mockRestore();
+    }
   });
 });

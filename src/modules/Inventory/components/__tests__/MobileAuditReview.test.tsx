@@ -233,7 +233,10 @@ describe('MobileAuditReview UI Component', () => {
 
     await waitFor(() => {
       expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(1, 101);
-      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, { force: true });
+      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, {
+        force: true,
+        resolutionMode: 'variance',
+      });
     });
   });
 
@@ -748,6 +751,188 @@ describe('MobileAuditReview UI Component', () => {
       delete m.resolveGhostItem;
       delete m.retrySyncEvent;
       delete m.dismissSyncEvent;
+    }
+  });
+
+  it('[INV-360-W4] covers MobileWriteoffsTab approve/reject, stale overwrite fallback, and ghost product sync', async () => {
+    const m = MobileAPI as unknown as Record<string, unknown>;
+    const getPendingWriteoffs = vi.fn().mockResolvedValue({
+      success: true,
+      writeoffs: [
+        {
+          event_id: 'woff-ev-1',
+          device_id: 'DEV-W4',
+          device_name: 'هاتف المستودع',
+          product_id: 9,
+          product_name: 'جبن منتهي',
+          barcode: '613999001',
+          location: 'shop',
+          requested_quantity: 4,
+          current_stock: 10,
+          unit_cost_cents: 5000,
+          estimated_loss_cents: 20000,
+          batch_number: 'LOT-EXP-9',
+          expiry_date: '2025-01-01',
+          reason: 'منتهي الصلاحية',
+          status: 'pending_approval',
+          created_at: Math.floor(Date.now() / 1000),
+        },
+        {
+          event_id: 'woff-ev-2',
+          device_id: 'DEV-W4',
+          device_name: 'هاتف المستودع',
+          product_id: 10,
+          product_name: 'عصير تالف',
+          barcode: '613999002',
+          location: 'warehouse',
+          requested_quantity: 2,
+          current_stock: 6,
+          unit_cost_cents: 3000,
+          estimated_loss_cents: 6000,
+          batch_number: null,
+          expiry_date: null,
+          reason: 'عبوة ممزقة',
+          status: 'pending_approval',
+          created_at: Math.floor(Date.now() / 1000),
+        },
+      ],
+    });
+    const approveWriteoff = vi.fn().mockResolvedValue({
+      success: true,
+      approved: true,
+      eventId: 'woff-ev-1',
+      documentId: 'MOB-WOFF-1',
+      product: {
+        id: 9,
+        name: 'جبن منتهي',
+        barcode: '613999001',
+        shopStock: 7,
+        warehouseStock: 0,
+        buyPrice: 50,
+        sellPrice: 80,
+        category: 'ألبان',
+      },
+    });
+    const rejectWriteoff = vi.fn().mockResolvedValue({
+      success: true,
+      rejected: true,
+      eventId: 'woff-ev-2',
+    });
+    const getGhostItems = vi.fn().mockResolvedValue([
+      {
+        id: 701,
+        barcode: '613GHOST701',
+        suggested_name: 'بسكويت جديد',
+        suggested_price_cents: 12000,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    const resolveGhostItem = vi.fn().mockResolvedValue({
+      success: true,
+      resolved: true,
+      action: 'create',
+      productId: 777,
+      product: {
+        id: 777,
+        name: 'بسكويت جديد',
+        barcode: '613GHOST701',
+        shopStock: 0,
+        warehouseStock: 0,
+        buyPrice: 0,
+        sellPrice: 120,
+        category: 'أخرى',
+      },
+    });
+
+    m.getPendingWriteoffs = getPendingWriteoffs;
+    m.approveWriteoff = approveWriteoff;
+    m.rejectWriteoff = rejectWriteoff;
+    m.getGhostItems = getGhostItems;
+    m.resolveGhostItem = resolveGhostItem;
+
+    try {
+      // Stale conflict: decline variance, accept overwrite
+      const staleErr = Object.assign(new Error('تعارض جرد الهاتف'), {
+        status: 409,
+        payload: {
+          code: 'STALE_MOBILE_COUNT',
+          details: { historicalBaseline: 10, currentStock: 7, netAfterScan: -3 },
+        },
+      });
+      vi.mocked(MobileAPI.approveCount)
+        .mockRejectedValueOnce(staleErr)
+        .mockResolvedValueOnce({ success: true, approved: true, newStock: 15 });
+      vi.mocked(notify.confirm)
+        .mockResolvedValueOnce(false) // decline variance
+        .mockResolvedValueOnce(true) // accept overwrite
+        .mockResolvedValue(true); // confirm writeoff approve
+
+      render(<MobileAuditReview lang="ar" />);
+      await waitFor(() => {
+        expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+      });
+
+      const approveButtons = screen.getAllByTitle('اعتماد القراءة وتحديث المخزون');
+      fireEvent.click(approveButtons[0]!);
+      await waitFor(() => {
+        expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, {
+          force: true,
+          resolutionMode: 'overwrite',
+        });
+      });
+
+      // Switch to writeoffs tab
+      fireEvent.click(screen.getByRole('button', { name: /شطب التالف\/المنتهي/i }));
+      await waitFor(() => {
+        expect(screen.getByText('جبن منتهي')).toBeDefined();
+        expect(screen.getByText('عصير تالف')).toBeDefined();
+      });
+
+      // Live refresh listener
+      window.dispatchEvent(new CustomEvent('mobile-writeoffs-updated'));
+      await waitFor(() => {
+        expect(getPendingWriteoffs).toHaveBeenCalledTimes(2);
+      });
+
+      // Edit qty and approve first writeoff
+      const qtyInput = screen.getByDisplayValue('4');
+      fireEvent.change(qtyInput, { target: { value: '3' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'اعتماد الشطب' })[0]!);
+      await waitFor(() => {
+        expect(approveWriteoff).toHaveBeenCalledWith('woff-ev-1', {
+          quantity: 3,
+          location: 'shop',
+          batchNumber: 'LOT-EXP-9',
+          reason: 'منتهي الصلاحية',
+        });
+      });
+
+      // Reject second writeoff
+      fireEvent.click(screen.getAllByRole('button', { name: 'رفض' })[0]!);
+      await waitFor(() => {
+        expect(rejectWriteoff).toHaveBeenCalledWith('woff-ev-2', 'تم الرفض من المراجعة المكتبية');
+      });
+
+      // Resolve ghost with returned product
+      fireEvent.click(screen.getByRole('button', { name: /أصناف مجهولة/i }));
+      await waitFor(() => {
+        expect(screen.getByText('بسكويت جديد')).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'إنشاء منتج' }));
+      await waitFor(() => {
+        expect(resolveGhostItem).toHaveBeenCalledWith(701, {
+          action: 'create',
+          name: 'بسكويت جديد',
+          sellPriceCents: 12000,
+        });
+      });
+    } finally {
+      delete m.getPendingWriteoffs;
+      delete m.approveWriteoff;
+      delete m.rejectWriteoff;
+      delete m.getGhostItems;
+      delete m.resolveGhostItem;
     }
   });
 });

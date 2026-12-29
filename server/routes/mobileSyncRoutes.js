@@ -36,6 +36,9 @@ const {
   listPendingProductEdits,
   approvePendingProductEdit,
   rejectPendingProductEdit,
+  listPendingWriteoffs,
+  approvePendingWriteoff,
+  rejectPendingWriteoff,
 } = require('../services/mobileWarehouseApprovalService');
 
 function flushPendingSyncEvents() {
@@ -417,7 +420,8 @@ router.post(
             ev &&
             (ev.entity_type === 'receiving' ||
               ev.entity_type === 'transfer' ||
-              ev.entity_type === 'product_edit')
+              ev.entity_type === 'product_edit' ||
+              ev.entity_type === 'damage_writeoff')
         );
         if (hasWarehouseEvents) {
           try {
@@ -430,7 +434,7 @@ router.post(
                    SELECT event_id FROM sync_events
                    WHERE sync_status = 'pending'
                      AND device_id = ?
-                     AND entity_type IN ('receiving', 'transfer', 'product_edit')
+                     AND entity_type IN ('receiving', 'transfer', 'product_edit', 'damage_writeoff')
                    ORDER BY created_at ASC
                    LIMIT ?
                  )
@@ -694,6 +698,9 @@ router.post('/receipts/:id/approve', requireRole('admin', 'manager'), lockDateGu
       if (result.purchaseOrder) {
         ioModule.io.emit('purchase_orders_updated', { purchaseOrder: result.purchaseOrder });
       }
+      if (result.supplierInvoice) {
+        ioModule.io.emit('supplier_invoices_updated', { invoice: result.supplierInvoice });
+      }
       ioModule.io.emit('stock_ledger_updated', true);
       ioModule.io.emit('batches_updated', true);
       ioModule.io.emit('mobile_po_receipts_updated', {
@@ -802,7 +809,7 @@ router.post('/transfers/:id/reject', requireRole('admin', 'manager'), (req, res)
   }
 });
 
-router.get('/product-edits/pending', requireRole('admin'), (req, res) => {
+router.get('/product-edits/pending', requireRole('admin', 'manager'), (req, res) => {
   try {
     flushPendingSyncEvents();
     const edits = listPendingProductEdits(db);
@@ -860,6 +867,75 @@ router.post('/product-edits/:id/reject', requireRole('admin'), (req, res) => {
   }
 });
 
+router.get('/writeoffs/pending', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const writeoffs = listPendingWriteoffs(db);
+    return res.json({ success: true, writeoffs });
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'GET /mobile/writeoffs/pending');
+  }
+});
+
+router.post(
+  '/writeoffs/:eventId/approve',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    try {
+      flushPendingSyncEvents();
+      const result = approvePendingWriteoff({
+        db,
+        eventId: req.params.eventId,
+        body: req.body || {},
+        actor: req.user,
+        ip: req.ip || null,
+      });
+      const ioModule = require('./ioShim');
+      if (result.product) {
+        ioModule.io.emit('products_delta', [result.product]);
+      }
+      if (result.documentId) {
+        emitDocumentsDelta(ioModule.io, db, [result.documentId]);
+        emitLedgerDelta(ioModule.io, db, result.documentId);
+      }
+      ioModule.io.emit('stock_ledger_updated', true);
+      ioModule.io.emit('batches_updated', true);
+      ioModule.io.emit('mobile_writeoffs_updated', {
+        action: 'approved',
+        eventId: req.params.eventId,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleWarehouseApprovalError(res, error, 'POST /mobile/writeoffs/:eventId/approve');
+    }
+  }
+);
+
+router.post('/writeoffs/:eventId/reject', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    flushPendingSyncEvents();
+    const result = rejectPendingWriteoff({
+      db,
+      eventId: req.params.eventId,
+      actor: req.user,
+      ip: req.ip || null,
+      reason: req.body?.reason,
+    });
+    try {
+      require('./ioShim').io.emit('mobile_writeoffs_updated', {
+        action: 'rejected',
+        eventId: req.params.eventId,
+      });
+    } catch {
+      // non-fatal
+    }
+    return res.json(result);
+  } catch (error) {
+    return handleWarehouseApprovalError(res, error, 'POST /mobile/writeoffs/:eventId/reject');
+  }
+});
+
 router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
   try {
     const device_id = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
@@ -897,7 +973,8 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
     const fetchLimit = limit + 1;
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
-    const activeProdFilter = "(status IS NULL OR status NOT IN ('deleted', 'archived'))";
+    const activeProdFilter =
+      "(status IS NULL OR status NOT IN ('deleted', 'archived')) AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))";
     const totalCount =
       !hasSinceParam && lastId === 0
         ? Number(
@@ -1022,6 +1099,45 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
           if (cleanBc) delBcSet.add(cleanBc);
         }
       }
+      // INV-C5: Exclude any barcode currently owned by ANY active non-deleted product
+      // (e.g. merged target product inheriting source barcode into metadata.additionalBarcodes)
+      // so mobile Delta Sync NEVER deletes the surviving merged target product!
+      if (delBcSet.size > 0) {
+        const activeOwnedRows = db
+          .prepare(
+            `SELECT barcode, wholesaleBarcode, metadata FROM products WHERE ${activeProdFilter}`
+          )
+          .all();
+        const activeBarcodes = new Set();
+        for (const ap of activeOwnedRows) {
+          const pBc = stripControlChars(ap.barcode);
+          if (pBc) activeBarcodes.add(pBc);
+          const wBc = stripControlChars(ap.wholesaleBarcode);
+          if (wBc) activeBarcodes.add(wBc);
+          if (ap.metadata) {
+            try {
+              const meta = typeof ap.metadata === 'string' ? JSON.parse(ap.metadata) : ap.metadata;
+              if (Array.isArray(meta?.additionalBarcodes)) {
+                for (const b of meta.additionalBarcodes) {
+                  const cb = stripControlChars(b);
+                  if (cb) activeBarcodes.add(cb);
+                }
+              }
+              if (Array.isArray(meta?.packTiers)) {
+                for (const t of meta.packTiers) {
+                  const tb = stripControlChars(t?.barcode);
+                  if (tb) activeBarcodes.add(tb);
+                }
+              }
+            } catch {
+              /* ignore malformed metadata */
+            }
+          }
+        }
+        for (const ownedBc of activeBarcodes) {
+          delBcSet.delete(ownedBc);
+        }
+      }
       deletedIds = Array.from(delIdSet);
       deletedBarcodes = Array.from(delBcSet);
     }
@@ -1029,9 +1145,13 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
     const products = rawProducts.map(p => {
       let additionalBarcodes = [];
       let packTiers = [];
+      let scaleBarcodeType = null;
       try {
         const meta =
           p.metadata && typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
+        if (meta.scaleBarcodeType === 'price' || meta.scaleBarcodeType === 'weight') {
+          scaleBarcodeType = meta.scaleBarcodeType;
+        }
         if (Array.isArray(meta.additionalBarcodes)) {
           additionalBarcodes = meta.additionalBarcodes
             .map(b =>
@@ -1087,6 +1207,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
           activeBatchCount: 0,
         },
         ...(exposeStockInPull ? { shopStock, warehouseStock } : {}),
+        ...(scaleBarcodeType ? { scaleBarcodeType } : {}),
         ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
         ...(packTiers.length > 0 ? { packTiers } : {}),
       };

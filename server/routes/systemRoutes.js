@@ -1126,7 +1126,7 @@ router.post(
   }
 );
 
-router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
+router.post('/system/doctor/merge', requireRole('admin'), lockDateGuard, (req, res) => {
   const targetProductId = req.body.targetProductId ?? req.body.masterId;
   const sourceProductIds = req.body.sourceProductIds ?? req.body.duplicateIds;
   try {

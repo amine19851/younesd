@@ -689,6 +689,11 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       scheduleSyncTrigger();
     });
 
+    socket.on('mobile_writeoffs_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-writeoffs-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
     socket.on('mobile_device_paired', (payload: unknown) => {
       window.dispatchEvent(new CustomEvent('mobile-device-paired', { detail: payload }));
     });

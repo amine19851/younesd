@@ -288,6 +288,7 @@ interface WarehouseExpiryTabProps {
   onChangeLocation: (loc: 'all' | 'shop' | 'warehouse') => void;
   isLoading: boolean;
   onRefresh: () => void;
+  onRequestDamageWriteoff?: (batch: MobileExpiringBatchCache) => void;
 }
 
 export function WarehouseExpiryTab({
@@ -299,6 +300,7 @@ export function WarehouseExpiryTab({
   onChangeLocation,
   isLoading,
   onRefresh,
+  onRequestDamageWriteoff,
 }: WarehouseExpiryTabProps) {
   const palette = useAppPalette();
   const todayYmd = useMemo(() => getTodayLocalYmd(), []);
@@ -453,6 +455,15 @@ export function WarehouseExpiryTab({
                 />
                 <StatusBadge label={`الكمية: ${qtyUnits}`} tone="primary" />
               </View>
+              {onRequestDamageWriteoff && qtyUnits > 0 ? (
+                <AppButton
+                  label="طلب شطب تالف / منتهي"
+                  icon="delete"
+                  variant="danger"
+                  compact
+                  onPress={() => onRequestDamageWriteoff(item)}
+                />
+              ) : null}
             </AppCard>
           );
         }}
