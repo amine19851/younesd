@@ -249,18 +249,28 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
         : Array.isArray(p.expiryBatches)
           ? p.expiryBatches
           : [];
+    const incomingBatchQtyTotal = incomingBatches.reduce(
+      (sum, b) => sum + (b && b.expiryDate && Number(b.qty) > 0 ? Number(b.qty) : 0),
+      0
+    );
+    const directBatchRemainderQty =
+      incomingBatchQtyTotal > 0
+        ? Math.max(0, Number((qtyAdded - incomingBatchQtyTotal).toFixed(4)))
+        : qtyAdded;
     const directBatchNo =
-      (p.batchNumber ?? p.batchNo ?? '').toString().trim() ||
-      (p.expiryDate && qtyAdded > 0
-        ? `LOT-${String(p.expiryDate).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
-        : '');
+      directBatchRemainderQty > 0
+        ? (p.batchNumber ?? p.batchNo ?? '').toString().trim() ||
+          (p.expiryDate
+            ? `LOT-${String(p.expiryDate).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
+            : '')
+        : '';
 
     const directBatchList =
-      directBatchNo && p.expiryDate
+      directBatchNo && p.expiryDate && directBatchRemainderQty > 0
         ? [
             {
               batchNo: directBatchNo,
-              qty: qtyAdded,
+              qty: directBatchRemainderQty,
               expiryDate: p.expiryDate,
               location: targetLoc,
             },
@@ -315,11 +325,11 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
     }
 
     const batchesToUpsert = [];
-    if (directBatchNo && p.expiryDate && qtyAdded > 0) {
+    if (directBatchNo && p.expiryDate && directBatchRemainderQty > 0) {
       batchesToUpsert.push({
         batchNumber: directBatchNo,
         expiryDate: String(p.expiryDate).trim(),
-        qty: qtyAdded,
+        qty: directBatchRemainderQty,
         location: targetLoc,
       });
     }
@@ -1214,7 +1224,33 @@ function upsertSupplierInvoice({ body, idempotencyKey, actor = null }) {
       ).run(String(id), String(rawPoId));
     }
 
-    const existingInv = db.prepare('SELECT id FROM supplier_invoices WHERE id = ?').get(String(id));
+    const existingInv = db
+      .prepare('SELECT id, purchaseOrderId, status FROM supplier_invoices WHERE id = ?')
+      .get(String(id));
+    const statusNorm = String(status || '')
+      .trim()
+      .toLowerCase();
+    if (
+      existingInv &&
+      (statusNorm === 'cancelled' || statusNorm === 'ملغاة' || statusNorm === 'ملغي')
+    ) {
+      const linkedPurchase = db
+        .prepare(
+          `SELECT id FROM documents
+           WHERE type = 'purchase'
+             AND (json_extract(metadata, '$.supplierInvoiceId') = ?
+                  OR (? IS NOT NULL AND json_extract(metadata, '$.poId') = ?))
+           LIMIT 1`
+        )
+        .get(String(id), existingInv.purchaseOrderId || null, existingInv.purchaseOrderId || null);
+      if (linkedPurchase) {
+        throw new AppError(
+          'لا يمكن إلغاء فاتورة مورد مرتبطة باستلام مخزني معتمد؛ يرجى تسجيل مرتجع مورد رسمي لعكس المخزون والدين',
+          409,
+          'SUPPLIER_INVOICE_CANCEL_REQUIRES_RETURN'
+        );
+      }
+    }
     if (existingInv) {
       db.prepare(
         `UPDATE supplier_invoices
@@ -1516,6 +1552,40 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
         const nowStr = getNowAlgiersStamp();
         paymentDocId = 'DOC-SPAY-' + crypto.randomUUID();
         const payDzd = fromCents(res.payDeltaCents);
+        const paymentMeta = {
+          supplierId,
+          invoiceId: updatedInvoice?.id ?? invoiceId,
+          paymentMethod: methodNorm,
+        };
+
+        if (creditAccount === 'Cash') {
+          const shiftLookupId = actor?.id ?? actor?.uid ?? null;
+          const shiftsRepo = new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          );
+          const shift = shiftLookupId
+            ? shiftsRepo.findOpenShiftForCashier(shiftLookupId)
+            : undefined;
+          if (shift) {
+            const recon = shiftsRepo.getShiftReconciliation(shift.id);
+            const availableCashCents = Math.max(0, Number(recon?.expectedCashCents || 0));
+            if (res.payDeltaCents > availableCashCents) {
+              throw new AppError(
+                `الرصيد النقدي المتاح في درج الوردية (${fromCents(availableCashCents)} دج) لا يكفي لصرف دفعة فاتورة المورد (${fromCents(res.payDeltaCents)} دج)`,
+                409,
+                'INSUFFICIENT_CASH_FLOAT',
+                undefined,
+                {
+                  availableCashCents,
+                  requestedCents: res.payDeltaCents,
+                  availableCash: fromCents(availableCashCents),
+                  requested: fromCents(res.payDeltaCents),
+                }
+              );
+            }
+            paymentMeta.shiftId = shift.id;
+          }
+        }
 
         db.prepare(
           `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
@@ -1532,11 +1602,7 @@ function recordSupplierInvoicePayment({ invoiceId, body, idempotencyKey, actor }
             amountCents: res.payDeltaCents,
             paymentMethod: methodNorm,
           }),
-          JSON.stringify({
-            supplierId,
-            invoiceId: updatedInvoice?.id ?? invoiceId,
-            paymentMethod: methodNorm,
-          }),
+          JSON.stringify(paymentMeta),
           idempotencyKey || null
         );
 

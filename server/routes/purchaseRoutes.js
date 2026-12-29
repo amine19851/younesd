@@ -227,6 +227,17 @@ router.post(
       }
 
       io.emit('supplier_invoices_updated', { invoice: result.invoice });
+      if (result.paymentDocId) {
+        try {
+          emitDocumentsDelta(io, db, [result.paymentDocId]);
+          emitLedgerDelta(io, db, result.paymentDocId);
+          if (result.invoice?.supplierId) {
+            emitSuppliersDelta(io, db, [result.invoice.supplierId]);
+          }
+        } catch {
+          // ignore in minimal DB schemas
+        }
+      }
       return res.json({
         success: true,
         invoice: result.invoice,

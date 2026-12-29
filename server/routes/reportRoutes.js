@@ -46,6 +46,7 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
       FROM products
       WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
         AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')
+        AND (minStock IS NULL OR minStock != 0)
         AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
         WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
         ELSE 10

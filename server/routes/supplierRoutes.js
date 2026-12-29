@@ -855,11 +855,16 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
     const incomingItems = Array.isArray(req.body.items) ? req.body.items : [];
     const itemizedDetails = [];
     const updatedProducts = [];
+    let totalInventoryCreditCents = 0;
 
     db.transaction(() => {
       if (incomingItems.length > 0) {
         const dbModule = require('../db');
         const { deductBatchFEFO } = require('../services/fefoService');
+        const {
+          isCompositeProductRow,
+          isProductDeletedOrArchived,
+        } = require('../services/barcodeUniquenessService');
         const getProd = db.prepare('SELECT * FROM products WHERE id = ?');
         const updateShopStock = db.prepare(
           'UPDATE products SET shopStock = shopStock - ? WHERE id = ?'
@@ -877,6 +882,20 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
             err.statusCode = 404;
             err.code = 'PRODUCT_NOT_FOUND';
             throw err;
+          }
+          if (isProductDeletedOrArchived(prod)) {
+            throw new AppError(
+              'لا يمكن إرجاع منتج محذوف أو مؤرشف للمورد',
+              400,
+              'PRODUCT_NOT_ACTIVE'
+            );
+          }
+          if (isCompositeProductRow(prod)) {
+            throw new AppError(
+              'لا يمكن تسجيل مرتجع مورد على منتج مركّب مباشرةً',
+              400,
+              'COMPOSITE_PRODUCT_NOT_ALLOWED'
+            );
           }
 
           const qty = assertValidQuantityValue(item.qty || item.quantity, {
@@ -907,8 +926,11 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
               : item.price !== undefined && item.price !== null
                 ? toCents(item.price)
                 : (prod.buyPriceCents ?? toCents(prod.buyPrice || 0));
+          const currentWacCents = prod.buyPriceCents ?? toCents(prod.buyPrice || 0);
           const lineValueCents = mulCents(unitBuyCents, qty);
+          const lineInventoryCents = mulCents(currentWacCents, qty);
           computedItemsCents = addCents(computedItemsCents, lineValueCents);
+          totalInventoryCreditCents = addCents(totalInventoryCreditCents, lineInventoryCents);
 
           if (targetLoc === 'warehouse') {
             updateWarehouseStock.run(qty, prod.id);
@@ -1033,8 +1055,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         });
       }
 
-      // Insert ledger entries (Debit AccountsPayable, Credit Inventory when stock moved or PurchaseDiscounts for creditMemoOnly)
-      const creditAccount = itemizedDetails.length > 0 ? 'Inventory' : 'PurchaseDiscounts';
+      // Insert ledger entries (Debit AccountsPayable, Credit Inventory at current WAC + PurchaseDiscounts for price variance)
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1054,17 +1075,61 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         docId
       );
 
-      insertLedger.run(
-        `LED-${docId}-2`,
-        nowStr,
-        creditAccount,
-        0,
-        totalAmount,
-        0,
-        returnAmountCents,
-        desc,
-        docId
-      );
+      if (itemizedDetails.length === 0) {
+        insertLedger.run(
+          `LED-${docId}-2`,
+          nowStr,
+          'PurchaseDiscounts',
+          0,
+          totalAmount,
+          0,
+          returnAmountCents,
+          desc,
+          docId
+        );
+      } else {
+        const invCreditCents = Math.max(0, totalInventoryCreditCents);
+        const priceVarianceCents = returnAmountCents - invCreditCents;
+        if (invCreditCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-2`,
+            nowStr,
+            'Inventory',
+            0,
+            fromCents(invCreditCents),
+            0,
+            invCreditCents,
+            desc,
+            docId
+          );
+        }
+        if (priceVarianceCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-VAR`,
+            nowStr,
+            'PurchaseDiscounts',
+            0,
+            fromCents(priceVarianceCents),
+            0,
+            priceVarianceCents,
+            `فارق تكلفة مرتجع مورد - ${supplier.name} - ${docId}`,
+            docId
+          );
+        } else if (priceVarianceCents < 0) {
+          const absVar = Math.abs(priceVarianceCents);
+          insertLedger.run(
+            `LED-${docId}-VAR`,
+            nowStr,
+            'COGS',
+            fromCents(absVar),
+            0,
+            absVar,
+            0,
+            `فارق تكلفة مرتجع مورد - ${supplier.name} - ${docId}`,
+            docId
+          );
+        }
+      }
 
       appendFromActor(db, {
         actor: req.user?.username || req.user?.fullName || 'system',

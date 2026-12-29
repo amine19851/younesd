@@ -18,9 +18,15 @@ const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutG
 const { requireCents, toCents, fromCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const {
+  computePurchaseCostingAndVariance,
   transferBatchesBetweenLocations,
   reconcileBatchesAfterStockChange,
 } = require('../services/costingService');
+const {
+  deductBatchFEFO,
+  restoreBatchFEFO,
+  syncProductExpiryBatchesMirror,
+} = require('../services/fefoService');
 const {
   recordInventoryVarianceDocAndLedger,
   hasTable,
@@ -147,6 +153,8 @@ router.post(
         warehouseStock,
         shopDelta,
         warehouseDelta,
+        batchNumber,
+        allowExpired,
         voucherType: requestedVoucherType,
         reason: packReason,
         idempotencyKey: bodyIdemKey,
@@ -266,33 +274,104 @@ router.post(
           const newDstShop = dstLoc === 'shop' ? oldDstShop + dstQtyNum : oldDstShop;
           const newDstWh = dstLoc === 'warehouse' ? oldDstWh + dstQtyNum : oldDstWh;
 
+          const srcCostCents = srcProduct.buyPriceCents ?? toCents(srcProduct.buyPrice || 0);
+          const oldDstCostCents = dstProduct.buyPriceCents ?? toCents(dstProduct.buyPrice || 0);
+          const srcTotalValueCents = mulCents(srcCostCents, srcQtyNum);
+          const derivedUnitCostCents =
+            dstQtyNum > 0 && srcTotalValueCents > 0
+              ? Math.round(srcTotalValueCents / dstQtyNum)
+              : oldDstCostCents;
+
+          const dstCosting = computePurchaseCostingAndVariance({
+            existingShopStock: oldDstShop,
+            existingWarehouseStock: oldDstWh,
+            targetLocation: dstLoc,
+            existingCostCents: oldDstCostCents,
+            addedQty: dstQtyNum,
+            addedCostCents: derivedUnitCostCents,
+          });
+          const nextDstBuyCents =
+            derivedUnitCostCents > 0 ? dstCosting.wacCostCents : oldDstCostCents;
+          const nextDstBuyPrice = fromCents(nextDstBuyCents);
+
           db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
             newSrcShop,
             newSrcWh,
             srcProduct.id
           );
-          db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
-            newDstShop,
-            newDstWh,
-            dstProduct.id
-          );
+          db.prepare(
+            'UPDATE products SET shopStock = ?, warehouseStock = ?, buyPrice = ?, buyPriceCents = ? WHERE id = ?'
+          ).run(newDstShop, newDstWh, nextDstBuyPrice, nextDstBuyCents, dstProduct.id);
+
+          // Transfer FEFO batches from source SKU to unpacked target SKU when tracked
+          if (hasTable(db, 'product_batches')) {
+            const srcBatchRow = db
+              .prepare(
+                "SELECT COALESCE(SUM(quantityCents), 0) AS totalCents FROM product_batches WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0"
+              )
+              .get(srcProduct.id, srcLoc);
+            const srcBatchAvail = Number(srcBatchRow?.totalCents || 0) / 100;
+            if (srcBatchAvail > 0) {
+              const takeBatchQty = Math.min(srcQtyNum, srcBatchAvail);
+              const allowExp = allowExpired === true;
+              if (!allowExp) {
+                const validSrcRow = db
+                  .prepare(
+                    "SELECT COALESCE(SUM(quantityCents), 0) AS totalCents FROM product_batches WHERE productId = ? AND COALESCE(location, 'shop') = ? AND quantityCents > 0 AND expiryDate >= date('now', 'localtime')"
+                  )
+                  .get(srcProduct.id, srcLoc);
+                const validSrcAvail = Number(validSrcRow?.totalCents || 0) / 100;
+                if (validSrcAvail + 1e-6 < takeBatchQty) {
+                  const expErr = new AppError(
+                    'لا يمكن تفكيك دفعات منتهية الصلاحية دون تأكيد صريح (allowExpired)',
+                    409,
+                    'EXPIRED_BATCH_TRANSFER_BLOCKED'
+                  );
+                  expErr.status = 409;
+                  throw expErr;
+                }
+              }
+              const deductedAllocs = deductBatchFEFO(db, srcProduct.id, takeBatchQty, {
+                allowExpired: allowExp,
+                location: srcLoc,
+                batchNumber:
+                  typeof batchNumber === 'string' && batchNumber.trim() ? batchNumber.trim() : null,
+              });
+              if (Array.isArray(deductedAllocs) && deductedAllocs.length > 0) {
+                const ratio = dstQtyNum / srcQtyNum;
+                const mappedAllocs = deductedAllocs.map(a => ({
+                  ...a,
+                  batchId: null,
+                  location: dstLoc,
+                  qtyCents: Math.max(1, Math.round(Number(a.qtyCents || 0) * ratio)),
+                  costCents: derivedUnitCostCents,
+                }));
+                const mappedTotalQty =
+                  mappedAllocs.reduce((sum, a) => sum + Number(a.qtyCents || 0), 0) / 100;
+                restoreBatchFEFO(db, dstProduct.id, mappedTotalQty, mappedAllocs, {
+                  location: dstLoc,
+                });
+                syncProductExpiryBatchesMirror(db, dstProduct.id);
+              }
+            }
+          }
 
           reconcileBatchesAfterStockChange(db, {
             productId: srcProduct.id,
             newShopStock: newSrcShop,
             newWarehouseStock: newSrcWh,
           });
+          syncProductExpiryBatchesMirror(db, srcProduct.id);
 
-          const srcCostCents = srcProduct.buyPriceCents ?? toCents(srcProduct.buyPrice || 0);
-          const dstCostCents = dstProduct.buyPriceCents ?? toCents(dstProduct.buyPrice || 0);
-          const rawValueVarianceCents =
-            mulCents(dstCostCents, dstQtyNum) - mulCents(srcCostCents, srcQtyNum);
+          const oldDstValCents = mulCents(oldDstCostCents, oldDstShop + oldDstWh);
+          const newDstValCents = mulCents(nextDstBuyCents, newDstShop + newDstWh);
+          const rawValueVarianceCents = newDstValCents - oldDstValCents - srcTotalValueCents;
           const convDocRef = idempotencyKey
             ? `CONV-${idempotencyKey}`
             : `CONV-${crypto.randomUUID().slice(0, 8)}`;
 
           const varianceDoc =
-            rawValueVarianceCents !== 0
+            Math.abs(rawValueVarianceCents) >= 100
               ? recordInventoryVarianceDocAndLedger(db, {
                   rawValueCents: rawValueVarianceCents,
                   docPrefix: 'DOC-INV-PACK',
@@ -304,6 +383,7 @@ router.post(
                     targetProductId: dstProduct.id,
                     sourceQty: srcQtyNum,
                     targetQty: dstQtyNum,
+                    derivedUnitCostCents,
                   },
                   actorId: req.user?.id ?? null,
                 })
@@ -324,7 +404,7 @@ router.post(
             productId: dstProduct.id,
             location: dstLoc,
             qtyChange: dstQtyNum,
-            valuationRateCents: dstCostCents,
+            valuationRateCents: derivedUnitCostCents,
             voucherType: 'Stock Transfer',
             voucherRef: effectiveRef,
             createdBy: req.user?.username || 'system',
@@ -449,6 +529,9 @@ router.post(
             fromLocation: 'warehouse',
             toLocation: 'shop',
             qty: Math.min(shopDiff, Math.abs(warehouseDiff)),
+            batchNumber:
+              typeof batchNumber === 'string' && batchNumber.trim() ? batchNumber.trim() : null,
+            allowExpired: allowExpired === true,
           });
         } else if (warehouseDiff > 0 && shopDiff < 0) {
           transferBatchesBetweenLocations(db, {
@@ -456,6 +539,9 @@ router.post(
             fromLocation: 'shop',
             toLocation: 'warehouse',
             qty: Math.min(warehouseDiff, Math.abs(shopDiff)),
+            batchNumber:
+              typeof batchNumber === 'string' && batchNumber.trim() ? batchNumber.trim() : null,
+            allowExpired: allowExpired === true,
           });
         }
         reconcileBatchesAfterStockChange(db, {
@@ -604,13 +690,16 @@ router.post(
           success: false,
           error: error.message,
           ...(error.code ? { code: error.code } : {}),
+          ...(error.details ? { details: error.details } : {}),
         });
       }
-      if (error.statusCode === 400) {
-        return res.status(400).json({ success: false, error: error.message });
-      }
-      if (error.statusCode === 404) {
-        return res.status(404).json({ success: false, error: error.message });
+      const errStatus = error?.statusCode || error?.status;
+      if (errStatus === 400 || errStatus === 404 || errStatus === 409) {
+        return res.status(errStatus).json({
+          success: false,
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        });
       }
       if (isStockLedgerError(error)) {
         return res.status(500).json({
@@ -657,6 +746,16 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
         const err = new Error('product not found');
         err.statusCode = 404;
         throw err;
+      }
+      if (isProductDeletedOrArchived(product)) {
+        throw new AppError('لا يمكن تسوية رصيد منتج محذوف أو مؤرشف', 400, 'PRODUCT_NOT_ACTIVE');
+      }
+      if (isCompositeProductRow(product)) {
+        throw new AppError(
+          'لا يمكن تعديل رصيد منتج مركّب مباشرةً (يُدار المخزون على مكوّناته)',
+          400,
+          'COMPOSITE_PRODUCT_NOT_ALLOWED'
+        );
       }
 
       const oldShop = product.shopStock || 0;
@@ -852,10 +951,24 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
 
     io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     io.emit('stock_ledger_updated', true);
-    if (txResult.docRef) emitLedgerDelta(io, db, txResult.docRef);
+    if (txResult.docRef) {
+      try {
+        emitDocumentsDelta(io, db, [txResult.docRef]);
+      } catch {
+        // ignore if no adjustment doc was created (0 value variance)
+      }
+      emitLedgerDelta(io, db, txResult.docRef);
+    }
 
     res.json({ ok: true, success: true, duplicate: false, adjustment, product: updatedProduct });
   } catch (e) {
+    if (e instanceof AppError) {
+      return res.status(e.statusCode).json({
+        success: false,
+        code: e.code || 'VALIDATION_ERROR',
+        error: e.message,
+      });
+    }
     if (e && e.statusCode === 404) {
       return res.status(404).json({ error: 'product not found' });
     }
@@ -915,19 +1028,48 @@ router.get('/inventory/adjustments', requireRole('admin', 'manager'), (req, res)
 });
 
 // GET /api/inventory/ledger
-router.get('/inventory/ledger', requireRole('admin'), (req, res) => {
+router.get('/inventory/ledger', requireRole('admin', 'manager'), (req, res) => {
   try {
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 1000;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
+    const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const loc = typeof req.query.location === 'string' ? req.query.location.trim() : '';
+    const vType = typeof req.query.voucherType === 'string' ? req.query.voucherType.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+    const clauses = [];
+    const params = [];
+    if (loc === 'shop' || loc === 'warehouse') {
+      clauses.push('sl.location = ?');
+      params.push(loc);
+    }
+    if (vType) {
+      clauses.push('sl.voucher_type = ?');
+      params.push(vType);
+    }
+    if (q) {
+      const escaped = q.replace(/[\\%_]/g, '\\$&');
+      const like = `%${escaped}%`;
+      clauses.push(
+        "(p.name LIKE ? ESCAPE '\\' OR p.barcode LIKE ? ESCAPE '\\' OR sl.voucher_ref LIKE ? ESCAPE '\\')"
+      );
+      params.push(like, like, like);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = db
       .prepare(
         `
       SELECT sl.*, p.name as productName, p.barcode as productBarcode
       FROM stock_ledger sl
       JOIN products p ON sl.product_id = p.id
+      ${whereSql}
       ORDER BY sl.posting_date DESC, sl.id DESC
-      LIMIT 1000
+      LIMIT ? OFFSET ?
     `
       )
-      .all();
+      .all(...params, limit, offset);
     res.json(rows);
   } catch (err) {
     sendInternalError(res, err, 'GET /inventory/ledger');
@@ -971,7 +1113,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       }
 
       const getProduct = db.prepare(
-        'SELECT id, unitType, barcode, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE id=?'
+        'SELECT id, unitType, barcode, shopStock, warehouseStock, buyPrice, buyPriceCents, status, metadata FROM products WHERE id=?'
       );
       const updateProduct = db.prepare(
         'UPDATE products SET shopStock=?, warehouseStock=? WHERE id=?'
@@ -1019,6 +1161,20 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       reconciliationItems.forEach((item, idx) => {
         const p = getProduct.get(item.productId);
         if (p) {
+          if (isProductDeletedOrArchived(p)) {
+            throw new AppError('لا يمكن جرد منتج محذوف أو مؤرشف', 400, 'PRODUCT_NOT_ACTIVE');
+          }
+          if (isCompositeProductRow(p)) {
+            throw new AppError(
+              'لا يمكن جرد منتج مركّب مباشرةً (يُدار المخزون على مكوّناته)',
+              400,
+              'COMPOSITE_PRODUCT_NOT_ALLOWED'
+            );
+          }
+          const isScaleProd =
+            isFractionalUnitType(p.unitType) ||
+            p.barcode === '999999999' ||
+            (p.barcode && String(p.barcode).startsWith('99'));
           const oldShop = p.shopStock || 0;
           const oldWarehouse = p.warehouseStock || 0;
 
@@ -1030,7 +1186,15 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               err.statusCode = 400;
               throw err;
             }
-            newShop = rawShop;
+            newShop =
+              rawShop === 0
+                ? 0
+                : assertValidQuantityValue(rawShop, {
+                    productId: p.id,
+                    isScale: isScaleProd,
+                    unitType: p.unitType,
+                    barcode: p.barcode,
+                  });
           }
 
           let newWarehouse = oldWarehouse;
@@ -1041,7 +1205,15 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               err.statusCode = 400;
               throw err;
             }
-            newWarehouse = rawWh;
+            newWarehouse =
+              rawWh === 0
+                ? 0
+                : assertValidQuantityValue(rawWh, {
+                    productId: p.id,
+                    isScale: isScaleProd,
+                    unitType: p.unitType,
+                    barcode: p.barcode,
+                  });
           }
 
           const shopDiff = newShop - oldShop;
@@ -1162,6 +1334,14 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
           .prepare('SELECT * FROM ledger WHERE documentRef LIKE ? ORDER BY date DESC LIMIT 200')
           .all(`REC-${resolvedSessionId}-%`);
         if (recRows.length > 0) emitLedgerDelta(io, recRows);
+        const docIds = Array.from(new Set(recRows.map(r => r.documentRef).filter(Boolean)));
+        if (docIds.length > 0) {
+          try {
+            emitDocumentsDelta(io, db, docIds);
+          } catch {
+            // ignore in minimal DB schemas
+          }
+        }
       }
     }
     res.json({
@@ -1171,8 +1351,19 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       products: updatedProducts,
     });
   } catch (err) {
-    if (err && err.statusCode === 400) {
-      return res.status(400).json({ success: false, error: err.message });
+    if (err instanceof AppError) {
+      return res.status(err.statusCode).json({
+        success: false,
+        code: err.code || 'VALIDATION_ERROR',
+        error: err.message,
+      });
+    }
+    if (err && (err.statusCode === 400 || err.code === 'INVALID_QTY')) {
+      return res.status(400).json({
+        success: false,
+        ...(err.code ? { code: err.code } : {}),
+        error: err.message,
+      });
     }
     if (err && err.statusCode === 409) {
       return res.status(409).json({
@@ -1207,44 +1398,67 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
     let totalValueCents = 0;
     let totalRetailValueCents = 0;
     let totalQty = 0;
-    const categoryBreakdown = {};
+    let negativeLiabilityCents = 0;
+    const categoryBreakdownCents = {};
 
     products.forEach(p => {
-      const qty = Math.max(0, (p.shopStock || 0) + (p.warehouseStock || 0));
+      const shopQty = Number(p.shopStock || 0);
+      const whQty = Number(p.warehouseStock || 0);
+      const qty = Math.max(0, shopQty) + Math.max(0, whQty);
+      const negQty = Math.abs(Math.min(0, shopQty)) + Math.abs(Math.min(0, whQty));
       if (p.buyPriceCents == null) {
         p.buyPriceCents = p.buyPrice != null ? toCents(p.buyPrice) : 0;
       }
       if (p.sellPriceCents == null) {
         p.sellPriceCents = p.sellPrice != null ? toCents(p.sellPrice) : 0;
       }
-      const valueCents = mulCents(requireCents(p, 'buyPriceCents', 'سعر الشراء'), qty);
-      const retailCents = mulCents(requireCents(p, 'sellPriceCents', 'سعر البيع'), qty);
+      const buyRateCents = requireCents(p, 'buyPriceCents', 'سعر الشراء');
+      const sellRateCents = requireCents(p, 'sellPriceCents', 'سعر البيع');
+      const valueCents = mulCents(buyRateCents, qty);
+      const retailCents = mulCents(sellRateCents, qty);
+      if (negQty > 0) {
+        negativeLiabilityCents += mulCents(buyRateCents, negQty);
+      }
       totalValueCents += valueCents;
       totalRetailValueCents += retailCents;
       totalQty += qty;
 
       const cat = p.category || 'غير مصنف';
-      if (!categoryBreakdown[cat]) {
-        categoryBreakdown[cat] = { qty: 0, value: 0, retailValue: 0, profit: 0 };
+      if (!categoryBreakdownCents[cat]) {
+        categoryBreakdownCents[cat] = { qty: 0, valueCents: 0, retailCents: 0 };
       }
-      categoryBreakdown[cat].qty += qty;
-      categoryBreakdown[cat].value += fromCents(valueCents);
-      categoryBreakdown[cat].retailValue += fromCents(retailCents);
-      categoryBreakdown[cat].profit += fromCents(retailCents - valueCents);
+      categoryBreakdownCents[cat].qty += qty;
+      categoryBreakdownCents[cat].valueCents += valueCents;
+      categoryBreakdownCents[cat].retailCents += retailCents;
     });
+
+    const categoryBreakdown = {};
+    for (const [cat, stats] of Object.entries(categoryBreakdownCents)) {
+      categoryBreakdown[cat] = {
+        qty: stats.qty,
+        value: fromCents(stats.valueCents),
+        retailValue: fromCents(stats.retailCents),
+        profit: fromCents(stats.retailCents - stats.valueCents),
+      };
+    }
 
     const totalValue = fromCents(totalValueCents);
     const totalRetailValue = fromCents(totalRetailValueCents);
-    const expectedProfit = Math.round((totalRetailValue - totalValue) * 100) / 100;
+    const expectedProfit = fromCents(totalRetailValueCents - totalValueCents);
     const marginPercent =
-      totalRetailValue > 0 ? Math.round((expectedProfit / totalRetailValue) * 100 * 100) / 100 : 0;
+      totalRetailValueCents > 0
+        ? Math.round(((totalRetailValueCents - totalValueCents) / totalRetailValueCents) * 10000) /
+          100
+        : 0;
 
     res.json({
-      totalValue: fromCents(totalValueCents),
+      totalValue,
       totalRetailValue,
       expectedProfit,
       marginPercent,
       totalQty,
+      negativeLiabilityCents,
+      negativeLiability: fromCents(negativeLiabilityCents),
       categoryBreakdown,
     });
   } catch (err) {
@@ -1332,6 +1546,7 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
         FROM products
         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+          AND (minStock IS NULL OR minStock != 0)
           AND (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) <= CASE
             WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
             ELSE 10

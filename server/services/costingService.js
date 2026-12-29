@@ -150,9 +150,12 @@ function transferBatchesBetweenLocations(
     const expiredAvailableCents = Number(expiredRow?.totalCents || 0);
     const reqCents = Math.round(transferQty * 100);
     if (expiredAvailableCents > 0 && validAvailableCents < reqCents) {
-      const err = new Error('لا يمكن تحويل دفعات منتهية الصلاحية دون تأكيد صريح (allowExpired)');
+      const err = new AppError(
+        'لا يمكن تحويل دفعات منتهية الصلاحية دون تأكيد صريح (allowExpired)',
+        409,
+        'EXPIRED_BATCH_TRANSFER_BLOCKED'
+      );
       err.status = 409;
-      err.code = 'EXPIRED_BATCH_TRANSFER_BLOCKED';
       throw err;
     }
   }
@@ -266,6 +269,8 @@ function computePurchaseCostingAndVariance({
   const oldWh = Number(existingWarehouseStock) || 0;
   const loc = targetLocation === 'warehouse' ? 'warehouse' : 'shop';
   const oldLocStock = loc === 'warehouse' ? oldWh : oldShop;
+  const otherLocStock = loc === 'warehouse' ? oldShop : oldWh;
+  const netOldStock = oldShop + oldWh;
   const addQty = Number(addedQty) || 0;
   const curCost = Math.max(0, Math.round(Number(existingCostCents) || 0));
   const addCost = Math.max(0, Math.round(Number(addedCostCents) || 0));
@@ -281,26 +286,37 @@ function computePurchaseCostingAndVariance({
     };
   }
 
-  const coveredNegativeQty = oldLocStock < 0 ? Math.min(addQty, Math.abs(oldLocStock)) : 0;
+  // When receiving into a non-negative location while the opposite location holds negative stock,
+  // reconcile against net cross-location stock so WAC and Inventory GL stay 100% aligned after transfers.
+  const isCrossLocationDeficit = oldLocStock >= 0 && otherLocStock < 0;
+  const coveredNegativeQty =
+    oldLocStock < 0
+      ? Math.min(addQty, Math.abs(oldLocStock))
+      : isCrossLocationDeficit && netOldStock < 0
+        ? Math.min(addQty, Math.abs(netOldStock))
+        : 0;
   const surplusQty = Math.max(0, addQty - coveredNegativeQty);
   const newLocStock = oldLocStock + addQty;
   const cogsVarianceCents =
     coveredNegativeQty > 0 ? Math.round((addCost - curCost) * coveredNegativeQty) : 0;
+  const effectiveExistingQtyForWac = isCrossLocationDeficit
+    ? Math.max(0, netOldStock)
+    : existingPositiveOnHandQty;
 
   let wacCostCents;
-  if (existingPositiveOnHandQty > 0 && surplusQty > 0) {
+  if (effectiveExistingQtyForWac > 0 && surplusQty > 0) {
     wacCostCents = computeWeightedAverageCostCents({
-      existingQty: existingPositiveOnHandQty,
+      existingQty: effectiveExistingQtyForWac,
       existingCostCents: curCost,
       addedQty: surplusQty,
       addedCostCents: addCost,
     });
-  } else if (existingPositiveOnHandQty > 0 && surplusQty === 0) {
+  } else if (effectiveExistingQtyForWac > 0 && surplusQty === 0) {
     // Entire incoming quantity covered the negative location; opposite location retains its cost
     wacCostCents = curCost;
   } else if (surplusQty > 0) {
     wacCostCents = addCost;
-  } else if (newLocStock < 0 && curCost > 0) {
+  } else if ((oldLocStock < 0 ? newLocStock < 0 : netOldStock + addQty < 0) && curCost > 0) {
     // Still negative after partial coverage; preserve historical cost so subsequent covering
     // purchase computes the remaining COGS variance with zero GL drift
     wacCostCents = curCost;

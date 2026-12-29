@@ -299,7 +299,12 @@ function cancelSaleInvoice(
     .all(invoiceId);
 
   const restockedProducts = [];
-  const updateStockStmt = db.prepare('UPDATE products SET shopStock = shopStock + ? WHERE id = ?');
+  const updateShopStockStmt = db.prepare(
+    'UPDATE products SET shopStock = shopStock + ? WHERE id = ?'
+  );
+  const updateWarehouseStockStmt = db.prepare(
+    'UPDATE products SET warehouseStock = warehouseStock + ? WHERE id = ?'
+  );
   const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
 
   const allocByProduct = new Map();
@@ -326,17 +331,22 @@ function cancelSaleInvoice(
 
     const prodKey = String(sRow.product_id);
     const priorRestoredQty = restoredQtyByProduct.get(prodKey) || 0;
+    const restockLoc = sRow.location === 'warehouse' ? 'warehouse' : 'shop';
 
-    updateStockStmt.run(absQty, sRow.product_id);
+    if (restockLoc === 'warehouse') {
+      updateWarehouseStockStmt.run(absQty, sRow.product_id);
+    } else {
+      updateShopStockStmt.run(absQty, sRow.product_id);
+    }
     restoreBatchFEFO(db, sRow.product_id, absQty, allocByProduct.get(prodKey) || [], {
-      location: sRow.location || 'shop',
+      location: restockLoc,
       priorRestoredQty,
     });
     restoredQtyByProduct.set(prodKey, priorRestoredQty + absQty);
 
     dbModule.recordStockLedgerEntry(db, {
       productId: sRow.product_id,
-      location: 'shop',
+      location: restockLoc,
       qtyChange: absQty,
       valuationRateCents: sRow.valuationRateCents ?? Math.round((sRow.valuation_rate || 0) * 100),
       voucherType: 'Sales Invoice Cancel',
