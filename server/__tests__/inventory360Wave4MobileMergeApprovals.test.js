@@ -527,5 +527,62 @@ describe('INV-360-W4: Mobile Sync Tombstones, Merge Redirects, Variance Stocktak
     expect(parsed.product.id).toBe(scaleProd.pid);
     expect(parsed.totalPrice).toBe(500);
     expect(parsed.qty).toBe(0.5);
+
+    // Reject a second damage_writeoff cleanly & block insufficient source stock on writeoff
+    const evWoffReject = `ev-woff-rej-${Date.now()}`;
+    const evWoffTooMuch = `ev-woff-big-${Date.now()}`;
+    createdEventIds.push(evWoffReject, evWoffTooMuch);
+    await request(app)
+      .post('/api/mobile/push')
+      .set('x-device-id', devId)
+      .set('x-device-token', token)
+      .send({
+        device_id: devId,
+        events: [
+          {
+            event_id: evWoffReject,
+            entity_type: 'damage_writeoff',
+            entity_id: prod.barcode,
+            action: 'INSERT',
+            payload: {
+              productId: prod.pid,
+              barcode: prod.barcode,
+              location: 'shop',
+              baseUnitsQty: 1,
+            },
+          },
+          {
+            event_id: evWoffTooMuch,
+            entity_type: 'damage_writeoff',
+            entity_id: prod.barcode,
+            action: 'INSERT',
+            payload: {
+              productId: prod.pid,
+              barcode: prod.barcode,
+              location: 'shop',
+              baseUnitsQty: 50,
+            },
+          },
+        ],
+      })
+      .expect(200);
+
+    const tooMuchRes = await request(app)
+      .post(`/api/mobile/writeoffs/${encodeURIComponent(evWoffTooMuch)}/approve`)
+      .set('x-test-role', 'manager')
+      .send({});
+    expect(tooMuchRes.status).toBe(409);
+    expect(tooMuchRes.body.code).toBe('INSUFFICIENT_SOURCE_STOCK');
+
+    const rejRes = await request(app)
+      .post(`/api/mobile/writeoffs/${encodeURIComponent(evWoffReject)}/reject`)
+      .set('x-test-role', 'manager')
+      .send({ reason: 'صنف سليم' })
+      .expect(200);
+    expect(rejRes.body.rejected).toBe(true);
+    expect(
+      db.prepare('SELECT sync_status FROM sync_events WHERE event_id = ?').get(evWoffReject)
+        .sync_status
+    ).toBe('rejected');
   });
 });
