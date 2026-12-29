@@ -12,6 +12,7 @@ import { warehouseEnabled } from '../../../shared/config/features';
 import { toCents } from '../../../core/financial/money';
 import { calculateInventoryValuation } from '../../../core/financial/inventoryMath';
 import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
+import { toProductMetadata } from '../../../shared/utils/scaleBarcode';
 
 type InventoryMutationResponse = {
   success?: boolean;
@@ -23,7 +24,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
   const confirmDialog = useConfirmDialog();
   // Global settings
-  const [globalLinkMargin, setGlobalLinkMargin] = useState(true);
+  const [globalLinkMargin, setGlobalLinkMargin] = useState(false);
 
   // 1. Pack / Unpack Carton Logic
   const handleUnpack = async (productId: string | number) => {
@@ -60,6 +61,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
             method: 'POST',
             payload,
             idempotencyKey,
+            rollback: { type: 'product_update_optimistic', previousProduct: p },
           });
           await upsertProduct(updated);
           return true;
@@ -105,6 +107,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
             method: 'POST',
             payload,
             idempotencyKey,
+            rollback: { type: 'product_update_optimistic', previousProduct: p },
           });
           await upsertProduct(updated);
           return true;
@@ -143,20 +146,28 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const numericValue = Number(parsedValue) || 0;
 
     // Dynamic Pricing Linking: If buyPrice changed and linkMargin is enabled, update sellPrice
-    if (field === 'buyPrice' && (globalLinkMargin || p.linkMargin)) {
+    if (field === 'buyPrice' && Boolean(p.linkMargin || globalLinkMargin)) {
       const margin = p.buyPrice > 0 ? (p.sellPrice - p.buyPrice) / p.buyPrice : 0.2;
       const newSell = Math.round(numericValue * (1 + margin));
       updated.sellPrice = newSell;
 
-      // Proportionally scale wholesale (rounded to nearest 5 DA)
-      updated.wholesalePrice = Math.round((newSell * 0.95) / 5) * 5;
-      updated.semiWholesalePrice = Math.round((newSell * 0.97) / 5) * 5;
+      // Proportionally scale wholesale ONLY if already configured (> 0)
+      if ((Number(p.wholesalePrice) || 0) > 0) {
+        updated.wholesalePrice = Math.round((newSell * 0.95) / 5) * 5;
+      }
+      if ((Number(p.semiWholesalePrice) || 0) > 0) {
+        updated.semiWholesalePrice = Math.round((newSell * 0.97) / 5) * 5;
+      }
     }
 
-    // Auto-update wholesale prices on sellPrice change ONLY when margin-linked explicitly
-    if (field === 'sellPrice' && globalLinkMargin && p.linkMargin) {
-      updated.wholesalePrice = Math.round((numericValue * 0.95) / 5) * 5;
-      updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
+    // Auto-update wholesale prices on sellPrice change ONLY when margin-linked explicitly and configured (> 0)
+    if (field === 'sellPrice' && globalLinkMargin && Boolean(p.linkMargin)) {
+      if ((Number(p.wholesalePrice) || 0) > 0) {
+        updated.wholesalePrice = Math.round((numericValue * 0.95) / 5) * 5;
+      }
+      if ((Number(p.semiWholesalePrice) || 0) > 0) {
+        updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
+      }
     }
 
     updated.buyPriceCents = toCents(updated.buyPrice || 0);
@@ -171,15 +182,24 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       updated.creditPriceCents = toCents(updated.creditPrice);
     }
 
-    // Reevaluate status using unified threshold helper
+    // Reevaluate status using unified threshold helper (minStock === 0 disables low-stock alert)
     const totalStock = (Number(updated.shopStock) || 0) + (Number(updated.warehouseStock) || 0);
     const threshold = getProductThreshold(updated);
     if (totalStock <= 0) updated.status = 'out';
-    else if (totalStock <= threshold) updated.status = 'low';
+    else if (threshold > 0 && totalStock <= threshold) updated.status = 'low';
     else updated.status = 'good';
 
+    const isDirectStockField = field === 'shopStock' || field === 'warehouseStock';
+    const {
+      shopStock: _omitShop,
+      warehouseStock: _omitWh,
+      expiryBatches: _omitBatches,
+      ...safePricePayload
+    } = updated;
+    const payloadToSend = isDirectStockField ? updated : safePricePayload;
+
     try {
-      const res = await ProductsAPI.update(id, updated);
+      const res = await ProductsAPI.update(id, payloadToSend);
       if (res && res.product) {
         await upsertProduct(res.product);
       }
@@ -196,8 +216,9 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         await enqueue({
           endpoint: `/api/products/${id}`,
           method: 'PUT',
-          payload: updated,
+          payload: payloadToSend,
           idempotencyKey: uuid(),
+          rollback: { type: 'product_update_optimistic', previousProduct: p },
         });
         await upsertProduct(updated);
         return true;
@@ -209,7 +230,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         );
         if (confirmed) {
           try {
-            const resForce = await ProductsAPI.update(id, { ...updated, forcePrice: true });
+            const resForce = await ProductsAPI.update(id, { ...payloadToSend, forcePrice: true });
             if (resForce && resForce.product) {
               await upsertProduct(resForce.product);
             }
@@ -248,13 +269,12 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const batchNo = newBatchForm.batchNo || 'B-' + (uuid().split('-')[0] ?? 'TMP').toUpperCase();
     const updatedBatches = [...(p.expiryBatches || [])];
+    const loc = newBatchForm.location || (warehouseEnabled ? 'warehouse' : 'shop');
 
-    if (updatedBatches.some(b => b.batchNo === batchNo)) {
-      notify.warning('رقم الدفعة موجود بالفعل!');
+    if (updatedBatches.some(b => b.batchNo === batchNo && (b.location || 'shop') === loc)) {
+      notify.warning('رقم الدفعة موجود بالفعل في نفس الموقع!');
       return false;
     }
-
-    const loc = newBatchForm.location || (warehouseEnabled ? 'warehouse' : 'shop');
 
     const batchPayload = {
       batchNo,
@@ -305,7 +325,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const total = updated.warehouseStock + updated.shopStock;
     const threshold = getProductThreshold(p);
-    updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
+    updated.status = total <= 0 ? 'out' : threshold > 0 && total <= threshold ? 'low' : 'good';
 
     try {
       await enqueue({
@@ -313,6 +333,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         method: 'POST',
         payload: batchPayload,
         idempotencyKey: uuid(),
+        rollback: { type: 'product_update_optimistic', previousProduct: p },
       });
       await upsertProduct(updated);
       return true;
@@ -389,7 +410,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const total = updated.warehouseStock + updated.shopStock;
     const threshold = getProductThreshold(p);
-    updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
+    updated.status = total <= 0 ? 'out' : threshold > 0 && total <= threshold ? 'low' : 'good';
 
     try {
       const locParam = targetBatch.location
@@ -400,6 +421,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         method: 'DELETE',
         payload: {},
         idempotencyKey: uuid(),
+        rollback: { type: 'product_update_optimistic', previousProduct: p },
       });
       await upsertProduct(updated);
       return true;
@@ -409,18 +431,26 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     }
   };
 
-  // Derived Stats
+  // Derived Stats (exclude composites and deleted/archived products from physical stock counts)
   const stats = useMemo(() => {
-    const totalItems = products.length;
-    const valuation = calculateInventoryValuation(products);
+    const activeProducts = products.filter(
+      (p: Product) => p.status !== 'deleted' && p.status !== 'archived'
+    );
+    const physicalProducts = activeProducts.filter(
+      (p: Product) => toProductMetadata(p.metadata).isComposite !== true
+    );
+    const totalItems = activeProducts.length;
+    const valuation = calculateInventoryValuation(physicalProducts);
     const totalValuation = valuation.totalCost;
-    const lowStockCount = products.filter(isLowStock).length;
-    const outOfStockCount = products.filter(
-      (p: Product) => (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) <= 0
-    ).length;
-    const negativeStockCount = products.filter(
+    const lowStockCount = physicalProducts.filter(isLowStock).length;
+    const negativeStockCount = physicalProducts.filter(
       (p: Product) => (Number(p.shopStock) || 0) < 0 || (Number(p.warehouseStock) || 0) < 0
     ).length;
+    const outOfStockCount = physicalProducts.filter((p: Product) => {
+      const shop = Number(p.shopStock) || 0;
+      const wh = Number(p.warehouseStock) || 0;
+      return shop >= 0 && wh >= 0 && shop + wh === 0;
+    }).length;
 
     const today = new Date();
     const todayMidnight = new Date(
@@ -430,7 +460,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     ).getTime();
 
     let nearExpiryCount = 0;
-    products.forEach((p: Product) => {
+    physicalProducts.forEach((p: Product) => {
       p.expiryBatches?.forEach(b => {
         if (!b.expiryDate) return;
         const [y, m, d] = b.expiryDate.split('-').map(Number);
@@ -457,7 +487,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     };
   }, [products]);
 
-  // Expiration batches sorted FEFO
+  // Expiration batches sorted FEFO (only active physical products with qty > 0)
   const expirationBatches = useMemo(() => {
     const list: Array<{
       productId: string | number;
@@ -480,9 +510,11 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     ).getTime();
 
     products.forEach((p: Product) => {
+      if (p.status === 'deleted' || p.status === 'archived') return;
+      if (toProductMetadata(p.metadata).isComposite === true) return;
       if (p.expiryBatches) {
         p.expiryBatches.forEach(b => {
-          if (!b.expiryDate) return;
+          if (!b.expiryDate || !(Number(b.qty) > 0)) return;
           const [y, m, d] = b.expiryDate.split('-').map(Number);
           const expDateObj = y && m && d ? new Date(y, m - 1, d) : new Date(b.expiryDate);
           const expMidnight = new Date(

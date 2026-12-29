@@ -16,6 +16,7 @@ import { Product } from '../../../../shared/types';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { notify } from '../../../../shared/notify';
 import * as ApiClient from '../../../../api/client';
+import { toCents } from '../../../../core/financial/money';
 import {
   getAdditionalBarcodes as getProdAdditionalBarcodes,
   getAllProductBarcodes,
@@ -204,18 +205,30 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       additionalBarcodes: formData.additionalBarcodes,
     };
 
+    const buyPriceVal = Number(formData.buyPrice) || 0;
+    const sellPriceVal = Number(formData.sellPrice) || 0;
+    const wholesalePriceVal =
+      formData.wholesalePrice === '' ? 0 : Number(formData.wholesalePrice) || 0;
+    const semiWholesalePriceVal =
+      formData.semiWholesalePrice === '' ? 0 : Number(formData.semiWholesalePrice) || 0;
+    const creditPriceVal = formData.creditPrice === '' ? 0 : Number(formData.creditPrice) || 0;
+
     onSave({
       ...product,
       name: formData.name,
       category: formData.category,
       barcode: finalBarcode,
-      buyPrice: formData.buyPrice,
-      sellPrice: formData.sellPrice,
-      wholesalePrice: formData.wholesalePrice === '' ? undefined : formData.wholesalePrice,
-      semiWholesalePrice:
-        formData.semiWholesalePrice === '' ? undefined : formData.semiWholesalePrice,
-      creditPrice: formData.creditPrice === '' ? undefined : formData.creditPrice,
-      imageUrl: formData.imageUrl || product.imageUrl,
+      buyPrice: buyPriceVal,
+      buyPriceCents: toCents(buyPriceVal),
+      sellPrice: sellPriceVal,
+      sellPriceCents: toCents(sellPriceVal),
+      wholesalePrice: wholesalePriceVal,
+      wholesalePriceCents: toCents(wholesalePriceVal),
+      semiWholesalePrice: semiWholesalePriceVal,
+      semiWholesalePriceCents: toCents(semiWholesalePriceVal),
+      creditPrice: creditPriceVal,
+      creditPriceCents: toCents(creditPriceVal),
+      imageUrl: formData.imageUrl,
       metadata: updatedMetadata,
     });
   };
@@ -309,20 +322,34 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                   {formData.imageUrl ? 'صورة المنتج جاهزة' : 'بدون صورة'}
                 </span>
               </div>
-              <button
-                type="button"
-                data-testid="quick-edit-smart-image-btn"
-                disabled={!canEdit || isFetchingImage}
-                onClick={() => void handleSmartFetchImage()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-              >
-                {isFetchingImage ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {formData.imageUrl && (
+                  <button
+                    type="button"
+                    data-testid="quick-edit-clear-image-btn"
+                    disabled={!canEdit || isFetchingImage}
+                    onClick={() => setFormData(prev => ({ ...prev, imageUrl: '' }))}
+                    title="حذف الصورة"
+                    className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 )}
-                <span>جلب صورة بالباركود</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="quick-edit-smart-image-btn"
+                  disabled={!canEdit || isFetchingImage}
+                  onClick={() => void handleSmartFetchImage()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  {isFetchingImage ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>جلب صورة بالباركود</span>
+                </button>
+              </div>
             </div>
           </div>
 

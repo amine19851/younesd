@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { ProductsAPI } from '../../api/client';
 import { useStore } from '../../store/useStore';
 import { notify, notifyError } from '../../shared/notify';
+import { isPendingOfflineId } from '../../db/reconcile';
+import { db } from '../../db/database';
 import {
   PackageSearch,
   PackageX,
@@ -348,6 +350,30 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             onDeleteProduct={async id => {
               try {
                 logger.debug('Delete requested for id:', id);
+                if (isPendingOfflineId(id)) {
+                  const removeProduct = useStore.getState().removeProduct;
+                  await removeProduct(id);
+                  try {
+                    const outboxRows = await db.outbox.toArray();
+                    const matchingIds = outboxRows
+                      .filter(row => {
+                        const p = row?.payload as { id?: unknown; productId?: unknown } | undefined;
+                        return (
+                          row.id !== undefined &&
+                          (String(p?.id ?? '') === String(id) ||
+                            String(p?.productId ?? '') === String(id))
+                        );
+                      })
+                      .map(r => r.id!);
+                    if (matchingIds.length > 0) {
+                      await db.outbox.bulkDelete(matchingIds);
+                    }
+                  } catch {
+                    // non-fatal if outbox unavailable in isolated unit tests
+                  }
+                  notify.success('تم حذف المسودة المحلية للمنتج بنجاح');
+                  return;
+                }
                 const res = await ProductsAPI.remove(id);
                 if (res && res.success) {
                   const removeProduct = useStore.getState().removeProduct;

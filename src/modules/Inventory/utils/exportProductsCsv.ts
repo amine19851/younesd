@@ -159,6 +159,7 @@ export type ExpirationBatchExportItem = {
   expiryDate: string;
   daysLeft: number;
   status: 'expired' | 'critical' | 'warning' | 'safe';
+  location?: 'shop' | 'warehouse' | string;
 };
 
 /**
@@ -170,6 +171,7 @@ export function generateBatchesCsv(batches: ExpirationBatchExportItem[]): string
     'المنتج',
     'التصنيف',
     'رقم الدفعة',
+    'الموقع',
     'الكمية',
     'تاريخ الانتهاء',
     'الأيام المتبقية',
@@ -191,14 +193,21 @@ export function generateBatchesCsv(batches: ExpirationBatchExportItem[]): string
     }
   };
 
+  const locationLabel = (loc?: string) => {
+    if (loc === 'warehouse') return 'المستودع';
+    if (loc === 'shop') return 'المحل';
+    return loc || 'المحل';
+  };
+
   const rows = batches.map((b, idx) => [
     idx + 1,
     sanitizeCsvText(b.productName),
     sanitizeCsvText(b.category),
     sanitizeCsvText(b.batchNo),
+    sanitizeCsvText(locationLabel(b.location)),
     b.qty,
     sanitizeCsvText(b.expiryDate),
-    b.daysLeft <= 0 ? 'منتهية' : b.daysLeft,
+    b.daysLeft < 0 ? 'منتهية' : b.daysLeft === 0 ? 'تنتهي اليوم' : b.daysLeft,
     sanitizeCsvText(statusLabel(b.status)),
   ]);
 

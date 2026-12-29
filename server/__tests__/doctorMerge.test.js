@@ -377,13 +377,17 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
 
+    const { validateEan13Checksum } = require('../utils/scaleBarcode');
     const fixedMissing = productRow(pMissing);
-    expect(fixedMissing.barcode).toMatch(/^GEN-/);
+    expect(fixedMissing.barcode).toMatch(/^299\d{10}$/);
+    expect(validateEan13Checksum(fixedMissing.barcode)).toBe(true);
 
     const fixedDup1 = productRow(pDup1);
     const fixedDup2 = productRow(pDup2);
     expect(fixedDup1.barcode).toBe('SHARED-BC-99');
-    expect(fixedDup2.barcode).toMatch(/^GEN-/);
+    expect(fixedDup2.barcode).toMatch(/^299\d{10}$/);
+    expect(validateEan13Checksum(fixedDup2.barcode)).toBe(true);
+    expect(fixedDup2.barcode).not.toBe(fixedMissing.barcode);
 
     // Verify audit log
     const audit = db

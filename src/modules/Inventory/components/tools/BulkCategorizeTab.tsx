@@ -34,7 +34,9 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
     const state = useStore.getState();
     const updates: Partial<Product>[] = [];
     for (const [productId, category] of pendingUpdatesRef.current.entries()) {
-      const existingProduct = state.products.find((p: Product) => p.id === productId);
+      const existingProduct = state.products.find(
+        (p: Product) => String(p.id) === String(productId)
+      );
       if (existingProduct) {
         updates.push({ ...existingProduct, category });
       }

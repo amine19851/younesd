@@ -1132,26 +1132,37 @@ export const ProductGrid = React.memo(
 
     const handleSaveEdit = async (updatedProduct: Product) => {
       const previousProduct = products.find(p => String(p.id) === String(updatedProduct.id));
+      const {
+        shopStock: _omitShop,
+        warehouseStock: _omitWh,
+        expiryBatches: _omitBatches,
+        ...safeUpdatePayload
+      } = updatedProduct;
+
+      const buildNormalizedOfflineProduct = (
+        payloadToQueue: Product & { forcePrice?: boolean }
+      ): Product & { forcePrice?: boolean } => ({
+        ...payloadToQueue,
+        sellPriceCents: Math.round((Number(payloadToQueue.sellPrice) || 0) * 100),
+        buyPriceCents: Math.round((Number(payloadToQueue.buyPrice) || 0) * 100),
+        wholesalePriceCents: Math.round((Number(payloadToQueue.wholesalePrice) || 0) * 100),
+        semiWholesalePriceCents: Math.round((Number(payloadToQueue.semiWholesalePrice) || 0) * 100),
+        creditPriceCents: Math.round((Number(payloadToQueue.creditPrice) || 0) * 100),
+      });
+
       const queueOfflineEdit = async (payloadToQueue: Product & { forcePrice?: boolean }) => {
         const idempotencyKey = uuid();
-        const sellChanged =
-          previousProduct && payloadToQueue.sellPrice !== previousProduct.sellPrice;
-        const buyChanged = previousProduct && payloadToQueue.buyPrice !== previousProduct.buyPrice;
-        const normalizedProduct: Product & { forcePrice?: boolean } = {
-          ...payloadToQueue,
-          sellPriceCents:
-            sellChanged || typeof payloadToQueue.sellPriceCents !== 'number'
-              ? Math.round((payloadToQueue.sellPrice ?? 0) * 100)
-              : payloadToQueue.sellPriceCents,
-          buyPriceCents:
-            buyChanged || typeof payloadToQueue.buyPriceCents !== 'number'
-              ? Math.round((payloadToQueue.buyPrice ?? 0) * 100)
-              : payloadToQueue.buyPriceCents,
-        };
+        const normalizedProduct = buildNormalizedOfflineProduct(payloadToQueue);
+        const {
+          shopStock: _oShop,
+          warehouseStock: _oWh,
+          expiryBatches: _oBatches,
+          ...networkPayload
+        } = normalizedProduct;
         await enqueue({
           endpoint: `/api/products/${updatedProduct.id}`,
           method: 'PUT',
-          payload: { ...normalizedProduct, idempotencyKey },
+          payload: { ...networkPayload, idempotencyKey },
           idempotencyKey,
           rollback: previousProduct
             ? { type: 'product_update_optimistic', previousProduct }
@@ -1169,7 +1180,7 @@ export const ProductGrid = React.memo(
       }
 
       try {
-        const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
+        const res = await ProductsAPI.update(updatedProduct.id, safeUpdatePayload);
         if (res?.success && res.product) {
           upsertProduct(res.product);
           setEditingProduct(null);
@@ -1189,7 +1200,7 @@ export const ProductGrid = React.memo(
             'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
           );
           if (confirmed) {
-            const forcedPayload = { ...updatedProduct, forcePrice: true };
+            const forcedPayload = { ...safeUpdatePayload, forcePrice: true };
             try {
               const resForce = await ProductsAPI.update(updatedProduct.id, forcedPayload);
               if (resForce?.success && resForce.product) {
@@ -1199,7 +1210,7 @@ export const ProductGrid = React.memo(
               }
             } catch (forceErr) {
               if (isTransientNetworkError(forceErr)) {
-                await queueOfflineEdit(forcedPayload);
+                await queueOfflineEdit({ ...updatedProduct, forcePrice: true });
                 return;
               }
               console.error('Error updating product (forced):', forceErr);

@@ -20,6 +20,9 @@ import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 import { uuid } from '../../../../lib/uuid';
 import { logger } from '../../../../shared/utils/logger';
+import { toCents } from '../../../../core/financial/money';
+import { getAllProductBarcodes } from '../../../../shared/utils/scaleBarcode';
+import { isTransientNetworkError } from '../../../../shared/utils/offlineMutation';
 
 export interface QuickAddProductModalProps {
   isOpen: boolean;
@@ -183,6 +186,19 @@ export const QuickAddProductModal = ({
       return;
     }
 
+    const trimmedBarcode = barcode.trim();
+    if (trimmedBarcode) {
+      const existingProducts = useStore.getState().products || [];
+      const duplicateLocal = existingProducts.find(p =>
+        getAllProductBarcodes(p).includes(trimmedBarcode)
+      );
+      if (duplicateLocal) {
+        setError(`الباركود "${trimmedBarcode}" مستخدم بالفعل للمنتج "${duplicateLocal.name}"`);
+        posSounds.playError();
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setError(null);
 
@@ -190,11 +206,11 @@ export const QuickAddProductModal = ({
     const newProduct: Product = {
       id: `tmp_${uuid()}`,
       name: trimmedName,
-      barcode: barcode.trim(),
-      sellPrice: Math.round(numericSellPrice),
-      sellPriceCents: Math.round(numericSellPrice * 100),
-      buyPrice: Math.round(numericBuyPrice),
-      buyPriceCents: Math.round(numericBuyPrice * 100),
+      barcode: trimmedBarcode,
+      sellPrice: numericSellPrice,
+      sellPriceCents: toCents(numericSellPrice),
+      buyPrice: numericBuyPrice,
+      buyPriceCents: toCents(numericBuyPrice),
       category: category.trim() || 'عام',
       shopStock: 0,
       warehouseStock: 0,
@@ -226,7 +242,8 @@ export const QuickAddProductModal = ({
       onClose();
     } catch (err) {
       const errStatus = (err as { status?: number })?.status;
-      if (errStatus === 401 || errStatus === 403 || errStatus === 400) {
+      const isNetworkDown = errStatus === 0 || isTransientNetworkError(err);
+      if (!isNetworkDown) {
         setError(
           errStatus === 403
             ? 'صلاحية إضافة المنتجات متاحة للمدير فقط'
@@ -244,6 +261,7 @@ export const QuickAddProductModal = ({
         method: 'POST',
         payload: productPayload,
         idempotencyKey: opIdempotencyKey,
+        rollback: { type: 'product_create_optimistic', clientProductId: newProduct.id },
       });
       // Fallback local persistence
       const upsert = useStore.getState().upsertProduct;

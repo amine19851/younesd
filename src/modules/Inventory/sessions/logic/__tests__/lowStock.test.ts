@@ -42,7 +42,7 @@ describe('lowStock - unified shortage definition', () => {
     expect(row?.deficit).toBe(15);
   });
 
-  it('should fall back to DEFAULT_LOW_STOCK_THRESHOLD (10) when minStock is undefined or <= 0', () => {
+  it('should disable low-stock alert when minStock is 0 and fall back to DEFAULT_LOW_STOCK_THRESHOLD (10) when undefined or < 0', () => {
     expect(DEFAULT_LOW_STOCK_THRESHOLD).toBe(10);
 
     const noMinStock = { ...baseProduct, shopStock: 6, warehouseStock: 4 } as Product;
@@ -51,12 +51,12 @@ describe('lowStock - unified shortage definition', () => {
 
     const zeroMinStock = {
       ...baseProduct,
-      shopStock: 7,
-      warehouseStock: 4,
+      shopStock: 0,
+      warehouseStock: 0,
       minStock: 0,
     } as Product;
-    expect(getProductThreshold(zeroMinStock)).toBe(DEFAULT_LOW_STOCK_THRESHOLD);
-    expect(isLowStock(zeroMinStock)).toBe(false); // 11 > 10
+    expect(getProductThreshold(zeroMinStock)).toBe(0);
+    expect(isLowStock(zeroMinStock)).toBe(false); // minStock === 0 disables alerts
 
     const negMinStock = {
       ...baseProduct,
@@ -140,16 +140,17 @@ describe('lowStock - unified shortage definition', () => {
     expect(statCardCount).toBe(shortageReportCount);
   });
 
-  it('CROSS-CHECK: verifies that client isLowStock() returns the exact same IDs (9 items) as the server endpoint for sharedFixtureCases', () => {
+  it('CROSS-CHECK: verifies that client isLowStock() returns the exact same IDs (8 items) as the server endpoint for sharedFixtureCases', () => {
     // Shared fixture imported from server/tests/fixtures/lowStockCases.json
     const typedFixtures = sharedFixtureCases as unknown as Product[];
 
     const clientLowStockProducts = typedFixtures.filter(isLowStock);
     const clientLowStockIds = clientLowStockProducts.map(p => Number(p.id)).sort((a, b) => a - b);
 
-    const EXPECTED_COUNT = 9;
-    const EXPECTED_IDS = [101, 103, 105, 107, 109, 110, 111, 113, 114];
-    const EXCLUDED_IDS = [102, 104, 106, 108, 112];
+    // Owner Decision 3: minStock = 0 disables low-stock alerts -> ID 105 excluded (8 match)
+    const EXPECTED_COUNT = 8;
+    const EXPECTED_IDS = [101, 103, 107, 109, 110, 111, 113, 114];
+    const EXCLUDED_IDS = [102, 104, 105, 106, 108, 112];
 
     expect(clientLowStockProducts.length).toBe(EXPECTED_COUNT);
     expect(clientLowStockIds).toEqual(EXPECTED_IDS);

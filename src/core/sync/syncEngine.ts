@@ -429,6 +429,7 @@ class SyncEngine {
           previousDocument?: unknown;
           clientDocId?: string;
           clientCustomerId?: string | number;
+          clientProductId?: string | number;
           previousCustomer?: Customer | null;
           previousProduct?: Product;
           productRollbacks?: Array<{
@@ -439,6 +440,29 @@ class SyncEngine {
         }
       | undefined;
     if (!rollback) return;
+
+    if (rollback.type === 'product_create_optimistic' && rollback.clientProductId != null) {
+      const resolvedProductId = resolveEntityId(rollback.clientProductId);
+      if (db.products && typeof db.products.delete === 'function') {
+        await db.products.delete(resolvedProductId as never).catch(() => {});
+        if (String(resolvedProductId) !== String(rollback.clientProductId)) {
+          await db.products.delete(rollback.clientProductId as never).catch(() => {});
+        }
+      }
+      const state = useStore.getState();
+      if (typeof state.removeProduct === 'function') {
+        await state.removeProduct(rollback.clientProductId).catch(() => {});
+      } else if (typeof state.setProducts === 'function') {
+        await state.setProducts((prev: Product[]) =>
+          prev.filter(
+            p =>
+              String(p.id) !== String(resolvedProductId) &&
+              String(p.id) !== String(rollback.clientProductId)
+          )
+        );
+      }
+      return;
+    }
 
     if (rollback.type === 'customer_create_optimistic' && rollback.clientCustomerId != null) {
       const resolvedCustomerId = resolveEntityId(rollback.clientCustomerId);

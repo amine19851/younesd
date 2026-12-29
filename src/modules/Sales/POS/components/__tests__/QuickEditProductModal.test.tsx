@@ -128,9 +128,12 @@ describe('QuickEditProductModal Smoke Test', () => {
     if (form) fireEvent.submit(form as HTMLFormElement);
 
     const savedProduct = onSave.mock.calls[0]?.[0] as Product;
-    expect(savedProduct.wholesalePrice).toBeUndefined();
-    expect(savedProduct.semiWholesalePrice).toBeUndefined();
-    expect(savedProduct.creditPrice).toBeUndefined();
+    expect(savedProduct.wholesalePrice).toBe(0);
+    expect(savedProduct.wholesalePriceCents).toBe(0);
+    expect(savedProduct.semiWholesalePrice).toBe(0);
+    expect(savedProduct.semiWholesalePriceCents).toBe(0);
+    expect(savedProduct.creditPrice).toBe(0);
+    expect(savedProduct.creditPriceCents).toBe(0);
   });
 
   it('closes when Escape key is pressed', () => {

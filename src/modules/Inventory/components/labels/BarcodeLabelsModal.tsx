@@ -167,6 +167,8 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
   return (
     <AnimatePresence>
       <div
+        role="dialog"
+        aria-modal="true"
         className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-2 sm:p-4"
         dir="rtl"
       >
@@ -557,8 +559,8 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
                     display: 'grid',
                     gridTemplateColumns:
                       template === 'a4_24' ? 'repeat(3, 70mm)' : 'repeat(4, 52.5mm)',
-                    gridAutoRows: template === 'a4_24' ? '37mm' : '29.7mm',
-                    gap: template === 'a4_24' ? '1.5mm' : '1mm',
+                    gridAutoRows: template === 'a4_24' ? '37.125mm' : '29.7mm',
+                    gap: '0mm',
                     width: '210mm',
                     minHeight: '297mm',
                     maxHeight: '297mm',
