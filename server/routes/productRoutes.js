@@ -88,9 +88,12 @@ function validateCompositeComponents(dbInstance, metaObj, selfProductId = null) 
     return;
   }
   const components = metaObj.components;
-  if (!Array.isArray(components) || components.length === 0) {
+  if (components === undefined || components === null) {
+    return;
+  }
+  if (!Array.isArray(components)) {
     throw new AppError(
-      'يجب تحديد مكوّن واحد على الأقل للمنتج المركّب',
+      'يجب أن تكون مكوّنات المنتج المركّب مصفوفة صالحة',
       400,
       'INVALID_COMPOSITE_COMPONENTS'
     );
@@ -700,11 +703,13 @@ router.post('/products', requireRole('admin'), lockDateGuard, validateProduct, a
         );
         newProductId = info.lastInsertRowid;
         syncProductBatches(db, newProductId, p.expiryBatches, initBuy);
-        reconcileBatchesAfterStockChange(db, {
-          productId: newProductId,
-          newShopStock: p.shopStock || 0,
-          newWarehouseStock: p.warehouseStock || 0,
-        });
+        if (isIncomingComposite || (p.shopStock || 0) > 0 || (p.warehouseStock || 0) > 0) {
+          reconcileBatchesAfterStockChange(db, {
+            productId: newProductId,
+            newShopStock: p.shopStock || 0,
+            newWarehouseStock: p.warehouseStock || 0,
+          });
+        }
         syncProductExpiryBatchesMirror(db, newProductId);
       }
 
@@ -1070,17 +1075,19 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, async (req, res
       if (oldProduct) {
         const shopDiff = finalShopStock - oldShopStock;
         const warehouseDiff = finalWarehouseStock - oldWarehouseStock;
+        if (shopDiff !== 0 || warehouseDiff !== 0 || isCompositeAfterEdit) {
+          reconcileBatchesAfterStockChange(db, {
+            productId: oldProduct.id,
+            newShopStock: finalShopStock,
+            newWarehouseStock: finalWarehouseStock,
+          });
+        }
         if (
           p.expiryBatches !== undefined ||
           shopDiff !== 0 ||
           warehouseDiff !== 0 ||
           isCompositeAfterEdit
         ) {
-          reconcileBatchesAfterStockChange(db, {
-            productId: oldProduct.id,
-            newShopStock: finalShopStock,
-            newWarehouseStock: finalWarehouseStock,
-          });
           syncProductExpiryBatchesMirror(db, oldProduct.id);
         }
         const netQtyDiff = shopDiff + warehouseDiff;

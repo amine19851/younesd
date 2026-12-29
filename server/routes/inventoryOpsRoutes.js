@@ -1171,10 +1171,6 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               'COMPOSITE_PRODUCT_NOT_ALLOWED'
             );
           }
-          const isScaleProd =
-            isFractionalUnitType(p.unitType) ||
-            p.barcode === '999999999' ||
-            (p.barcode && String(p.barcode).startsWith('99'));
           const oldShop = p.shopStock || 0;
           const oldWarehouse = p.warehouseStock || 0;
 
@@ -1186,15 +1182,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               err.statusCode = 400;
               throw err;
             }
-            newShop =
-              rawShop === 0
-                ? 0
-                : assertValidQuantityValue(rawShop, {
-                    productId: p.id,
-                    isScale: isScaleProd,
-                    unitType: p.unitType,
-                    barcode: p.barcode,
-                  });
+            newShop = rawShop;
           }
 
           let newWarehouse = oldWarehouse;
@@ -1205,15 +1193,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               err.statusCode = 400;
               throw err;
             }
-            newWarehouse =
-              rawWh === 0
-                ? 0
-                : assertValidQuantityValue(rawWh, {
-                    productId: p.id,
-                    isScale: isScaleProd,
-                    unitType: p.unitType,
-                    barcode: p.barcode,
-                  });
+            newWarehouse = rawWh;
           }
 
           const shopDiff = newShop - oldShop;
@@ -1442,7 +1422,6 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
       };
     }
 
-    const totalValue = fromCents(totalValueCents);
     const totalRetailValue = fromCents(totalRetailValueCents);
     const expectedProfit = fromCents(totalRetailValueCents - totalValueCents);
     const marginPercent =
@@ -1452,7 +1431,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
         : 0;
 
     res.json({
-      totalValue,
+      totalValue: fromCents(totalValueCents),
       totalRetailValue,
       expectedProfit,
       marginPercent,
