@@ -1,6 +1,7 @@
 const { db } = require('../db');
 const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
 const { findProductByBarcode } = require('./mobileCountService');
+const { resolveMergedProductId } = require('./productMergeService');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 
@@ -97,9 +98,10 @@ function resolveProductForMobileEvent(dbInstance, { productId, barcode }) {
   if (productId !== undefined && productId !== null && productId !== '') {
     const numId = Number(productId);
     if (Number.isInteger(numId) && numId > 0) {
+      const resolvedId = resolveMergedProductId(dbInstance, numId);
       const byId = dbInstance
         .prepare("SELECT * FROM products WHERE id = ? AND (status IS NULL OR status != 'deleted')")
-        .get(numId);
+        .get(resolvedId);
       if (byId) {
         // Guard against post-Go-Live productId remapping collision: when both productId and barcode
         // are provided, require barcode parity before trusting numeric ID alone.
@@ -124,14 +126,18 @@ function processReceivingEvent(event, payload, eventCreatedAt) {
     throw new Error('receiving requires non-empty payload.items');
   }
 
+  const rawEntityPo =
+    typeof event.entity_id === 'string' &&
+    event.entity_id.trim() &&
+    !event.entity_id.trim().startsWith('ADHOC-')
+      ? event.entity_id.trim().slice(0, 128)
+      : null;
   const poId =
     typeof payload?.poId === 'string' && payload.poId.trim()
       ? payload.poId.trim().slice(0, 128)
       : typeof payload?.po_id === 'string' && payload.po_id.trim()
         ? payload.po_id.trim().slice(0, 128)
-        : typeof event.entity_id === 'string' && event.entity_id.trim()
-          ? event.entity_id.trim().slice(0, 128)
-          : null;
+        : rawEntityPo;
   const supplierId =
     typeof payload?.supplierId === 'string' && payload.supplierId.trim()
       ? payload.supplierId.trim().slice(0, 128)
@@ -731,6 +737,65 @@ function processInventoryCountEvent(event, payload, eventCreatedAt) {
   }
 }
 
+function processDamageWriteoffEvent(event, payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid damage_writeoff payload: expected object');
+  }
+  const rawBarcode = String(payload.barcode || event.entity_id || '').trim();
+  const matchedProduct = resolveProductForMobileEvent(db, {
+    productId: payload.productId ?? payload.product_id,
+    barcode: rawBarcode,
+  });
+  const qty = Number(payload.baseUnitsQty ?? payload.qty ?? payload.quantity);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error(`Invalid damage_writeoff quantity: ${String(qty)}`);
+  }
+  if (!matchedProduct && !rawBarcode) {
+    throw new Error('damage_writeoff requires productId or barcode');
+  }
+  if (matchedProduct) {
+    assertValidQuantityValue(qty, {
+      productId: matchedProduct.id,
+      isScale: isFractionalUnitType(matchedProduct.unitType) || matchedProduct.isScale === 1,
+      unitType: matchedProduct.unitType,
+      barcode: matchedProduct.barcode,
+      productBarcode: matchedProduct.barcode,
+    });
+  }
+  const location = payload.location === 'warehouse' ? 'warehouse' : 'shop';
+  const batchNumber =
+    typeof payload.batchNumber === 'string' && payload.batchNumber.trim()
+      ? payload.batchNumber.trim().slice(0, 64)
+      : null;
+  const expiryDate =
+    typeof payload.expiryDate === 'string' && payload.expiryDate.trim()
+      ? payload.expiryDate.trim().slice(0, 32)
+      : null;
+  const reason =
+    typeof payload.reason === 'string' && payload.reason.trim()
+      ? payload.reason.trim().slice(0, 500)
+      : 'تالف / منتهي الصلاحية';
+
+  const normalizedPayload = {
+    ...payload,
+    productId: matchedProduct?.id ?? payload.productId ?? null,
+    barcode:
+      (matchedProduct?.barcode && String(matchedProduct.barcode).trim()) || rawBarcode || null,
+    productName: matchedProduct?.name ?? payload.productName ?? null,
+    baseUnitsQty: Number(qty.toFixed(3)),
+    location,
+    ...(batchNumber ? { batchNumber } : {}),
+    ...(expiryDate ? { expiryDate } : {}),
+    reason,
+  };
+
+  db.prepare(
+    `UPDATE sync_events
+     SET payload = ?, sync_status = 'pending_approval', error_message = NULL
+     WHERE event_id = ?`
+  ).run(JSON.stringify(normalizedPayload), event.event_id);
+}
+
 function processSyncEvent(event) {
   try {
     const payload = JSON.parse(event.payload);
@@ -749,6 +814,9 @@ function processSyncEvent(event) {
         processTransferEvent(event, payload, eventCreatedAt);
       } else if (event.entity_type === 'product_edit') {
         processProductEditEvent(event, payload, eventCreatedAt);
+      } else if (event.entity_type === 'damage_writeoff') {
+        processDamageWriteoffEvent(event, payload);
+        return;
       } else {
         throw new Error(`UNSUPPORTED_ENTITY_TYPE: ${event.entity_type}`);
       }
@@ -807,6 +875,15 @@ function processSyncEvent(event) {
         },
         'mobile_product_edits_updated'
       );
+    } else if (event.entity_type === 'damage_writeoff') {
+      emitMobileCountsSocket(
+        {
+          action: 'ingested',
+          eventId: event.event_id,
+          deviceId: event.device_id,
+        },
+        'mobile_writeoffs_updated'
+      );
     }
   } catch (error) {
     console.error(`Failed to process event ${event.event_id}:`, error);
@@ -857,4 +934,5 @@ module.exports = {
   fetchAndLockPendingEvents,
   processSyncEvent,
   recoverStaleProcessingEvents,
+  productMatchesBarcode,
 };

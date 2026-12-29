@@ -7,8 +7,41 @@
  */
 
 const { syncProductExpiryBatchesMirror } = require('./fefoService');
+const { isCompositeProductRow } = require('./barcodeUniquenessService');
 
 const MAX_SOURCES = 200;
+
+/**
+ * Resolves a possibly-merged product ID by walking `product_merge_redirects`
+ * (capped at 10 hops to prevent infinite cycles). Returns the final positive integer ID
+ * or the normalized original ID if no redirect exists.
+ */
+function resolveMergedProductId(db, rawProductId) {
+  const startId = Number(rawProductId);
+  if (!Number.isInteger(startId) || startId <= 0) return rawProductId;
+  try {
+    const tableExists = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = 'product_merge_redirects'"
+      )
+      .get();
+    if (!tableExists) return startId;
+    const stmt = db.prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?');
+    let current = startId;
+    const visited = new Set([current]);
+    for (let hop = 0; hop < 10; hop++) {
+      const row = stmt.get(current);
+      if (!row || row.target_id == null) break;
+      const nextId = Number(row.target_id);
+      if (!Number.isInteger(nextId) || nextId <= 0 || visited.has(nextId)) break;
+      visited.add(nextId);
+      current = nextId;
+    }
+    return current;
+  } catch {
+    return startId;
+  }
+}
 
 class MergeError extends Error {
   constructor(status, message) {
@@ -62,6 +95,9 @@ function mergeProducts(db, params = {}) {
     if (!targetRow) {
       throw notFound('المنتج الهدف غير موجود');
     }
+    if (isCompositeProductRow(targetRow)) {
+      throw badRequest('لا يمكن دمج المنتجات المركّبة (Composite)');
+    }
 
     const placeholders = sources.map(() => '?').join(',');
     const found = db
@@ -71,6 +107,10 @@ function mergeProducts(db, params = {}) {
       const foundIds = new Set(found.map(r => r.id));
       const missing = sources.filter(id => !foundIds.has(id));
       throw notFound(`منتج مصدر غير موجود: ${missing.join(', ')}`);
+    }
+    const compositeSource = found.find(src => isCompositeProductRow(src));
+    if (compositeSource) {
+      throw badRequest('لا يمكن دمج المنتجات المركّبة (Composite)');
     }
 
     let totalShopStock = 0;
@@ -120,6 +160,12 @@ function mergeProducts(db, params = {}) {
     const additionalBarcodesSet = new Set(
       Array.isArray(metadata.additionalBarcodes) ? metadata.additionalBarcodes : []
     );
+    const mergedPackTiers = Array.isArray(metadata.packTiers) ? [...metadata.packTiers] : [];
+    const seenPackBarcodes = new Set(
+      mergedPackTiers
+        .map(t => (t && typeof t.barcode === 'string' ? t.barcode.trim() : ''))
+        .filter(Boolean)
+    );
     for (const src of found) {
       if (src.barcode && src.barcode !== targetRow.barcode) {
         additionalBarcodesSet.add(src.barcode);
@@ -143,21 +189,56 @@ function mergeProducts(db, params = {}) {
             }
           }
         }
+        if (Array.isArray(srcMeta.packTiers)) {
+          for (const tier of srcMeta.packTiers) {
+            const tierBc = tier && typeof tier.barcode === 'string' ? tier.barcode.trim() : '';
+            if (
+              tierBc &&
+              tierBc !== targetRow.barcode &&
+              tierBc !== targetRow.wholesaleBarcode &&
+              !seenPackBarcodes.has(tierBc)
+            ) {
+              seenPackBarcodes.add(tierBc);
+              mergedPackTiers.push({ ...tier, barcode: tierBc });
+            }
+          }
+        }
       } catch {
         /* ignore metadata parse error on individual source */
       }
     }
     metadata.additionalBarcodes = Array.from(additionalBarcodesSet);
+    if (mergedPackTiers.length > 0) {
+      metadata.packTiers = mergedPackTiers;
+    }
 
-    // Update target stock, weighted average cost and barcodes
+    // Update target stock, weighted average cost, status (respecting minStock === 0), and barcodes
+    const nextShopStock = (Number(targetRow.shopStock) || 0) + totalShopStock;
+    const nextWarehouseStock = (Number(targetRow.warehouseStock) || 0) + totalWarehouseStock;
+    const nextTotalStock = nextShopStock + nextWarehouseStock;
+    const rawMinStock = targetRow.minStock;
+    const minThreshold =
+      rawMinStock === 0
+        ? 0
+        : rawMinStock !== null && rawMinStock !== undefined && Number(rawMinStock) > 0
+          ? Number(rawMinStock)
+          : 10;
+    const nextStatus =
+      nextTotalStock <= 0
+        ? 'out'
+        : minThreshold > 0 && nextTotalStock <= minThreshold
+          ? 'low'
+          : 'good';
+
     const wacDinars = Math.round(runningWacCents) / 100;
     db.prepare(
-      `UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, buyPrice = ?, buyPriceCents = ?, metadata = ? WHERE id = ?`
+      `UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, buyPrice = ?, buyPriceCents = ?, status = ?, metadata = ?, updated_at = datetime('now') WHERE id = ?`
     ).run(
       totalShopStock,
       totalWarehouseStock,
       wacDinars,
       runningWacCents,
+      nextStatus,
       JSON.stringify(metadata),
       target
     );
@@ -301,4 +382,4 @@ function mergeProducts(db, params = {}) {
   })();
 }
 
-module.exports = { mergeProducts, MAX_SOURCES, MergeError };
+module.exports = { mergeProducts, resolveMergedProductId, MAX_SOURCES, MergeError };

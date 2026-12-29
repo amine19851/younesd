@@ -49,6 +49,7 @@ import { playScanFeedbackSound } from '@/utils/scanSound';
 import { parseManualQuantity } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 import {
+  buildDamageWriteoffOutboxEvent,
   buildProductEditOutboxEvent,
   buildReceivingOutboxEvent,
   buildTransferOutboxEvent,
@@ -440,9 +441,11 @@ export default function WarehouseScreen() {
     const qtyToAdd =
       explicitQtyOverride !== undefined
         ? explicitQtyOverride
-        : res.baseUnitsQty > 1
-          ? res.baseUnitsQty * (manualParsed ?? 1)
-          : (manualParsed ?? 1);
+        : res.isScale
+          ? res.baseUnitsQty
+          : res.baseUnitsQty > 1
+            ? res.baseUnitsQty * (manualParsed ?? 1)
+            : (manualParsed ?? 1);
 
     if (!qtyToAdd || qtyToAdd <= 0) {
       showMobileToast({ tone: 'warning', message: 'أدخل كمية موجبة صالحة.' });
@@ -587,11 +590,32 @@ export default function WarehouseScreen() {
 
   const handleAddTransferLine = async () => {
     const trimmedInput = trfBarcodeInput.trim();
+    const resolvedScan = trimmedInput
+      ? await resolveWarehouseScanToBaseUnitsAsync(
+          trimmedInput,
+          useCatalogStore.getState().resolveScannedBarcodeAsync,
+          scaleConfig ?? undefined,
+          { allowPriceScale: false }
+        )
+      : null;
+    if (resolvedScan && !resolvedScan.ok && resolvedScan.code === 'PRICE_SCALE_FORBIDDEN_IN_RECEIVING') {
+      showMobileToast({ tone: 'warning', message: resolvedScan.message });
+      return;
+    }
     const targetProduct =
+      (resolvedScan && resolvedScan.ok ? resolvedScan.product : undefined) ||
       trfProduct ||
       (trimmedInput ? await useCatalogStore.getState().findProductAsync(trimmedInput) : undefined);
     const cleanBc = (targetProduct?.barcode || trimmedInput).trim();
-    const qty = parseManualQuantity(trfQtyInput, 0);
+    const manualQty = parseManualQuantity(trfQtyInput, 0);
+    let qty = manualQty;
+    if (resolvedScan && resolvedScan.ok) {
+      if (resolvedScan.isScale) {
+        qty = resolvedScan.baseUnitsQty;
+      } else if (resolvedScan.baseUnitsQty > 1 && trimmedInput !== targetProduct?.barcode) {
+        qty = resolvedScan.baseUnitsQty * (manualQty && manualQty > 0 ? manualQty : 1);
+      }
+    }
     if (!cleanBc || !qty || qty <= 0) {
       showMobileToast({
         tone: 'warning',
@@ -653,10 +677,30 @@ export default function WarehouseScreen() {
     const trimmedInput = trfBarcodeInput.trim();
     const linesToSubmit: WarehouseTransferCartLine[] = [...transferLines];
     if (trimmedInput) {
+      const resolvedScan = await resolveWarehouseScanToBaseUnitsAsync(
+        trimmedInput,
+        useCatalogStore.getState().resolveScannedBarcodeAsync,
+        scaleConfig ?? undefined,
+        { allowPriceScale: false }
+      );
+      if (!resolvedScan.ok && resolvedScan.code === 'PRICE_SCALE_FORBIDDEN_IN_RECEIVING') {
+        showMobileToast({ tone: 'warning', message: resolvedScan.message });
+        return;
+      }
       const targetProduct =
-        trfProduct || (await useCatalogStore.getState().findProductAsync(trimmedInput));
+        (resolvedScan.ok ? resolvedScan.product : undefined) ||
+        trfProduct ||
+        (await useCatalogStore.getState().findProductAsync(trimmedInput));
       const cleanBc = (targetProduct?.barcode || trimmedInput).trim();
-      const qty = parseManualQuantity(trfQtyInput, 0);
+      const manualQty = parseManualQuantity(trfQtyInput, 0);
+      let qty = manualQty;
+      if (resolvedScan.ok) {
+        if (resolvedScan.isScale) {
+          qty = resolvedScan.baseUnitsQty;
+        } else if (resolvedScan.baseUnitsQty > 1 && trimmedInput !== targetProduct?.barcode) {
+          qty = resolvedScan.baseUnitsQty * (manualQty && manualQty > 0 ? manualQty : 1);
+        }
+      }
       if (cleanBc && qty && qty > 0) {
         linesToSubmit.unshift({
           productId: targetProduct?.id ?? null,
@@ -800,6 +844,63 @@ export default function WarehouseScreen() {
     }
   };
 
+  const handleRequestDamageWriteoff = (batch: MobileExpiringBatchCache) => {
+    const qtyUnits = Number((Number(batch.quantityCents || 0) / 100).toFixed(3));
+    if (!Number.isFinite(qtyUnits) || qtyUnits <= 0) {
+      showMobileToast({ tone: 'warning', message: 'كمية الدفعة غير صالحة للشطب.' });
+      return;
+    }
+    const locLabel = batch.location === 'warehouse' ? 'المستودع' : 'المحل';
+    Alert.alert(
+      'طلب شطب تالف / منتهي الصلاحية',
+      `إرسال طلب شطب (${qtyUnits}) وحدة من "${batch.productName || batch.barcode || 'صنف'}"` +
+        `${batch.batchNumber ? ` — دفعة ${batch.batchNumber}` : ''} (${locLabel}) لاعتماده من الحاسوب؟`,
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        {
+          text: 'إرسال طلب الشطب',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              try {
+                const evId = createInventoryEventId('woff');
+                const ev = buildDamageWriteoffOutboxEvent({
+                  eventId: evId,
+                  productId: batch.productId,
+                  barcode: batch.barcode || '',
+                  productName: batch.productName,
+                  location: batch.location === 'warehouse' ? 'warehouse' : 'shop',
+                  baseUnitsQty: qtyUnits,
+                  batchNumber: batch.batchNumber,
+                  expiryDate: batch.expiryDate,
+                  reason: `شطب دفعة منتهية/قريبة الانتهاء (${batch.expiryDate})`,
+                });
+                await enqueueOutboxEvent(ev);
+                await refreshOutboxCount();
+                if (isOnline && isConfigured()) {
+                  void pushUnsyncedItems({ ignoreBackoff: true, autoDiscoverLan: true }).then(
+                    () => void refreshOutboxCount()
+                  );
+                }
+                triggerHaptic('success');
+                showMobileToast({
+                  tone: 'success',
+                  message: 'تم إرسال طلب شطب التالف وبانتظار اعتماد المدير من الحاسوب.',
+                });
+              } catch (err) {
+                triggerHaptic('error');
+                showMobileToast({
+                  tone: 'danger',
+                  message: err instanceof Error ? err.message : 'تعذر تسجيل طلب الشطب.',
+                });
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
+
   const handleCameraBarcodeScanned = (rawData: string) => {
     const clean = rawData.trim();
     if (!clean) return;
@@ -821,6 +922,24 @@ export default function WarehouseScreen() {
     } else {
       setCameraModalOpen(false);
       void handlePickTransferCode(clean);
+    }
+  };
+
+  const handleHardwareScannerScan = (rawData: string) => {
+    const clean = rawData.trim();
+    if (!clean) return;
+    const now = Date.now();
+    if (lastScanRef.current.code === clean && now - lastScanRef.current.at < 700) {
+      return;
+    }
+    lastScanRef.current = { code: clean, at: now };
+
+    if (section === 'receiving') {
+      void handleAddReceivingCode(clean);
+    } else if (section === 'transfer') {
+      void handlePickTransferCode(clean);
+    } else {
+      void handleLookupCode(clean);
     }
   };
 
@@ -988,12 +1107,13 @@ export default function WarehouseScreen() {
           onChangeLocation={setExpiryLocation}
           isLoading={isLoadingExpiry}
           onRefresh={() => void handleRefreshExpiring()}
+          onRequestDamageWriteoff={handleRequestDamageWriteoff}
         />
       ) : null}
 
       <HardwareScannerWedge
-        enabled={isScreenFocused && cameraModalOpen && !editModalOpen}
-        onScan={handleCameraBarcodeScanned}
+        enabled={isScreenFocused && !cameraModalOpen && !editModalOpen && !deadLetterSheetOpen}
+        onScan={handleHardwareScannerScan}
       />
 
       <WarehouseCameraModal

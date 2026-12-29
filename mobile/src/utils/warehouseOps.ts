@@ -350,3 +350,44 @@ export function buildProductEditOutboxEvent(input: {
     },
   };
 }
+
+export function buildDamageWriteoffOutboxEvent(input: {
+  eventId: string;
+  productId?: number | string | null;
+  barcode: string;
+  productName?: string | null;
+  location: 'shop' | 'warehouse';
+  baseUnitsQty: number;
+  batchNumber?: string | null;
+  expiryDate?: string | null;
+  reason?: string | null;
+}): OutboxEnqueueInput {
+  const qty = Number(input.baseUnitsQty);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error('كمية الشطب يجب أن تكون موجبة');
+  }
+  const cleanBc = String(input.barcode ?? '').trim();
+  const cleanPid =
+    input.productId !== undefined && input.productId !== null && String(input.productId).trim() !== ''
+      ? input.productId
+      : null;
+  if (!cleanBc && cleanPid === null) {
+    throw new Error('باركود أو معرّف الصنف مطلوب لطلب شطب التالف');
+  }
+  return {
+    eventId: input.eventId,
+    entityType: 'damage_writeoff',
+    entityId: cleanBc || String(cleanPid),
+    action: 'INSERT',
+    payload: {
+      ...(cleanPid !== null ? { productId: cleanPid } : {}),
+      ...(cleanBc ? { barcode: cleanBc } : {}),
+      ...(input.productName?.trim() ? { productName: input.productName.trim() } : {}),
+      location: input.location === 'warehouse' ? 'warehouse' : 'shop',
+      baseUnitsQty: Number(qty.toFixed(3)),
+      ...(input.batchNumber?.trim() ? { batchNumber: input.batchNumber.trim() } : {}),
+      ...(input.expiryDate?.trim() ? { expiryDate: input.expiryDate.trim() } : {}),
+      reason: input.reason?.trim() || 'تالف / منتهي الصلاحية',
+    },
+  };
+}

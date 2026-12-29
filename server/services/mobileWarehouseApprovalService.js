@@ -4,11 +4,14 @@ const { idem } = require('./idempotencyService');
 const { toCents, fromCents, normalizeSalePriceDinars, validatePricing } = require('../money');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 const { findProductByBarcode } = require('./mobileCountService');
+const { resolveMergedProductId } = require('./productMergeService');
+const { productMatchesBarcode } = require('./mobileSyncProcessorService');
 const {
   transferBatchesBetweenLocations,
   reconcileBatchesAfterStockChange,
 } = require('./costingService');
-const { hasTable } = require('./inventoryAdjustmentLedger');
+const { deductBatchFEFO } = require('./fefoService');
+const { hasTable, recordInventoryVarianceDocAndLedger } = require('./inventoryAdjustmentLedger');
 const { appendFromActor } = require('./auditLog.service');
 const {
   isCompositeProductRow,
@@ -22,7 +25,8 @@ function resolveProductForEvent(dbInstance, { productId, barcode }) {
   if (productId !== undefined && productId !== null && productId !== '') {
     const numId = Number(productId);
     if (Number.isInteger(numId) && numId > 0) {
-      const byId = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(numId);
+      const resolvedId = resolveMergedProductId(dbInstance, numId);
+      const byId = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(resolvedId);
       if (byId) return byId;
     }
   }
@@ -30,6 +34,22 @@ function resolveProductForEvent(dbInstance, { productId, barcode }) {
     return findProductByBarcode(dbInstance, barcode);
   }
   return null;
+}
+
+function poLineMatchesProduct(pl, prod, item) {
+  if (!pl) return false;
+  if (prod && pl.productId != null && Number(pl.productId) === Number(prod.id)) return true;
+  if (
+    item?.productId != null &&
+    pl.productId != null &&
+    Number(pl.productId) === Number(item.productId)
+  ) {
+    return true;
+  }
+  const plBarcode = String(pl.barcode || '').trim();
+  if (plBarcode && prod && productMatchesBarcode(prod, plBarcode)) return true;
+  if (plBarcode && item?.barcode && plBarcode === String(item.barcode).trim()) return true;
+  return false;
 }
 
 function safeParseJsonArray(raw) {
@@ -96,12 +116,7 @@ function listPendingReceipts(dbInstance) {
         productId: item.productId,
         barcode: item.barcode || item.rawBarcode,
       });
-      const matchedPoLine = poItems.find(
-        pl =>
-          (prod && Number(pl.productId) === Number(prod.id)) ||
-          (item.productId && Number(pl.productId) === Number(item.productId)) ||
-          (item.barcode && String(pl.barcode || '').trim() === String(item.barcode).trim())
-      );
+      const matchedPoLine = poItems.find(pl => poLineMatchesProduct(pl, prod, item));
       const poUnitCostCents = Number(matchedPoLine?.unitCostCents || 0);
       const prodCostCents = prod
         ? Number(prod.buyPriceCents ?? toCents(prod.buyPrice || 0)) || 0
@@ -386,11 +401,7 @@ function approvePendingReceipt({
 
         let matchedPoIndex = -1;
         if (poItems.length > 0) {
-          matchedPoIndex = poItems.findIndex(
-            pl =>
-              (pl.productId && Number(pl.productId) === Number(product.id)) ||
-              (pl.barcode && String(pl.barcode).trim() === String(product.barcode || '').trim())
-          );
+          matchedPoIndex = poItems.findIndex(pl => poLineMatchesProduct(pl, product, rawItem));
           if (matchedPoIndex === -1 && !allowUnlistedItems) {
             throw new AppError(
               `الصنف "${product.name}" غير مدرج في أمر الشراء ${row.po_id}`,
@@ -418,8 +429,10 @@ function approvePendingReceipt({
 
         purchaseProducts.push({
           productId: product.id,
+          productName: product.name,
           qtyAdded,
           buyPrice: fromCents(unitCostCents),
+          unitCostCents,
           location: itemLoc,
           ...(batchNumber ? { batchNumber } : {}),
           ...(expiryDate ? { expiryDate } : {}),
@@ -449,6 +462,26 @@ function approvePendingReceipt({
         }
       }
 
+      const effectiveSupplierId =
+        body.supplierId !== undefined &&
+        body.supplierId !== null &&
+        String(body.supplierId).trim() !== ''
+          ? String(body.supplierId).trim()
+          : row.supplier_id || poRow?.supplierId || null;
+
+      const totalCostCents = purchaseProducts.reduce(
+        (sum, pp) => sum + Math.round((Number(pp.unitCostCents) || 0) * (Number(pp.qtyAdded) || 0)),
+        0
+      );
+      if (totalCostCents > 0 && !effectiveSupplierId) {
+        throw new AppError(
+          'يجب تحديد المورد قبل اعتماد استلام غير مجاني',
+          400,
+          'SUPPLIER_REQUIRED_FOR_RECEIPT',
+          'supplierId'
+        );
+      }
+
       const lockRes = dbInstance
         .prepare(
           `UPDATE pending_mobile_receipts
@@ -463,14 +496,13 @@ function approvePendingReceipt({
         throw new AppError('سجل الاستلام تمت معالجته مسبقاً', 409, 'RECEIPT_ALREADY_PROCESSED');
       }
 
-      const effectiveSupplierId =
-        body.supplierId !== undefined
-          ? body.supplierId
-          : row.supplier_id || poRow?.supplierId || null;
+      const expectedSupInvoiceId =
+        effectiveSupplierId && totalCostCents > 0 ? `INV-MOB-${receiptId}` : undefined;
 
       const purResult = purchaseService.recordPurchaseReceipt({
         body: {
           supplierId: effectiveSupplierId,
+          supplierInvoiceId: expectedSupInvoiceId,
           location: defaultLocation,
           poId: row.po_id || undefined,
           products: purchaseProducts,
@@ -488,6 +520,47 @@ function approvePendingReceipt({
       dbInstance
         .prepare('UPDATE pending_mobile_receipts SET resulting_document_id = ? WHERE id = ?')
         .run(docId, receiptId);
+
+      let supplierInvoice = null;
+      if (
+        expectedSupInvoiceId &&
+        effectiveSupplierId &&
+        dbInstance === dbModule.db &&
+        hasTable(dbInstance, 'supplier_invoices') &&
+        typeof purchaseService.upsertSupplierInvoice === 'function'
+      ) {
+        const supRowExists = dbInstance
+          .prepare('SELECT 1 FROM suppliers WHERE id = ?')
+          .get(String(effectiveSupplierId));
+        if (supRowExists) {
+          const supInvRes = purchaseService.upsertSupplierInvoice({
+            body: {
+              id: expectedSupInvoiceId,
+              supplierId: String(effectiveSupplierId),
+              poId: row.po_id || undefined,
+              purchaseDocId: docId || undefined,
+              invoiceNumber: row.po_id ? `FAC-${row.po_id}-M${receiptId}` : `FAC-MOB-${receiptId}`,
+              totalAmountCents:
+                typeof purResult.document?.amountCents === 'number'
+                  ? purResult.document.amountCents
+                  : totalCostCents,
+              paidAmountCents: 0,
+              status: 'غير مدفوعة',
+              items: purchaseProducts.map(pp => ({
+                productId: pp.productId,
+                productName: pp.productName || 'صنف',
+                qty: pp.qtyAdded,
+                unitPrice: pp.buyPrice,
+                unitPriceCents: pp.unitCostCents,
+              })),
+              notes: row.notes || 'استلام هاتف معتمد',
+            },
+            idempotencyKey: `SUP-INV-MOB-${cleanIdemKey}`,
+            actor,
+          });
+          supplierInvoice = supInvRes?.invoice || supInvRes?.payload?.invoice || null;
+        }
+      }
 
       let updatedPo = null;
       if (poRow) {
@@ -542,6 +615,7 @@ function approvePendingReceipt({
         receipt: updatedReceipt,
         document: purResult.document,
         purchaseOrder: updatedPo,
+        supplierInvoice,
         changedProductIds: purResult.changedProductIds || [],
         supplierId: purResult.supplierId || null,
       };
@@ -1088,13 +1162,29 @@ function approvePendingProductEdit({ db: dbInstance, editId, body = {}, actor, i
       if (cleanAdditional.length > 64) {
         throw new AppError('الباركود البديل يتجاوز الطول المسموح', 400, 'INVALID_BARCODE');
       }
+      const prevAdditional = Array.isArray(nextMetadata.additionalBarcodes)
+        ? nextMetadata.additionalBarcodes.map(b => String(b || '').trim())
+        : [];
+      const prevPackBarcodes = Array.isArray(nextMetadata.packTiers)
+        ? nextMetadata.packTiers.map(t => String(t?.barcode || '').trim())
+        : [];
+      if (
+        cleanAdditional === String(product.barcode || '').trim() ||
+        cleanAdditional === String(product.wholesaleBarcode || '').trim() ||
+        prevAdditional.includes(cleanAdditional) ||
+        prevPackBarcodes.includes(cleanAdditional)
+      ) {
+        throw new AppError(
+          'الباركود البديل مسجل مسبقاً على نفس الصنف',
+          409,
+          'DUPLICATE_BARCODE_WITHIN_PRODUCT',
+          'additionalBarcode'
+        );
+      }
       assertBarcodesUniqueAcrossProducts(dbInstance, {
         excludeProductId: product.id,
         barcodes: [{ barcode: cleanAdditional, field: 'additionalBarcodes' }],
       });
-      const prevAdditional = Array.isArray(nextMetadata.additionalBarcodes)
-        ? nextMetadata.additionalBarcodes
-        : [];
       nextMetadata = mergeProductMetadata(product.metadata, {
         additionalBarcodes: [...prevAdditional, cleanAdditional],
       });
@@ -1232,6 +1322,295 @@ function rejectPendingProductEdit({ db: dbInstance, editId, actor, ip = null, re
   })();
 }
 
+function listPendingWriteoffs(dbInstance) {
+  if (!hasTable(dbInstance, 'sync_events')) return [];
+  const rows = dbInstance
+    .prepare(
+      `SELECT e.event_id, e.device_id, d.device_name, e.entity_id, e.payload, e.created_at, e.sync_status
+       FROM sync_events e
+       LEFT JOIN mobile_devices d ON d.device_id = e.device_id
+       WHERE e.entity_type = 'damage_writeoff' AND e.sync_status = 'pending_approval'
+       ORDER BY e.created_at DESC`
+    )
+    .all();
+
+  return rows.map(row => {
+    const payload = safeParseJsonObject(row.payload);
+    const prod = resolveProductForEvent(dbInstance, {
+      productId: payload.productId ?? payload.product_id,
+      barcode: payload.barcode || row.entity_id,
+    });
+    const location = payload.location === 'warehouse' ? 'warehouse' : 'shop';
+    const currentStock = prod
+      ? Number(location === 'warehouse' ? prod.warehouseStock || 0 : prod.shopStock || 0)
+      : null;
+    const unitCostCents = prod ? Number(prod.buyPriceCents ?? toCents(prod.buyPrice || 0)) || 0 : 0;
+    const requestedQty = Number(payload.baseUnitsQty ?? payload.qty ?? payload.quantity ?? 0);
+
+    return {
+      event_id: row.event_id,
+      device_id: row.device_id,
+      device_name: row.device_name || null,
+      product_id: prod?.id ?? payload.productId ?? null,
+      product_name: prod?.name ?? payload.productName ?? null,
+      barcode: prod?.barcode ?? payload.barcode ?? row.entity_id ?? null,
+      location,
+      requested_quantity: requestedQty,
+      current_stock: currentStock,
+      unit_cost_cents: unitCostCents,
+      estimated_loss_cents: Math.round(unitCostCents * requestedQty),
+      batch_number: payload.batchNumber || null,
+      expiry_date: payload.expiryDate || null,
+      reason: payload.reason || 'تالف / منتهي الصلاحية',
+      status: 'pending_approval',
+      created_at: row.created_at,
+    };
+  });
+}
+
+function approvePendingWriteoff({ db: dbInstance, eventId, body = {}, actor, ip = null }) {
+  const actorName = formatActorName(actor);
+  const cleanEventId = String(eventId || '').trim();
+  if (!cleanEventId) {
+    throw new AppError('eventId مطلوب', 400, 'INVALID_WRITEOFF_ID');
+  }
+
+  let out = null;
+
+  dbInstance.transaction(() => {
+    const row = dbInstance
+      .prepare("SELECT * FROM sync_events WHERE event_id = ? AND entity_type = 'damage_writeoff'")
+      .get(cleanEventId);
+    if (!row) {
+      throw new AppError('طلب شطب التالف غير موجود', 404, 'WRITEOFF_NOT_FOUND');
+    }
+    if (row.sync_status !== 'pending_approval') {
+      throw new AppError(
+        `طلب الشطب تمت معالجته مسبقاً (${row.sync_status})`,
+        409,
+        'WRITEOFF_ALREADY_PROCESSED'
+      );
+    }
+
+    const payload = safeParseJsonObject(row.payload);
+    const product = resolveProductForEvent(dbInstance, {
+      productId: payload.productId ?? payload.product_id,
+      barcode: payload.barcode || row.entity_id,
+    });
+    if (!product) {
+      throw new AppError('الصنف المرتبط بطلب الشطب غير موجود', 404, 'PRODUCT_NOT_FOUND');
+    }
+    if (isProductDeletedOrArchived(product)) {
+      throw new AppError(
+        `الصنف "${product.name}" محذوف أو مؤرشف ولا يمكن شطب مخزونه`,
+        400,
+        'PRODUCT_NOT_ACTIVE'
+      );
+    }
+    if (isCompositeProductRow(product)) {
+      throw new AppError(
+        `الصنف "${product.name}" مركّب ولا يمكن شطب مخزونه مباشرةً`,
+        400,
+        'COMPOSITE_PRODUCT_NOT_ALLOWED'
+      );
+    }
+
+    const location =
+      body.location === 'warehouse'
+        ? 'warehouse'
+        : body.location === 'shop'
+          ? 'shop'
+          : payload.location === 'warehouse'
+            ? 'warehouse'
+            : 'shop';
+
+    const rawQty =
+      body.quantity !== undefined && body.quantity !== null
+        ? body.quantity
+        : (payload.baseUnitsQty ?? payload.qty ?? payload.quantity);
+    const finalQty = assertValidQuantityValue(rawQty, {
+      productId: product.id,
+      isScale: isFractionalUnitType(product.unitType) || product.isScale === 1,
+      unitType: product.unitType,
+      barcode: product.barcode,
+      productBarcode: product.barcode,
+    });
+
+    const oldShop = Number(product.shopStock || 0);
+    const oldWarehouse = Number(product.warehouseStock || 0);
+    const currentLocStock = location === 'warehouse' ? oldWarehouse : oldShop;
+    if (currentLocStock - finalQty < -1e-6) {
+      throw new AppError(
+        `الرصيد المتاح في ${location === 'warehouse' ? 'المستودع' : 'المحل'} (${currentLocStock}) غير كافٍ لشطب ${finalQty}`,
+        409,
+        'INSUFFICIENT_SOURCE_STOCK',
+        'quantity',
+        { location, available: currentLocStock, requested: finalQty }
+      );
+    }
+
+    const lockRes = dbInstance
+      .prepare(
+        `UPDATE sync_events
+         SET sync_status = 'approved',
+             processed_at = CAST(strftime('%s', 'now') AS INTEGER),
+             error_message = NULL
+         WHERE event_id = ? AND entity_type = 'damage_writeoff' AND sync_status = 'pending_approval'`
+      )
+      .run(cleanEventId);
+    if (lockRes.changes === 0) {
+      throw new AppError('طلب الشطب تمت معالجته مسبقاً', 409, 'WRITEOFF_ALREADY_PROCESSED');
+    }
+
+    const newShop = location === 'shop' ? Number((oldShop - finalQty).toFixed(4)) : oldShop;
+    const newWarehouse =
+      location === 'warehouse' ? Number((oldWarehouse - finalQty).toFixed(4)) : oldWarehouse;
+    const nextTotal = newShop + newWarehouse;
+    const rawMin = product.minStock;
+    const minThreshold =
+      rawMin === 0 ? 0 : rawMin != null && Number(rawMin) > 0 ? Number(rawMin) : 10;
+    const nextStatus =
+      nextTotal <= 0 ? 'out' : minThreshold > 0 && nextTotal <= minThreshold ? 'low' : 'good';
+
+    dbInstance
+      .prepare(
+        "UPDATE products SET shopStock = ?, warehouseStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
+      )
+      .run(newShop, newWarehouse, nextStatus, product.id);
+
+    const batchNumber = (body.batchNumber ?? payload.batchNumber ?? '').toString().trim() || null;
+    deductBatchFEFO(dbInstance, product.id, finalQty, {
+      allowExpired: true,
+      location,
+      batchNumber,
+    });
+    reconcileBatchesAfterStockChange(dbInstance, {
+      productId: product.id,
+      newShopStock: newShop,
+      newWarehouseStock: newWarehouse,
+    });
+
+    const valuationRateCents =
+      product.buyPriceCents !== null && product.buyPriceCents !== undefined
+        ? Number(product.buyPriceCents)
+        : toCents(product.buyPrice || 0);
+    const reasonText =
+      (typeof body.reason === 'string' && body.reason.trim()) ||
+      (typeof payload.reason === 'string' && payload.reason.trim()) ||
+      'شطب تالف / منتهي الصلاحية من الهاتف';
+
+    const glRes = recordInventoryVarianceDocAndLedger(dbInstance, {
+      qtyDelta: -finalQty,
+      unitCostCents: valuationRateCents,
+      docPrefix: 'MOB-WOFF',
+      voucherType: 'Damaged Stock',
+      reference: cleanEventId,
+      description: `شطب تالف/منتهي (${product.name}): ${reasonText}`,
+      metadata: {
+        source: 'Mobile Damage Writeoff',
+        eventId: cleanEventId,
+        deviceId: row.device_id,
+        productId: product.id,
+        location,
+        batchNumber,
+        qty: finalQty,
+        reason: reasonText,
+      },
+      actorId: actor?.id ?? actor?.uid ?? null,
+    });
+
+    const voucherRef = glRes?.docId || `MOB-WOFF-${cleanEventId}`;
+    dbModule.recordStockLedgerEntry(dbInstance, {
+      productId: product.id,
+      location,
+      qtyChange: -finalQty,
+      valuationRateCents,
+      voucherType: 'Damaged Stock',
+      voucherRef,
+      createdBy: actorName,
+    });
+
+    appendFromActor(dbInstance, {
+      actor: actorName,
+      action: 'MOBILE_DAMAGE_WRITEOFF_APPROVED',
+      entityType: 'damage_writeoff',
+      entityId: cleanEventId,
+      ip,
+      details: {
+        productId: product.id,
+        location,
+        quantity: finalQty,
+        batchNumber,
+        reason: reasonText,
+        documentId: glRes?.docId || null,
+        amountCents: glRes?.amountCents || 0,
+        deviceId: row.device_id,
+      },
+    });
+
+    const updatedProduct = dbInstance
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(product.id);
+
+    out = {
+      success: true,
+      approved: true,
+      eventId: cleanEventId,
+      documentId: glRes?.docId || null,
+      amountCents: glRes?.amountCents || 0,
+      product: updatedProduct,
+    };
+  })();
+
+  return out;
+}
+
+function rejectPendingWriteoff({ db: dbInstance, eventId, actor, ip = null, reason = null }) {
+  const actorName = formatActorName(actor);
+  const cleanEventId = String(eventId || '').trim();
+  return dbInstance.transaction(() => {
+    const existing = dbInstance
+      .prepare("SELECT * FROM sync_events WHERE event_id = ? AND entity_type = 'damage_writeoff'")
+      .get(cleanEventId);
+    if (!existing) {
+      throw new AppError('طلب شطب التالف غير موجود', 404, 'WRITEOFF_NOT_FOUND');
+    }
+    if (existing.sync_status !== 'pending_approval') {
+      throw new AppError(
+        `طلب الشطب تمت معالجته مسبقاً (${existing.sync_status})`,
+        409,
+        'WRITEOFF_ALREADY_PROCESSED'
+      );
+    }
+    const upd = dbInstance
+      .prepare(
+        `UPDATE sync_events
+         SET sync_status = 'rejected',
+             processed_at = CAST(strftime('%s', 'now') AS INTEGER),
+             error_message = COALESCE(?, error_message)
+         WHERE event_id = ? AND entity_type = 'damage_writeoff' AND sync_status = 'pending_approval'`
+      )
+      .run(reason ? String(reason).slice(0, 500) : null, cleanEventId);
+    if (upd.changes === 0) {
+      throw new AppError('طلب الشطب تمت معالجته مسبقاً', 409, 'WRITEOFF_ALREADY_PROCESSED');
+    }
+
+    appendFromActor(dbInstance, {
+      actor: actorName,
+      action: 'MOBILE_DAMAGE_WRITEOFF_REJECTED',
+      entityType: 'damage_writeoff',
+      entityId: cleanEventId,
+      ip,
+      details: {
+        deviceId: existing.device_id,
+        reason: reason || null,
+      },
+    });
+
+    return { success: true, rejected: true, eventId: cleanEventId };
+  })();
+}
+
 module.exports = {
   listPendingReceipts,
   approvePendingReceipt,
@@ -1242,4 +1621,7 @@ module.exports = {
   listPendingProductEdits,
   approvePendingProductEdit,
   rejectPendingProductEdit,
+  listPendingWriteoffs,
+  approvePendingWriteoff,
+  rejectPendingWriteoff,
 };

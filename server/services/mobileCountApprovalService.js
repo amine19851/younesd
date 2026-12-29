@@ -3,6 +3,7 @@ const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
 const { detectStaleMobileCount } = require('./mobileCountService');
 const { deductBatchFEFO, restoreBatchFEFO } = require('./fefoService');
 const { reconcileBatchesAfterStockChange } = require('./costingService');
+const { isCompositeProductRow, isProductDeletedOrArchived } = require('./barcodeUniquenessService');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { toCents, fromCents, mulCents } = require('../money');
@@ -19,14 +20,26 @@ function applyApprovedMobileCount({
   product,
   actor = 'admin',
   forceApprove = false,
+  resolutionMode = null,
   countedQuantityOverride,
   sourceLabel = 'Mobile Count Approval',
 }) {
-  if (!forceApprove) {
-    const staleCheck = detectStaleMobileCount(db, countRow, product);
-    if (staleCheck.stale) {
-      return { ok: false, stale: true, staleCheck };
-    }
+  if (isProductDeletedOrArchived(product)) {
+    const err = new Error(`الصنف "${product.name}" محذوف أو مؤرشف ولا يمكن اعتماد جرده`);
+    err.statusCode = 400;
+    throw err;
+  }
+  if (isCompositeProductRow(product)) {
+    const err = new Error(`الصنف "${product.name}" مركّب ولا يمكن جرده مباشرةً`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const normalizedMode =
+    resolutionMode === 'variance' || resolutionMode === 'overwrite' ? resolutionMode : null;
+  const staleCheck = detectStaleMobileCount(db, countRow, product);
+  if (!forceApprove && !normalizedMode && staleCheck.stale) {
+    return { ok: false, stale: true, staleCheck };
   }
 
   let finalCountedQty = Number(countRow.counted_quantity);
@@ -49,29 +62,47 @@ function applyApprovedMobileCount({
     finalCountedQty = parsedOverride;
   }
 
+  const location = countRow.location === 'warehouse' ? 'warehouse' : 'shop';
+  const oldShop = Number(product.shopStock || 0);
+  const oldWarehouse = Number(product.warehouseStock || 0);
+  const currentLocationStock = location === 'warehouse' ? oldWarehouse : oldShop;
+
+  // Owner Decision 1: `variance` mode preserves concurrent POS sales by applying net counted variance onto current stock
+  let appliedQty = finalCountedQty;
+  if (normalizedMode === 'variance') {
+    const effectiveBaseline =
+      staleCheck.historicalBaseline !== null && staleCheck.historicalBaseline !== undefined
+        ? Number(staleCheck.historicalBaseline)
+        : staleCheck.baselineStock !== null && staleCheck.baselineStock !== undefined
+          ? Number(staleCheck.baselineStock)
+          : currentLocationStock;
+    const netVariance = finalCountedQty - effectiveBaseline;
+    appliedQty = Math.max(0, Number((currentLocationStock + netVariance).toFixed(3)));
+  }
+
   const updateRes = db
     .prepare(
       `UPDATE pending_mobile_counts
        SET status = 'approved', counted_quantity = ?, processed_at = CAST(strftime('%s', 'now') AS INTEGER)
        WHERE id = ? AND status = 'pending'`
     )
-    .run(finalCountedQty, countRow.id);
+    .run(appliedQty, countRow.id);
 
   if (updateRes.changes === 0) {
     return { ok: false, alreadyProcessed: true };
   }
 
-  const location = countRow.location === 'warehouse' ? 'warehouse' : 'shop';
-  const oldShop = Number(product.shopStock || 0);
-  const oldWarehouse = Number(product.warehouseStock || 0);
-  const newShop = location === 'shop' ? finalCountedQty : oldShop;
-  const newWarehouse = location === 'warehouse' ? finalCountedQty : oldWarehouse;
+  const newShop = location === 'shop' ? appliedQty : oldShop;
+  const newWarehouse = location === 'warehouse' ? appliedQty : oldWarehouse;
   const diffShop = newShop - oldShop;
   const diffWarehouse = newWarehouse - oldWarehouse;
   const locationDiff = location === 'warehouse' ? diffWarehouse : diffShop;
   const nextTotal = newShop + newWarehouse;
-  const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
-  const newStatus = nextTotal <= 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
+  const rawMin = product.minStock;
+  const minThreshold =
+    rawMin === 0 ? 0 : rawMin != null && Number(rawMin) > 0 ? Number(rawMin) : 10;
+  const newStatus =
+    nextTotal <= 0 ? 'out' : minThreshold > 0 && nextTotal <= minThreshold ? 'low' : 'good';
 
   db.prepare(
     "UPDATE products SET shopStock = ?, warehouseStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
@@ -158,7 +189,9 @@ function applyApprovedMobileCount({
           deviceId: countRow.device_id,
           oldShop,
           oldWarehouse,
-          counted: finalCountedQty,
+          counted: appliedQty,
+          rawCounted: finalCountedQty,
+          ...(normalizedMode ? { resolutionMode: normalizedMode } : {}),
           diff: locationDiff,
           direction: valueDiff > 0 ? 'increase' : 'decrease',
         });
@@ -240,7 +273,9 @@ function applyApprovedMobileCount({
     countId: Number(countRow.id),
     productId: product.id,
     location,
-    countedQuantity: finalCountedQty,
+    countedQuantity: appliedQty,
+    rawCountedQuantity: finalCountedQty,
+    resolutionMode: normalizedMode || (forceApprove ? 'overwrite' : 'exact'),
     diff: locationDiff,
   };
 }

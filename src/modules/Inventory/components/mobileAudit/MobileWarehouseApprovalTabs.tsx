@@ -1,5 +1,9 @@
 import React from 'react';
-import type { PendingMobileProductEdit, PendingMobileTransfer } from '../../../../api/client';
+import type {
+  PendingMobileProductEdit,
+  PendingMobileTransfer,
+  PendingMobileWriteoff,
+} from '../../../../api/client';
 import { formatDzdFromCents } from './mobileAuditUtils';
 
 interface MobileTransfersTabProps {
@@ -217,6 +221,104 @@ export function MobileProductEditsTab({
                   type="button"
                   disabled={busy}
                   onClick={() => void onRejectProductEdit(ed.id)}
+                  className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  رفض
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+interface MobileWriteoffsTabProps {
+  pendingWriteoffs: PendingMobileWriteoff[];
+  processingId: number | string | null;
+  writeoffQtyInputs: Record<string, string>;
+  setWriteoffQtyInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  onApproveWriteoff: (wo: PendingMobileWriteoff) => Promise<void>;
+  onRejectWriteoff: (eventId: string) => Promise<void>;
+}
+
+export function MobileWriteoffsTab({
+  pendingWriteoffs,
+  processingId,
+  writeoffQtyInputs,
+  setWriteoffQtyInputs,
+  onApproveWriteoff,
+  onRejectWriteoff,
+}: MobileWriteoffsTabProps) {
+  return (
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
+      {pendingWriteoffs.length === 0 ? (
+        <p className="text-center text-slate-500 text-sm py-8">
+          لا توجد طلبات شطب تالف أو منتهي الصلاحية معلقة حالياً
+        </p>
+      ) : (
+        pendingWriteoffs.map(wo => {
+          const busy = processingId === `woff-${wo.event_id}`;
+          const locLabel = wo.location === 'warehouse' ? 'المستودع' : 'المحل';
+          return (
+            <div
+              key={wo.event_id}
+              className="p-4 rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                    {wo.product_name || wo.barcode || `#${wo.product_id ?? wo.event_id}`}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 text-xs font-bold">
+                    شطب تالف / منتهي ({locLabel})
+                  </span>
+                  {wo.batch_number && (
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-mono">
+                      دفعة: {wo.batch_number}
+                    </span>
+                  )}
+                  {wo.expiry_date && (
+                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-mono">
+                      انتهاء: {wo.expiry_date}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-slate-500 flex flex-wrap gap-2">
+                  <span>{wo.device_name || wo.device_id}</span>
+                  {wo.current_stock != null && <span>• المتاح حالياً: {wo.current_stock}</span>}
+                  {wo.estimated_loss_cents > 0 && (
+                    <span className="text-rose-700 dark:text-rose-400 font-bold">
+                      • قيمة الشطب التقديرية: {formatDzdFromCents(wo.estimated_loss_cents)}
+                    </span>
+                  )}
+                  {wo.reason && <span>• السبب: {wo.reason}</span>}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={writeoffQtyInputs[wo.event_id] ?? String(wo.requested_quantity)}
+                  onChange={e =>
+                    setWriteoffQtyInputs(prev => ({ ...prev, [wo.event_id]: e.target.value }))
+                  }
+                  className="w-24 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-bold bg-white dark:bg-slate-800"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onApproveWriteoff(wo)}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  اعتماد الشطب
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onRejectWriteoff(wo.event_id)}
                   className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold disabled:opacity-50"
                 >
                   رفض

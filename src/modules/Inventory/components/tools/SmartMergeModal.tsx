@@ -36,10 +36,12 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
       if (res.success) {
         onMergeComplete();
       } else {
-        notify.error('فشل الدمج: ' + res.error);
+        notify.error('فشل الدمج: ' + (res.error || 'تعذر إتمام الدمج'));
       }
-    } catch {
-      notify.error('حدث خطأ في الاتصال بالخادم');
+    } catch (err) {
+      notify.error(
+        err instanceof Error && err.message ? err.message : 'حدث خطأ في الاتصال بالخادم'
+      );
     } finally {
       setMerging(false);
     }

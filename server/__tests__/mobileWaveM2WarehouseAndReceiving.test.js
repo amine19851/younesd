@@ -33,6 +33,14 @@ describe('Mobile Wave M2-A: Warehouse, PO Receiving, Transfers, FEFO Expiry & Pr
       db.prepare('DELETE FROM ghost_items WHERE device_id = ?').run(devId);
       db.prepare('DELETE FROM mobile_devices WHERE device_id = ?').run(devId);
     }
+    for (const sid of createdSupplierIds.splice(0)) {
+      db.prepare(
+        'DELETE FROM supplier_invoice_items WHERE invoiceId IN (SELECT id FROM supplier_invoices WHERE supplierId = ?)'
+      ).run(sid);
+      db.prepare('DELETE FROM supplier_invoices WHERE supplierId = ?').run(sid);
+      db.prepare('DELETE FROM purchase_orders WHERE supplierId = ?').run(sid);
+      db.prepare('DELETE FROM suppliers WHERE id = ?').run(sid);
+    }
     for (const poId of createdPoIds.splice(0)) {
       db.prepare('DELETE FROM purchase_orders WHERE id = ?').run(poId);
     }
@@ -42,13 +50,6 @@ describe('Mobile Wave M2-A: Warehouse, PO Receiving, Transfers, FEFO Expiry & Pr
       db.prepare('DELETE FROM inventory_adjustments WHERE productId = ?').run(pid);
       db.prepare('DELETE FROM document_items WHERE product_id = ?').run(pid);
       db.prepare('DELETE FROM products WHERE id = ?').run(pid);
-    }
-    for (const sid of createdSupplierIds.splice(0)) {
-      db.prepare(
-        'DELETE FROM supplier_invoice_items WHERE invoiceId IN (SELECT id FROM supplier_invoices WHERE supplierId = ?)'
-      ).run(sid);
-      db.prepare('DELETE FROM supplier_invoices WHERE supplierId = ?').run(sid);
-      db.prepare('DELETE FROM suppliers WHERE id = ?').run(sid);
     }
     db.prepare(
       "DELETE FROM settings WHERE key IN ('enableWarehouse', 'mobileAllowStockLookup', 'mobileAllowExpectedStock')"

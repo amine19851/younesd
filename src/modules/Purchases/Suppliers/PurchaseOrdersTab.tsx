@@ -90,6 +90,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [showAllOcrDrafts, setShowAllOcrDrafts] = useState(false);
   const [pendingMobileReceipts, setPendingMobileReceipts] = useState<PendingMobileReceipt[]>([]);
   const [receiptCostOverrides, setReceiptCostOverrides] = useState<Record<string, string>>({});
+  const [receiptSupplierOverrides, setReceiptSupplierOverrides] = useState<Record<number, string>>(
+    {}
+  );
   const [receiptAllowUnlisted, setReceiptAllowUnlisted] = useState<Record<number, boolean>>({});
   const [receiptProcessingId, setReceiptProcessingId] = useState<number | null>(null);
   const [newPoLocation, setNewPoLocation] = useState<'shop' | 'warehouse'>(() =>
@@ -398,7 +401,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   };
 
   // اعتماد / رفض استلام الهاتف المعلق (Maker-Checker)
-  const handleApproveMobileReceipt = async (receipt: PendingMobileReceipt) => {
+  const handleApproveMobileReceipt = async (
+    receipt: PendingMobileReceipt,
+    extraOpts?: { allowOverReceipt?: boolean }
+  ) => {
     if (typeof MobileAPI.approveReceipt !== 'function') return;
     setReceiptProcessingId(receipt.id);
     try {
@@ -418,9 +424,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             : {}),
         };
       });
+      const chosenSupplierId =
+        receiptSupplierOverrides[receipt.id] ||
+        (receipt.supplier_id != null ? String(receipt.supplier_id) : '');
       const res = await MobileAPI.approveReceipt(receipt.id, {
         location: receipt.location,
+        ...(chosenSupplierId ? { supplierId: chosenSupplierId } : {}),
         allowUnlistedItems: Boolean(receiptAllowUnlisted[receipt.id]),
+        ...(extraOpts?.allowOverReceipt ? { allowOverReceipt: true } : {}),
         items: itemsPayload,
         idempotencyKey: `MOB-RCV-APR-${receipt.id}-${uuid()}`,
       });
@@ -434,9 +445,36 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             )
           );
         }
+        if (res.supplierInvoice && typeof res.supplierInvoice === 'object') {
+          const newInv = res.supplierInvoice as SupplierInvoice;
+          const exists = supplierInvoices.some(inv => String(inv.id) === String(newInv.id));
+          void setSupplierInvoices(
+            exists
+              ? supplierInvoices.map(inv => (String(inv.id) === String(newInv.id) ? newInv : inv))
+              : [newInv, ...supplierInvoices]
+          );
+        }
         notify.success(`تم اعتماد استلام الهاتف #${receipt.id} وتحديث المخزون بنجاح`);
       }
     } catch (err) {
+      const apiErr = err as {
+        status?: unknown;
+        message?: string;
+        payload?: { code?: unknown } | null;
+      };
+      if (
+        !extraOpts?.allowOverReceipt &&
+        apiErr?.status === 409 &&
+        apiErr?.payload?.code === 'PO_OVER_RECEIPT'
+      ) {
+        const confirmedOver = await notify.confirm(
+          `${apiErr.message || 'الكمية المستلمة تتجاوز الكمية المطلوبة في أمر الشراء.'}\n\nهل تريد السماح بالاستلام الزائد واعتماد الطلب؟`
+        );
+        if (confirmedOver) {
+          await handleApproveMobileReceipt(receipt, { allowOverReceipt: true });
+          return;
+        }
+      }
       notifyError(err, 'تعذر اعتماد طلب استلام الهاتف');
     } finally {
       setReceiptProcessingId(null);
@@ -847,7 +885,27 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                           {receipt.location === 'warehouse' ? 'المستودع' : 'المتجر'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!receipt.po_id && !receipt.supplier_id && (
+                          <select
+                            aria-label="اختيار المورد للاستلام الحر"
+                            value={receiptSupplierOverrides[receipt.id] ?? ''}
+                            onChange={e =>
+                              setReceiptSupplierOverrides(prev => ({
+                                ...prev,
+                                [receipt.id]: e.target.value,
+                              }))
+                            }
+                            className="px-2 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100"
+                          >
+                            <option value="">-- اختر المورد --</option>
+                            {suppliers.map(s => (
+                              <option key={s.id} value={String(s.id)}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {hasUnlisted && (
                           <label className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300 font-bold">
                             <input

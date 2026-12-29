@@ -9,6 +9,7 @@ import {
   type PendingMobileCount,
   type PendingMobileTransfer,
   type PendingMobileProductEdit,
+  type PendingMobileWriteoff,
 } from '../../../api/client';
 import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
@@ -19,6 +20,7 @@ import { MobileFailedEventsTab, MobileGhostItemsTab } from './mobileAudit/Mobile
 import {
   MobileProductEditsTab,
   MobileTransfersTab,
+  MobileWriteoffsTab,
 } from './mobileAudit/MobileWarehouseApprovalTabs';
 import { MobilePairingPanel } from './mobileAudit/MobilePairingPanel';
 import {
@@ -34,13 +36,15 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [ghostItems, setGhostItems] = useState<MobileGhostItem[]>([]);
   const [pendingTransfers, setPendingTransfers] = useState<PendingMobileTransfer[]>([]);
   const [pendingProductEdits, setPendingProductEdits] = useState<PendingMobileProductEdit[]>([]);
+  const [pendingWriteoffs, setPendingWriteoffs] = useState<PendingMobileWriteoff[]>([]);
   const [transferQtyInputs, setTransferQtyInputs] = useState<Record<number, string>>({});
   const [transferBatchInputs, setTransferBatchInputs] = useState<Record<number, string>>({});
   const [editSellInputs, setEditSellInputs] = useState<Record<number, string>>({});
   const [editWholesaleInputs, setEditWholesaleInputs] = useState<Record<number, string>>({});
   const [editBarcodeInputs, setEditBarcodeInputs] = useState<Record<number, string>>({});
+  const [writeoffQtyInputs, setWriteoffQtyInputs] = useState<Record<string, string>>({});
   const [activeTab, setActiveTab] = useState<
-    'counts' | 'transfers' | 'product_edits' | 'ghosts' | 'failed'
+    'counts' | 'transfers' | 'product_edits' | 'writeoffs' | 'ghosts' | 'failed'
   >(() => {
     try {
       const pendingSub = window.sessionStorage.getItem('superpos:pending-mobile-audit-subtab');
@@ -48,6 +52,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         pendingSub === 'counts' ||
         pendingSub === 'transfers' ||
         pendingSub === 'product_edits' ||
+        pendingSub === 'writeoffs' ||
         pendingSub === 'ghosts' ||
         pendingSub === 'failed'
       ) {
@@ -155,6 +160,18 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
   }, []);
 
+  const fetchPendingWriteoffs = useCallback(async () => {
+    if (typeof MobileAPI.getPendingWriteoffs !== 'function') return;
+    try {
+      const res = await MobileAPI.getPendingWriteoffs();
+      if (res?.success && Array.isArray(res.writeoffs)) {
+        setPendingWriteoffs(res.writeoffs);
+      }
+    } catch {
+      // non-fatal when mocked
+    }
+  }, []);
+
   const handleRefresh = async () => {
     setLoading(true);
     await Promise.all([
@@ -162,6 +179,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       fetchGhostItems(),
       fetchPendingTransfers(),
       fetchPendingProductEdits(),
+      fetchPendingWriteoffs(),
     ]);
   };
 
@@ -209,6 +227,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         .then(res => {
           if (active && res?.success && Array.isArray(res.edits)) {
             setPendingProductEdits(res.edits);
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (typeof MobileAPI.getPendingWriteoffs === 'function') {
+      void MobileAPI.getPendingWriteoffs()
+        .then(res => {
+          if (active && res?.success && Array.isArray(res.writeoffs)) {
+            setPendingWriteoffs(res.writeoffs);
           }
         })
         .catch(() => {});
@@ -267,6 +295,9 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     const handleEditsUpdated = () => {
       void fetchPendingProductEdits();
     };
+    const handleWriteoffsUpdated = () => {
+      void fetchPendingWriteoffs();
+    };
     const handleDevicePaired = (event: Event) => {
       const detail = (
         event as CustomEvent<{ device_id?: string; device_name?: string } | undefined>
@@ -280,11 +311,13 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     window.addEventListener('mobile-counts-updated', handleCountsUpdated);
     window.addEventListener('mobile-transfers-updated', handleTransfersUpdated);
     window.addEventListener('mobile-product-edits-updated', handleEditsUpdated);
+    window.addEventListener('mobile-writeoffs-updated', handleWriteoffsUpdated);
     window.addEventListener('mobile-device-paired', handleDevicePaired);
     return () => {
       window.removeEventListener('mobile-counts-updated', handleCountsUpdated);
       window.removeEventListener('mobile-transfers-updated', handleTransfersUpdated);
       window.removeEventListener('mobile-product-edits-updated', handleEditsUpdated);
+      window.removeEventListener('mobile-writeoffs-updated', handleWriteoffsUpdated);
       window.removeEventListener('mobile-device-paired', handleDevicePaired);
     };
   }, [
@@ -292,6 +325,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     fetchGhostItems,
     fetchPendingTransfers,
     fetchPendingProductEdits,
+    fetchPendingWriteoffs,
     fetchDevices,
     setPairedCredentials,
   ]);
@@ -353,18 +387,70 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       }
     } catch (err) {
       if (isStaleMobileCountError(err)) {
-        const forceApply = await notify.confirm(
-          `${err.message || 'تعارض جرد الهاتف'}\n\nالرصيد الحالي (${count.current_stock ?? 0}) قد يشمل عمليات بعد وقت الجرد. هل تريد تجاوز التحذير وفرض الرصيد (${effectiveQty})؟`
+        const errDetails = (
+          err as {
+            payload?: {
+              details?: {
+                historicalBaseline?: number | null;
+                baselineStock?: number | null;
+                currentStock?: number;
+                netAfterScan?: number;
+              };
+            };
+          }
+        )?.payload?.details;
+        const currentStockVal = Number(errDetails?.currentStock ?? count.current_stock ?? 0);
+        const histBaseline = Number(
+          errDetails?.historicalBaseline ??
+            count.historical_baseline ??
+            errDetails?.baselineStock ??
+            count.baseline_stock ??
+            currentStockVal
         );
-        if (forceApply) {
+        const netVariance = Number((effectiveQty - histBaseline).toFixed(3));
+        const varianceTargetQty = Math.max(0, Number((currentStockVal + netVariance).toFixed(3)));
+
+        // Owner Decision 1: Default conflict resolution is `variance` (preserves concurrent POS sales)
+        const applyVarianceMode = await notify.confirm(
+          `${err.message || 'تعارض جرد الهاتف'}\n\n` +
+            `• الرصيد وقت المسح: ${histBaseline} | العدّ الفعلي: ${effectiveQty} (صافي الفارق: ${netVariance >= 0 ? '+' : ''}${netVariance})\n` +
+            `• الرصيد الحالي بعد مبيعات الكاشير: ${currentStockVal}\n\n` +
+            `هل تريد تطبيق «صافي الفارق» على الرصيد الحالي ليصبح (${varianceTargetQty}) والحفاظ على مبيعات الكاشير (موصى به)؟\n` +
+            `(اضغط إلغاء إذا أردت خيار فرض الكمية المعدودة حرفياً)`
+        );
+        if (applyVarianceMode) {
+          try {
+            const varianceRes = await MobileAPI.approveCount(count.id, {
+              force: true,
+              resolutionMode: 'variance',
+              ...(overrideQty !== undefined ? { countedQuantity: overrideQty } : {}),
+            });
+            if (varianceRes && varianceRes.success) {
+              notify.success(
+                `تم اعتماد جرد (${count.product_name || count.barcode}) بصافي الفارق (${varianceRes.newStock}) مع حفظ مبيعات الكاشير`
+              );
+              setEditingCountId(null);
+              await applyApprovedProduct(count, varianceRes, varianceRes.newStock);
+            }
+          } catch (varErr) {
+            notifyError(varErr, 'فشل اعتماد قراءة الجرد بصافي الفارق');
+          }
+          return;
+        }
+
+        const forceOverwrite = await notify.confirm(
+          `خيار ثانوي: هل تريد فرض الكمية المعدودة حرفياً (${effectiveQty}) وتجاهل الحركات التي تمت بعد وقت الجرد؟`
+        );
+        if (forceOverwrite) {
           try {
             const forcedRes = await MobileAPI.approveCount(count.id, {
               force: true,
+              resolutionMode: 'overwrite',
               ...(overrideQty !== undefined ? { countedQuantity: overrideQty } : {}),
             });
             if (forcedRes && forcedRes.success) {
               notify.success(
-                `تم اعتماد جرد المنتج (${count.product_name || count.barcode}) بالتجاوز`
+                `تم اعتماد جرد المنتج (${count.product_name || count.barcode}) بالفرض الحرفي`
               );
               setEditingCountId(null);
               await applyApprovedProduct(count, forcedRes, effectiveQty);
@@ -726,6 +812,59 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
   };
 
+  const handleApproveWriteoff = async (wo: PendingMobileWriteoff) => {
+    if (typeof MobileAPI.approveWriteoff !== 'function') return;
+    const rawQty = writeoffQtyInputs[wo.event_id];
+    const parsedQty =
+      rawQty !== undefined && rawQty.trim() !== '' ? Number(rawQty) : wo.requested_quantity;
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      notify.info('أدخل كمية شطب موجبة صالحة');
+      return;
+    }
+    const confirmed = await notify.confirm(
+      `تأكيد شطب (${parsedQty}) وحدة من "${wo.product_name || wo.barcode}" (${wo.location === 'warehouse' ? 'المستودع' : 'المحل'}) كخسارة تالف/منتهي الصلاحية؟ سيتم قيد التكلفة تلقائياً في حساب Inventory Shrinkage.`
+    );
+    if (!confirmed) return;
+
+    setProcessingId(`woff-${wo.event_id}`);
+    try {
+      const res = await MobileAPI.approveWriteoff(wo.event_id, {
+        quantity: parsedQty,
+        location: wo.location,
+        ...(wo.batch_number ? { batchNumber: wo.batch_number } : {}),
+        ...(wo.reason ? { reason: wo.reason } : {}),
+      });
+      if (res?.success) {
+        setPendingWriteoffs(prev => prev.filter(x => x.event_id !== wo.event_id));
+        if (res.product) {
+          await db.products.put(res.product);
+          await useStore.getState?.().upsertProduct?.(res.product);
+        }
+        notify.success(`تم اعتماد شطب التالف (${wo.product_name || wo.barcode}) وقيده محاسبياً`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر اعتماد طلب شطب التالف');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleRejectWriteoff = async (eventId: string) => {
+    if (typeof MobileAPI.rejectWriteoff !== 'function') return;
+    setProcessingId(`woff-${eventId}`);
+    try {
+      const res = await MobileAPI.rejectWriteoff(eventId, 'تم الرفض من المراجعة المكتبية');
+      if (res?.success) {
+        setPendingWriteoffs(prev => prev.filter(x => x.event_id !== eventId));
+        notify.info('تم رفض طلب شطب التالف');
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر رفض طلب شطب التالف');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   const handleResolveGhost = async (
     ghost: MobileGhostItem,
     action: 'link' | 'create' | 'dismiss'
@@ -752,8 +891,13 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           targetProductId: targetId,
         });
         if (res?.success) {
+          if (res.product) {
+            await db.products.put(res.product);
+            await useStore.getState().upsertProduct(res.product);
+          }
           notify.success('تم ربط الباركود بالصنف كباركود إضافي بنجاح');
           setGhostItems(prev => prev.filter(g => g.id !== ghost.id));
+          await fetchPendingCounts();
         }
         return;
       }
@@ -773,8 +917,13 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         sellPriceCents,
       });
       if (res?.success) {
+        if (res.product) {
+          await db.products.put(res.product);
+          await useStore.getState().upsertProduct(res.product);
+        }
         notify.success(`تم إنشاء المنتج "${cleanName}" من قراءة الهاتف`);
         setGhostItems(prev => prev.filter(g => g.id !== ghost.id));
+        await fetchPendingCounts();
       }
     } catch (err) {
       notifyError(err, 'تعذر معالجة الصنف المجهول');
@@ -1064,6 +1213,17 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('writeoffs')}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition-colors ${
+            activeTab === 'writeoffs'
+              ? 'bg-rose-600 text-white shadow-sm'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+          }`}
+        >
+          شطب التالف/المنتهي ({pendingWriteoffs.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('ghosts')}
           className={`px-4 py-2 rounded-xl text-xs font-black transition-colors ${
             activeTab === 'ghosts'
@@ -1166,6 +1326,17 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           setEditBarcodeInputs={setEditBarcodeInputs}
           onApproveProductEdit={handleApproveProductEdit}
           onRejectProductEdit={handleRejectProductEdit}
+        />
+      )}
+
+      {activeTab === 'writeoffs' && (
+        <MobileWriteoffsTab
+          pendingWriteoffs={pendingWriteoffs}
+          processingId={processingId}
+          writeoffQtyInputs={writeoffQtyInputs}
+          setWriteoffQtyInputs={setWriteoffQtyInputs}
+          onApproveWriteoff={handleApproveWriteoff}
+          onRejectWriteoff={handleRejectWriteoff}
         />
       )}
     </div>

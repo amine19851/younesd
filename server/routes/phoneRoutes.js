@@ -9,6 +9,11 @@ const { requireRole } = require('../middleware/auth');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { appendFromActor } = require('../services/auditLog.service');
+const { assertBarcodesUniqueAcrossProducts } = require('../services/barcodeUniquenessService');
+const { normalizeSalePriceDinars, toCents } = require('../money');
+const { uploadsDir } = require('../config/paths');
+const { persistDataUrlAsWebp } = require('../services/imageService');
+const AppError = require('../errors/AppError');
 const { mobileDeviceAuthLimiter } = require('../middleware/mobileDeviceThrottle');
 const {
   resolveDeviceFromRequest,
@@ -598,7 +603,7 @@ router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
-router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, res) => {
+router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const ghostId = Number(req.params.id);
     if (!Number.isInteger(ghostId) || ghostId <= 0) {
@@ -611,6 +616,31 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
     }
     const actor = req.user?.username || req.user?.fullName || 'admin';
     const nowSec = Math.floor(Date.now() / 1000);
+
+    // Pre-persist ghost image outside synchronous better-sqlite3 transaction (persistDataUrlAsWebp is async)
+    let persistedImageUrl = null;
+    if (action === 'create') {
+      const preGhost = db
+        .prepare('SELECT imageBase64, status FROM ghost_items WHERE id = ?')
+        .get(ghostId);
+      if (
+        preGhost &&
+        preGhost.status === 'pending' &&
+        typeof preGhost.imageBase64 === 'string' &&
+        preGhost.imageBase64.trim()
+      ) {
+        try {
+          const rawImg = preGhost.imageBase64.trim();
+          const dataUrl = rawImg.startsWith('data:') ? rawImg : `data:image/jpeg;base64,${rawImg}`;
+          const savedUrl = await persistDataUrlAsWebp(dataUrl, uploadsDir, 'ghost');
+          if (typeof savedUrl === 'string' && savedUrl.trim()) {
+            persistedImageUrl = savedUrl.trim();
+          }
+        } catch {
+          // non-fatal if image cannot be decoded
+        }
+      }
+    }
 
     const outcome = db.transaction(() => {
       const ghost = db.prepare('SELECT * FROM ghost_items WHERE id = ?').get(ghostId);
@@ -641,10 +671,17 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
         }
         const product = db
           .prepare(
-            "SELECT id, name, barcode, metadata FROM products WHERE id = ? AND (status IS NULL OR status != 'deleted')"
+            "SELECT id, name, barcode, wholesaleBarcode, metadata FROM products WHERE id = ? AND (status IS NULL OR status != 'deleted')"
           )
           .get(prodId);
         if (!product) return { ok: false, status: 404, error: 'Target product not found' };
+
+        if (ghost.barcode) {
+          assertBarcodesUniqueAcrossProducts(db, {
+            excludeProductId: prodId,
+            barcodes: [{ barcode: ghost.barcode, field: 'additionalBarcodes' }],
+          });
+        }
 
         const meta = safeParseJson(product.metadata, {});
         const existingAdditional = Array.isArray(meta.additionalBarcodes)
@@ -653,6 +690,7 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
         if (
           ghost.barcode &&
           ghost.barcode !== product.barcode &&
+          ghost.barcode !== product.wholesaleBarcode &&
           !existingAdditional.includes(ghost.barcode)
         ) {
           existingAdditional.push(ghost.barcode);
@@ -673,7 +711,14 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
           ip: req.ip || null,
           details: { barcode: ghost.barcode, targetProductId: prodId },
         });
-        return { ok: true, resolved: true, action: 'link', productId: prodId };
+        const updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(prodId);
+        return {
+          ok: true,
+          resolved: true,
+          action: 'link',
+          productId: prodId,
+          product: updatedProduct,
+        };
       }
 
       // action === 'create'
@@ -681,7 +726,7 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
       if (!cleanName) {
         return { ok: false, status: 400, error: 'Product name is required to create product' };
       }
-      const cleanSellCents =
+      const rawSellCents =
         sellPriceCents !== undefined && sellPriceCents !== null
           ? Math.round(Number(sellPriceCents))
           : Math.round(Number(ghost.suggested_price_cents || 0));
@@ -690,42 +735,62 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
           ? Math.round(Number(buyPriceCents))
           : 0;
       if (
-        !Number.isFinite(cleanSellCents) ||
-        cleanSellCents < 0 ||
+        !Number.isFinite(rawSellCents) ||
+        rawSellCents < 0 ||
         !Number.isFinite(cleanBuyCents) ||
         cleanBuyCents < 0
       ) {
         return { ok: false, status: 400, error: 'Prices must be non-negative integer cents' };
       }
       if (ghost.barcode) {
-        const dup = db
-          .prepare(
-            "SELECT id FROM products WHERE barcode = ? AND (status IS NULL OR status != 'deleted')"
-          )
-          .get(ghost.barcode);
-        if (dup) {
-          return { ok: false, status: 409, error: 'A product with this barcode already exists' };
-        }
+        assertBarcodesUniqueAcrossProducts(db, {
+          barcodes: [{ barcode: ghost.barcode, field: 'barcode' }],
+        });
       }
 
-      const sellWhole = cleanSellCents / 100;
+      const sellWhole = rawSellCents > 0 ? normalizeSalePriceDinars(rawSellCents / 100) : 0;
+      const cleanSellCents = toCents(sellWhole);
       const buyWhole = cleanBuyCents / 100;
-      const insertProd = db
-        .prepare(
-          `INSERT INTO products (
-             name, barcode, category, buyPrice, sellPrice, buyPriceCents, sellPriceCents,
-             shopStock, warehouseStock, status, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'out', datetime('now'))`
-        )
-        .run(
-          cleanName,
-          ghost.barcode || null,
-          typeof category === 'string' && category.trim() ? category.trim() : 'أخرى',
-          buyWhole,
-          sellWhole,
-          cleanBuyCents,
-          cleanSellCents
-        );
+
+      const imageCol = hasTableColumn(db, 'products', 'imageUrl')
+        ? 'imageUrl'
+        : hasTableColumn(db, 'products', 'image')
+          ? 'image'
+          : null;
+      const insertProd = imageCol
+        ? db
+            .prepare(
+              `INSERT INTO products (
+                 name, barcode, category, buyPrice, sellPrice, buyPriceCents, sellPriceCents,
+                 shopStock, warehouseStock, status, ${imageCol}, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'out', ?, datetime('now'))`
+            )
+            .run(
+              cleanName,
+              ghost.barcode || null,
+              typeof category === 'string' && category.trim() ? category.trim() : 'أخرى',
+              buyWhole,
+              sellWhole,
+              cleanBuyCents,
+              cleanSellCents,
+              persistedImageUrl
+            )
+        : db
+            .prepare(
+              `INSERT INTO products (
+                 name, barcode, category, buyPrice, sellPrice, buyPriceCents, sellPriceCents,
+                 shopStock, warehouseStock, status, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'out', datetime('now'))`
+            )
+            .run(
+              cleanName,
+              ghost.barcode || null,
+              typeof category === 'string' && category.trim() ? category.trim() : 'أخرى',
+              buyWhole,
+              sellWhole,
+              cleanBuyCents,
+              cleanSellCents
+            );
       const newProductId = Number(insertProd.lastInsertRowid);
       db.prepare(
         "UPDATE ghost_items SET status = 'resolved', resolved_product_id = ?, resolved_at = ?, resolved_by = ? WHERE id = ?"
@@ -743,14 +808,41 @@ router.post('/ghost-items/:id/resolve', requireRole('admin', 'manager'), (req, r
           sellPriceCents: cleanSellCents,
         },
       });
-      return { ok: true, resolved: true, action: 'create', productId: newProductId };
+      const createdProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(newProductId);
+      return {
+        ok: true,
+        resolved: true,
+        action: 'create',
+        productId: newProductId,
+        product: createdProduct,
+      };
     })();
 
     if (!outcome.ok) {
       return res.status(outcome.status).json({ error: outcome.error });
     }
+    try {
+      if (outcome.product) {
+        io.emit('products_delta', [outcome.product]);
+      }
+      io.emit('mobile_counts_updated', {
+        action: 'ghost_resolved',
+        id: ghostId,
+        productId: outcome.productId ?? null,
+      });
+    } catch {
+      // non-fatal
+    }
     return res.json({ success: true, ...outcome });
   } catch (err) {
+    if (err instanceof AppError) {
+      return res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        ...(err.code ? { code: err.code } : {}),
+        ...(err.field ? { field: err.field } : {}),
+      });
+    }
     return sendInternalError(res, err, 'POST /ghost-items/:id/resolve');
   }
 });

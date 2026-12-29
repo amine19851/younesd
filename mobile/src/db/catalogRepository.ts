@@ -51,6 +51,9 @@ function extractPluCode(barcode: string | null | undefined): string | null {
   if (digits.length >= 1 && digits.length <= 5) {
     return digits.padStart(5, '0');
   }
+  if (digits.length === 13 && /^2[0-9]/.test(digits)) {
+    return digits.slice(2, 7);
+  }
   return null;
 }
 
@@ -623,11 +626,17 @@ export async function clearCatalogSyncCheckpointSqlite(): Promise<boolean> {
 
 export async function deleteCatalogProductsSqlite(
   deletedIds: Iterable<string>,
-  deletedBarcodes: Iterable<string>
+  deletedBarcodes: Iterable<string>,
+  protectedProductIds?: ReadonlySet<string>
 ): Promise<boolean> {
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return false;
-  const idSet = new Set(Array.from(deletedIds).filter(Boolean));
+  const protectedSet = protectedProductIds ?? new Set<string>();
+  const idSet = new Set(
+    Array.from(deletedIds)
+      .map(id => String(id))
+      .filter(id => id && !protectedSet.has(id))
+  );
   const barcodes = Array.from(deletedBarcodes)
     .map(b => b.trim())
     .filter(Boolean);
@@ -642,7 +651,8 @@ export async function deleteCatalogProductsSqlite(
         chunk
       );
       for (const h of hits) {
-        if (h?.product_id) idSet.add(String(h.product_id));
+        const pid = h?.product_id ? String(h.product_id) : '';
+        if (pid && !protectedSet.has(pid)) idSet.add(pid);
       }
     }
 

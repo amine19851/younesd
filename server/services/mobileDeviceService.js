@@ -13,6 +13,7 @@ const ALLOWED_PUSH_ENTITY_TYPES = new Set([
   'receiving',
   'transfer',
   'product_edit',
+  'damage_writeoff',
 ]);
 const ALLOWED_PUSH_ACTIONS = new Set([
   'INSERT',

@@ -35,12 +35,13 @@ function getScaleSettings(db) {
     weightPrefixes: DEFAULT_WEIGHT_PREFIXES,
     pricePrefixes: DEFAULT_PRICE_PREFIXES,
     validateChecksum: false,
+    priceDivisor: 1,
   };
   if (!db || typeof db.prepare !== 'function') return defaults;
   try {
     const rows = db
       .prepare(
-        "SELECT key, value FROM settings WHERE key IN ('scaleWeightPrefixes', 'scalePricePrefixes', 'scaleValidateChecksum')"
+        "SELECT key, value FROM settings WHERE key IN ('scaleWeightPrefixes', 'scalePricePrefixes', 'scaleValidateChecksum', 'scalePriceDivisor')"
       )
       .all();
     for (const row of rows) {
@@ -51,6 +52,11 @@ function getScaleSettings(db) {
       } else if (row.key === 'scaleValidateChecksum') {
         defaults.validateChecksum =
           row.value === true || row.value === 'true' || row.value === '1' || row.value === 1;
+      } else if (row.key === 'scalePriceDivisor') {
+        const parsed = Number(row.value);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          defaults.priceDivisor = parsed;
+        }
       }
     }
   } catch {
@@ -132,8 +138,10 @@ function parseScaleBarcodeWithDb(db, rawBarcode) {
     };
   }
 
-  const totalPrice = numValue;
-  const totalPriceCents = numValue * 100;
+  const divisor =
+    Number.isFinite(opts.priceDivisor) && opts.priceDivisor > 0 ? opts.priceDivisor : 1;
+  const totalPrice = Number((numValue / divisor).toFixed(2));
+  const totalPriceCents = Math.round(totalPrice * 100);
   const sellPriceCents = readMoneyCents(product, 'sellPriceCents', 'sellPrice');
   const qty =
     sellPriceCents > 0

@@ -22,6 +22,7 @@ export interface MobileCatalogProductLike {
   sellPriceCents: number;
   wholesalePriceCents?: number;
   unitType?: string;
+  scaleBarcodeType?: 'weight' | 'price';
   minStock?: number;
   shopStock?: number;
   warehouseStock?: number;
@@ -160,7 +161,8 @@ export function resolveMobileScannedBarcode(
 
   if (!matchedProd) return null;
 
-  if (isPrice) {
+  const resolvedIsPrice = isPrice || matchedProd.scaleBarcodeType === 'price';
+  if (resolvedIsPrice) {
     const divisor =
       Number.isFinite(Number(options?.priceDivisor)) && Number(options?.priceDivisor) > 0
         ? Number(options?.priceDivisor)
