@@ -25,6 +25,7 @@ const sampleProducts: Product[] = [
     sellPrice: 115,
     shopStock: 5,
     warehouseStock: 10,
+    minStock: 5,
   },
   {
     id: 2,
@@ -35,6 +36,7 @@ const sampleProducts: Product[] = [
     sellPrice: 115,
     shopStock: 3,
     warehouseStock: 2,
+    minStock: 5,
   },
 ];
 
