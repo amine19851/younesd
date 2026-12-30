@@ -45,9 +45,11 @@ const {
 const { backupsDir, dbDir } = require('../config/paths');
 const { readRecentServerErrors } = require('../utils/errorLogger');
 const {
+  GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE,
   getGoLiveResetStatus,
   verifyAdminResetPin,
   lockGoLiveReset,
+  unlockAutoGoLiveResetTemporarily,
 } = require('../services/goLiveResetService');
 
 let _io = null;
@@ -1479,9 +1481,64 @@ router.post('/system/golive-reset/verify-pin', requireRole('admin'), async (req,
       verified: true,
       actor: verification.actor,
       dbEpoch: status.dbEpoch,
+      allowOverrideLock: !status.manualLocked,
     });
   } catch (error) {
     sendInternalError(res, error, 'POST /system/golive-reset/verify-pin', {
+      includeSuccessFalse: true,
+    });
+  }
+});
+
+router.post('/system/golive-reset/unlock-auto', requireRole('admin'), async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
+    const confirmationPhrase =
+      typeof req.body?.confirmationPhrase === 'string' ? req.body.confirmationPhrase.trim() : '';
+
+    if (confirmationPhrase !== GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_OVERRIDE_PHRASE',
+        error: `يرجى كتابة عبارة الإقرار حرفياً: «${GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE}»`,
+      });
+    }
+
+    const verification = await verifyAdminResetPin(db, userId, pin);
+    if (!verification.ok) {
+      return res.status(verification.status || 401).json({
+        success: false,
+        code: verification.code,
+        error: verification.error,
+      });
+    }
+
+    const currentStatus = getGoLiveResetStatus(db);
+    if (currentStatus.manualLocked) {
+      return res.status(403).json({
+        success: false,
+        code: 'MANUAL_LOCK_IRREVOCABLE',
+        error: 'القفل اليدوي النهائي بعد الانطلاق صلب ولا يمكن فتحه مؤقتاً.',
+      });
+    }
+
+    const updated = unlockAutoGoLiveResetTemporarily(db, {
+      actor: verification.actor.fullName || req.user?.username || 'admin',
+      actorId: verification.actor.id,
+      durationMinutes: 15,
+      ip: req.ip,
+    });
+    return res.json({ success: true, ...updated });
+  } catch (error) {
+    if (error && error.status === 403 && error.code === 'MANUAL_LOCK_IRREVOCABLE') {
+      return res.status(403).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    sendInternalError(res, error, 'POST /system/golive-reset/unlock-auto', {
       includeSuccessFalse: true,
     });
   }

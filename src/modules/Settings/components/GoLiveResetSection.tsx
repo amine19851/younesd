@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Lock,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -47,7 +49,15 @@ interface ElectronGoLiveBridge {
 }
 
 const CONFIRM_PHRASE = 'تأكيد الانطلاق';
+const OVERRIDE_CONFIRM_PHRASE = 'أقر بأن المحل في مرحلة التجربة';
 const COOLDOWN_INITIAL_SECONDS = 5;
+
+function formatRemainingCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export default function GoLiveResetSection() {
   const [status, setStatus] = useState<GoLiveResetStatusResponse | null>(null);
@@ -82,6 +92,14 @@ export default function GoLiveResetSection() {
   const [lockPin, setLockPin] = useState('');
   const [isLocking, setIsLocking] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
+
+  // Timed 15-minute auto-lock override modal state (GL-UNLOCK-1)
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+  const [unlockPin, setUnlockPin] = useState('');
+  const [unlockPhrase, setUnlockPhrase] = useState('');
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [overrideNowMs, setOverrideNowMs] = useState(() => Date.now());
 
   const fetchStatus = useCallback(async () => {
     if (typeof SystemAPI.getGoLiveResetStatus !== 'function') return;
@@ -123,6 +141,28 @@ export default function GoLiveResetSection() {
     }, 1000);
     return () => clearInterval(timer);
   }, [wizardOpen, cooldown]);
+
+  // Live countdown ticker for active 15-minute auto-lock override lease
+  const overrideUntilMs = status?.autoLockOverrideUntil
+    ? Date.parse(status.autoLockOverrideUntil)
+    : NaN;
+  const overrideRemainingSec = status?.autoLockOverridden
+    ? Number.isFinite(overrideUntilMs)
+      ? Math.max(0, Math.ceil((overrideUntilMs - overrideNowMs) / 1000))
+      : Math.max(0, Number(status.autoLockOverrideRemainingSec) || 0)
+    : 0;
+
+  useEffect(() => {
+    if (!status?.autoLockOverridden) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setOverrideNowMs(now);
+      if (Number.isFinite(overrideUntilMs) && now >= overrideUntilMs) {
+        void fetchStatus();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [status?.autoLockOverridden, overrideUntilMs, fetchStatus]);
 
   const openWizard = () => {
     setMode('operational_reset');
@@ -232,6 +272,7 @@ export default function GoLiveResetSection() {
     try {
       const updated = await SystemAPI.lockGoLiveReset(lockPin.trim());
       if (updated && updated.success) {
+        setOverrideNowMs(Date.now());
         setStatus(updated);
         setLockModalOpen(false);
         setLockPin('');
@@ -245,6 +286,37 @@ export default function GoLiveResetSection() {
       toast.error(msg);
     } finally {
       setIsLocking(false);
+    }
+  };
+
+  const expectedOverridePhrase = status?.autoLockOverridePhrase || OVERRIDE_CONFIRM_PHRASE;
+  const overridePhraseMatches = unlockPhrase.trim() === expectedOverridePhrase;
+
+  const handleConfirmTimedAutoUnlock = async () => {
+    if (isUnlocking || !unlockPin.trim() || !overridePhraseMatches) return;
+    if (typeof SystemAPI.unlockAutoGoLiveReset !== 'function') return;
+    setIsUnlocking(true);
+    setUnlockError(null);
+    try {
+      const updated = await SystemAPI.unlockAutoGoLiveReset(unlockPin.trim(), unlockPhrase.trim());
+      if (updated && updated.success) {
+        setOverrideNowMs(Date.now());
+        setStatus(updated);
+        setUnlockModalOpen(false);
+        setUnlockPin('');
+        setUnlockPhrase('');
+        toast.success(
+          'تم فك القفل التلقائي مؤقتاً لمدة 15 دقيقة — يمكنك الآن تنفيذ التصفير للانطلاق، ولا تنسَ تفعيل القفل اليدوي النهائي بعد الافتتاح.'
+        );
+      } else {
+        throw new Error('تعذر فك القفل التلقائي المؤقت');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'فشل التحقق من التصريح المؤقت';
+      setUnlockError(msg);
+      toast.error(msg);
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -281,22 +353,67 @@ export default function GoLiveResetSection() {
       {status?.isLocked ? (
         <div
           data-testid="golive-reset-locked-banner"
-          className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5"
+          className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 space-y-2.5"
         >
-          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-bold">
-              أداة التصفير مقفلة حالياً لحماية بيانات المحل الفعلية (Production Protected)
-            </p>
-            <p>
-              {status.lockReason === 'auto_production_days'
-                ? `تم القفل التلقائي لأن النظام سجّل مبيعات فعلية عبر ${status.distinctSaleDays} أيام مختلفة (تجاوز حد ${status.autoLockThresholdDays} أيام تجريبية).`
-                : `تم تفعيل القفل النهائي يدوياً بواسطة ${status.lockedBy || 'المدير'}${status.lockedAt ? ` بتاريخ ${new Date(status.lockedAt).toLocaleString('ar-DZ')}` : ''}.`}
-            </p>
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">
+                أداة التصفير مقفلة حالياً لحماية بيانات المحل الفعلية (Production Protected)
+              </p>
+              <p>
+                {status.lockReason === 'auto_production_days'
+                  ? `تم القفل التلقائي لأن النظام سجّل مبيعات فعلية عبر ${status.distinctSaleDays} أيام مختلفة (تجاوز حد ${status.autoLockThresholdDays} أيام تجريبية).`
+                  : `تم تفعيل القفل النهائي يدوياً بواسطة ${status.lockedBy || 'المدير'}${status.lockedAt ? ` بتاريخ ${new Date(status.lockedAt).toLocaleString('ar-DZ')}` : ''}.`}
+              </p>
+            </div>
           </div>
+
+          {status.lockReason === 'auto_production_days' && !status.manualLocked && (
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 dark:border-emerald-800/70">
+              <span className="text-[11px] text-emerald-800/90 dark:text-emerald-300/90">
+                إن كانت هذه المبيعات ما زالت تجارب ما قبل الافتتاح، يمكن للمدير فتح تصريح مؤقت لمدة
+                15 دقيقة:
+              </span>
+              <button
+                type="button"
+                data-testid="open-golive-unlock-auto-btn"
+                onClick={() => {
+                  setUnlockPin('');
+                  setUnlockPhrase('');
+                  setUnlockError(null);
+                  setUnlockModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors shadow-sm"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>فك القفل التلقائي مؤقتاً للانطلاق (15 دقيقة)</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <>
+          {status?.autoLockOverridden && (
+            <div
+              data-testid="golive-auto-override-active-banner"
+              className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  التصريح المؤقت للمدير نشط — أوضاع التصفير الثلاثة متاحة الآن قبل عودة القفل
+                  التلقائي.
+                </span>
+              </div>
+              <span
+                data-testid="golive-override-countdown"
+                className="font-mono font-black px-2.5 py-1 rounded-lg bg-amber-200/70 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100"
+              >
+                متبقي: {formatRemainingCountdown(overrideRemainingSec)}
+              </span>
+            </div>
+          )}
           {status && (
             <div
               data-testid="golive-status-summary"
@@ -664,6 +781,82 @@ export default function GoLiveResetSection() {
                 <span>انتظر ({cooldown} ث) لتفعيل زر التنفيذ...</span>
               ) : (
                 <span>تنفيذ التصفير والانطلاق الآن</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Timed 15-Minute Auto-Lock Override Modal (GL-UNLOCK-1) */}
+      <Modal
+        isOpen={unlockModalOpen}
+        onClose={() => !isUnlocking && setUnlockModalOpen(false)}
+        title="فك القفل التلقائي مؤقتاً للانطلاق (15 دقيقة)"
+      >
+        <div dir="rtl" className="space-y-4 p-4">
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+            <strong>تنبيه أمني:</strong> هذا التصريح يفك <strong>القفل التلقائي الوقائي فقط</strong>{' '}
+            لمدة 15 دقيقة ويُوثّق في سجل التدقيق المختوم. بعد إتمام التصفير وبدء العمل التجاري
+            الفعلي، يُنصح بتفعيل <strong>القفل اليدوي النهائي</strong> الصلب.
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+              1. اكتب عبارة الإقرار حرفياً:{' '}
+              <span className="text-amber-700 dark:text-amber-400 font-black">
+                {expectedOverridePhrase}
+              </span>
+            </label>
+            <input
+              type="text"
+              data-testid="golive-unlock-phrase-input"
+              value={unlockPhrase}
+              onChange={e => setUnlockPhrase(e.target.value)}
+              placeholder={expectedOverridePhrase}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+              2. الرمز السري (PIN) للمدير:
+            </label>
+            <input
+              type="password"
+              data-testid="golive-unlock-pin-input"
+              value={unlockPin}
+              onChange={e => setUnlockPin(e.target.value)}
+              placeholder="أدخل PIN المدير..."
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          {unlockError && (
+            <div
+              role="alert"
+              data-testid="golive-unlock-error"
+              className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-xs text-rose-800 dark:text-rose-200 font-bold"
+            >
+              {unlockError}
+            </div>
+          )}
+          <div className="flex gap-3">
+            <button
+              type="button"
+              disabled={isUnlocking}
+              onClick={() => setUnlockModalOpen(false)}
+              className="flex-1 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              data-testid="confirm-golive-unlock-auto-btn"
+              disabled={isUnlocking || !unlockPin.trim() || !overridePhraseMatches}
+              onClick={() => void handleConfirmTimedAutoUnlock()}
+              className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {isUnlocking ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <span>تفعيل التصريح (15 دقيقة)</span>
               )}
             </button>
           </div>

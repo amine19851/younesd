@@ -20,7 +20,7 @@ const crypto = require('crypto');
  * exactly what verifyChain() checks at boot, on /api/health and periodically.
  */
 
-const { AUDIT_CHAIN_KEY } = require('../config/env');
+const { AUDIT_CHAIN_KEY } = require('../config/auditChainKey');
 
 /** Scheme prefix stored on keyed rows, e.g. `h1:<64 hex>`. */
 const HASH_SCHEME = 'h1';

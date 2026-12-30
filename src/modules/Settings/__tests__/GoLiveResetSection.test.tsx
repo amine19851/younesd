@@ -11,6 +11,7 @@ vi.mock('../../../api/client', () => ({
   SystemAPI: {
     getGoLiveResetStatus: vi.fn(),
     lockGoLiveReset: vi.fn(),
+    unlockAutoGoLiveReset: vi.fn(),
   },
 }));
 
@@ -199,6 +200,55 @@ describe('Wave GL-W2: GoLiveResetSection 5-Gate Wizard & Production Lock', () =>
     await waitFor(() => {
       expect(SystemAPI.lockGoLiveReset).toHaveBeenCalledWith('654321');
       expect(screen.getByTestId('golive-reset-locked-banner')).toBeInTheDocument();
+      expect(screen.queryByTestId('open-golive-unlock-auto-btn')).not.toBeInTheDocument();
+    });
+  });
+
+  it('GL-UNLOCK-1: allows admin to temporarily override auto_production_days lock for 15 minutes with literal phrase + PIN and displays live countdown', async () => {
+    vi.mocked(SystemAPI.getGoLiveResetStatus).mockResolvedValue({
+      ...BASE_STATUS,
+      distinctSaleDays: 9,
+      autoLocked: true,
+      isLocked: true,
+      lockReason: 'auto_production_days',
+      autoLockOverridePhrase: 'أقر بأن المحل في مرحلة التجربة',
+    });
+    vi.mocked(SystemAPI.unlockAutoGoLiveReset).mockResolvedValue({
+      ...BASE_STATUS,
+      distinctSaleDays: 9,
+      autoLocked: true,
+      autoLockOverridden: true,
+      autoLockOverrideUntil: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      autoLockOverrideRemainingSec: 900,
+      isLocked: false,
+      lockReason: null,
+    });
+
+    render(<GoLiveResetSection />);
+    const unlockTrigger = await screen.findByTestId('open-golive-unlock-auto-btn');
+    fireEvent.click(unlockTrigger);
+
+    const confirmBtn = screen.getByTestId('confirm-golive-unlock-auto-btn');
+    expect(confirmBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('golive-unlock-phrase-input'), {
+      target: { value: 'أقر بأن المحل في مرحلة التجربة' },
+    });
+    fireEvent.change(screen.getByTestId('golive-unlock-pin-input'), {
+      target: { value: '654321' },
+    });
+    expect(confirmBtn).not.toBeDisabled();
+
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(SystemAPI.unlockAutoGoLiveReset).toHaveBeenCalledWith(
+        '654321',
+        'أقر بأن المحل في مرحلة التجربة'
+      );
+      expect(screen.getByTestId('golive-auto-override-active-banner')).toBeInTheDocument();
+      expect(screen.getByTestId('golive-override-countdown').textContent).toContain('15:00');
+      expect(screen.getByTestId('open-golive-reset-wizard-btn')).toBeInTheDocument();
     });
   });
 });

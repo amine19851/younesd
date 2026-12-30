@@ -12,7 +12,11 @@ const dbDir = dataDir;
 const backupsDir = isTest
   ? path.join(os.tmpdir(), 'superpos_test_backups')
   : path.join(dataDir, 'backups');
-const logsDir = isTest ? path.join(os.tmpdir(), 'superpos_test_logs') : path.join(dataDir, 'logs');
+const logsDir = isTest
+  ? path.join(os.tmpdir(), 'superpos_test_logs')
+  : process.env.LOGS_DIR
+    ? path.resolve(process.env.LOGS_DIR)
+    : path.join(dataDir, 'logs');
 const uploadsDir = isTest
   ? path.join(os.tmpdir(), 'superpos_test_uploads')
   : process.env.DATABASE_DIR

@@ -791,6 +791,10 @@ export interface GoLiveResetStatusResponse {
   autoLockThresholdDays: number;
   manualLocked: boolean;
   autoLocked: boolean;
+  autoLockOverridden?: boolean;
+  autoLockOverrideUntil?: string | null;
+  autoLockOverrideRemainingSec?: number;
+  autoLockOverridePhrase?: string;
   isLocked: boolean;
   lockReason: 'manual' | 'auto_production_days' | null;
   lockedAt: string | null;
@@ -821,11 +825,19 @@ export const SystemAPI = {
       verified: boolean;
       actor?: { id: number; fullName: string; role: string };
       dbEpoch?: string | null;
+      allowOverrideLock?: boolean;
       error?: string;
       code?: string;
     }>('/api/system/golive-reset/verify-pin', {
       method: 'POST',
       body: JSON.stringify({ pin }),
+      retries: 0,
+      timeoutMs: 10000,
+    }),
+  unlockAutoGoLiveReset: (pin: string, confirmationPhrase: string) =>
+    apiFetch<GoLiveResetStatusResponse>('/api/system/golive-reset/unlock-auto', {
+      method: 'POST',
+      body: JSON.stringify({ pin, confirmationPhrase }),
       retries: 0,
       timeoutMs: 10000,
     }),

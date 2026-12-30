@@ -4,6 +4,8 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import argon2 from 'argon2';
 import Database from 'better-sqlite3';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-golive-w1-'));
@@ -16,13 +18,19 @@ process.env.AUDIT_CHAIN_KEY = testAuditKey;
 
 import serverModule from '../index.js';
 import { runMigrations } from '../migrate.js';
+import { AUDIT_CHAIN_KEY as activeAuditChainKey } from '../config/auditChainKey.js';
 import { appendAudit, verifyChain } from '../services/auditLog.service.js';
 import goLiveService from '../services/goLiveResetService.js';
 
 const { app, db: liveDb } = serverModule;
 const {
+  GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE,
+  GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY,
+  GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY,
   getGoLiveResetStatus,
+  verifyAdminResetPin,
   lockGoLiveReset,
+  unlockAutoGoLiveResetTemporarily,
   createPreGoLiveBackup,
   buildCleanGoLiveDatabase,
   cleanupUploadsForGoLive,
@@ -158,7 +166,7 @@ function buildPopulatedSourceDb(dbPath, opts = {}) {
     action: 'TEST_PRE_RESET_ENTRY',
     entity: 'system',
     entityId: '1',
-    chainKey: testAuditKey,
+    chainKey: opts.auditChainKey || testAuditKey,
     payload: { note: 'old test trail' },
   });
 
@@ -469,5 +477,278 @@ describe('Wave GL-W1: Atomic Go-Live & Factory Reset Engine + Endpoints', () => 
 
     // Verify status helper directly against liveDb
     expect(getGoLiveResetStatus(liveDb).dbEpoch).toBe(healthBody.dbEpoch);
+  });
+
+  it('Issue #493: verifyAdminResetPin uses real exported isActiveOwnerById (rejects cashier 403, wrong PIN 401, accepts active admin)', async () => {
+    const pinDbPath = path.join(tempRoot, 'verify-pin-real.sqlite');
+    buildPopulatedSourceDb(pinDbPath, { saleDays: 1, openShift: false });
+    const pinDb = new Database(pinDbPath);
+    try {
+      const adminHash = await argon2.hash('654321');
+      const cashierHash = await argon2.hash('112233');
+      pinDb.prepare('UPDATE users SET pin_hash = ?, is_active = 1 WHERE id = 1').run(adminHash);
+      pinDb
+        .prepare("UPDATE users SET pin_hash = ?, is_active = 1 WHERE username = 'karim'")
+        .run(cashierHash);
+      const cashierRow = pinDb.prepare("SELECT id FROM users WHERE username = 'karim'").get();
+
+      const nonOwnerRes = await verifyAdminResetPin(pinDb, cashierRow.id, '112233');
+      expect(nonOwnerRes).toMatchObject({ ok: false, status: 403, code: 'ADMIN_OWNER_REQUIRED' });
+
+      const emptyPinRes = await verifyAdminResetPin(pinDb, 1, '   ');
+      expect(emptyPinRes).toMatchObject({ ok: false, status: 400, code: 'PIN_REQUIRED' });
+
+      const wrongPinRes = await verifyAdminResetPin(pinDb, 1, '000000');
+      expect(wrongPinRes).toMatchObject({ ok: false, status: 401, code: 'INVALID_PIN' });
+
+      const okRes = await verifyAdminResetPin(pinDb, 1, '654321');
+      expect(okRes.ok).toBe(true);
+      expect(okRes.actor).toMatchObject({ id: 1, role: 'admin' });
+    } finally {
+      pinDb.close();
+    }
+  });
+
+  it('Issue #493: run-golive-reset.js subprocess succeeds in NODE_ENV=production WITHOUT JWT_SECRET and WITHOUT DATABASE_DIR (zero side-effect server/database.sqlite)', () => {
+    const srcPath = path.join(tempRoot, 'subproc-src.sqlite');
+    const stagingPath = path.join(tempRoot, 'subproc-staging.sqlite');
+    const backupsDir = path.join(tempRoot, 'subproc-backups');
+    const uploadsDir = path.join(tempRoot, 'subproc-uploads');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    buildPopulatedSourceDb(srcPath, { saleDays: 2, openShift: false });
+
+    const serverDir = path.resolve(__dirname, '..');
+    const sideEffectDbPath = path.join(serverDir, 'database.sqlite');
+    const existedBefore = fs.existsSync(sideEffectDbPath);
+    const mtimeBefore = existedBefore ? fs.statSync(sideEffectDbPath).mtimeMs : null;
+
+    const childEnv = { ...process.env, NODE_ENV: 'production', AUDIT_CHAIN_KEY: testAuditKey };
+    delete childEnv.JWT_SECRET;
+    delete childEnv.VITEST;
+    delete childEnv.DATABASE_DIR;
+
+    const scriptPath = path.join(serverDir, 'scripts', 'run-golive-reset.js');
+    const stdout = execFileSync(process.execPath, [scriptPath], {
+      input: JSON.stringify({
+        action: 'prepare',
+        sourceDbPath: srcPath,
+        stagingDbPath: stagingPath,
+        backupsDir,
+        uploadsDir,
+        mode: 'operational_reset',
+        options: { keepProducts: true, zeroProductStock: true },
+        actor: 'Owner',
+        actorId: 1,
+      }),
+      env: childEnv,
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+
+    const parsed = JSON.parse(stdout.trim().split(/\r?\n/).pop());
+    expect(parsed.ok).toBe(true);
+    expect(fs.existsSync(parsed.backupPath)).toBe(true);
+    expect(fs.existsSync(stagingPath)).toBe(true);
+
+    // Must never create or touch a stray server/database.sqlite side-effect file
+    if (!existedBefore) {
+      expect(fs.existsSync(sideEffectDbPath)).toBe(false);
+    } else {
+      expect(fs.statSync(sideEffectDbPath).mtimeMs).toBe(mtimeBefore);
+    }
+  });
+
+  it('Issue #493: server/config/paths.js honors LOGS_DIR in production so backend.log and server-errors.jsonl share one folder', () => {
+    const customLogsDir = path.join(tempRoot, 'unified-desktop-logs');
+    const childEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      DATABASE_DIR: path.join(tempRoot, 'prod-data-dir'),
+      LOGS_DIR: customLogsDir,
+    };
+    delete childEnv.VITEST;
+    delete childEnv.E2E_TEST;
+
+    const pathsFile = path.resolve(__dirname, '../config/paths.js');
+    const out = execFileSync(
+      process.execPath,
+      ['-e', `const p = require(${JSON.stringify(pathsFile)}); console.log(p.logsDir);`],
+      { env: childEnv, encoding: 'utf8', timeout: 15000 }
+    ).trim();
+
+    expect(path.resolve(out)).toBe(path.resolve(customLogsDir));
+  });
+
+  it('Issue #487 (GL-UNLOCK-1): supports 15-minute timed auto-lock override, audit chain seal, expiry, non-carryover, and irrevocable manual lock (403)', async () => {
+    const unlockDbPath = path.join(tempRoot, 'gl-unlock-1.sqlite');
+    buildPopulatedSourceDb(unlockDbPath, {
+      saleDays: 9,
+      openShift: false,
+      auditChainKey: activeAuditChainKey,
+    });
+    const db = new Database(unlockDbPath);
+    try {
+      const baseMs = Date.parse('2026-12-30T10:00:00.000Z');
+      // 1. Auto-lock triggers at > 7 sale days
+      const initial = getGoLiveResetStatus(db, { nowMs: baseMs });
+      expect(initial.distinctSaleDays).toBe(9);
+      expect(initial.autoLocked).toBe(true);
+      expect(initial.manualLocked).toBe(false);
+      expect(initial.isLocked).toBe(true);
+      expect(initial.lockReason).toBe('auto_production_days');
+
+      // 3. Grant 15-minute temporary admin override & verify sealed audit_log chain
+      const unlocked = unlockAutoGoLiveResetTemporarily(db, {
+        actor: 'BEL AMINE',
+        actorId: 1,
+        durationMinutes: 15,
+        ip: '127.0.0.1',
+        nowMs: baseMs,
+      });
+      expect(unlocked.autoLockOverridden).toBe(true);
+      expect(unlocked.isLocked).toBe(false);
+      expect(unlocked.lockReason).toBeNull();
+      expect(unlocked.autoLockOverrideRemainingSec).toBe(15 * 60);
+      expect(unlocked.autoLockOverrideUntil).toBe('2026-12-30T10:15:00.000Z');
+
+      const chain = verifyChain(db);
+      expect(chain.ok).toBe(true);
+      expect(chain.checked).toBeGreaterThanOrEqual(2);
+      const overrideRow = db
+        .prepare(
+          "SELECT action, entity_id FROM audit_log WHERE action = 'SYSTEM_GOLIVE_AUTO_LOCK_OVERRIDDEN'"
+        )
+        .get();
+      expect(overrideRow).toEqual({
+        action: 'SYSTEM_GOLIVE_AUTO_LOCK_OVERRIDDEN',
+        entity_id: 'golive_reset',
+      });
+
+      // 4. Lease auto-expires cleanly after 15 minutes
+      const expired = getGoLiveResetStatus(db, { nowMs: baseMs + 15 * 60 * 1000 + 1000 });
+      expect(expired.autoLockOverridden).toBe(false);
+      expect(expired.isLocked).toBe(true);
+      expect(expired.lockReason).toBe('auto_production_days');
+      expect(expired.autoLockOverrideRemainingSec).toBe(0);
+    } finally {
+      db.close();
+    }
+
+    // 5. Reset while lease is active (or with verified allowOverrideLock) succeeds & does NOT carry override keys into fresh DB
+    const freshOutPath = path.join(tempRoot, 'gl-unlock-fresh.sqlite');
+    const resetRes = buildCleanGoLiveDatabase({
+      sourceDbPath: unlockDbPath,
+      targetDbPath: freshOutPath,
+      mode: 'operational_reset',
+      actor: 'BEL AMINE',
+      actorId: 1,
+      auditChainKey: testAuditKey,
+      allowOverrideLock: true,
+    });
+    expect(resetRes.success).toBe(true);
+
+    const freshDb = new Database(freshOutPath, { readonly: true });
+    try {
+      expect(
+        freshDb
+          .prepare('SELECT value FROM settings WHERE key = ?')
+          .get(GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY)
+      ).toBeUndefined();
+      expect(
+        freshDb
+          .prepare('SELECT value FROM settings WHERE key = ?')
+          .get(GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY)
+      ).toBeUndefined();
+    } finally {
+      freshDb.close();
+    }
+
+    // 6. Manual lock is irrevocable: unlockAutoGoLiveResetTemporarily throws 403 AND allowOverrideLock cannot bypass manualLocked
+    const manualDb = new Database(unlockDbPath);
+    try {
+      lockGoLiveReset(manualDb, { actor: 'Owner', actorId: 1 });
+      let caughtErr = null;
+      try {
+        unlockAutoGoLiveResetTemporarily(manualDb, { actor: 'Owner', actorId: 1 });
+      } catch (e) {
+        caughtErr = e;
+      }
+      expect(caughtErr).toBeTruthy();
+      expect(caughtErr.status).toBe(403);
+      expect(caughtErr.code).toBe('MANUAL_LOCK_IRREVOCABLE');
+    } finally {
+      manualDb.close();
+    }
+
+    expect(() =>
+      buildCleanGoLiveDatabase({
+        sourceDbPath: unlockDbPath,
+        targetDbPath: path.join(tempRoot, 'gl-unlock-should-fail.sqlite'),
+        mode: 'operational_reset',
+        auditChainKey: testAuditKey,
+        allowOverrideLock: true,
+      })
+    ).toThrow(/مقفلة نهائياً/);
+
+    // HTTP endpoint /api/system/golive-reset/unlock-auto enforces admin RBAC, literal phrase, PIN, and manual-lock 403
+    const liveAdminHash = await argon2.hash('654321');
+    liveDb.prepare('UPDATE users SET pin_hash = ?, is_active = 1 WHERE id = 1').run(liveAdminHash);
+    liveDb
+      .prepare(
+        "DELETE FROM settings WHERE key IN ('golive_reset_locked', 'golive_auto_lock_override_until', 'golive_auto_lock_override_by')"
+      )
+      .run();
+
+    const cashierUnlock = await fetch(`${baseUrl}/api/system/golive-reset/unlock-auto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'cashier' },
+      body: JSON.stringify({ pin: '654321', confirmationPhrase: GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE }),
+    });
+    expect(cashierUnlock.status).toBe(403);
+
+    const badPhraseRes = await fetch(`${baseUrl}/api/system/golive-reset/unlock-auto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin', 'x-test-uid': '1' },
+      body: JSON.stringify({ pin: '654321', confirmationPhrase: 'عبارة خاطئة' }),
+    });
+    expect(badPhraseRes.status).toBe(400);
+    expect((await badPhraseRes.json()).code).toBe('INVALID_OVERRIDE_PHRASE');
+
+    const badPinRes = await fetch(`${baseUrl}/api/system/golive-reset/unlock-auto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin', 'x-test-uid': '1' },
+      body: JSON.stringify({ pin: '999999', confirmationPhrase: GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE }),
+    });
+    expect(badPinRes.status).toBe(401);
+
+    const okUnlockRes = await fetch(`${baseUrl}/api/system/golive-reset/unlock-auto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin', 'x-test-uid': '1' },
+      body: JSON.stringify({ pin: '654321', confirmationPhrase: GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE }),
+    });
+    expect(okUnlockRes.status).toBe(200);
+    expect((await okUnlockRes.json()).success).toBe(true);
+
+    const verifyPinRes = await fetch(`${baseUrl}/api/system/golive-reset/verify-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin', 'x-test-uid': '1' },
+      body: JSON.stringify({ pin: '654321' }),
+    });
+    expect(verifyPinRes.status).toBe(200);
+    expect(await verifyPinRes.json()).toMatchObject({
+      success: true,
+      verified: true,
+      allowOverrideLock: true,
+    });
+
+    // Manually lock liveDb and ensure /unlock-auto returns 403 MANUAL_LOCK_IRREVOCABLE
+    lockGoLiveReset(liveDb, { actor: 'Admin', actorId: 1 });
+    const blockedManualRes = await fetch(`${baseUrl}/api/system/golive-reset/unlock-auto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin', 'x-test-uid': '1' },
+      body: JSON.stringify({ pin: '654321', confirmationPhrase: GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE }),
+    });
+    expect(blockedManualRes.status).toBe(403);
+    expect((await blockedManualRes.json()).code).toBe('MANUAL_LOCK_IRREVOCABLE');
   });
 });

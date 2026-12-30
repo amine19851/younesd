@@ -34,6 +34,7 @@ try {
       options = {},
       actor = 'admin',
       actorId = null,
+      allowOverrideLock = false,
     } = payload;
 
     // 1. Mandatory pre-reset backup (VACUUM INTO + SHA-256 manifest + companion uploads/attachments)
@@ -53,6 +54,7 @@ try {
       actorId,
       preResetBackupFile: backupInfo.backupPath,
       auditChainKey: process.env.AUDIT_CHAIN_KEY,
+      allowOverrideLock: Boolean(allowOverrideLock),
     });
 
     process.stdout.write(
