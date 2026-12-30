@@ -15,6 +15,31 @@ function log(msg) {
   process.stdout.write(`${msg}\n`);
 }
 
+function sweepTempTestDirs(maxAgeMs = 30 * 60 * 1000) {
+  const tmpRoot = os.tmpdir();
+  const now = Date.now();
+  let removed = 0;
+  try {
+    for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('superpos-test-')) continue;
+      const fullPath = path.join(tmpRoot, entry.name);
+      try {
+        if (maxAgeMs > 0) {
+          const stat = fs.statSync(fullPath);
+          if (now - stat.mtimeMs < maxAgeMs) continue;
+        }
+        fs.rmSync(fullPath, { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // ignore dirs still locked by another concurrent worker
+      }
+    }
+  } catch {
+    // non-fatal if tmpdir cannot be read
+  }
+  return removed;
+}
+
 // 1. Run repository guard first (guard-git push - unchanged behavior)
 log('🛡️  [1/4] Checking git guard (guard-git push)...');
 let gitStdin = '';
@@ -121,6 +146,7 @@ try {
 }
 
 // 4. Vitest execution
+sweepTempTestDirs(30 * 60 * 1000);
 const sharedTestUploadsDir = path.join(os.tmpdir(), 'superpos_test_uploads');
 try {
   fs.rmSync(sharedTestUploadsDir, { recursive: true, force: true });
@@ -139,6 +165,7 @@ if (fullSuiteTrigger.required) {
       env: process.env,
     });
   } catch (err) {
+    sweepTempTestDirs(0);
     console.error('\n❌ Full test suite failed.');
     process.exit(err.status ?? 1);
   }
@@ -153,10 +180,12 @@ if (fullSuiteTrigger.required) {
       env: process.env,
     });
   } catch (err) {
+    sweepTempTestDirs(0);
     console.error('\n❌ Affected tests failed.');
     process.exit(err.status ?? 1);
   }
 }
+sweepTempTestDirs(0);
 
 if (hasMobileChanges || isFullMode) {
   log('\n📱 [3b/4] Mobile files modified: running mobile unit suite (npm run test:mobile)...');

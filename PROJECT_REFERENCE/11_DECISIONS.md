@@ -1703,3 +1703,17 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Closes every structural defect across backend costing, FEFO batches, desktop forms/sessions/valuation/ledger, mobile catalog sync/merging, supplier receiving, and damage write-offs, permanently regression-locked in CI for both Windows desktop (`SuperPOS-Setup-1.1.1.exe`) and Android companion (`YounesPOS.apk v1.4.2 vc11`).
+
+---
+
+## ADR-AGENTS-CONSTITUTION-V2-01 — Modernization of `AGENTS.md` & Automatic `superpos-test-*` Temp Directory Cleanup
+
+- **Date:** `2026-12-30`
+- **Status:** `Accepted by Owner (PR with owner-approved label)`
+- **Scope:** `AGENTS.md`, `scripts/prepush-fast.mjs`, `scripts/with-gate-env.mjs`, `PROJECT_REFERENCE/STATE.json`.
+
+### Decision
+
+1. Align `AGENTS.md` with measured repository reality: 6-stage local gate (`npm run verify:ci` including `npm run test:mobile`), 4 mandatory GitHub Actions PR checks (`Audit PR changes`, `desktop`, `mobile`, `server`), public `User` repository (`amine19851/younesd`), `mobile/` workspace in the repository map (removing deleted legacy artifact references from `CLN-W1`), and the dual shop release pipeline (home Windows `npm run dist:win` + `smoke-packaged-desktop.mjs` `9/9`, cloud signed `YounesPOS.apk` via `mobile-build.yml` + `apksigner verify`).
+2. Codify 5 durable operational rules: Mobile Companion Constitution, 360° Inventory & Batch Invariants, `%TEMP%` Hygiene & Windows PowerShell 5.1 discipline, Coverage Ratchet Awareness, and 360° Audit First.
+3. Sweep stale `superpos-test-*` Vitest SQLite directories automatically in parent runners (`scripts/prepush-fast.mjs` and `scripts/with-gate-env.mjs`) after child worker processes exit so Windows `better-sqlite3` file handles are closed cleanly and drive `C:` never fills up again.
