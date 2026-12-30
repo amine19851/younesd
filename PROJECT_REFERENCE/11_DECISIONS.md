@@ -1679,3 +1679,27 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Closes all 16 structural POS defects (`POS-C1`..`POS-C6`, `POS-H1`..`POS-H5`, `POS-M1`..`POS-M4`, `POS-L1`) end-to-end across SQLite GL accounting, stock ledgers, Electron thermal printing, offline Outbox, and hardware barcode scanners, permanently regression-locked in CI.
+
+---
+
+## ADR-INVENTORY-360-ZERO-DEFECT-01 — Full 360° Zero-Defect Inventory, Costing, Batches, Mobile Sync & Damage Write-Off (`INV-360-W1`..`INV-360-W5`, PRs `#486`, `#488`–`#491`)
+
+- **Date:** `2026-12-29`
+- **Status:** `Accepted & Merged (PR #486 @ 007943d, PR #488 @ 126dfc2, PR #489 @ 677f74f, PR #490 @ bf6c0e6 — 4/4 CI Green; Wave 5 PR #491 in verification)`
+- **Zero-Migration Invariant:** Delivered across 5 isolated waves with **zero SQL migration files** and zero edits to `server/money.js`, `server/services/ledger.service.js`, or auth/session logic.
+- **Scope:**
+  - `INV-360-W1 (PR #486 @ 007943d)`: Hardened backend inventory costing (`WAC`), FEFO batches, cross-product barcode uniqueness, balanced GL variance entries (`SUM(debitCents) === SUM(creditCents)`), composite SKU isolation, and owner-approved `node-forge@^1.6.0` override in `mobile/package.json`.
+  - `INV-360-W2 (PR #488 @ 126dfc2)`: Hardened desktop product forms, quick-edit/quick-add, barcode/shelf labels (`299` valid EAN-13 checksum generation), CSV export, Data Doctor, Outbox `409` quarantine (separating business barcode conflicts from idempotent replays), and `minStock === 0` low-stock policy.
+  - `INV-360-W3 (PR #489 @ 677f74f)`: Eliminated double-scan in `ProductPicker`, added session `locationScope`, hardware scanner burst guards in `CountTable` & `StockOperations`, `409 CONCURRENT_STOCK_CHANGE` `variance` vs `overwrite` conflict resolution in `useNewSessionStore`/`SubmitProgress`, `409 EXPIRED_BATCH_TRANSFER_BLOCKED` confirmation retry in `BatchManager`/`StockOperations`, negative-stock liability separation in `inventoryMath`/`StockValuationTab`, and Arabic-normalized `StockLedgerTab` search/filtering.
+  - `INV-360-W4 (PR #490 @ bf6c0e6)`: Eliminated mobile merge tombstone deletion (`INV-C5`) on both server `/api/mobile/pull` and mobile `deleteCatalogProductsSqlite`/`catalogStore`, exported `resolveMergedProductId` across mobile sync & `/inventory/reconcile`, implemented historical baseline & `variance` vs `overwrite` mobile count approval (`INV-C6`), fixed `ADHOC-*` mobile receiving, enforced `SUPPLIER_REQUIRED_FOR_RECEIPT` with linked `supplier_invoices` creation (`INV-C7`), hardened `/ghost-items/:id/resolve` & self-duplicate `product_edit` checks (`INV-H1`), delivered end-to-end mobile `damage_writeoff` via existing `sync_events` (`pending_approval` -> `approved`/`rejected`) with FEFO expired batch deduction & balanced `Inventory Shrinkage`/`Inventory` GL (`INV-H4`), fixed mobile scale `<= 1 kg` & `HardwareScannerWedge`, and bumped companion app to `v1.4.2 (vc11)`.
+  - `INV-360-W5 (PR #491)`: Added permanent backend & frontend 360° inventory contract matrices (`server/__tests__/inventory360ContractMatrix.test.js`, `src/modules/Inventory/__tests__/inventory360ContractMatrix.test.tsx`), recorded this ADR, and synchronized `PROJECT_REFERENCE/STATE.json`.
+
+### Decisions (Owner-Approved Policies)
+
+1. **`INV-C6` (Concurrent POS Sales During Physical Stocktake):** Default conflict resolution mode in both Desktop Inventory Sessions (`useNewSessionStore`) and Mobile Audit Review (`MobileAuditReview` / `applyApprovedMobileCount`) is **`variance`** (applies net counted variance onto current stock so concurrent POS sales are preserved), with a secondary **`overwrite`** option to force the literal counted quantity.
+2. **`INV-H4` (Mobile Damage / Expiry Write-Off):** Mobile expiry radar offers **«طلب شطب تالف / منتهي»** (`entity_type = 'damage_writeoff'`) persisted via existing `sync_events` (`sync_status = 'pending_approval' | 'approved' | 'rejected'`) — zero new SQL migrations — reviewed and approved in Desktop `MobileAuditReview` with balanced GL (`Inventory Shrinkage` debit / `Inventory` credit) and FEFO batch deduction (`allowExpired: true`).
+3. **`INV-M1` (Low-Stock Threshold `minStock = 0`):** Explicitly setting `minStock = 0` disables low-stock alerts for seasonal/discontinued products; `10` remains the fallback default only when `minStock` is `NULL`, `undefined`, or negative.
+
+### Consequences
+
+- Closes every structural defect across backend costing, FEFO batches, desktop forms/sessions/valuation/ledger, mobile catalog sync/merging, supplier receiving, and damage write-offs, permanently regression-locked in CI for both Windows desktop (`SuperPOS-Setup-1.1.1.exe`) and Android companion (`YounesPOS.apk v1.4.2 vc11`).
