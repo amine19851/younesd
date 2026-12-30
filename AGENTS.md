@@ -21,7 +21,8 @@
 - Never create/commit `.env` merely to satisfy tests.
 - Never weaken the fail-closed environment validation.
 - Node: >=24.16.0 <25 (`.nvmrc`), npm >=11, packageManager npm@11.13.0.
-- The ONLY gate is: `npm run verify:ci` = npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e
+- The ONLY gate is: `npm run verify:ci` = `npm run lint && npm run format:check && npm run test:cov && npm run test:mobile && npm run typecheck:ratchet && npm run e2e`.
+- The 4 mandatory GitHub Actions PR checks are: `Audit PR changes`, `desktop`, `mobile`, and `server`.
 - `npm run verify:ci` injects the environment through `scripts/with-gate-env.mjs`; it is the same entry point CI uses, so a local pass and a CI pass mean the same thing.
 - The hooks are NOT the gate. `verify:prepush` runs a narrower set of stages than `gate:stages`; a clean push does not prove a clean gate. Never report a hook pass as a gate pass.
 - Ratchet: `scripts/typecheck-ratchet.mjs` + `quality-baseline.json`. It is fail-closed and symmetric: regression fails, silent improvement fails (RATCHET_TIGHTEN_REQUIRED), unmeasurable fails (RATCHET_UNMEASURABLE). The baseline value itself lives in STATE.json (`gate.baselineTscErrors`).
@@ -30,10 +31,10 @@
 
 ## Branch protection is unavailable — the guard is in the repository
 
-- Server-side branch protection is NOT available here. Measured 2026-08-20: `main` is `protected: false`, the repository is private, the owner is an organization, and the authenticated collaborator has `admin: true`. It is a plan limit, not a permissions problem and not an operator mistake. Tracked as `PROT-MAIN-01` in STATE.json.
+- Server-side branch protection is NOT enabled on `main` (`protected: false`). The repository is **public** under the personal owner account (`User: amine19851/younesd`) with unlimited GitHub Actions CI across all 4 workflows (`Audit PR changes`, `desktop`, `mobile`, `server`) plus cloud Android APK signing (`mobile-build.yml`). Tracked as `PROT-MAIN-01` in STATE.json.
 - The compensating control is `PRO-GUARD-01`, in the repository itself:
   - `scripts/guard-git.mjs` blocks committing while `HEAD` is on `main`, direct pushes to `main`, deletion of `main`, and non-fast-forward pushes to `main`. It is wired through `.husky/pre-commit` and `.husky/pre-push`, and exposed as `npm run guard:commit` and `npm run guard:push`.
-  - `.github/workflows/main-guard.yml` fails any push to `main` whose head commit did not arrive through a pull request.
+  - `.github/workflows/main-guard.yml` fails any push to `main` whose head commit did not arrive through a pull request, and `.github/workflows/pr-guard.yml` (`Audit PR changes`) requires the `owner-approved` label on protected governance/workflow files and blocks added `.skip`/`.only` tests.
 - Declared limits of that control. Never describe it as protection:
   - the hooks are local and are bypassed by `--no-verify`, by a fresh clone with no `npm install`, and by the GitHub web UI;
   - the workflow reports after the push and cannot reject it;
@@ -53,7 +54,7 @@
 9. Write an ADR before changing the order of work, not after. An order that changed with no ADR is governance debt and must be recorded as a blocker.
 10. One open channel at a time. A pull request is merged, or refused in writing with a reason, before the next one is opened.
 11. NEVER delete a branch that has not been merged, and never close a pull request whose checks are green without a written decision. Deleted work can only be rebuilt as a new commit with a new SHA; it cannot be restored. Tracked as `GREEN-CHANNEL-CLOSED-01`.
-12. A pull request is merged only after its own head SHA has both checks `success`. Read the checks and the `merged` field in the same turn as the decision.
+12. A pull request is merged only after its own head SHA has all 4 required CI checks `success` (`Audit PR changes`, `desktop`, `mobile`, `server`). Read the checks and the `merged` field in the same turn as the decision.
 13. Strict Arabic RTL Communication: All conversations, responses, summaries, walkthroughs, and user interactions MUST be strictly in Arabic with Right-to-Left (RTL) direction. Never communicate in English unless providing specific code symbols, file paths, terminal commands, or technical IDs. This rule is durable and applies across all sessions and after any application restart.
 
 14. Bypassing a failing or red CI check via `--admin`, `--force`, or any administrative override is FORBIDDEN unconditionally — including when the agent believes the failure is a false positive. The correct response to any gate failure is: stop, report the raw failure, and wait for explicit human sign-off on either fixing the code or fixing the gate itself. No exceptions, no unilateral judgment calls on "this failure doesn't count."
@@ -69,7 +70,9 @@
 4. Encoding and line endings: `.gitattributes` must set `* text=auto eol=lf`. Every tracked text config file (including `.gitignore`) is UTF-8 without BOM.
 5. Databases and secrets are machine-local. `*.db`, `*.sqlite`, `-wal`, `-shm` and `.env*` (except `*.example`) are never tracked and never copied between machines, except through the verified restore path with owner approval. A build must never read or write the production data directory (`userData`).
 6. Build output must not depend on a machine-local `.env`. No LAN address (for example `192.168.x.x`) may be baked into `dist`. The server address is runtime configuration.
-7. Installers: built by a documented script from a clean tree at a pushed commit SHA, with `--publish never`. Release installers come from CI (Windows runner). Never publish from a local machine and never keep `GH_TOKEN` in a local environment.
+7. Installers & shop releases: built by documented scripts from a clean tree at a pushed `main` commit SHA, with `--publish never`. Never publish from a local machine and never keep `GH_TOKEN` in a local environment.
+   - **Windows desktop installer (`SuperPOS-Setup-1.1.1.exe`):** built on the home development factory via `npm run dist:win` and verified by `node scripts/smoke-packaged-desktop.mjs` (all `9/9` checks PASS).
+   - **Android companion APK (`YounesPOS.apk`):** built and signed on GitHub Actions via `mobile-build.yml` (`apksigner verify` mandatory; shipping `unsigned.apk` is strictly forbidden).
 8. Every build report states: machine label (`shop` or `home`), commit SHA, `node -v`, `npm -v`, and the raw last lines of `npm run verify:ci:full`. A build from a dirty tree or an unpushed commit is `[UNMEASURED]` for release purposes.
 9. Toolchain dependencies (electron, electron-builder, Capacitor/Android tooling) change only in their own wave and PR, with exact pinned versions, reviewed by the owner (AI Constraint 8). `electron` and `electron-builder` are pre-approved by the owner for the packaging wave (ADR-BUILD-02); `electron-updater` is not.
 10. `npm run verify:ci` is the gate. A release additionally requires `npm run verify:ci:full` (adds `build`). `docs/QUALITY_GATE_MAP.md` must not tell anyone to run `npm run verify`.
@@ -86,9 +89,17 @@
 
 - `src/` React 19 + Vite 8 + TypeScript ~6 frontend (Tailwind 4, Zustand, Dexie offline).
 - `server/` Express 5 + better-sqlite3 backend (CommonJS). Route modules live in `server/routes/`, NOT directly under `server/`. Exact paths are recorded in STATE.json under `repoLayout`.
-- `scripts/` gate tooling (ratchet, gate environment, git guard). `__tests__/`, `e2e/` (Playwright).
-- Root contains legacy one-off codemods (`batch*.cjs`, `fix_*.cjs`, `replace_any.cjs`, ...) and tracked generated artifacts (`lint-results.json` 3.2 MB, `lint-clean.json` 1.3 MB, `audit-stats.json`). Treat all of these as READ-ONLY legacy. Never run them.
+- `mobile/` Expo 57 + React Native 0.86 + SQLite FTS5 + Outbox companion Android application (`YounesPOS Mobile`), tested via `npm run test:mobile`, `npm run typecheck:mobile`, and `node scripts/mobile-audit-gate.mjs`.
+- `scripts/` gate tooling (ratchet, gate environment, git guard, packaged desktop smoke gate, state sync). `__tests__/`, `e2e/` (Playwright).
 - `scripts/**` is excluded from ESLint by `eslint.config.js` but IS checked by `prettier --check .`. A script can therefore fail the gate on formatting only.
+
+## Inventory, Mobile Companion & Workspace Hygiene Rules
+
+1. **Mobile Companion Constitution (`mobile/`):** Every wave touching `mobile/` must pass `npm run test:mobile`, `npm run typecheck:mobile`, and `node scripts/mobile-audit-gate.mjs`, bump `expo.version` + `package.json` `version` + `expo.android.versionCode` monotonically before shipping a new shop APK, enforce `apksigner verify` (never ship `unsigned.apk`), and preserve the `dbEpoch` Go-Live reset quarantine guard.
+2. **360° Inventory & Batch Invariants:** Every inventory valuation/adjustment/purchase/write-off path must maintain balanced double-entry GL (`SUM(debitCents) === SUM(creditCents)`), keep active per-location `product_batches` equal to positive location stock, isolate composite SKUs (`isComposite`) from direct stock/batch/merge/write-off mutations, and treat explicit `minStock === 0` as low-stock alerts disabled (never coerced to `10`).
+3. **Temp Disk Hygiene (`%TEMP%`) & Windows PowerShell 5.1:** Automated test wrappers (`scripts/prepush-fast.mjs`, `scripts/with-gate-env.mjs`) sweep stale `superpos-test-*` worker temp directories after Vitest exits so Windows `C:` never fills up from SQLite test runs. On Windows PowerShell 5.1, chain commands with `;` and explicit `$LASTEXITCODE` checks (never `&&` or `||`).
+4. **Coverage Ratchet Awareness:** Any wave adding production lines in `src/` or `server/` must ship targeted unit/UI tests in the same wave so `RATCHET_MODE=full` (`COV_LINES` tolerance) passes on the first CI run.
+5. **360° Audit First:** Before planning fixes for a core domain (POS, Inventory, Purchases, Mobile Sync), inspect the entire chain (`Mobile` ↔ `Routes/Services/SQLite` ↔ `Desktop UI/Outbox` ↔ `GL Ledger`) in one unified study to eliminate piecemeal regressions.
 
 ## Financial invariants (highest risk area)
 
@@ -119,7 +130,7 @@
 - `git status --short` shows only the files you intended to touch.
 - You reported the raw last lines of each command, not a summary.
 - STATE.json was updated from measured reads if the change moved any fact it records.
-- The change landed through a pull request whose own head SHA showed both checks `success`.
+- The change landed through a pull request whose own head SHA showed all 4 required CI checks `success` (`Audit PR changes`, `desktop`, `mobile`, `server`).
 
 ## 🔒 قواعد معمارية إضافية (إلزامية بعد التدقيق الشامل)
 

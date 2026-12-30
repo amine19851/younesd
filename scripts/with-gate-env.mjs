@@ -4,6 +4,30 @@
 
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+function sweepStaleTestTempDirs(maxAgeMs = 15 * 60 * 1000) {
+  const tmpRoot = os.tmpdir();
+  const now = Date.now();
+  try {
+    for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('superpos-test-')) continue;
+      const fullPath = path.join(tmpRoot, entry.name);
+      try {
+        const stat = fs.statSync(fullPath);
+        if (now - stat.mtimeMs >= maxAgeMs) {
+          fs.rmSync(fullPath, { recursive: true, force: true });
+        }
+      } catch {
+        // ignore locked directories from concurrent processes
+      }
+    }
+  } catch {
+    // non-fatal cleanup failure
+  }
+}
 
 let env = { ...process.env };
 
@@ -57,6 +81,7 @@ child.on('error', err => {
 });
 
 child.on('exit', (code, signal) => {
+  sweepStaleTestTempDirs(15 * 60 * 1000);
   if (code !== null) {
     process.exit(code);
   } else if (signal) {
