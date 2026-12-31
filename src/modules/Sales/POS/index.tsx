@@ -465,11 +465,24 @@ export default function POSModule({
 
   const barcodeSoundEnabled =
     (storeSettings as Record<string, unknown> | undefined)?.barcodeSound !== false;
+  const configuredSoundProfile =
+    (storeSettings as Record<string, unknown> | undefined)?.soundProfile ?? 'zebra-laser';
+  const configuredSoundVolume = Number(
+    (storeSettings as Record<string, unknown> | undefined)?.soundVolume ?? 85
+  );
   useEffect(() => {
     if (typeof posSounds.setBarcodeSoundEnabled === 'function') {
       posSounds.setBarcodeSoundEnabled(barcodeSoundEnabled);
     }
-  }, [barcodeSoundEnabled]);
+    if (typeof posSounds.setProfile === 'function') {
+      posSounds.setProfile(configuredSoundProfile);
+    }
+    if (typeof posSounds.setVolume === 'function' && Number.isFinite(configuredSoundVolume)) {
+      posSounds.setVolume(
+        configuredSoundVolume > 1 ? configuredSoundVolume / 100 : configuredSoundVolume
+      );
+    }
+  }, [barcodeSoundEnabled, configuredSoundProfile, configuredSoundVolume]);
 
   const promoEvaluation = useMemo(() => {
     if (cartLogic.isEffectiveReturn || cartLogic.isExchangeCart) {

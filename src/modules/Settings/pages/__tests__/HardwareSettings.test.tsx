@@ -17,6 +17,10 @@ vi.mock('../../../../shared/utils/audioUtils', () => ({
   posSounds: {
     playAdd: vi.fn(),
     playSuccess: vi.fn(),
+    playError: vi.fn(),
+    setProfile: vi.fn(),
+    setVolume: vi.fn(),
+    setBarcodeSoundEnabled: vi.fn(),
   },
 }));
 
@@ -157,6 +161,27 @@ describe('HardwareSettings', () => {
     fireEvent.click(testSoundBtn);
 
     expect(posSounds.playAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('AUD-360-1: updates sound profile, volume slider, and triggers error/success preview chimes', () => {
+    render(<HardwareSettings />);
+
+    const profileSelect = screen.getByTestId('sound-profile-select') as HTMLSelectElement;
+    expect(profileSelect.value).toBe('zebra-laser');
+    fireEvent.change(profileSelect, { target: { value: 'industrial-warehouse' } });
+    expect(posSounds.setProfile).toHaveBeenCalledWith('industrial-warehouse');
+
+    const volSlider = screen.getByTestId('sound-volume-slider') as HTMLInputElement;
+    expect(screen.getByTestId('sound-volume-value').textContent).toBe('85%');
+    fireEvent.change(volSlider, { target: { value: '95' } });
+    expect(screen.getByTestId('sound-volume-value').textContent).toBe('95%');
+    expect(posSounds.setVolume).toHaveBeenCalledWith(0.95);
+
+    fireEvent.click(screen.getByTestId('test-sound-error-btn'));
+    expect(posSounds.playError).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('test-sound-success-btn'));
+    expect(posSounds.playSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('opens customer display in new window when button is clicked', () => {

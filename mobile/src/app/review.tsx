@@ -31,6 +31,7 @@ import {
   StatusBadge,
 } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { playScanFeedbackSound } from '@/utils/scanSound';
 import { formatDzdCents, parseManualQuantity } from '@/utils/money';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 
@@ -374,6 +375,7 @@ export default function ReviewScreen() {
     setIsPushing(false);
     if (res.ok) {
       void refreshOfficeSubmissions();
+      playScanFeedbackSound('checkout');
       triggerHaptic('success');
       showMobileToast({
         message:
@@ -383,6 +385,7 @@ export default function ReviewScreen() {
         tone: 'success',
       });
     } else {
+      playScanFeedbackSound('error');
       triggerHaptic('error');
       showMobileToast({
         message: res.error || 'تعذر إرسال البيانات — تبقى محفوظة محلياً',
@@ -415,12 +418,14 @@ export default function ReviewScreen() {
             setIsPushing(false);
             if (res.ok) {
               void refreshOfficeSubmissions();
+              playScanFeedbackSound('checkout');
               triggerHaptic('success');
               showMobileToast({
                 message: `أُرسلت جلسة "${submitted.name}" بنجاح إلى المكتب`,
                 tone: 'success',
               });
             } else {
+              playScanFeedbackSound('error');
               triggerHaptic('error');
               showMobileToast({
                 message: `أُغلقت محلياً لكن تعذرت المزامنة: ${res.error || 'خطأ شبكة'}`,
@@ -442,6 +447,7 @@ export default function ReviewScreen() {
       fullSync,
     });
     if (res.success) {
+      playScanFeedbackSound('success');
       triggerHaptic('success');
       const mode = useCatalogStore.getState().lastSyncMode;
       showMobileToast({
@@ -454,6 +460,7 @@ export default function ReviewScreen() {
         tone: 'success',
       });
     } else {
+      playScanFeedbackSound('error');
       triggerHaptic('error');
       showMobileToast({ message: res.error || 'فشل سحب الكتالوج', tone: 'danger' });
     }
@@ -468,6 +475,7 @@ export default function ReviewScreen() {
           style: 'destructive',
           onPress: () => {
             removeItem(item.id);
+            playScanFeedbackSound('warning');
             triggerHaptic('warning');
             showMobileToast({ message: 'تم حذف السطر من قائمة الجرد', tone: 'info' });
           },

@@ -33,6 +33,7 @@ export interface MobileEpochMismatchState {
 }
 
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type MobileSoundProfile = 'zebra-laser' | 'crystal-pos' | 'industrial-warehouse';
 
 interface SettingsState {
   serverUrl: string | null;
@@ -45,6 +46,8 @@ interface SettingsState {
   themePreference: ThemePreference;
   hapticsEnabled: boolean;
   scanSoundEnabled: boolean;
+  soundProfile: MobileSoundProfile;
+  soundVolume: number;
   skippedOnboarding: boolean;
   isHydrated: boolean;
   securePersistWarning: string | null;
@@ -54,6 +57,8 @@ interface SettingsState {
   setThemePreference: (pref: ThemePreference) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setScanSoundEnabled: (enabled: boolean) => void;
+  setSoundProfile: (profile: MobileSoundProfile) => void;
+  setSoundVolume: (volume: number) => void;
   setSkippedOnboarding: (skipped: boolean) => void;
   setAuthError: (error: MobileAuthErrorState | null) => void;
   setEpochMismatch: (mismatch: MobileEpochMismatchState | null) => void;
@@ -123,6 +128,8 @@ export const useSettingsStore = create<SettingsState>()(
       themePreference: 'system',
       hapticsEnabled: true,
       scanSoundEnabled: true,
+      soundProfile: 'zebra-laser',
+      soundVolume: 85,
       skippedOnboarding: false,
       isHydrated: false,
       securePersistWarning: null,
@@ -162,6 +169,15 @@ export const useSettingsStore = create<SettingsState>()(
 
       setScanSoundEnabled: enabled => {
         set({ scanSoundEnabled: enabled });
+      },
+
+      setSoundProfile: profile => {
+        set({ soundProfile: profile });
+      },
+
+      setSoundVolume: volume => {
+        const clamped = Number.isFinite(volume) ? Math.max(25, Math.min(100, Math.round(volume))) : 85;
+        set({ soundVolume: clamped });
       },
 
       setSkippedOnboarding: skipped => {
@@ -243,6 +259,8 @@ export const useSettingsStore = create<SettingsState>()(
         themePreference: state.themePreference,
         hapticsEnabled: state.hapticsEnabled,
         scanSoundEnabled: state.scanSoundEnabled,
+        soundProfile: state.soundProfile,
+        soundVolume: state.soundVolume,
         skippedOnboarding: state.skippedOnboarding,
       }),
     }
