@@ -77,11 +77,16 @@ describe('Wave MOB-W3 — Audio Feedback, HID Scanner Wedge, Camera Thermal Stan
     }));
 
     expect(playScanFeedbackSound('success')).toBe(true);
-    expect(startedFreqs).toEqual([1040]);
+    expect(startedFreqs).toEqual([2400]);
 
     startedFreqs.length = 0;
     expect(playScanFeedbackSound('error')).toBe(true);
-    expect(startedFreqs).toEqual([260, 220]);
+    expect(startedFreqs).toEqual([240, 185]);
+
+    startedFreqs.length = 0;
+    useSettingsStore.getState().setSoundProfile('crystal-pos');
+    expect(playScanFeedbackSound('success')).toBe(true);
+    expect(startedFreqs).toEqual([1320, 1760]);
 
     // Muting stops audio playback cleanly
     useSettingsStore.getState().setScanSoundEnabled(false);

@@ -39,7 +39,11 @@ import { useCatalogStore } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
 import { useOcrQueueStore } from '@/store/ocrQueueStore';
 import { showMobileToast } from '@/store/outboxUiStore';
-import { useSettingsStore, type ThemePreference } from '@/store/settingsStore';
+import {
+  useSettingsStore,
+  type MobileSoundProfile,
+  type ThemePreference,
+} from '@/store/settingsStore';
 import {
   AppButton,
   AppCard,
@@ -51,6 +55,7 @@ import {
   StatusBadge,
 } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { playScanFeedbackSound } from '@/utils/scanSound';
 import { normalizeServerOriginUrl, parseMobileQrPayload } from '@/utils/pairingQr';
 import { RTL_ROW } from '@/utils/rtl';
 import { isSafeMobileTransportUrl } from '@/utils/transportSecurity';
@@ -70,12 +75,18 @@ export default function SettingsScreen() {
   const serverFingerprint = useSettingsStore(s => s.serverFingerprint);
   const themePreference = useSettingsStore(s => s.themePreference);
   const hapticsEnabled = useSettingsStore(s => s.hapticsEnabled);
+  const scanSoundEnabled = useSettingsStore(s => s.scanSoundEnabled);
+  const soundProfile = useSettingsStore(s => s.soundProfile);
+  const soundVolume = useSettingsStore(s => s.soundVolume);
   const securePersistWarning = useSettingsStore(s => s.securePersistWarning);
   const authError = useSettingsStore(s => s.authError);
   const ensureUniqueDeviceId = useSettingsStore(s => s.ensureUniqueDeviceId);
   const setSettings = useSettingsStore(s => s.setSettings);
   const setThemePreference = useSettingsStore(s => s.setThemePreference);
   const setHapticsEnabled = useSettingsStore(s => s.setHapticsEnabled);
+  const setScanSoundEnabled = useSettingsStore(s => s.setScanSoundEnabled);
+  const setSoundProfile = useSettingsStore(s => s.setSoundProfile);
+  const setSoundVolume = useSettingsStore(s => s.setSoundVolume);
   const clearSettings = useSettingsStore(s => s.clearSettings);
 
   const catalogProductCount = useCatalogStore(s => s.catalogProductCount);
@@ -256,9 +267,11 @@ export default function SettingsScreen() {
         handleSave({ serverUrl: targetUrl, apiToken: targetToken, deviceId: targetDevId });
         setStatus({ text: result.message, isError: false });
         void pullMobileConfig();
+        playScanFeedbackSound('checkout');
         triggerHaptic('success');
       } else {
         setStatus({ text: result.message, isError: true });
+        playScanFeedbackSound('error');
         triggerHaptic('error');
       }
       return result;
@@ -266,6 +279,7 @@ export default function SettingsScreen() {
       const msg =
         'تعذر الوصول إلى الخادم — تأكد أن الهاتف على نفس Wi-Fi المحل وأن خيار LAN مفعّل في الحاسوب.';
       setStatus({ text: msg, isError: true });
+      playScanFeedbackSound('error');
       triggerHaptic('error');
       return { ok: false, message: msg };
     } finally {
@@ -648,6 +662,101 @@ export default function SettingsScreen() {
             </View>
           </AppCard>
 
+          {/* Audio & Supermarket Chime Control Card (AUD-360-1) */}
+          <AppCard style={styles.sectionCard}>
+            <View style={[styles.switchRow, { flexDirection: RTL_ROW }]}>
+              <View style={styles.flexOne}>
+                <AppText variant="section">الصوتيات ونغمة الماسح (PCM 44.1kHz)</AppText>
+                <AppText variant="caption" tone="muted">
+                  تشغيل نغمة ليزر أصلية واضحة عند المسح والمستودع والمراجعة وOCR
+                </AppText>
+              </View>
+              <Switch
+                value={scanSoundEnabled}
+                onValueChange={enabled => {
+                  setScanSoundEnabled(enabled);
+                  if (enabled) {
+                    playScanFeedbackSound('success', { ignoreDisabled: true });
+                  }
+                }}
+                trackColor={{ false: palette.borderStrong, true: palette.primary }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            <SegmentedControl<MobileSoundProfile>
+              value={soundProfile}
+              onChange={next => {
+                setSoundProfile(next);
+                playScanFeedbackSound('success', { ignoreDisabled: true, profileOverride: next });
+              }}
+              options={[
+                { value: 'zebra-laser', label: 'ليزر Zebra' },
+                { value: 'crystal-pos', label: 'بلورية' },
+                { value: 'industrial-warehouse', label: 'مستودع قوية' },
+              ]}
+            />
+
+            <View style={[styles.btnRow, { flexDirection: RTL_ROW }]}>
+              {([50, 75, 85, 100] as const).map(vol => {
+                const active = soundVolume === vol;
+                return (
+                  <Pressable
+                    key={vol}
+                    accessibilityRole="button"
+                    accessibilityLabel={`شدة الصوت ${vol}%`}
+                    onPress={() => {
+                      setSoundVolume(vol);
+                      playScanFeedbackSound('success', {
+                        ignoreDisabled: true,
+                        volumeOverride: vol,
+                      });
+                    }}
+                    style={[
+                      styles.volChip,
+                      {
+                        backgroundColor: active ? palette.primary : palette.surfaceMuted,
+                        borderColor: active ? palette.primary : palette.border,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionBold"
+                      tabularNums
+                      style={{ color: active ? '#ffffff' : palette.text }}
+                    >
+                      {vol}%
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.btnRow, { flexDirection: RTL_ROW }]}>
+              <AppButton
+                label="تجربة نجاح"
+                variant="emerald"
+                compact
+                onPress={() => playScanFeedbackSound('success', { ignoreDisabled: true })}
+                style={styles.flexOne}
+              />
+              <AppButton
+                label="تجربة تنبيه"
+                variant="soft"
+                compact
+                onPress={() => playScanFeedbackSound('warning', { ignoreDisabled: true })}
+                style={styles.flexOne}
+              />
+              <AppButton
+                label="تجربة خطأ"
+                variant="danger"
+                compact
+                onPress={() => playScanFeedbackSound('error', { ignoreDisabled: true })}
+                style={styles.flexOne}
+              />
+            </View>
+          </AppCard>
+
           {/* Manual Server Credentials Card */}
           <AppCard style={styles.sectionCard}>
             <AppText variant="section">إعدادات الخادم اليدوية</AppText>
@@ -961,6 +1070,14 @@ const styles = StyleSheet.create({
   },
   btnRow: {
     gap: Space.sm,
+  },
+  volChip: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   diagGrid: {
     gap: 8,

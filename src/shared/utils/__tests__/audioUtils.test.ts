@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { SoundManager } from '../audioUtils';
+import { SoundManager, buildPcmWavDataUri, normalizeSoundProfile } from '../audioUtils';
 
 describe('SoundManager', () => {
   let sm: SoundManager;
 
   beforeEach(() => {
+    localStorage.clear();
     sm = new SoundManager();
     // mock AudioContext
     class MockAudioContext {
@@ -122,6 +123,54 @@ describe('SoundManager', () => {
     capturedOsc!.onended?.();
     expect(oscDisconnect).toHaveBeenCalledTimes(1);
     expect(gainDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('AUD-360-1: defaults to zebra-laser (2400Hz) @ 85%, switches profiles, and builds valid 16-bit PCM WAV data URIs', () => {
+    expect(sm.profile).toBe('zebra-laser');
+    expect(sm.volume).toBe(0.85);
+    expect(normalizeSoundProfile('unknown')).toBe('zebra-laser');
+
+    sm.setProfile('crystal-pos');
+    expect(sm.profile).toBe('crystal-pos');
+    expect(localStorage.getItem('pos_audio_profile')).toBe('crystal-pos');
+
+    sm.setProfile('industrial-warehouse');
+    expect(sm.profile).toBe('industrial-warehouse');
+
+    sm.setVolumePercent(75);
+    expect(sm.volume).toBe(0.75);
+
+    const wavUri = buildPcmWavDataUri(
+      [
+        { freq: 2400, durationSec: 0.115, wave: 'triangle', gain: 0.68 },
+        { freq: 185, durationSec: 0.12, wave: 'sawtooth', gain: 0.6, delaySec: 0.12 },
+      ],
+      0.85
+    );
+    expect(wavUri.startsWith('data:audio/wav;base64,')).toBe(true);
+    const decoded = Buffer.from(wavUri.replace('data:audio/wav;base64,', ''), 'base64');
+    expect(decoded.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(decoded.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    expect(decoded.length).toBeGreaterThan(20000);
+  });
+
+  it('AUD-360-1: falls back to HTMLAudioElement PCM WAV when AudioContext is unavailable', () => {
+    const playSpy = vi.fn().mockResolvedValue(undefined);
+    const origAudio = globalThis.Audio;
+    const origCtx = window.AudioContext;
+    try {
+      (window as unknown as { AudioContext?: unknown }).AudioContext = undefined;
+      (globalThis as unknown as { Audio: unknown }).Audio = vi.fn().mockImplementation(function () {
+        return { volume: 1, play: playSpy };
+      });
+      const fallbackSm = new SoundManager();
+      fallbackSm.playAdd();
+      fallbackSm.playWarning();
+      expect(playSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      window.AudioContext = origCtx;
+      globalThis.Audio = origAudio;
+    }
   });
 });
 

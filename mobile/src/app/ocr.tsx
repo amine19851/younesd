@@ -37,6 +37,7 @@ import {
   StatusBadge,
 } from '@/ui';
 import { triggerHaptic } from '@/utils/haptics';
+import { playScanFeedbackSound } from '@/utils/scanSound';
 import { RTL_ROW } from '@/utils/rtl';
 
 const MAX_OCR_CAPTURE_PAGES = 5;
@@ -163,6 +164,7 @@ export default function MobileOcrScreen() {
       const compressed = await compressInvoiceImage(photo.uri);
       setCapturedPages(prev => [...prev, compressed]);
       setIsAddingExtraPage(false);
+      playScanFeedbackSound('success');
       triggerHaptic('success');
       showMobileToast({
         message: `تم التقاط الصفحة (${capturedPages.length + 1}/${MAX_OCR_CAPTURE_PAGES}) — راجعها أو أضف صفحة أخرى`,
@@ -205,6 +207,7 @@ export default function MobileOcrScreen() {
       setCapturedPages(prev => [...prev, compressed]);
       setIsAddingExtraPage(false);
       setLastResult(null);
+      playScanFeedbackSound('success');
       triggerHaptic('success');
     } catch (err) {
       setLastResult({
@@ -269,6 +272,7 @@ export default function MobileOcrScreen() {
           tone: 'success',
         });
       } else if (res.error) {
+        playScanFeedbackSound('error');
         triggerHaptic('error');
         showMobileToast({ message: res.error, tone: 'danger' });
       }
@@ -290,6 +294,7 @@ export default function MobileOcrScreen() {
         mimeType: 'image/jpeg',
       });
       if (queued.ok) {
+        playScanFeedbackSound('warning');
         triggerHaptic('success');
         setCapturedPages([]);
         setIsAddingExtraPage(false);
@@ -302,6 +307,7 @@ export default function MobileOcrScreen() {
           tone: 'info',
         });
       } else {
+        playScanFeedbackSound('error');
         triggerHaptic('error');
         showMobileToast({ message: queued.error || 'تعذر الحفظ في الطابور', tone: 'danger' });
       }
@@ -333,6 +339,7 @@ export default function MobileOcrScreen() {
           duplicateInvoiceWarning: res.duplicateInvoiceWarning,
           itemsSumMismatch: res.itemsSumMismatch,
         });
+        playScanFeedbackSound('checkout');
         triggerHaptic('success');
         showMobileToast({ message: 'تم تحليل الفاتورة وإرسالها للحاسوب بنجاح', tone: 'success' });
         setCapturedPages([]);
@@ -344,6 +351,7 @@ export default function MobileOcrScreen() {
           ...(allBase64.length > 1 ? { imagesBase64: allBase64 } : {}),
           mimeType: 'image/jpeg',
         });
+        playScanFeedbackSound('warning');
         triggerHaptic('warning');
         if (queued.ok) {
           setCapturedPages([]);
@@ -401,11 +409,13 @@ export default function MobileOcrScreen() {
           productCount: res.productCount,
           productsPreview: res.productsPreview,
         });
+        playScanFeedbackSound('checkout');
         triggerHaptic('success');
         showMobileToast({ message: 'تم إرسال مسودة الفاتورة إلى الحاسوب', tone: 'success' });
         setInvoiceText('');
       } else if (res.networkFailure) {
         const queued = enqueueOcrDraft({ mode: 'text', text: invoiceText.trim() });
+        playScanFeedbackSound('warning');
         triggerHaptic('warning');
         if (queued.ok) {
           setInvoiceText('');

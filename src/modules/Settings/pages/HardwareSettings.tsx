@@ -17,7 +17,7 @@ import toast from 'react-hot-toast';
 import { apiFetch } from '../../../api/client';
 import { EscposBuilder } from '../../../core/hardware/escpos';
 import { printerService, type ReceiptData } from '../../../core/hardware/printerService';
-import { posSounds } from '../../../shared/utils/audioUtils';
+import { posSounds, type SoundProfileId } from '../../../shared/utils/audioUtils';
 import { CustomerDisplayPairModal } from '../../Sales/POS/components/CustomerDisplayPairModal';
 import { parseBarcodeOrScale, validateEan13Checksum } from '../../../shared/utils/scaleBarcode';
 import { Scale, Network } from 'lucide-react';
@@ -49,6 +49,10 @@ export default function HardwareSettings() {
       autoOpenDrawer: Boolean(settings.autoOpenDrawer),
       arabicRasterMode: Boolean(settings.arabicRasterMode),
       barcodeSound: Boolean(settings.barcodeSound ?? true),
+      soundProfile: ((settings.soundProfile as SoundProfileId) || 'zebra-laser') as SoundProfileId,
+      soundVolume: Number.isFinite(Number(settings.soundVolume))
+        ? Math.max(25, Math.min(100, Number(settings.soundVolume)))
+        : 85,
       scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
       scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
       scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
@@ -63,6 +67,8 @@ export default function HardwareSettings() {
       settings.autoOpenDrawer,
       settings.arabicRasterMode,
       settings.barcodeSound,
+      settings.soundProfile,
+      settings.soundVolume,
       settings.scaleWeightPrefixes,
       settings.scalePricePrefixes,
       settings.scaleValidateChecksum,
@@ -121,6 +127,17 @@ export default function HardwareSettings() {
 
     const prevAllowLan = Boolean(settings.allowLan);
     const res = await saveSettings(form);
+    if (res.success) {
+      if (typeof posSounds.setBarcodeSoundEnabled === 'function') {
+        posSounds.setBarcodeSoundEnabled(form.barcodeSound);
+      }
+      if (typeof posSounds.setProfile === 'function') {
+        posSounds.setProfile(form.soundProfile);
+      }
+      if (typeof posSounds.setVolume === 'function') {
+        posSounds.setVolume(form.soundVolume / 100);
+      }
+    }
     const lanChanged = prevAllowLan !== form.allowLan;
     if (res.success && (lanChanged || form.allowLan)) {
       const electronApi = (
@@ -182,6 +199,11 @@ export default function HardwareSettings() {
         autoOpenDrawer: Boolean(settings.autoOpenDrawer),
         arabicRasterMode: Boolean(settings.arabicRasterMode),
         barcodeSound: Boolean(settings.barcodeSound ?? true),
+        soundProfile: ((settings.soundProfile as SoundProfileId) ||
+          'zebra-laser') as SoundProfileId,
+        soundVolume: Number.isFinite(Number(settings.soundVolume))
+          ? Math.max(25, Math.min(100, Number(settings.soundVolume)))
+          : 85,
         scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
         scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
         scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
@@ -699,39 +721,146 @@ export default function HardwareSettings() {
 
         {/* Switches */}
         <div className="space-y-4 pt-2">
-          {/* Barcode Sound Switch */}
-          <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl">
-            <label className="flex items-center gap-3 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                data-testid="barcode-sound-checkbox"
-                checked={form.barcodeSound}
-                onChange={e => setForm(prev => ({ ...prev, barcodeSound: e.target.checked }))}
-                className="w-5 h-5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500"
-              />
+          {/* Barcode Sound & Audio Studio Card */}
+          <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <label className="flex items-center gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="barcode-sound-checkbox"
+                  checked={form.barcodeSound}
+                  onChange={e => setForm(prev => ({ ...prev, barcodeSound: e.target.checked }))}
+                  className="w-5 h-5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500"
+                />
+                <div>
+                  <span className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    صوت التنبيه عند مسح الباركود والمؤثرات الصوتية
+                  </span>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    محرك صوت هجين مستدام (WebAudio + PCM WAV) يمنع ابتلاع النغمة على سماعات Windows.
+                  </p>
+                </div>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof posSounds.setProfile === 'function') {
+                    posSounds.setProfile(form.soundProfile);
+                  }
+                  if (typeof posSounds.setVolume === 'function') {
+                    posSounds.setVolume(form.soundVolume / 100);
+                  }
+                  if (typeof posSounds.playTestBeep === 'function') posSounds.playTestBeep();
+                  else posSounds.playAdd();
+                }}
+                data-testid="test-barcode-sound-btn"
+                className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors shrink-0 flex items-center gap-1.5"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                تجربة الصوت
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
               <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                  <Volume2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  صوت التنبيه عند مسح الباركود
-                </span>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  تشغيل نغمة صوتية فورية عند قراءة كل منتج بنجاح عبر ماسح الباركود.
-                </p>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  شخصية النغمة الصوتية
+                </label>
+                <select
+                  data-testid="sound-profile-select"
+                  value={form.soundProfile}
+                  onChange={e => {
+                    const nextProfile = e.target.value as SoundProfileId;
+                    setForm(prev => ({ ...prev, soundProfile: nextProfile }));
+                    if (typeof posSounds.setProfile === 'function') {
+                      posSounds.setProfile(nextProfile);
+                    }
+                    if (typeof posSounds.setVolume === 'function') {
+                      posSounds.setVolume(form.soundVolume / 100);
+                    }
+                    if (typeof posSounds.playTestBeep === 'function') posSounds.playTestBeep();
+                    else posSounds.playAdd();
+                  }}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100"
+                >
+                  <option value="zebra-laser">ليزر سوبرماركت Zebra (2400Hz — موصى به)</option>
+                  <option value="crystal-pos">نغمة كاشير بلورية مزدوجة</option>
+                  <option value="industrial-warehouse">نغمة صناعية قوية للمستودع</option>
+                </select>
               </div>
-            </label>
-            <button
-              type="button"
-              onClick={() =>
-                typeof posSounds.playTestBeep === 'function'
-                  ? posSounds.playTestBeep()
-                  : posSounds.playAdd()
-              }
-              data-testid="test-barcode-sound-btn"
-              className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors shrink-0 flex items-center gap-1.5"
-            >
-              <Volume2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              تجربة الصوت
-            </button>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    شدة الصوت الافتراضية
+                  </label>
+                  <span
+                    data-testid="sound-volume-value"
+                    className="text-xs font-black font-mono text-indigo-600 dark:text-indigo-400"
+                  >
+                    {form.soundVolume}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={25}
+                  max={100}
+                  step={5}
+                  data-testid="sound-volume-slider"
+                  value={form.soundVolume}
+                  onChange={e => {
+                    const nextVol = Number(e.target.value);
+                    setForm(prev => ({ ...prev, soundVolume: nextVol }));
+                    if (typeof posSounds.setVolume === 'function') {
+                      posSounds.setVolume(nextVol / 100);
+                    }
+                  }}
+                  className="w-full accent-indigo-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  data-testid="test-sound-error-btn"
+                  onClick={() => {
+                    if (typeof posSounds.setProfile === 'function') {
+                      posSounds.setProfile(form.soundProfile);
+                    }
+                    if (typeof posSounds.setVolume === 'function') {
+                      posSounds.setVolume(form.soundVolume / 100);
+                    }
+                    if (typeof posSounds.playError === 'function') posSounds.playError();
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold hover:opacity-90"
+                >
+                  تجربة الخطأ
+                </button>
+                <button
+                  type="button"
+                  data-testid="test-sound-success-btn"
+                  onClick={() => {
+                    if (typeof posSounds.setProfile === 'function') {
+                      posSounds.setProfile(form.soundProfile);
+                    }
+                    if (typeof posSounds.setVolume === 'function') {
+                      posSounds.setVolume(form.soundVolume / 100);
+                    }
+                    if (typeof posSounds.playSuccess === 'function') posSounds.playSuccess();
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:opacity-90"
+                >
+                  تجربة تأكيد البيع
+                </button>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                إن لم تسمع الصوت عند التجربة، تأكد في إعدادات صوت Windows أن المخرج ليس شاشة HDMI
+                بلا سماعات.
+              </span>
+            </div>
           </div>
 
           <label className="flex items-center gap-3 cursor-pointer">

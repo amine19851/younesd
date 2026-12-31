@@ -97,6 +97,8 @@ export interface AppSettings {
   // Secondary / Optional
   defaultMinStock: number;
   barcodeSound: boolean;
+  soundProfile: string;
+  soundVolume: number;
   showLogoOnInvoice: boolean;
   posEnterCheckoutMode: PosEnterCheckoutMode;
 
@@ -153,6 +155,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   loyaltyMinRedeemPoints: 10,
   defaultMinStock: 5,
   barcodeSound: true,
+  soundProfile: 'zebra-laser',
+  soundVolume: 85,
   showLogoOnInvoice: false,
   posEnterCheckoutMode: 'two_step',
   geminiApiKey: '',
@@ -210,6 +214,7 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'cloudBackupEndpoint',
   'cloudBackupBucket',
   'cloudBackupRegion',
+  'soundProfile',
 ];
 
 export const ALLOWLISTED_KEYS = new Set([
@@ -226,6 +231,8 @@ export const ALLOWLISTED_KEYS = new Set([
   'creditMarkupPct',
   'defaultMinStock',
   'barcodeSound',
+  'soundProfile',
+  'soundVolume',
   'posEnterCheckoutMode',
   'lockDate',
   'allowNegativeStock',
@@ -313,6 +320,7 @@ const NUMBER_KEYS = new Set([
   'returnWindowHours',
   'quickReturnMaxCashDzd',
   'negativeStockMaxCap',
+  'soundVolume',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {

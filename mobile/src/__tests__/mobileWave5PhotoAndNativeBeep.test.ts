@@ -132,4 +132,38 @@ describe('Wave 5 — Native Android 0ms PosBeep & Walk-Aisle Product Photo Uploa
     expect(screenSrc).toContain('uploadMobileProductPhoto');
     expect(screenSrc).toContain('ImagePicker.launchCameraAsync');
   });
+
+  it('4. AUD-360-1: PosBeepModule uses AudioTrack 16-bit 44.1kHz PCM with 20ms DAC pre-roll, @Keep, playWithProfile, and 5-screen coverage', () => {
+    const hardening = require(path.resolve(__dirname, '../../plugins/withAndroidHardening.js')) as {
+      buildPosBeepModuleKotlin: (pkg?: string) => string;
+      buildPosBeepPackageKotlin: (pkg?: string) => string;
+    };
+    const kt = hardening.buildPosBeepModuleKotlin('com.younespos.mobile');
+    expect(kt).toContain('AudioTrack.Builder()');
+    expect(kt).toContain('SAMPLE_RATE = 44100');
+    expect(kt).toContain('PRE_ROLL_SEC = 0.020');
+    expect(kt).toContain('@Keep');
+    expect(kt).toContain('fun playWithProfile(');
+    expect(kt).toContain('2400.0');
+
+    const pkgKt = hardening.buildPosBeepPackageKotlin('com.younespos.mobile');
+    expect(pkgKt).toContain('@Keep');
+
+    const profilePlayMock = vi.fn();
+    setAudioContextFactoryForTests(undefined);
+    setNativePosBeepForTests({ play: vi.fn(), playWithProfile: profilePlayMock });
+    useSettingsStore.getState().setSoundProfile('zebra-laser');
+    useSettingsStore.getState().setSoundVolume(85);
+    expect(playScanFeedbackSound('checkout')).toBe(true);
+    expect(profilePlayMock).toHaveBeenCalledWith('checkout', 'zebra-laser', 0.85);
+
+    const ocrSrc = fs.readFileSync(path.resolve(__dirname, '../app/ocr.tsx'), 'utf8');
+    const reviewSrc = fs.readFileSync(path.resolve(__dirname, '../app/review.tsx'), 'utf8');
+    const settingsSrc = fs.readFileSync(path.resolve(__dirname, '../app/settings.tsx'), 'utf8');
+    expect(ocrSrc).toContain('playScanFeedbackSound');
+    expect(reviewSrc).toContain('playScanFeedbackSound');
+    expect(settingsSrc).toContain('playScanFeedbackSound');
+    expect(settingsSrc).toContain('setSoundProfile');
+    expect(settingsSrc).toContain('setSoundVolume');
+  });
 });
