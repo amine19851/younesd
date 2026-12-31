@@ -553,7 +553,18 @@ export default function ReviewScreen() {
                 : 'emerald';
 
       return (
-        <AppCard style={styles.itemCard}>
+        <AppCard
+          accentColor={
+            syncStatusTone === 'danger'
+              ? palette.danger
+              : syncStatusTone === 'amber'
+                ? palette.amber
+                : syncStatusTone === 'sky'
+                  ? palette.sky
+                  : palette.emerald
+          }
+          style={styles.itemCard}
+        >
           <View style={[styles.itemTop, { flexDirection: RTL_ROW }]}>
             <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
               <AppText variant="bodyBold" numberOfLines={1}>
@@ -702,7 +713,16 @@ export default function ReviewScreen() {
                 : 'emerald';
 
       return (
-        <AppCard style={styles.itemCard}>
+        <AppCard
+          accentColor={
+            item.status === 'pending'
+              ? palette.amber
+              : officeGhostStatus === 'resolved'
+                ? palette.emerald
+                : palette.sky
+          }
+          style={styles.itemCard}
+        >
           <View style={[styles.ghostRow, { flexDirection: RTL_ROW }]}>
             {item.imageBase64 ? (
               <Image source={{ uri: item.imageBase64 }} style={styles.ghostThumb} />
@@ -733,7 +753,7 @@ export default function ReviewScreen() {
         </AppCard>
       );
     },
-    [currency, ghostStatusByBarcode, palette.amber, palette.amberSoftBg]
+    [currency, ghostStatusByBarcode, palette.amber, palette.amberSoftBg, palette.emerald, palette.sky]
   );
 
   const renderOfficeItem = useCallback(
@@ -791,6 +811,36 @@ export default function ReviewScreen() {
             dot
           />
         </View>
+
+        {/* KPI Sync Progress Hero Card (UI-PRO-1) */}
+        <AppCard
+          variant="elevated"
+          accentColor={totalPendingToPush > 0 ? palette.amber : palette.emerald}
+          style={styles.sessionBanner}
+        >
+          <View style={[styles.sessionRow, { flexDirection: RTL_ROW }]}>
+            <View style={[styles.itemDetails, { alignItems: RTL_ALIGN }]}>
+              <AppText variant="captionBold">
+                {scannedItems.length > 0
+                  ? `نسبة إنجاز المزامنة: ${Math.round((syncedItems.length / scannedItems.length) * 100)}%`
+                  : 'جاهز لمراجعة الجرد والمزامنة'}
+              </AppText>
+              <AppText variant="micro" tone="muted">
+                {totalPendingToPush > 0
+                  ? `${totalPendingToPush} عملية بانتظار الرفع الفوري للحاسوب`
+                  : 'جميع القراءات والطلبات متزامنة بالكامل'}
+              </AppText>
+            </View>
+            <StatusBadge
+              label={
+                scannedItems.length > 0
+                  ? `${Math.round((syncedItems.length / scannedItems.length) * 100)}%`
+                  : '100%'
+              }
+              tone={totalPendingToPush > 0 ? 'amber' : 'emerald'}
+            />
+          </View>
+        </AppCard>
 
         {/* 4 KPI Summary Cards */}
         <View style={[styles.kpiGrid, { flexDirection: RTL_ROW }]}>

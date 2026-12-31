@@ -487,7 +487,7 @@ export default function MobileOcrScreen() {
         ) : null}
 
         {pendingDrafts.length > 0 ? (
-          <AppCard variant="amber" style={styles.bannerCard}>
+          <AppCard variant="amber" accentColor={palette.amber} style={styles.bannerCard}>
             <View style={[styles.queueRow, { flexDirection: RTL_ROW }]}>
               <View style={styles.flexOne}>
                 <AppText variant="captionBold" style={{ color: palette.amberSoftText }}>
@@ -566,7 +566,11 @@ export default function MobileOcrScreen() {
         ) : null}
 
         {lastResult ? (
-          <AppCard variant={lastResult.ok ? 'default' : 'danger'} style={styles.bannerCard}>
+          <AppCard
+            variant={lastResult.ok ? 'default' : 'danger'}
+            accentColor={lastResult.ok ? palette.emerald : palette.danger}
+            style={styles.bannerCard}
+          >
             <AppText
               variant="captionBold"
               style={{

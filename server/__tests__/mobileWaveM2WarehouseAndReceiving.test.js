@@ -324,7 +324,18 @@ describe('Mobile Wave M2-A: Warehouse, PO Receiving, Transfers, FEFO Expiry & Pr
       shopStock: 3,
       warehouseStock: 12,
     });
-    db.prepare("UPDATE products SET updated_at = '' WHERE id = ?").run(pid);
+    db.prepare(
+      "UPDATE products SET updated_at = '', imageUrl = '/uploads/oil-virgin.webp' WHERE id = ?"
+    ).run(pid);
+    const { pid: blobPid, barcode: blobBarcode } = insertProduct({
+      name: 'منتج بصورة base64 ضخمة',
+      buyPrice: 50,
+      sellPrice: 80,
+      shopStock: 4,
+    });
+    db.prepare(
+      "UPDATE products SET imageUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==' WHERE id = ?"
+    ).run(blobPid);
     db.prepare(
       `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location)
        VALUES
@@ -342,9 +353,31 @@ describe('Mobile Wave M2-A: Warehouse, PO Receiving, Transfers, FEFO Expiry & Pr
     expect(pulled).toBeTruthy();
     expect(pulled.minStock).toBe(8);
     expect(pulled.unitType).toBe('liter');
+    expect(pulled.imageUrl).toBe('/uploads/oil-virgin.webp');
     expect(pulled.expirySummary).toBeTruthy();
     expect(pulled.expirySummary.activeBatchCount).toBe(2);
     expect(pulled.expirySummary.nearestExpiry).toBe('2020-02-01');
+
+    const pulledBlob = pullRes.body.data.products.find(p => p.barcode === blobBarcode);
+    expect(pulledBlob).toBeTruthy();
+    expect(pulledBlob.imageUrl).toBeUndefined();
+
+    // Verify /api/mobile/live-scan exposes safe imageUrl and strips data: URIs
+    const liveWithImg = await request(app)
+      .post('/api/mobile/live-scan')
+      .set('x-device-id', devId)
+      .set('x-device-token', token)
+      .send({ device_id: devId, barcode })
+      .expect(200);
+    expect(liveWithImg.body.product.imageUrl).toBe('/uploads/oil-virgin.webp');
+
+    const liveWithBlob = await request(app)
+      .post('/api/mobile/live-scan')
+      .set('x-device-id', devId)
+      .set('x-device-token', token)
+      .send({ device_id: devId, barcode: blobBarcode })
+      .expect(200);
+    expect(liveWithBlob.body.product.imageUrl).toBeUndefined();
 
     // Create PO and verify GET /api/mobile/purchase-orders omits sensitive unit cost on device auth
     const poId = `PO-M2-${crypto.randomUUID().slice(0, 6)}`;

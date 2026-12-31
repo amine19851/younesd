@@ -21,14 +21,14 @@ export default function AppTabs() {
       <TabSlot style={{ height: '100%' }} />
       <TabList asChild>
         <CustomTabList>
-          <TabTrigger name="home" href="/" asChild>
-            <TabButton>الرئيسية</TabButton>
-          </TabTrigger>
           <TabTrigger name="warehouse" href={'/warehouse' as Href} asChild>
             <TabButton>المستودع</TabButton>
           </TabTrigger>
           <TabTrigger name="review" href="/review" asChild>
             <TabButton>المراجعة</TabButton>
+          </TabTrigger>
+          <TabTrigger name="home" href="/" asChild>
+            <TabButton>الماسح</TabButton>
           </TabTrigger>
           <TabTrigger name="ocr" href={'/ocr' as Href} asChild>
             <TabButton>فاتورة OCR</TabButton>

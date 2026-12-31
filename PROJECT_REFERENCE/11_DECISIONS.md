@@ -1717,3 +1717,23 @@ Forensic review of the AI/OCR stack revealed:
 1. Align `AGENTS.md` with measured repository reality: 6-stage local gate (`npm run verify:ci` including `npm run test:mobile`), 4 mandatory GitHub Actions PR checks (`Audit PR changes`, `desktop`, `mobile`, `server`), public `User` repository (`amine19851/younesd`), `mobile/` workspace in the repository map (removing deleted legacy artifact references from `CLN-W1`), and the dual shop release pipeline (home Windows `npm run dist:win` + `smoke-packaged-desktop.mjs` `9/9`, cloud signed `YounesPOS.apk` via `mobile-build.yml` + `apksigner verify`).
 2. Codify 5 durable operational rules: Mobile Companion Constitution, 360° Inventory & Batch Invariants, `%TEMP%` Hygiene & Windows PowerShell 5.1 discipline, Coverage Ratchet Awareness, and 360° Audit First.
 3. Sweep stale `superpos-test-*` Vitest SQLite directories automatically in parent runners (`scripts/prepush-fast.mjs` and `scripts/with-gate-env.mjs`) after child worker processes exit so Windows `better-sqlite3` file handles are closed cleanly and drive `C:` never fills up again.
+
+---
+
+## ADR-GOLIVE-AUDIO-UI-V150-01 — Go-Live Hardening (`#493`/`#487`), Hybrid 16-bit PCM Audio Engine (`Zebra 2400Hz`), Mobile `Obsidian Emerald Pro` (`v1.5.0 / vc12`) & Offline Desktop Arabic Typography
+
+- **Date:** `2026-12-31`
+- **Status:** `Accepted by Owner (Waves 1 & 2 Merged: PR #494 @ caa357e, PR #496 @ db12f72 — 4/4 CI Green; Wave 3 UI-PRO-1 in verification)`
+- **Scope:**
+  - `Wave 1 (GL-FIX-1, PR #494 @ caa357e)`: Closed shop Issues `#493` & `#487` — fixed Go-Live Reset (`db_epoch` rotation, post-reset `verifyChain` continuity, `activeUser` DB verification via `isActiveOwnerById` export in `server/services/auth.service.js` with explicit Owner approval under `AGENTS.md` Rule 1, unified `LOGS_DIR` blackbox log directory) and added timed 15-minute `goLiveAutoLockOverrideUntil` unlock flow with PIN re-verification & countdown timer.
+  - `Wave 2 (AUD-360-1, PR #496 @ db12f72)`: Replaced unreliable WebAudio/ToneGenerator audio across both Desktop and Mobile with a deterministic hybrid audio engine defaulting to **`zebra-laser` (`2400Hz`) at `85%`** volume — Desktop sustained-plateau WebAudio + in-memory 16-bit `44.1kHz` PCM WAV `<audio>` fallback + Hardware Settings audio studio; Mobile Android Kotlin `AudioTrack` (`USAGE_MEDIA`, 16-bit `44.1kHz` PCM, `20ms` DAC wake-up pre-roll, `@Keep` ProGuard protection) + Settings Audio Card + 5-screen coverage.
+  - `Wave 3 (UI-PRO-1, v1.5.0 / vc12)`: Applied Owner-approved interactive studio design across Mobile & Desktop:
+    - Mobile default theme **`Obsidian Emerald Pro`** (`obsidian-emerald`: `#090D16` / `#111827` / `#10B981`) with 3 additional selectable studio presets (`nordic-daylight`, `royal-indigo`, `tactile-gloves`) persisted across pairing resets.
+    - Floating centered Scanner FAB (`warehouse` | `review` | **`index` [FAB]** | `ocr` | `settings`), compact 1-row `ScannerTopHeader` (`~72%` camera viewport) with collapsible tools drawer, and upgraded `ScannerHudCard` displaying safe product thumbnails (`imageUrl` streamed from `/api/mobile/pull` and `/api/mobile/live-scan` with `data:` URIs stripped) plus `+12 📦` quick carton button (`[-1, 1, 6, 12]`).
+    - Card `accentColor` stripes across Review KPI Sync Progress Hero Card, Settings Connection Radar & Theme Studio, and OCR queue/result banners.
+    - Bundled `IBMPlexSansArabic-{Regular,Medium,SemiBold,Bold}.ttf` offline inside `public/fonts/` with `@font-face` declarations in `src/index.css` so the Windows Desktop app matches the Mobile companion typography completely offline.
+    - Bumped mobile companion app version to **`1.5.0` (`android.versionCode: 12`)**.
+
+### Consequences
+
+- Unifies typography, sound signatures (`Zebra 2400Hz`), and high-contrast ergonomics across both the Windows POS Desktop (`SuperPOS-Setup-1.1.1.exe`) and Android Companion (`YounesPOS.apk v1.5.0 / vc12`) with zero external CDN dependencies and zero new SQL migrations.

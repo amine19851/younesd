@@ -6,9 +6,10 @@ import { useSettingsStore } from '../store/settingsStore';
 export function useAppPalette(): MobilePalette {
   const systemScheme = useColorScheme();
   const themePreference = useSettingsStore(s => s.themePreference);
+  const themePreset = useSettingsStore(s => s.themePreset);
 
   return useMemo(() => {
     const resolved = themePreference === 'system' ? systemScheme : themePreference;
-    return getMobilePalette(resolved);
-  }, [systemScheme, themePreference]);
+    return getMobilePalette(resolved, themePreset);
+  }, [systemScheme, themePreference, themePreset]);
 }

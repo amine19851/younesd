@@ -57,12 +57,12 @@ describe('Wave MOB-W4 — Warehouse Pro, Multi-Page OCR, RTL, Signed APK & v1.4.
     vi.unstubAllGlobals();
   });
 
-  it('1. Bumps mobile version cleanly to 1.4.2 (Android versionCode 11)', () => {
+  it('1. Bumps mobile version cleanly to 1.5.0 (Android versionCode 12)', () => {
     const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
     const pkgJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'), 'utf8'));
-    expect(appJson.expo.version).toBe('1.4.2');
-    expect(appJson.expo.android.versionCode).toBe(11);
-    expect(pkgJson.version).toBe('1.4.2');
+    expect(appJson.expo.version).toBe('1.5.0');
+    expect(appJson.expo.android.versionCode).toBe(12);
+    expect(pkgJson.version).toBe('1.5.0');
   });
 
   it('2. mobile-build.yml runs tests + mobile-audit-gate, enforces signed APK with apksigner verify, and never ships unsigned APK', () => {

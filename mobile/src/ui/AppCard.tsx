@@ -8,12 +8,14 @@ export type AppCardVariant = 'default' | 'elevated' | 'muted' | 'primary' | 'dan
 interface AppCardProps extends ViewProps {
   variant?: AppCardVariant;
   padded?: boolean;
+  accentColor?: string;
   style?: StyleProp<ViewStyle>;
 }
 
 export function AppCard({
   variant = 'default',
   padded = true,
+  accentColor,
   style,
   children,
   ...rest
@@ -40,6 +42,12 @@ export function AppCard({
           backgroundColor: c.bg,
           borderColor: c.border,
           shadowColor: palette.shadowColor,
+          ...(accentColor
+            ? {
+                borderStartWidth: 4,
+                borderStartColor: accentColor,
+              }
+            : {}),
         },
         c.elevated && (palette.isDark ? styles.shadowDark : styles.shadowLight),
         style,

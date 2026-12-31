@@ -760,12 +760,16 @@ function handleLiveScan(req, res) {
       }
 
       // M1-B privacy & blind-count guard: strip cost/stock/internal blobs from HTTP phone response
+      const rawImg = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
+      const safeLiveImageUrl =
+        rawImg && rawImg.length <= 512 && !rawImg.toLowerCase().startsWith('data:') ? rawImg : null;
       const sanitizedProduct = {
         id: product.id,
         name: product.name,
         barcode: product.barcode,
         sellPriceCents: product.sellPriceCents ?? 0,
         wholesalePriceCents: product.wholesalePriceCents ?? 0,
+        ...(safeLiveImageUrl ? { imageUrl: safeLiveImageUrl } : {}),
       };
       return res.json({
         success: true,

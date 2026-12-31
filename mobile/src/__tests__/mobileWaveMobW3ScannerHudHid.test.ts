@@ -136,7 +136,7 @@ describe('Wave MOB-W3 — Audio Feedback, HID Scanner Wedge, Camera Thermal Stan
       path.resolve(__dirname, '../components/scanner/ScannerHudCard.tsx'),
       'utf8'
     );
-    expect(hudSrc).toContain('[-1, 1, 5, 10]');
+    expect(hudSrc).toContain('[-1, 1, 6, 12]');
     expect(hudSrc).toContain('onPressQuantity');
 
     // Verify inventoryStore supports negative delta and exact set cleanly
