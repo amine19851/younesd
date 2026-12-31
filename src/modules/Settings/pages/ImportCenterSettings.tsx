@@ -42,11 +42,13 @@ import {
   evaluatePreviewDataset,
   type EvaluatedPreviewDataset,
   type EvaluatedPreviewRow,
+  type ExistingProductPriceSnapshot,
   type ImportCanonicalField,
   type ImportColumnMapping,
   type ImportDetectedHeader,
   type ImportEntityType,
   type PreviewRow,
+  type ProductImportMode,
 } from '../utils/importEvaluator';
 import { parseImportFileAsync } from '../utils/importParserClient';
 import ImportColumnMapper from '../components/ImportColumnMapper';
@@ -93,6 +95,8 @@ export default function ImportCenterSettings() {
   const [activeTab, setActiveTab] = useState<'products' | 'customers' | 'suppliers' | 'images'>(
     'products'
   );
+  const [productImportMode, setProductImportMode] = useState<ProductImportMode>('insert_only');
+  const [updateBuyPrice, setUpdateBuyPrice] = useState<boolean>(false);
   const entityTab: ImportEntityType = activeTab === 'images' ? 'products' : activeTab;
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -146,6 +150,32 @@ export default function ImportCenterSettings() {
 
   const existingBarcodeSet = useMemo(() => new Set(existingBarcodes), [existingBarcodes]);
 
+  const existingProductByBarcodeMap = useMemo(() => {
+    const map = new Map<string, ExistingProductPriceSnapshot>();
+    for (const p of existingProducts) {
+      if (p.status === 'deleted') continue;
+      const snap: ExistingProductPriceSnapshot = {
+        id: p.id,
+        name: p.name,
+        barcode: p.barcode,
+        sellPrice: Number(p.sellPrice ?? 0),
+        buyPrice: Number(p.buyPrice ?? 0),
+        ...(p.wholesalePrice !== undefined ? { wholesalePrice: Number(p.wholesalePrice) } : {}),
+        ...(p.semiWholesalePrice !== undefined
+          ? { semiWholesalePrice: Number(p.semiWholesalePrice) }
+          : {}),
+        ...(p.creditPrice !== undefined ? { creditPrice: Number(p.creditPrice) } : {}),
+      };
+      for (const code of getAllProductBarcodes(p)) {
+        const clean = code.trim();
+        if (clean && !map.has(clean)) {
+          map.set(clean, snap);
+        }
+      }
+    }
+    return map;
+  }, [existingProducts]);
+
   const existingPhones = useMemo(() => {
     if (activeTab === 'suppliers') {
       return (existingSuppliers || [])
@@ -179,25 +209,32 @@ export default function ImportCenterSettings() {
     () =>
       evaluatePreviewDataset(previewData, entityTab, {
         roundTo5,
+        productImportMode: activeTab === 'products' ? productImportMode : 'insert_only',
+        updateBuyPrice: activeTab === 'products' && updateBuyPrice,
         mergeMultiBarcode,
         zeroNegativeStock,
         autoKiloForFractional,
         zeroSubDinarDebt,
         excludePlaceholderCustomers,
         existingBarcodeSet,
+        existingProductByBarcodeMap,
         existingPhoneSet,
         existingSupplierNameSet,
       }),
     [
+      activeTab,
       entityTab,
       autoKiloForFractional,
       excludePlaceholderCustomers,
       existingBarcodeSet,
+      existingProductByBarcodeMap,
       existingPhoneSet,
       existingSupplierNameSet,
       mergeMultiBarcode,
       previewData,
+      productImportMode,
       roundTo5,
+      updateBuyPrice,
       zeroNegativeStock,
       zeroSubDinarDebt,
     ]
@@ -543,9 +580,13 @@ export default function ImportCenterSettings() {
     setOfflineErrorMessage(null);
 
     let totalImported = 0;
+    let totalUpdated = 0;
+    let totalCreated = 0;
+    let totalUnchanged = 0;
     let totalSkipped = 0;
     let totalZeroCost = 0;
     let allDuplicate = true;
+    const isPriceUpdateRequest = activeTab === 'products' && productImportMode !== 'insert_only';
     const serverErrors: string[] = [];
     const serverErrorEntries: ImportReportErrorEntry[] = [];
     const chunks = chunkItems(validRows, IMPORT_CHUNK_SIZE);
@@ -619,7 +660,9 @@ export default function ImportCenterSettings() {
 
       const endpoint =
         activeTab === 'products'
-          ? '/api/import/products'
+          ? isPriceUpdateRequest
+            ? '/api/import/products/update-prices'
+            : '/api/import/products'
           : activeTab === 'suppliers'
             ? '/api/import/suppliers'
             : '/api/import/customers';
@@ -650,6 +693,11 @@ export default function ImportCenterSettings() {
                   ? { additionalBarcodes: r.additionalBarcodes }
                   : {}),
                 price: r.price,
+                ...(r.wholesalePrice !== undefined ? { wholesalePrice: r.wholesalePrice } : {}),
+                ...(r.semiWholesalePrice !== undefined
+                  ? { semiWholesalePrice: r.semiWholesalePrice }
+                  : {}),
+                ...(r.creditPrice !== undefined ? { creditPrice: r.creditPrice } : {}),
                 ...(r.category ? { category: stripImportControlChars(r.category).trim() } : {}),
                 ...(r.cost !== undefined ? { cost: r.cost } : {}),
                 ...(r.stock !== undefined ? { stock: r.stock } : {}),
@@ -681,12 +729,21 @@ export default function ImportCenterSettings() {
 
         const payloadBody =
           activeTab === 'products'
-            ? {
-                [payloadKey]: payloadRows,
-                roundTo5,
-                importBatchId: batchId,
-                ...(importMeta ? { importMeta } : {}),
-              }
+            ? isPriceUpdateRequest
+              ? {
+                  [payloadKey]: payloadRows,
+                  mode: productImportMode,
+                  roundTo5,
+                  updateBuyPrice,
+                  importBatchId: batchId,
+                  ...(importMeta ? { importMeta } : {}),
+                }
+              : {
+                  [payloadKey]: payloadRows,
+                  roundTo5,
+                  importBatchId: batchId,
+                  ...(importMeta ? { importMeta } : {}),
+                }
             : {
                 [payloadKey]: payloadRows,
                 importBatchId: batchId,
@@ -696,7 +753,12 @@ export default function ImportCenterSettings() {
         try {
           const data = await apiFetch<{
             imported?: number;
+            updated?: number;
+            created?: number;
+            unchanged?: number;
             previousImported?: number;
+            previousUpdated?: number;
+            previousCreated?: number;
             duplicate?: boolean;
             skipped?: number;
             zeroCostCount?: number;
@@ -706,7 +768,9 @@ export default function ImportCenterSettings() {
             method: 'POST',
             timeoutMs: 30000,
             headers: {
-              'Idempotency-Key': `${batchId}:chunk:${chunkIndex}`,
+              'Idempotency-Key': isPriceUpdateRequest
+                ? `${batchId}:price-chunk:${chunkIndex}`
+                : `${batchId}:chunk:${chunkIndex}`,
             },
             body: JSON.stringify(payloadBody),
           });
@@ -717,7 +781,16 @@ export default function ImportCenterSettings() {
           const chunkImported = data.duplicate
             ? Number(data.previousImported ?? data.imported ?? 0)
             : Number(data.imported ?? 0);
+          const chunkUpdated = data.duplicate
+            ? Number(data.previousUpdated ?? data.updated ?? 0)
+            : Number(data.updated ?? 0);
+          const chunkCreated = data.duplicate
+            ? Number(data.previousCreated ?? data.created ?? 0)
+            : Number(data.created ?? 0);
           totalImported += chunkImported;
+          totalUpdated += chunkUpdated;
+          totalCreated += chunkCreated;
+          totalUnchanged += Number(data.unchanged ?? 0);
           totalSkipped += Number(data.skipped ?? 0);
           totalZeroCost += Number(data.zeroCostCount ?? 0);
           if (Array.isArray(data.errors) && data.errors.length > 0) {
@@ -769,6 +842,15 @@ export default function ImportCenterSettings() {
 
       if (allDuplicate) {
         toast.success(`تم تنفيذ هذه الدفعة مسبقاً دون تكرار (${totalImported} سجل محفوظ)`);
+      } else if (isPriceUpdateRequest) {
+        const unchangedNote =
+          totalUnchanged + evaluatedDataset.stats.unchangedPriceCount > 0
+            ? `، مطابق ${totalUnchanged + evaluatedDataset.stats.unchangedPriceCount}`
+            : '';
+        const createdNote = totalCreated > 0 ? `، إضافة ${totalCreated} منتج جديد` : '';
+        toast.success(
+          `تم تحديث أسعار ${totalUpdated} منتج بنجاح${createdNote}${unchangedNote} (تخطي ${totalSkipped})`
+        );
       } else {
         toast.success(`تم استيراد ${totalImported} بنجاح! تم تخطي ${totalSkipped}`);
       }
@@ -1074,6 +1156,84 @@ export default function ImportCenterSettings() {
         <BulkImageImportTab />
       ) : (
         <>
+          {/* Product Import Mode Selector (Insert / Update Prices Only / Upsert) */}
+          {activeTab === 'products' && (
+            <div
+              data-testid="product-import-mode-selector"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-5"
+            >
+              <button
+                type="button"
+                data-testid="product-import-mode-insert"
+                disabled={isProcessing || isSubmitting}
+                onClick={() => {
+                  setProductImportMode('insert_only');
+                  setImportBatchId(createImportBatchId());
+                  setStatusFilter('all');
+                  setCurrentPage(1);
+                }}
+                className={`text-right rounded-xl border-2 p-3 transition-colors disabled:opacity-50 ${
+                  productImportMode === 'insert_only'
+                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span className="block text-xs font-black text-slate-800 dark:text-slate-100">
+                  إضافة منتجات جديدة فقط
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  يتخطى أي باركود موجود مسبقاً في المخزون.
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="product-import-mode-update-prices"
+                disabled={isProcessing || isSubmitting}
+                onClick={() => {
+                  setProductImportMode('update_prices_only');
+                  setImportBatchId(createImportBatchId());
+                  setStatusFilter('all');
+                  setCurrentPage(1);
+                }}
+                className={`text-right rounded-xl border-2 p-3 transition-colors disabled:opacity-50 ${
+                  productImportMode === 'update_prices_only'
+                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span className="block text-xs font-black text-slate-800 dark:text-slate-100">
+                  تحديث أسعار الموجود فقط
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  يكفي عمودا الباركود والسعر دون المساس بالكميات.
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="product-import-mode-upsert"
+                disabled={isProcessing || isSubmitting}
+                onClick={() => {
+                  setProductImportMode('upsert_prices_and_new');
+                  setImportBatchId(createImportBatchId());
+                  setStatusFilter('all');
+                  setCurrentPage(1);
+                }}
+                className={`text-right rounded-xl border-2 p-3 transition-colors disabled:opacity-50 ${
+                  productImportMode === 'upsert_prices_and_new'
+                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span className="block text-xs font-black text-slate-800 dark:text-slate-100">
+                  تحديث الأسعار + إضافة الجديد
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  يحدّث أسعار الموجود ويضيف الأصناف الجديدة فقط.
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Official XLSX & CSV Sample Template Bar */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-6">
             <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
@@ -1193,6 +1353,7 @@ export default function ImportCenterSettings() {
 
               <ImportColumnMapper
                 activeTab={entityTab}
+                productImportMode={activeTab === 'products' ? productImportMode : 'insert_only'}
                 detectedHeaders={detectedHeaders}
                 columnMapping={columnMapping}
                 autoColumnMapping={autoColumnMapping}
@@ -1236,6 +1397,12 @@ export default function ImportCenterSettings() {
               ) : (
                 <ImportPreviewSection
                   activeTab={entityTab}
+                  productImportMode={activeTab === 'products' ? productImportMode : 'insert_only'}
+                  updateBuyPrice={updateBuyPrice}
+                  onUpdateBuyPriceChange={nextVal => {
+                    setUpdateBuyPrice(nextVal);
+                    setImportBatchId(createImportBatchId());
+                  }}
                   evaluatedPreviewData={evaluatedPreviewData}
                   validEvaluatedRows={validEvaluatedRows}
                   invalidEvaluatedRows={invalidEvaluatedRows}
@@ -1331,7 +1498,11 @@ export default function ImportCenterSettings() {
                   disabled={isProcessing || validEvaluatedRows.length === 0}
                   className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-50"
                 >
-                  تأكيد الاستيراد
+                  {activeTab === 'products' && productImportMode !== 'insert_only'
+                    ? productImportMode === 'update_prices_only'
+                      ? `تأكيد تحديث الأسعار (${validEvaluatedRows.length})`
+                      : `تأكيد التحديث والإضافة (${validEvaluatedRows.length})`
+                    : 'تأكيد الاستيراد'}
                 </button>
               </div>
             </div>

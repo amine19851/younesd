@@ -22,6 +22,7 @@ const { recordCustomerOpeningBalance } = require('./customerOpeningBalanceServic
 const { recordSupplierOpeningBalance } = require('./supplierOpeningBalanceService');
 const { emitDocumentsDelta, emitLedgerDelta, emitSuppliersDelta } = require('./realtimeDelta');
 const { isFractionalUnitType } = require('../checkoutGuards');
+const { collectProductBarcodes } = require('./barcodeUniquenessService');
 
 const MAX_IMPORT_ROWS_PER_REQUEST = 1000;
 const DELTA_EMIT_LIMIT = 200;
@@ -263,6 +264,14 @@ function buildDuplicateReplayPayload(snapshotRaw, fallbackBatchId) {
     duplicate: true,
     imported: 0,
     previousImported: Number(parsed.imported || 0),
+    ...(parsed.updated !== undefined
+      ? { updated: 0, previousUpdated: Number(parsed.updated || 0) }
+      : {}),
+    ...(parsed.created !== undefined
+      ? { created: 0, previousCreated: Number(parsed.created || 0) }
+      : {}),
+    ...(parsed.unchanged !== undefined ? { unchanged: Number(parsed.unchanged || 0) } : {}),
+    ...(parsed.notFound !== undefined ? { notFound: Number(parsed.notFound || 0) } : {}),
     skipped: Number(parsed.skipped || 0),
     zeroCostCount: Number(parsed.zeroCostCount || 0),
     importBatchId: parsed.importBatchId || fallbackBatchId,
@@ -1508,10 +1517,804 @@ function emitSuppliersImportRealtime(io, db, outcome) {
   }
 }
 
+const ALLOWED_PRICE_UPDATE_MODES = new Set(['update_prices_only', 'upsert_prices_and_new']);
+
+function resolveOptionalTierPrice(rawVal, shouldRoundTo5) {
+  if (rawVal === undefined || rawVal === null || rawVal === '') {
+    return { provided: false, valid: true, value: null, cents: null };
+  }
+  const num = Number(rawVal);
+  if (!Number.isFinite(num) || num < 0) {
+    return { provided: true, valid: false, value: null, cents: null };
+  }
+  const normalized = num > 0 && shouldRoundTo5 ? normalizeSalePriceDinars(num) : num;
+  return { provided: true, valid: true, value: normalized, cents: toCents(normalized) };
+}
+
+function executeProductsPriceUpdate(
+  db,
+  {
+    products,
+    mode = 'update_prices_only',
+    roundTo5,
+    updateBuyPrice = false,
+    importBatchId = null,
+    idempotencyKey = null,
+    importMeta = null,
+    actor = 'system',
+    actorId = null,
+    ip = null,
+    recordStockLedgerEntry = dbModule.recordStockLedgerEntry,
+  }
+) {
+  if (!ALLOWED_PRICE_UPDATE_MODES.has(mode)) {
+    return {
+      status: 400,
+      body: {
+        error: `وضع تحديث الأسعار غير صالح: ${String(mode)}`,
+        code: 'INVALID_IMPORT_MODE',
+      },
+    };
+  }
+  const shouldRoundTo5 = roundTo5 !== false;
+  const shouldUpdateBuyPrice = Boolean(updateBuyPrice);
+
+  if (!Array.isArray(products) || products.length === 0) {
+    return { status: 400, body: { error: 'مصفوفة المنتجات فارغة أو غير صالحة' } };
+  }
+  if (products.length > MAX_IMPORT_ROWS_PER_REQUEST) {
+    return {
+      status: 400,
+      body: {
+        error: `تجاوز الحد الأقصى المسموح به للدفعة (${MAX_IMPORT_ROWS_PER_REQUEST} صف في الطلب)`,
+        code: 'IMPORT_ROW_LIMIT_EXCEEDED',
+        maxRows: MAX_IMPORT_ROWS_PER_REQUEST,
+        receivedRows: products.length,
+      },
+    };
+  }
+
+  const { batchId, lookupKey, persistKey } = resolveBatchMetadata({
+    entityType: 'products_price_update',
+    importBatchId,
+    idempotencyKey,
+  });
+  const sanitizedMeta = sanitizeImportMeta(importMeta);
+
+  const hasImportBatches = hasTable(db, 'import_batches');
+  const hasProductBatchCol = hasColumn(db, 'products', 'import_batch_id');
+  const hasProductUpdatedAt = hasColumn(db, 'products', 'updated_at');
+  const hasProductUnitTypeCol = hasColumn(db, 'products', 'unitType');
+  const hasProductMetadataCol = hasColumn(db, 'products', 'metadata');
+  const hasWholesaleCol = hasColumn(db, 'products', 'wholesalePrice');
+  const hasSemiWholesaleCol = hasColumn(db, 'products', 'semiWholesalePrice');
+  const hasCreditCol = hasColumn(db, 'products', 'creditPrice');
+  const verifiedActorId = resolveExistingUserId(db, actorId);
+
+  if (lookupKey && hasImportBatches) {
+    const existing = findExistingImportBatch(db, lookupKey);
+    if (existing) {
+      return {
+        status: 200,
+        replay: true,
+        body: buildDuplicateReplayPayload(existing.response_snapshot, batchId),
+      };
+    }
+  }
+
+  try {
+    const outcome = db.transaction(prods => {
+      if (lookupKey && hasImportBatches) {
+        const insideExisting = findExistingImportBatch(db, lookupKey);
+        if (insideExisting) {
+          return {
+            replay: true,
+            body: buildDuplicateReplayPayload(insideExisting.response_snapshot, batchId),
+          };
+        }
+      }
+
+      // Preload all active (non-deleted) products & build comprehensive barcode -> product index
+      const selectCols = [
+        'id',
+        'name',
+        'barcode',
+        'wholesaleBarcode',
+        'buyPrice',
+        'sellPrice',
+        'buyPriceCents',
+        'sellPriceCents',
+        ...(hasWholesaleCol ? ['wholesalePrice', 'wholesalePriceCents'] : []),
+        ...(hasSemiWholesaleCol ? ['semiWholesalePrice', 'semiWholesalePriceCents'] : []),
+        ...(hasCreditCol ? ['creditPrice', 'creditPriceCents'] : []),
+        ...(hasProductMetadataCol ? ['metadata'] : []),
+      ];
+      const existingRows = db
+        .prepare(
+          `SELECT ${selectCols.join(', ')} FROM products WHERE status IS NULL OR status != 'deleted'`
+        )
+        .all();
+
+      const barcodeToProduct = new Map();
+      const allKnownBarcodes = new Set();
+      for (const row of existingRows) {
+        const owned = collectProductBarcodes({
+          barcode: row.barcode,
+          wholesaleBarcode: row.wholesaleBarcode,
+          metadata: row.metadata,
+        });
+        for (const entry of owned) {
+          const code = entry.barcode;
+          allKnownBarcodes.add(code);
+          const prev = barcodeToProduct.get(code);
+          if (!prev) {
+            barcodeToProduct.set(code, row);
+          } else if (prev !== 'AMBIGUOUS' && Number(prev.id) !== Number(row.id)) {
+            barcodeToProduct.set(code, 'AMBIGUOUS');
+          }
+        }
+      }
+
+      const updateSets = [
+        'sellPrice = ?',
+        'sellPriceCents = ?',
+        'buyPrice = ?',
+        'buyPriceCents = ?',
+      ];
+      if (hasWholesaleCol) updateSets.push('wholesalePrice = ?', 'wholesalePriceCents = ?');
+      if (hasSemiWholesaleCol) {
+        updateSets.push('semiWholesalePrice = ?', 'semiWholesalePriceCents = ?');
+      }
+      if (hasCreditCol) updateSets.push('creditPrice = ?', 'creditPriceCents = ?');
+      if (hasProductUpdatedAt) updateSets.push("updated_at = datetime('now')");
+      const updateStmt = db.prepare(`UPDATE products SET ${updateSets.join(', ')} WHERE id = ?`);
+
+      const insertExtraCols = [
+        ...(hasProductUnitTypeCol ? ['unitType'] : []),
+        ...(hasProductBatchCol ? ['import_batch_id'] : []),
+        ...(hasProductMetadataCol ? ['metadata'] : []),
+        ...(hasWholesaleCol ? ['wholesalePrice', 'wholesalePriceCents'] : []),
+        ...(hasSemiWholesaleCol ? ['semiWholesalePrice', 'semiWholesalePriceCents'] : []),
+        ...(hasCreditCol ? ['creditPrice', 'creditPriceCents'] : []),
+        ...(hasProductUpdatedAt ? ['updated_at'] : []),
+      ];
+      const insertValuePlaceholders = [
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        '?',
+        ...(hasProductUnitTypeCol ? ['?'] : []),
+        ...(hasProductBatchCol ? ['?'] : []),
+        ...(hasProductMetadataCol ? ['?'] : []),
+        ...(hasWholesaleCol ? ['?', '?'] : []),
+        ...(hasSemiWholesaleCol ? ['?', '?'] : []),
+        ...(hasCreditCol ? ['?', '?'] : []),
+        ...(hasProductUpdatedAt ? ["datetime('now')"] : []),
+      ];
+      const insertStmt = db.prepare(
+        `INSERT INTO products (
+          barcode, name, category,
+          buyPrice, sellPrice, buyPriceCents, sellPriceCents,
+          shopStock, warehouseStock, minStock, status, idempotencyKey${
+            insertExtraCols.length > 0 ? `, ${insertExtraCols.join(', ')}` : ''
+          }
+        ) VALUES (${insertValuePlaceholders.join(', ')})`
+      );
+
+      let updated = 0;
+      let created = 0;
+      let unchanged = 0;
+      let notFound = 0;
+      let skipped = 0;
+      let zeroCostCount = 0;
+      let totalImportValueCents = 0;
+      let adjustmentDocId = null;
+      const errors = [];
+      const errorDetails = [];
+      const updatedProductIds = [];
+      const createdProducts = [];
+      const sampleChanges = [];
+      const seenTargetProductIds = new Set();
+      const seenNewBarcodes = new Set();
+
+      for (let i = 0; i < prods.length; i++) {
+        const p = prods[i] || {};
+        const rowNum = p.row || i + 1;
+        const cleanName = stripControlChars(p.name).trim();
+        const barcode = stripControlChars(p.barcode).trim();
+        const additionalBarcodes = parseImportedAdditionalBarcodes(p.additionalBarcodes, barcode);
+
+        try {
+          if (!barcode || p.price === undefined || p.price === null || p.price === '') {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'MISSING_REQUIRED_FIELDS',
+              message: 'بيانات مفقودة (الباركود أو سعر البيع)',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const rawPrice = Number(p.price);
+          if (!Number.isFinite(rawPrice) || rawPrice <= 0) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_PRICE',
+              message: 'سعر البيع يجب أن يكون أكبر من 0',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const allRowBarcodes = [barcode, ...additionalBarcodes];
+          const matchedIds = new Set();
+          let hasAmbiguous = false;
+          let matchedProduct = null;
+          for (const code of allRowBarcodes) {
+            const hit = barcodeToProduct.get(code);
+            if (hit === 'AMBIGUOUS') {
+              hasAmbiguous = true;
+              break;
+            }
+            if (hit) {
+              matchedIds.add(Number(hit.id));
+              matchedProduct = hit;
+            }
+          }
+
+          if (hasAmbiguous || matchedIds.size > 1) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'AMBIGUOUS_BARCODE_MATCH',
+              message: `الباركود ${barcode} يطابق أكثر من منتج في المخزون`,
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          if (matchedProduct) {
+            const prodId = Number(matchedProduct.id);
+            if (seenTargetProductIds.has(prodId)) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'CONFLICTING_DUPLICATE_PRODUCT_IN_FILE',
+                message: `تكرار تحديث نفس المنتج (${matchedProduct.name}) داخل نفس الدفعة`,
+                name: matchedProduct.name,
+                barcode,
+              });
+              continue;
+            }
+
+            const nextSellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
+            const nextSellCents = toCents(nextSellPrice);
+
+            const oldBuyCents =
+              matchedProduct.buyPriceCents != null
+                ? Number(matchedProduct.buyPriceCents)
+                : toCents(Number(matchedProduct.buyPrice) || 0);
+            const oldSellCents =
+              matchedProduct.sellPriceCents != null
+                ? Number(matchedProduct.sellPriceCents)
+                : toCents(Number(matchedProduct.sellPrice) || 0);
+
+            let nextBuyCents = oldBuyCents;
+            let nextBuyPrice = fromCents(oldBuyCents);
+            if (shouldUpdateBuyPrice && p.cost !== undefined && p.cost !== null && p.cost !== '') {
+              const rawCost = Number(p.cost);
+              if (!Number.isFinite(rawCost) || rawCost < 0) {
+                skipped++;
+                pushImportError(errors, errorDetails, {
+                  row: rowNum,
+                  code: 'INVALID_COST',
+                  message: 'سعر التكلفة غير صالح',
+                  name: matchedProduct.name,
+                  barcode,
+                });
+                continue;
+              }
+              nextBuyPrice = rawCost;
+              nextBuyCents = toCents(rawCost);
+            }
+
+            const wTier = resolveOptionalTierPrice(p.wholesalePrice, shouldRoundTo5);
+            const swTier = resolveOptionalTierPrice(p.semiWholesalePrice, shouldRoundTo5);
+            const cTier = resolveOptionalTierPrice(p.creditPrice, shouldRoundTo5);
+            if (!wTier.valid || !swTier.valid || !cTier.valid) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'INVALID_PRICE',
+                message: 'أحد أسعار الجملة أو الآجل غير صالح',
+                name: matchedProduct.name,
+                barcode,
+              });
+              continue;
+            }
+
+            const oldWholesaleCents =
+              matchedProduct.wholesalePriceCents != null
+                ? Number(matchedProduct.wholesalePriceCents)
+                : toCents(Number(matchedProduct.wholesalePrice) || 0);
+            const oldSemiWholesaleCents =
+              matchedProduct.semiWholesalePriceCents != null
+                ? Number(matchedProduct.semiWholesalePriceCents)
+                : toCents(Number(matchedProduct.semiWholesalePrice) || 0);
+            const oldCreditCents =
+              matchedProduct.creditPriceCents != null
+                ? Number(matchedProduct.creditPriceCents)
+                : toCents(Number(matchedProduct.creditPrice) || 0);
+
+            const nextWholesaleCents = wTier.provided ? wTier.cents : oldWholesaleCents;
+            const nextWholesalePrice = wTier.provided ? wTier.value : fromCents(oldWholesaleCents);
+            const nextSemiWholesaleCents = swTier.provided ? swTier.cents : oldSemiWholesaleCents;
+            const nextSemiWholesalePrice = swTier.provided
+              ? swTier.value
+              : fromCents(oldSemiWholesaleCents);
+            const nextCreditCents = cTier.provided ? cTier.cents : oldCreditCents;
+            const nextCreditPrice = cTier.provided ? cTier.value : fromCents(oldCreditCents);
+
+            const priceCheck = validatePricing(fromCents(nextBuyCents), {
+              sellPrice: nextSellPrice,
+              ...(nextWholesaleCents > 0 ? { wholesalePrice: nextWholesalePrice } : {}),
+              ...(nextSemiWholesaleCents > 0 ? { semiWholesalePrice: nextSemiWholesalePrice } : {}),
+              ...(nextCreditCents > 0 ? { creditPrice: nextCreditPrice } : {}),
+            });
+            if (!priceCheck.valid) {
+              skipped++;
+              pushImportError(errors, errorDetails, {
+                row: rowNum,
+                code: 'PRICE_BELOW_COST',
+                message: 'سعر البيع أقل من سعر التكلفة',
+                name: matchedProduct.name,
+                barcode,
+              });
+              continue;
+            }
+
+            seenTargetProductIds.add(prodId);
+
+            const sellChanged = nextSellCents !== oldSellCents;
+            const buyChanged = nextBuyCents !== oldBuyCents;
+            const wholesaleChanged = hasWholesaleCol && nextWholesaleCents !== oldWholesaleCents;
+            const semiChanged =
+              hasSemiWholesaleCol && nextSemiWholesaleCents !== oldSemiWholesaleCents;
+            const creditChanged = hasCreditCol && nextCreditCents !== oldCreditCents;
+
+            if (
+              !sellChanged &&
+              !buyChanged &&
+              !wholesaleChanged &&
+              !semiChanged &&
+              !creditChanged
+            ) {
+              unchanged++;
+              continue;
+            }
+
+            const updateParams = [
+              nextSellPrice,
+              nextSellCents,
+              nextBuyPrice,
+              nextBuyCents,
+              ...(hasWholesaleCol ? [nextWholesalePrice, nextWholesaleCents] : []),
+              ...(hasSemiWholesaleCol ? [nextSemiWholesalePrice, nextSemiWholesaleCents] : []),
+              ...(hasCreditCol ? [nextCreditPrice, nextCreditCents] : []),
+              prodId,
+            ];
+            updateStmt.run(...updateParams);
+            updated++;
+            updatedProductIds.push(prodId);
+
+            if (sampleChanges.length < 50) {
+              sampleChanges.push({
+                id: prodId,
+                barcode: matchedProduct.barcode,
+                oldSellCents,
+                newSellCents: nextSellCents,
+                ...(buyChanged ? { oldBuyCents, newBuyCents: nextBuyCents } : {}),
+              });
+            }
+            continue;
+          }
+
+          // No existing product matched
+          if (mode === 'update_prices_only') {
+            notFound++;
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'BARCODE_NOT_FOUND',
+              message: `الباركود ${barcode} غير موجود في المخزون`,
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          // mode === 'upsert_prices_and_new': insert as a brand-new product
+          if (!cleanName) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'MISSING_REQUIRED_FIELDS',
+              message: 'اسم المنتج مفقود لصنف جديد',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const dupNewCode = allRowBarcodes.find(
+            code => seenNewBarcodes.has(code) || allKnownBarcodes.has(code)
+          );
+          if (dupNewCode) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'DUPLICATE_BARCODE_IN_FILE',
+              message: `الباركود ${dupNewCode} موجود مسبقاً`,
+              name: cleanName,
+              barcode: dupNewCode,
+            });
+            continue;
+          }
+
+          const category = stripControlChars(p.category || 'عام').trim() || 'عام';
+          const sellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
+          const buyPrice =
+            p.cost !== undefined && p.cost !== '' && p.cost !== null ? Number(p.cost) : 0;
+          if (!Number.isFinite(buyPrice) || buyPrice < 0) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_COST',
+              message: 'سعر التكلفة غير صالح',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const shopStock =
+            p.stock !== undefined && p.stock !== '' && p.stock !== null ? Number(p.stock) : 0;
+          const warehouseStock =
+            p.warehouseStock !== undefined && p.warehouseStock !== '' && p.warehouseStock !== null
+              ? Number(p.warehouseStock)
+              : 0;
+          if (
+            !Number.isFinite(shopStock) ||
+            shopStock < 0 ||
+            !Number.isFinite(warehouseStock) ||
+            warehouseStock < 0
+          ) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'NEGATIVE_STOCK',
+              message: 'كمية المخزون لا يمكن أن تكون سالبة',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const scaleFlag = parseImportScaleFlag(p.isScale);
+          const resolvedUnitType = normalizeImportedUnitType(p.unitType, scaleFlag);
+          const allowsFraction = scaleFlag || isFractionalUnitType(resolvedUnitType);
+          if (
+            !allowsFraction &&
+            (!Number.isInteger(shopStock) || !Number.isInteger(warehouseStock))
+          ) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'FRACTIONAL_UNIT_STOCK',
+              message: 'كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const hasExplicitMinStock =
+            p.minStock !== undefined && p.minStock !== null && p.minStock !== '';
+          const minStock = hasExplicitMinStock ? Number(p.minStock) : 10;
+          if (!Number.isFinite(minStock) || minStock < 0 || !Number.isInteger(minStock)) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_MIN_STOCK',
+              message: 'حد التنبيه الأدنى غير صالح',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const wTier = resolveOptionalTierPrice(p.wholesalePrice, shouldRoundTo5);
+          const swTier = resolveOptionalTierPrice(p.semiWholesalePrice, shouldRoundTo5);
+          const cTier = resolveOptionalTierPrice(p.creditPrice, shouldRoundTo5);
+          if (!wTier.valid || !swTier.valid || !cTier.valid) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'INVALID_PRICE',
+              message: 'أحد أسعار الجملة أو الآجل غير صالح',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const priceCheck = validatePricing(buyPrice, {
+            sellPrice,
+            ...(wTier.provided && wTier.cents > 0 ? { wholesalePrice: wTier.value } : {}),
+            ...(swTier.provided && swTier.cents > 0 ? { semiWholesalePrice: swTier.value } : {}),
+            ...(cTier.provided && cTier.cents > 0 ? { creditPrice: cTier.value } : {}),
+          });
+          if (!priceCheck.valid) {
+            skipped++;
+            pushImportError(errors, errorDetails, {
+              row: rowNum,
+              code: 'PRICE_BELOW_COST',
+              message: 'سعر البيع أقل من سعر التكلفة',
+              name: cleanName,
+              barcode,
+            });
+            continue;
+          }
+
+          const buyPriceCents = toCents(buyPrice);
+          const sellPriceCents = toCents(sellPrice);
+          const totalQty = shopStock + warehouseStock;
+          const initialStatus = totalQty <= 0 ? 'out' : totalQty <= minStock ? 'low' : 'good';
+          const productMetadataJson = JSON.stringify(
+            additionalBarcodes.length > 0 ? { additionalBarcodes } : {}
+          );
+
+          const insertParams = [
+            barcode,
+            cleanName,
+            category,
+            buyPrice,
+            sellPrice,
+            buyPriceCents,
+            sellPriceCents,
+            shopStock,
+            warehouseStock,
+            minStock,
+            initialStatus,
+            crypto.randomUUID(),
+            ...(hasProductUnitTypeCol ? [resolvedUnitType] : []),
+            ...(hasProductBatchCol ? [batchId] : []),
+            ...(hasProductMetadataCol ? [productMetadataJson] : []),
+            ...(hasWholesaleCol
+              ? [wTier.provided ? wTier.value : 0, wTier.provided ? wTier.cents : 0]
+              : []),
+            ...(hasSemiWholesaleCol
+              ? [swTier.provided ? swTier.value : 0, swTier.provided ? swTier.cents : 0]
+              : []),
+            ...(hasCreditCol
+              ? [cTier.provided ? cTier.value : 0, cTier.provided ? cTier.cents : 0]
+              : []),
+          ];
+
+          const info = insertStmt.run(...insertParams);
+          const newId = info.lastInsertRowid;
+          for (const code of allRowBarcodes) {
+            seenNewBarcodes.add(code);
+          }
+
+          if (shopStock > 0) {
+            recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'shop',
+              qtyChange: shopStock,
+              valuationRateCents: buyPriceCents,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: actor || 'system',
+            });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, shopStock)
+            );
+          }
+          if (warehouseStock > 0) {
+            recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'warehouse',
+              qtyChange: warehouseStock,
+              valuationRateCents: buyPriceCents,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: actor || 'system',
+            });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, warehouseStock)
+            );
+          }
+          if ((shopStock > 0 || warehouseStock > 0) && buyPriceCents <= 0) {
+            zeroCostCount++;
+          }
+
+          createdProducts.push({
+            id: newId,
+            name: cleanName,
+            barcode,
+            ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+          });
+          created++;
+        } catch (err) {
+          if (isStockLedgerError(err)) throw err;
+          skipped++;
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'ROW_IMPORT_ERROR',
+            message: err.message,
+            name: cleanName,
+            barcode,
+          });
+        }
+      }
+
+      if (created > 0 && totalImportValueCents > 0) {
+        const docRes = recordInventoryVarianceDocAndLedger(db, {
+          rawValueCents: totalImportValueCents,
+          docPrefix: 'DOC-INV-CSV',
+          voucherType: 'CSV Import',
+          reference: 'CSV_IMPORT',
+          description: 'استيراد أرصدة افتتاحية للمنتجات الجديدة (تحديث أسعار)',
+          metadata: {
+            importedCount: created,
+            zeroCostCount,
+            voucherRef: 'CSV_IMPORT',
+            importBatchId: batchId,
+          },
+          actorId: verifiedActorId,
+        });
+        adjustmentDocId = docRes?.docId || null;
+      }
+
+      const auditDetails = {
+        mode,
+        updateBuyPrice: shouldUpdateBuyPrice,
+        updated,
+        created,
+        unchanged,
+        notFound,
+        skipped,
+        zeroCostCount,
+        importBatchId: batchId,
+        ...(adjustmentDocId ? { adjustmentDocId } : {}),
+        ...(sampleChanges.length > 0 ? { sampleChanges } : {}),
+        ...buildAuditMetaFields(sanitizedMeta),
+      };
+
+      logAudit(actor, 'BULK_UPDATE_PRODUCT_PRICES', 'products', null, auditDetails, ip);
+
+      appendFromActor(db, {
+        actor,
+        action: 'BULK_UPDATE_PRODUCT_PRICES',
+        entityType: 'import_batch',
+        entityId: batchId,
+        ip,
+        details: auditDetails,
+      });
+
+      const responseBody = {
+        success: true,
+        importBatchId: batchId,
+        mode,
+        updated,
+        created,
+        imported: updated + created,
+        unchanged,
+        notFound,
+        skipped,
+        zeroCostCount,
+        errors,
+        errorDetails,
+        updatedProductIds,
+        createdProducts,
+        adjustmentDocId,
+      };
+
+      if (hasImportBatches) {
+        saveImportBatchRecord(db, {
+          entityType: 'products',
+          batchId,
+          idempotencyKey: persistKey,
+          importedCount: updated + created,
+          skippedCount: skipped + unchanged,
+          zeroCostCount,
+          adjustmentDocId,
+          responseBody,
+          actorId: verifiedActorId,
+        });
+      }
+
+      return {
+        replay: false,
+        body: responseBody,
+        updatedProductIds,
+        createdProducts,
+        adjustmentDocId,
+      };
+    })(products);
+
+    return { status: 200, ...outcome };
+  } catch (err) {
+    if (lookupKey && hasImportBatches && String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const concurrent = findExistingImportBatch(db, lookupKey);
+      if (concurrent) {
+        return {
+          status: 200,
+          replay: true,
+          body: buildDuplicateReplayPayload(concurrent.response_snapshot, batchId),
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+function emitProductsPriceUpdateRealtime(io, db, outcome) {
+  if (!io || outcome.replay || !outcome.body) return;
+  const updatedIds = Array.isArray(outcome.body.updatedProductIds)
+    ? outcome.body.updatedProductIds
+    : [];
+  const createdIds = Array.isArray(outcome.body.createdProducts)
+    ? outcome.body.createdProducts.map(p => p.id)
+    : [];
+  const changedIds = Array.from(new Set([...updatedIds, ...createdIds].filter(Boolean)));
+
+  if (changedIds.length > 0) {
+    if (changedIds.length <= DELTA_EMIT_LIMIT) {
+      const placeholders = changedIds.map(() => '?').join(', ');
+      const rows = db
+        .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+        .all(...changedIds);
+      if (rows.length > 0) {
+        io.emit('products_delta', rows);
+      } else {
+        io.emit('products_updated', { refresh: true });
+      }
+    } else {
+      io.emit('products_updated', { refresh: true });
+    }
+  }
+  if ((outcome.body.created || 0) > 0) {
+    io.emit('stock_ledger_updated', true);
+  }
+  if (outcome.body.adjustmentDocId) {
+    emitDocumentsDelta(io, db, [outcome.body.adjustmentDocId]);
+    emitLedgerDelta(io, db, outcome.body.adjustmentDocId);
+  }
+}
+
 module.exports = {
   MAX_IMPORT_ROWS_PER_REQUEST,
   executeProductsImport,
   emitProductsImportRealtime,
+  executeProductsPriceUpdate,
+  emitProductsPriceUpdateRealtime,
   executeCustomersImport,
   emitCustomersImportRealtime,
   executeSuppliersImport,

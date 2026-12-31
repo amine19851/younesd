@@ -6,10 +6,12 @@ import {
   type ImportColumnMapping,
   type ImportDetectedHeader,
   type ImportEntityType,
+  type ProductImportMode,
 } from '../utils/importEvaluator';
 
 export interface ImportColumnMapperProps {
   activeTab: ImportEntityType;
+  productImportMode?: ProductImportMode;
   detectedHeaders: ImportDetectedHeader[];
   columnMapping: ImportColumnMapping;
   autoColumnMapping: ImportColumnMapping;
@@ -22,6 +24,7 @@ export interface ImportColumnMapperProps {
 
 export default function ImportColumnMapper({
   activeTab,
+  productImportMode = 'insert_only',
   detectedHeaders,
   columnMapping,
   autoColumnMapping,
@@ -31,7 +34,10 @@ export default function ImportColumnMapper({
   onMappingChange,
   onResetMapping,
 }: ImportColumnMapperProps) {
-  const descriptors = useMemo(() => getImportFieldDescriptors(activeTab), [activeTab]);
+  const descriptors = useMemo(
+    () => getImportFieldDescriptors(activeTab, productImportMode),
+    [activeTab, productImportMode]
+  );
   const hasInitialMissingRequired = useMemo(
     () =>
       descriptors.some(descriptor => descriptor.required && !autoColumnMapping[descriptor.field]),
