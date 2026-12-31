@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-30T06:35:32.496Z",
+  "updatedAt": "2026-12-31T19:50:00Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,34 +21,118 @@
     "repoPrivate": false,
     "repoOwnerType": "User",
     "defaultBranch": "main",
-    "mainSha": "996d3e65e61147d640665e032e64badefa2854d6",
-    "mainShaMeasuredAt": "2026-12-28T13:50:00Z",
+    "mainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
+    "mainShaMeasuredAt": "2026-12-31T19:50:00Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "currentLocalMainSha": "996d3e65e61147d640665e032e64badefa2854d6",
-    "localMainMeasuredAt": "2026-12-28T13:50:00Z",
-    "mainSyncNote": "Synced on home machine after PR #480 (CLN-W2, 996d3e6) following Wave 5 (#478) and Dead-Code Cleanup Waves CLN-W1 (#479) and CLN-W2 (#480) with public GitHub Actions CI active and green across all 4 workflows (4/4).",
+    "currentLocalMainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
+    "localMainMeasuredAt": "2026-12-31T19:50:00Z",
+    "mainSyncNote": "Synced on home machine after PR #496 (AUD-360-1, db12f72) following Go-Live Fixes (#494), Price Bulk Import (#495), AGENTS v2 (#492), and 360° Inventory (#486-#491) & POS (#482-#485) waves with public GitHub Actions CI active and green across all 4 workflows (4/4).",
     "mainProtected": false,
-    "mainProtectedMeasuredAt": "2026-12-28T13:50:00Z",
+    "mainProtectedMeasuredAt": "2026-12-31T19:50:00Z",
     "mainProtectedNote": "Repository is public with unlimited GitHub Actions CI (4/4 workflows green); guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-28T13:50:00Z",
+    "openPullRequestsMeasuredAt": "2026-12-31T19:50:00Z",
     "remoteBranchCount": 2,
-    "branchListMeasuredAt": "2026-12-28T13:50:00Z",
+    "branchListMeasuredAt": "2026-12-31T19:50:00Z",
     "lastMerge": {
-      "pr": 480,
-      "mergeCommit": "996d3e65e61147d640665e032e64badefa2854d6",
-      "base": "b03fe18",
-      "head": "996d3e6",
-      "mergedAt": "2026-12-28T13:44:32Z",
+      "pr": 496,
+      "mergeCommit": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
+      "base": "ab90362",
+      "head": "db12f72",
+      "mergedAt": "2026-12-31T18:41:47Z",
       "mergedBy": "amine19851",
-      "title": "chore(cleanup): موجة التنظيف 2 — تنظيف الحزم الزائدة والتصديرات المزدوجة وإدراج الهاتف في حارس Knip (CLN-W2)",
+      "title": "feat(audio,mobile): المحرك الصوتي الهجين للحاسوب (WebAudio+PCM WAV) والهاتف (AudioTrack 44.1kHz + 20ms Pre-Roll) Zebra 2400Hz (AUD-360-1)",
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-28T13:44:00Z",
+      "checksCompletedAt": "2026-12-31T18:41:00Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 495,
+        "mergeCommit": "ab903621965d84b8b5db7d771e4d9fe60c044631",
+        "mergedAt": "2026-12-31T09:59:35Z",
+        "title": "feat(import): إضافة التحديث الجماعي لأسعار المنتجات من ملف Excel/CSV مع معاينة الفروق وحماية المخزون (IMP-PRICE-1)"
+      },
+      {
+        "pr": 494,
+        "mergeCommit": "caa357e61da8d1fbe48859769db795c78c7e2b41",
+        "mergedAt": "2026-12-31T09:27:32Z",
+        "title": "fix(golive-reset,blackbox): إصلاح أعطال التصفير للانطلاق وتوحيد الصندوق الأسود وفك القفل المؤقت 15 دقيقة (GL-FIX-1)"
+      },
+      {
+        "pr": 492,
+        "mergeCommit": "1ee764e13f00c1188dc3a74e845c7f2912747830",
+        "mergedAt": "2026-12-30T06:41:23Z",
+        "title": "chore(gov): تحديث دستور AGENTS.md (الإصدار الثاني) والتنظيف التلقائي لمجلدات superpos-test-*"
+      },
+      {
+        "pr": 491,
+        "mergeCommit": "bb99a731618a73fd4e61e8d37c37df8c80da8eda",
+        "mergedAt": "2026-12-30T06:27:25Z",
+        "title": "test(inventory,gov): الموجة INV-360-W5 — مصفوفة عقود المخزون 360° وتوثيق ADR ومزامنة STATE.json"
+      },
+      {
+        "pr": 490,
+        "mergeCommit": "bf6c0e6b535bb4c711684661f86bcb42e22583de",
+        "mergedAt": "2026-12-29T21:50:36Z",
+        "title": "fix(inventory): الموجة INV-360-W4 — حماية الدمج والهاتف، جرد الفارق، استلامات الموردين، وشطب التالف v1.4.2"
+      },
+      {
+        "pr": 489,
+        "mergeCommit": "677f74f60c07332a2cae1b6bf6ba10331be3a171",
+        "mergedAt": "2026-12-29T17:29:05Z",
+        "title": "fix(inventory): الموجة INV-360-W3 — إصلاح جلسات الجرد والعمليات والتقييم ودفتر المخزن"
+      },
+      {
+        "pr": 488,
+        "mergeCommit": "126dfc22bf87e4228bfa221b67cc05edb54f50c5",
+        "mergedAt": "2026-12-29T17:09:54Z",
+        "title": "fix(inventory): الموجة INV-360-W2 — حماية النماذج وOutbox والملصقات وعتبة النقص"
+      },
+      {
+        "pr": 486,
+        "mergeCommit": "007943da0cabcbe97fe40a699603237eae9a42c9",
+        "mergedAt": "2026-12-29T16:10:42Z",
+        "title": "fix(inventory): الموجة 1 (INV-360-W1) — تحصين خادم المخزون والتكلفة WAC والدفعات وتفرد الباركود والأستاذ العام"
+      },
+      {
+        "pr": 485,
+        "mergeCommit": "ae76f420a5fa8ffbc168cbabe866bd500046f762",
+        "mergedAt": "2026-12-28T17:24:29Z",
+        "title": "test(pos): Wave POS-360-W4 — مصفوفة عقود 360° للخادم والواجهة وتحديث حوكمة المشروع"
+      },
+      {
+        "pr": 484,
+        "mergeCommit": "e3f1cc17c52dcb1d0b783b4cfb8777d5fe1405e0",
+        "mergedAt": "2026-12-28T17:00:09Z",
+        "title": "fix(pos): Wave POS-360-W3 — عزل دفعات قارئ الباركود ودعم Tab ومضاعف الكمية وتحديث السلات المعلّقة لحظياً"
+      },
+      {
+        "pr": 483,
+        "mergeCommit": "d7df3d40d2cf8967bb4603325307783914b48cea",
+        "mergedAt": "2026-12-28T16:29:54Z",
+        "title": "fix(pos): Wave POS-360-W2 — التأكيد المباشر بالخادم، إصلاح نافذة الدفع والـ PIN، وضبط الوصل الحراري"
+      },
+      {
+        "pr": 482,
+        "mergeCommit": "7937d44c6104386d0cd4e20d964f2b12334a11d5",
+        "mergedAt": "2026-12-28T15:45:14Z",
+        "title": "fix(pos): Wave POS-360-W1 backend guards, 403 PIN, 999999999, wholesale exchange & drawer float"
+      },
+      {
+        "pr": 481,
+        "mergeCommit": "18aa11a564dd8a37ccdea093deed002c27a071a7",
+        "mergedAt": "2026-12-28T14:31:25Z",
+        "title": "refactor(architecture,gov): موجة التنظيف 3 — تفكيك الملفات العملاقة وتحديث الحوكمة (CLN-W3)"
+      },
+      {
+        "pr": 480,
+        "mergeCommit": "996d3e65e61147d640665e032e64badefa2854d6",
+        "mergedAt": "2026-12-28T13:44:32Z",
+        "title": "chore(cleanup): موجة التنظيف 2 — تنظيف الحزم الزائدة والتصديرات المزدوجة وإدراج الهاتف في حارس Knip (CLN-W2)"
+      },
       {
         "pr": 479,
         "mergeCommit": "b03fe181de36648cef188cae1766d4a6211639ff",

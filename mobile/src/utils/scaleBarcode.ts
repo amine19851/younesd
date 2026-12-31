@@ -28,6 +28,7 @@ export interface MobileCatalogProductLike {
   warehouseStock?: number;
   expirySummary?: MobileExpirySummary;
   category?: string;
+  imageUrl?: string | null;
   updated_at?: string;
 }
 

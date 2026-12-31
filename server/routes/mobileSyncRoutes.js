@@ -990,13 +990,25 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       (req.query.include_lookup_stock === '1' || req.query.include_lookup_stock === 'true');
     const exposeStockInPull = includeExpectedStock || includeLookupStock;
 
+    const hasImageUrlCol = (() => {
+      try {
+        return db
+          .prepare('PRAGMA table_info(products)')
+          .all()
+          .some(c => c.name === 'imageUrl');
+      } catch {
+        return false;
+      }
+    })();
+    const pullSelectCols = `id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, ${hasImageUrlCol ? 'imageUrl, ' : ''}COALESCE(updated_at, '') AS updated_at`;
+
     let fetchedRows;
     if (hasSinceParam) {
       fetchedRows =
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT ${pullSelectCols}
                  FROM products
                  WHERE ${activeProdFilter}
                    AND (COALESCE(updated_at, ''), id) > (?, ?)
@@ -1006,7 +1018,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
               .all(since, lastId, fetchLimit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT ${pullSelectCols}
                  FROM products
                  WHERE ${activeProdFilter}
                    AND COALESCE(updated_at, '') > ?
@@ -1019,7 +1031,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT ${pullSelectCols}
                  FROM products
                  WHERE ${activeProdFilter}
                    AND (COALESCE(updated_at, ''), id) > ('', ?)
@@ -1029,7 +1041,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
               .all(lastId, fetchLimit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, minStock, COALESCE(unitType, 'piece') AS unitType, shopStock, warehouseStock, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT ${pullSelectCols}
                  FROM products
                  WHERE ${activeProdFilter}
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
@@ -1179,7 +1191,14 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
       } catch {
         /* ignore malformed metadata */
       }
-      const { metadata: _ignoredMeta, shopStock, warehouseStock, ...rest } = p;
+      const { metadata: _ignoredMeta, shopStock, warehouseStock, imageUrl: rawImg, ...rest } = p;
+      const safeImageUrl =
+        typeof rawImg === 'string' &&
+        rawImg.trim().length > 0 &&
+        rawImg.trim().length <= 512 &&
+        !rawImg.trim().toLowerCase().startsWith('data:')
+          ? rawImg.trim()
+          : null;
       const safeBarcode = stripControlChars(p.barcode);
       const safeWholesaleBarcode = stripControlChars(p.wholesaleBarcode);
       const safeSellPriceCents = Number.isSafeInteger(Number(p.sellPriceCents))
@@ -1202,6 +1221,7 @@ router.get('/pull', mobileDeviceAuthLimiter, (req, res) => {
         wholesalePriceCents: safeWholesalePriceCents,
         minStock: p.minStock ?? 5,
         unitType: p.unitType || 'piece',
+        ...(safeImageUrl ? { imageUrl: safeImageUrl } : {}),
         expirySummary: expirySummaryByProductId.get(p.id) || {
           nearestExpiry: null,
           activeBatchCount: 0,

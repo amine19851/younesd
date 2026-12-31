@@ -182,4 +182,59 @@ describe('Wave UI-1 Design System, Offline Fonts, Theme & Outbox Badge Isolation
     useOutboxUiStore.getState().dismissToast(id);
     expect(useOutboxUiStore.getState().toast).toBeNull();
   });
+
+  it('implements Wave UI-PRO-1 Obsidian Emerald Pro theme, Floating Scanner FAB, compact HUD with thumbnail & +12 carton, and offline desktop fonts', () => {
+    const obsidian = getMobilePalette('dark', 'obsidian-emerald');
+    expect(obsidian.bg).toBe('#090D16');
+    expect(obsidian.surface).toBe('#111827');
+    expect(obsidian.primary).toBe('#10B981');
+
+    const nordic = getMobilePalette('light', 'nordic-daylight');
+    const indigo = getMobilePalette('dark', 'royal-indigo');
+    const tactile = getMobilePalette('dark', 'tactile-gloves');
+    expect(nordic.bg).toBe('#F1F5F9');
+    expect(indigo.primary).toBe('#6366F1');
+    expect(tactile.bg).toBe('#09090B');
+    expect(tactile.primary).toBe('#F59E0B');
+
+    useSettingsStore.getState().setThemePreset('royal-indigo');
+    expect(useSettingsStore.getState().themePreset).toBe('royal-indigo');
+    useSettingsStore.getState().clearSettings();
+    expect(useSettingsStore.getState().themePreset).toBe('royal-indigo');
+
+    const mobileRoot = path.resolve(__dirname, '../..');
+    const repoRoot = path.resolve(mobileRoot, '..');
+
+    const tabsSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/app-tabs.tsx'), 'utf8');
+    expect(tabsSrc).toContain('FloatingScannerFab');
+    expect(tabsSrc).toContain('initialRouteName="index"');
+
+    const headerSrc = fs.readFileSync(
+      path.join(mobileRoot, 'src/components/scanner/ScannerTopHeader.tsx'),
+      'utf8'
+    );
+    expect(headerSrc).toContain('toolsExpanded');
+
+    const hudSrc = fs.readFileSync(
+      path.join(mobileRoot, 'src/components/scanner/ScannerHudCard.tsx'),
+      'utf8'
+    );
+    expect(hudSrc).toContain('imageUrl');
+    expect(hudSrc).toContain('[-1, 1, 6, 12]');
+
+    for (const fontFile of [
+      'IBMPlexSansArabic-Regular.ttf',
+      'IBMPlexSansArabic-Medium.ttf',
+      'IBMPlexSansArabic-SemiBold.ttf',
+      'IBMPlexSansArabic-Bold.ttf',
+    ]) {
+      const desktopFont = path.join(repoRoot, 'public/fonts', fontFile);
+      expect(fs.existsSync(desktopFont), `missing desktop offline font ${fontFile}`).toBe(true);
+      expect(fs.statSync(desktopFont).size).toBeGreaterThan(100_000);
+    }
+
+    const desktopCss = fs.readFileSync(path.join(repoRoot, 'src/index.css'), 'utf8');
+    expect(desktopCss).toContain("font-family: 'IBMPlexSansArabic'");
+    expect(desktopCss).toContain('/fonts/IBMPlexSansArabic-Regular.ttf');
+  });
 });

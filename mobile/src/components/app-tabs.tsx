@@ -40,6 +40,40 @@ function M3TabIcon({ name, focused, color, pillBg, badgeCount = 0, badgeBg }: Ta
   );
 }
 
+/**
+ * Elevated Center Floating Scanner FAB (Owner-approved Studio Design — UI-PRO-1):
+ * Anchored locally inside the center Scanner tab so it stays centered in both RTL and LTR.
+ */
+function FloatingScannerFab({
+  focused,
+  primaryColor,
+  ringColor,
+  inactiveBg,
+  inactiveColor,
+}: {
+  focused: boolean;
+  primaryColor: string;
+  ringColor: string;
+  inactiveBg: string;
+  inactiveColor: string;
+}) {
+  return (
+    <View
+      style={[
+        styles.scannerFab,
+        {
+          backgroundColor: focused ? primaryColor : inactiveBg,
+          borderColor: ringColor,
+          shadowColor: primaryColor,
+          shadowOpacity: focused ? 0.45 : 0.18,
+        },
+      ]}
+    >
+      <AppIcon name="scanner" size={24} color={focused ? '#ffffff' : inactiveColor} />
+    </View>
+  );
+}
+
 export default function AppTabs() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
@@ -73,6 +107,7 @@ export default function AppTabs() {
 
   return (
     <Tabs
+      initialRouteName="index"
       screenListeners={{
         tabPress: () => {
           triggerHaptic('selection');
@@ -87,14 +122,14 @@ export default function AppTabs() {
           backgroundColor: palette.tabBarBg,
           borderTopColor: palette.border,
           borderTopWidth: 1,
-          height: 60 + bottomPad,
+          height: 64 + bottomPad,
           paddingBottom: bottomPad,
           paddingTop: 6,
-          elevation: 8,
+          elevation: 10,
           shadowColor: palette.shadowColor,
-          shadowOpacity: palette.isDark ? 0.35 : 0.06,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: -2 },
+          shadowOpacity: palette.isDark ? 0.42 : 0.08,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: -3 },
         },
         tabBarItemStyle: {
           paddingHorizontal: 2,
@@ -107,20 +142,6 @@ export default function AppTabs() {
         },
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'الماسح',
-          tabBarIcon: ({ focused }) => (
-            <M3TabIcon
-              name="scanner"
-              focused={focused}
-              color={focused ? palette.primary : palette.textMuted}
-              pillBg={palette.tabPillBg}
-            />
-          ),
-        }}
-      />
       <Tabs.Screen
         name="warehouse"
         options={{
@@ -149,6 +170,21 @@ export default function AppTabs() {
               pillBg={palette.tabPillBg}
               badgeCount={reviewPendingCount}
               badgeBg={palette.primary}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'الماسح',
+          tabBarIcon: ({ focused }) => (
+            <FloatingScannerFab
+              focused={focused}
+              primaryColor={palette.primary}
+              ringColor={palette.bg}
+              inactiveBg={palette.surfaceElevated}
+              inactiveColor={palette.primary}
             />
           ),
         }}
@@ -189,12 +225,24 @@ export default function AppTabs() {
 
 const styles = StyleSheet.create({
   pill: {
-    width: 52,
+    width: 50,
     height: 30,
     borderRadius: Radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  scannerFab: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    marginTop: -18,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
   },
   badge: {
     position: 'absolute',

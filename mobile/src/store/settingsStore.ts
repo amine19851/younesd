@@ -32,6 +32,8 @@ export interface MobileEpochMismatchState {
   detectedAt: number;
 }
 
+import type { MobileThemePreset } from '../constants/palette';
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type MobileSoundProfile = 'zebra-laser' | 'crystal-pos' | 'industrial-warehouse';
 
@@ -44,6 +46,7 @@ interface SettingsState {
   epochMismatch: MobileEpochMismatchState | null;
   scaleConfig: MobileScaleConfig | null;
   themePreference: ThemePreference;
+  themePreset: MobileThemePreset;
   hapticsEnabled: boolean;
   scanSoundEnabled: boolean;
   soundProfile: MobileSoundProfile;
@@ -55,6 +58,7 @@ interface SettingsState {
   setSettings: (settings: Partial<SettingsState>) => void;
   setScaleConfig: (config: MobileScaleConfig | null) => void;
   setThemePreference: (pref: ThemePreference) => void;
+  setThemePreset: (preset: MobileThemePreset) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setScanSoundEnabled: (enabled: boolean) => void;
   setSoundProfile: (profile: MobileSoundProfile) => void;
@@ -125,7 +129,8 @@ export const useSettingsStore = create<SettingsState>()(
       dbEpoch: null,
       epochMismatch: null,
       scaleConfig: null,
-      themePreference: 'system',
+      themePreference: 'dark',
+      themePreset: 'obsidian-emerald',
       hapticsEnabled: true,
       scanSoundEnabled: true,
       soundProfile: 'zebra-laser',
@@ -161,6 +166,10 @@ export const useSettingsStore = create<SettingsState>()(
 
       setThemePreference: pref => {
         set({ themePreference: pref });
+      },
+
+      setThemePreset: preset => {
+        set({ themePreset: preset });
       },
 
       setHapticsEnabled: enabled => {
@@ -257,6 +266,7 @@ export const useSettingsStore = create<SettingsState>()(
         dbEpoch: state.dbEpoch,
         scaleConfig: state.scaleConfig,
         themePreference: state.themePreference,
+        themePreset: state.themePreset,
         hapticsEnabled: state.hapticsEnabled,
         scanSoundEnabled: state.scanSoundEnabled,
         soundProfile: state.soundProfile,

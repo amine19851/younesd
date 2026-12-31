@@ -491,6 +491,7 @@ export default function ScannerScreen() {
         price: priceText,
         itemId,
         expectedStock,
+        imageUrl: catalogProd?.imageUrl ?? null,
         isUnknown: !catalogProd,
       });
 
@@ -958,6 +959,7 @@ export default function ScannerScreen() {
             lastScanned={lastScanned}
             activeHudItem={activeHudItem}
             scanMode={scanMode}
+            serverUrl={serverUrl}
             hasUndo={Boolean(lastUndoSnapshot)}
             onAdjustDelta={handleHudDelta}
             onPressQuantity={handleOpenHudQtyEdit}

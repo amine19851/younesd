@@ -39,6 +39,7 @@ import { useCatalogStore } from '@/store/catalogStore';
 import { useInventoryStore } from '@/store/inventoryStore';
 import { useOcrQueueStore } from '@/store/ocrQueueStore';
 import { showMobileToast } from '@/store/outboxUiStore';
+import type { MobileThemePreset } from '@/constants/palette';
 import {
   useSettingsStore,
   type MobileSoundProfile,
@@ -74,6 +75,7 @@ export default function SettingsScreen() {
   const deviceId = useSettingsStore(s => s.deviceId);
   const serverFingerprint = useSettingsStore(s => s.serverFingerprint);
   const themePreference = useSettingsStore(s => s.themePreference);
+  const themePreset = useSettingsStore(s => s.themePreset);
   const hapticsEnabled = useSettingsStore(s => s.hapticsEnabled);
   const scanSoundEnabled = useSettingsStore(s => s.scanSoundEnabled);
   const soundProfile = useSettingsStore(s => s.soundProfile);
@@ -83,6 +85,7 @@ export default function SettingsScreen() {
   const ensureUniqueDeviceId = useSettingsStore(s => s.ensureUniqueDeviceId);
   const setSettings = useSettingsStore(s => s.setSettings);
   const setThemePreference = useSettingsStore(s => s.setThemePreference);
+  const setThemePreset = useSettingsStore(s => s.setThemePreset);
   const setHapticsEnabled = useSettingsStore(s => s.setHapticsEnabled);
   const setScanSoundEnabled = useSettingsStore(s => s.setScanSoundEnabled);
   const setSoundProfile = useSettingsStore(s => s.setSoundProfile);
@@ -94,8 +97,8 @@ export default function SettingsScreen() {
     s => s.scannedItems.filter(i => !i.isSynced && !i.deadLetterReason).length
   );
   const pendingOcrTotal = useOcrQueueStore(s => s.pendingDrafts.length);
-  const appVersion = Constants.expoConfig?.version ?? '1.3.3';
-  const appBuildCode = Constants.expoConfig?.android?.versionCode ?? 8;
+  const appVersion = Constants.expoConfig?.version ?? '1.5.0';
+  const appBuildCode = Constants.expoConfig?.android?.versionCode ?? 12;
   const [diagEntries, setDiagEntries] = useState<DiagnosticLogEntry[]>([]);
   const [showDiagLogs, setShowDiagLogs] = useState(false);
 
@@ -564,8 +567,12 @@ export default function SettingsScreen() {
         >
           <AppText variant="title">الإعدادات والربط</AppText>
 
-          {/* Connection Health Summary Card */}
-          <AppCard variant="elevated" style={styles.sectionCard}>
+          {/* Connection Radar Summary Card (UI-PRO-1) */}
+          <AppCard
+            variant="elevated"
+            accentColor={isPaired ? palette.emerald : palette.amber}
+            style={styles.sectionCard}
+          >
             <View style={[styles.healthHeader, { flexDirection: RTL_ROW }]}>
               <View
                 style={[
@@ -634,16 +641,33 @@ export default function SettingsScreen() {
             </AppCard>
           ) : null}
 
-          {/* Appearance & Ergonomics Card */}
-          <AppCard style={styles.sectionCard}>
-            <AppText variant="section">المظهر والراحة البصرية</AppText>
+          {/* Appearance & Ergonomics Card (UI-PRO-1 Studio Theme Presets) */}
+          <AppCard accentColor={palette.primary} style={styles.sectionCard}>
+            <AppText variant="section">المظهر والهوية البصرية (Obsidian Emerald Pro)</AppText>
             <SegmentedControl<ThemePreference>
               value={themePreference}
               onChange={setThemePreference}
               options={[
-                { value: 'system', label: 'تلقائي', icon: 'phone' },
-                { value: 'light', label: 'فاتح', icon: 'light' },
                 { value: 'dark', label: 'داكن OLED', icon: 'dark' },
+                { value: 'light', label: 'نهاري', icon: 'light' },
+                { value: 'system', label: 'تلقائي', icon: 'phone' },
+              ]}
+            />
+            <SegmentedControl<MobileThemePreset>
+              value={themePreset}
+              onChange={nextPreset => {
+                setThemePreset(nextPreset);
+                if (nextPreset === 'nordic-daylight') {
+                  setThemePreference('light');
+                } else {
+                  setThemePreference('dark');
+                }
+              }}
+              options={[
+                { value: 'obsidian-emerald', label: 'زمردي Pro' },
+                { value: 'nordic-daylight', label: 'نهاري' },
+                { value: 'royal-indigo', label: 'نيلي ملكي' },
+                { value: 'tactile-gloves', label: 'ميداني' },
               ]}
             />
             <View style={[styles.switchRow, { flexDirection: RTL_ROW }]}>
@@ -663,7 +687,7 @@ export default function SettingsScreen() {
           </AppCard>
 
           {/* Audio & Supermarket Chime Control Card (AUD-360-1) */}
-          <AppCard style={styles.sectionCard}>
+          <AppCard accentColor={palette.primary} style={styles.sectionCard}>
             <View style={[styles.switchRow, { flexDirection: RTL_ROW }]}>
               <View style={styles.flexOne}>
                 <AppText variant="section">الصوتيات ونغمة الماسح (PCM 44.1kHz)</AppText>
