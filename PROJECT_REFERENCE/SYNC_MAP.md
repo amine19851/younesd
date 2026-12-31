@@ -42,6 +42,7 @@
   - `GET /api/sync/purchase-orders`: طلبات الشراء (`admin, manager`).
   - `GET /api/sync/supplier-invoices`: فواتير الموردين (`admin, manager`).
   - `POST /api/import/suppliers`: الاستيراد الجماعي للموردين وأرصدتهم الافتتاحية (`admin, manager`, `lockDateGuard`, `Idempotency-Key`)؛ يكتب `suppliers` + `documents` (`opening_balance`) + قيود `ledger` متوازنة (`OpeningBalanceEquity` / `AccountsPayable`) ويبث لحظياً `suppliers_delta` / `suppliers_updated` و`documents_delta` / `ledger_delta`.
+  - `POST /api/import/products/update-prices`: التحديث الجماعي لأسعار المنتجات الموجودة (`update_prices_only`) أو التحديث مع إضافة الأصناف الجديدة (`upsert_prices_and_new`) (`admin` فقط، `lockDateGuard`، `Idempotency-Key`)؛ لا يمس كميات المخزون أو الدفعات للمنتجات الموجودة، يحدّث `updated_at` لضمان التقاط السعر الجديد عبر `GET /api/sync/products` و`GET /api/mobile/pull`، يختم `BULK_UPDATE_PRODUCT_PRICES` في `audit_log`، ويبث لحظياً `products_delta` / `products_updated` (ويبث `stock_ledger_updated` / `documents_delta` فقط عند إضافة منتجات جديدة برصيد افتتاحي).
 
 ---
 

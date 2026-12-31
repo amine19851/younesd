@@ -29,9 +29,10 @@ import type {
   EvaluatedPreviewRow,
   ImportEntityType,
   PreviewDatasetStats,
+  ProductImportMode,
 } from '../utils/importEvaluator';
 
-export type PreviewStatusFilter = 'all' | 'errors' | 'valid';
+export type PreviewStatusFilter = 'all' | 'errors' | 'valid' | 'unchanged' | 'jumps';
 
 export const PREVIEW_PAGE_SIZE_OPTIONS = [50, 100, 200] as const;
 
@@ -81,6 +82,9 @@ const INLINE_UNIT_OPTIONS: readonly { value: string; label: string }[] = [
 
 export interface ImportPreviewSectionProps {
   activeTab: ImportEntityType;
+  productImportMode?: ProductImportMode;
+  updateBuyPrice?: boolean;
+  onUpdateBuyPriceChange?: (nextVal: boolean) => void;
   evaluatedPreviewData: EvaluatedPreviewRow[];
   validEvaluatedRows: EvaluatedPreviewRow[];
   invalidEvaluatedRows: EvaluatedPreviewRow[];
@@ -120,6 +124,9 @@ export interface ImportPreviewSectionProps {
 
 export default function ImportPreviewSection({
   activeTab,
+  productImportMode = 'insert_only',
+  updateBuyPrice = false,
+  onUpdateBuyPriceChange,
   evaluatedPreviewData,
   validEvaluatedRows,
   invalidEvaluatedRows,
@@ -155,9 +162,17 @@ export default function ImportPreviewSection({
   const [editDraft, setEditDraft] = useState<InlineEditDraftState | null>(null);
   const [previewSearch, setPreviewSearch] = useState<string>('');
 
+  const isPriceUpdateMode = activeTab === 'products' && productImportMode !== 'insert_only';
+
   const statusFilteredRows = useMemo(() => {
     if (statusFilter === 'errors') return invalidEvaluatedRows;
     if (statusFilter === 'valid') return validEvaluatedRows;
+    if (statusFilter === 'unchanged') {
+      return evaluatedPreviewData.filter(row => row.status === 'unchanged');
+    }
+    if (statusFilter === 'jumps') {
+      return evaluatedPreviewData.filter(row => Boolean(row.isExtremePriceJump));
+    }
     return evaluatedPreviewData;
   }, [evaluatedPreviewData, invalidEvaluatedRows, statusFilter, validEvaluatedRows]);
 
@@ -291,6 +306,71 @@ export default function ImportPreviewSection({
 
   return (
     <div className="space-y-4">
+      {activeTab === 'products' && isPriceUpdateMode && (
+        <div
+          data-testid="price-update-summary-cards"
+          className="space-y-2.5 p-3.5 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl"
+        >
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input
+                id="updateBuyPriceCheckbox"
+                data-testid="update-buy-price-checkbox"
+                type="checkbox"
+                checked={updateBuyPrice}
+                onChange={e => onUpdateBuyPriceChange?.(e.target.checked)}
+                className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 dark:border-slate-600"
+              />
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                تحديث سعر الشراء / التكلفة أيضاً (متقدم — معطّل افتراضياً لحماية WAC)
+              </span>
+            </label>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              كميات المخزون والدفعات محمية ولن تُمس للمنتجات الموجودة
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-3 py-2">
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                ستُحدَّث أسعارها
+              </span>
+              <span className="font-black text-emerald-700 dark:text-emerald-300 text-sm">
+                {datasetStats.willUpdatePriceCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-2">
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                بدون تغيير (تُتخطى)
+              </span>
+              <span className="font-black text-slate-700 dark:text-slate-200 text-sm">
+                {datasetStats.unchangedPriceCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 px-3 py-2">
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                {productImportMode === 'upsert_prices_and_new'
+                  ? 'أصناف جديدة ستُضاف'
+                  : 'باركود غير موجود'}
+              </span>
+              <span className="font-black text-sky-700 dark:text-sky-300 text-sm">
+                {productImportMode === 'upsert_prices_and_new'
+                  ? datasetStats.newUpsertProductCount
+                  : datasetStats.notFoundBarcodeCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 px-3 py-2">
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                قفزات سعرية (&gt; ±50%)
+              </span>
+              <span className="font-black text-amber-700 dark:text-amber-300 text-sm">
+                {datasetStats.extremePriceJumpCount}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'products' && (
         <div className="space-y-2.5">
           <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
@@ -602,6 +682,36 @@ export default function ImportPreviewSection({
               >
                 صالح فقط ({validEvaluatedRows.length})
               </button>
+              {isPriceUpdateMode && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="preview-filter-unchanged-btn"
+                    onClick={() => onStatusFilterChange('unchanged')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
+                      statusFilter === 'unchanged'
+                        ? 'bg-slate-700 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    مطابق ({datasetStats.unchangedPriceCount})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="preview-filter-jumps-btn"
+                    onClick={() => onStatusFilterChange('jumps')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
+                      statusFilter === 'jumps'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : datasetStats.extremePriceJumpCount > 0
+                          ? 'text-amber-700 dark:text-amber-300 hover:bg-amber-100/70'
+                          : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    قفزة &gt;50% ({datasetStats.extremePriceJumpCount})
+                  </button>
+                </>
+              )}
             </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -887,12 +997,46 @@ export default function ImportPreviewSection({
                                 className="w-20 px-2 py-1 text-xs font-mono rounded border border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                               />
                             ) : (
-                              <div className="flex flex-col">
-                                <span className="font-bold">
-                                  {row.effectivePrice > 0
-                                    ? `${row.effectivePrice} د.ج`
-                                    : `${row.price} د.ج`}
-                                </span>
+                              <div className="flex flex-col gap-0.5">
+                                {isPriceUpdateMode && row.previousPrice !== undefined ? (
+                                  <>
+                                    <span className="font-bold whitespace-nowrap" dir="ltr">
+                                      <span className="text-slate-500 dark:text-slate-400 font-normal">
+                                        {row.previousPrice}
+                                      </span>{' '}
+                                      →{' '}
+                                      <span className="text-indigo-700 dark:text-indigo-300">
+                                        {row.effectivePrice} د.ج
+                                      </span>
+                                    </span>
+                                    {row.priceDeltaDzd !== undefined && row.priceDeltaDzd !== 0 && (
+                                      <span
+                                        data-testid={`price-diff-badge-${row.row}`}
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded w-fit ${
+                                          row.isExtremePriceJump
+                                            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                            : row.priceDeltaDzd > 0
+                                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                              : 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                        }`}
+                                        dir="ltr"
+                                      >
+                                        {row.priceDeltaDzd > 0 ? '+' : ''}
+                                        {row.priceDeltaDzd} د.ج
+                                        {row.priceDeltaPercent !== undefined
+                                          ? ` (${row.priceDeltaPercent > 0 ? '+' : ''}${row.priceDeltaPercent}%)`
+                                          : ''}
+                                        {row.isExtremePriceJump ? ' ⚠' : ''}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="font-bold">
+                                    {row.effectivePrice > 0
+                                      ? `${row.effectivePrice} د.ج`
+                                      : `${row.price} د.ج`}
+                                  </span>
+                                )}
                                 {isRoundedUp && (
                                   <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
                                     خام: <span className="line-through">{row.price} د.ج</span>
@@ -1151,6 +1295,21 @@ export default function ImportPreviewSection({
                           <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 text-xs font-bold">
                             <AlertCircle className="w-4 h-4" />
                             {row.error}
+                          </div>
+                        ) : row.status === 'unchanged' ? (
+                          <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 text-xs font-bold">
+                            <Check className="w-4 h-4" />
+                            سعر مطابق (يُتخطى)
+                          </div>
+                        ) : row.priceUpdateAction === 'will_update' ? (
+                          <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                            <CheckCircle2 className="w-4 h-4" />
+                            سيتم التحديث
+                          </div>
+                        ) : row.priceUpdateAction === 'new_product' ? (
+                          <div className="flex items-center gap-1.5 text-sky-700 dark:text-sky-300 text-xs font-bold">
+                            <CheckCircle2 className="w-4 h-4" />
+                            جديد (سيُضاف)
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-bold">

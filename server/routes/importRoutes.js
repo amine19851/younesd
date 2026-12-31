@@ -9,6 +9,8 @@ const { sendInternalError } = require('../utils/sendInternalError');
 const {
   executeProductsImport,
   emitProductsImportRealtime,
+  executeProductsPriceUpdate,
+  emitProductsPriceUpdateRealtime,
   executeCustomersImport,
   emitCustomersImportRealtime,
   executeSuppliersImport,
@@ -57,6 +59,45 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
       });
     }
     sendInternalError(res, err, 'importRoutes');
+  }
+});
+
+/**
+ * Bulk update existing product prices (and optionally upsert new products)
+ */
+router.post('/products/update-prices', requireRole('admin'), lockDateGuard, (req, res) => {
+  const { products, mode, roundTo5, updateBuyPrice, importBatchId, importMeta } = req.body || {};
+  const idempotencyKey = extractIdempotencyKey(req);
+
+  try {
+    const outcome = executeProductsPriceUpdate(dbModule.db, {
+      products,
+      mode,
+      roundTo5,
+      updateBuyPrice,
+      importBatchId,
+      idempotencyKey,
+      importMeta,
+      actor: resolveActor(req),
+      actorId: req.user?.id ?? req.user?.uid ?? null,
+      ip: req.ip,
+      recordStockLedgerEntry: dbModule.recordStockLedgerEntry,
+    });
+
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json(outcome.body);
+    }
+
+    emitProductsPriceUpdateRealtime(io, dbModule.db, outcome);
+    res.json(outcome.body);
+  } catch (err) {
+    if (isStockLedgerError(err)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل الأرصدة الافتتاحية للمنتجات الجديدة في دفتر المخزون.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
+    sendInternalError(res, err, 'POST /import/products/update-prices');
   }
 });
 
