@@ -996,7 +996,12 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       `superpos-golive-staging-${Date.now()}-${process.pid}.sqlite`
     );
 
-    const helperEnv = { ...process.env };
+    const helperLogDir = path.join(app.getPath('userData'), 'logs');
+    const helperEnv = {
+      ...process.env,
+      DATABASE_DIR: dbDir,
+      LOGS_DIR: helperLogDir,
+    };
     if (app.isPackaged) {
       const secretOpts =
         safeStorage && typeof safeStorage.isEncryptionAvailable === 'function'
@@ -1006,6 +1011,11 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
         app.getPath('userData'),
         secretOpts
       );
+      try {
+        helperEnv.JWT_SECRET = getOrCreateDesktopJwtSecret(app.getPath('userData'), secretOpts);
+      } catch {
+        /* run-golive-reset.js does not require JWT_SECRET */
+      }
     }
 
     const runGoLiveHelper = helperPayload => {
@@ -1060,6 +1070,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
         options: payload.options || {},
         actor: adminSession.fullName || 'admin',
         actorId: adminSession.id ?? null,
+        allowOverrideLock: Boolean(verifyPinRes.body?.allowOverrideLock),
       });
 
       if (!prepareResult || !prepareResult.ok) {
@@ -1285,8 +1296,23 @@ function startBackend() {
   }
 
   // Set up production logging to %APPDATA%/logs/backend.log with 5MB rotation
+  // and migrate any legacy server-errors.jsonl from userData/data/logs so all logs share one folder.
   const logDir = path.join(app.getPath('userData'), 'logs');
   fs.mkdirSync(logDir, { recursive: true });
+  try {
+    const legacyLogsDir = path.join(dbDir, 'logs');
+    if (path.resolve(legacyLogsDir) !== path.resolve(logDir) && fs.existsSync(legacyLogsDir)) {
+      for (const fname of ['server-errors.jsonl', 'server-errors.jsonl.1']) {
+        const legacyPath = path.join(legacyLogsDir, fname);
+        const unifiedPath = path.join(logDir, fname);
+        if (fs.existsSync(legacyPath) && !fs.existsSync(unifiedPath)) {
+          fs.copyFileSync(legacyPath, unifiedPath);
+        }
+      }
+    }
+  } catch {
+    /* non-fatal legacy log unification */
+  }
   const logFile = path.join(logDir, 'backend.log');
   try {
     if (fs.existsSync(logFile) && fs.statSync(logFile).size >= 5 * 1024 * 1024) {
@@ -1349,6 +1375,7 @@ function startBackend() {
   const childEnv = {
     ...process.env,
     DATABASE_DIR: dbDir,
+    LOGS_DIR: logDir,
     SUPERPOS_USER_DATA_DIR: app.getPath('userData'),
     SUPERPOS_RESOURCES_PATH: process.resourcesPath || '',
     PORT: String(BACKEND_PORT),

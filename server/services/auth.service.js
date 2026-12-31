@@ -493,6 +493,7 @@ module.exports = {
   loginWithPin,
   hasPermission,
   loadUserById,
+  isActiveOwnerById,
   getActiveOwner,
   changePin,
   enrollRecoveryCode,

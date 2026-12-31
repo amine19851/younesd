@@ -3,10 +3,10 @@ const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { runMigrations } = require('../migrate');
-const { AUDIT_CHAIN_KEY } = require('../config/env');
+const { AUDIT_CHAIN_KEY } = require('../config/auditChainKey');
 const { appendAudit, appendFromActor, verifyChain } = require('./auditLog.service');
 const { isActiveOwnerById, loginWithPin } = require('./auth.service');
-const { getAlgiersDate } = require('./profitService');
+const { getAlgiersDate } = require('../utils/algiersDate');
 
 const GO_LIVE_RESET_MODES = Object.freeze([
   'operational_reset',
@@ -15,21 +15,26 @@ const GO_LIVE_RESET_MODES = Object.freeze([
 ]);
 
 const GO_LIVE_CONFIRMATION_PHRASE = 'تأكيد الانطلاق';
+const GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE = 'أقر بأن المحل في مرحلة التجربة';
 const AUTO_LOCK_SALE_DAYS_THRESHOLD = 7;
 
 const SYSTEM_DB_EPOCH_KEY = 'system_db_epoch';
 const GOLIVE_RESET_LOCKED_KEY = 'golive_reset_locked';
 const GOLIVE_RESET_LOCKED_AT_KEY = 'golive_reset_locked_at';
 const GOLIVE_RESET_LOCKED_BY_KEY = 'golive_reset_locked_by';
+const GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY = 'golive_auto_lock_override_until';
+const GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY = 'golive_auto_lock_override_by';
 
 // Keys never carried over across a Go-Live Reset (lockDate would block new production day,
-// epoch is regenerated fresh, and lock flags start unlocked on a freshly reset DB).
+// epoch is regenerated fresh, and lock/override flags start clean on a freshly reset DB).
 const NON_CARRIED_SETTINGS_KEYS = new Set([
   'lockDate',
   SYSTEM_DB_EPOCH_KEY,
   GOLIVE_RESET_LOCKED_KEY,
   GOLIVE_RESET_LOCKED_AT_KEY,
   GOLIVE_RESET_LOCKED_BY_KEY,
+  GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY,
+  GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY,
 ]);
 
 function makeResetError(code, message, status = 400) {
@@ -115,7 +120,7 @@ function countDistinctActiveSaleDays(dbHandle) {
   }
 }
 
-function getGoLiveResetStatus(dbHandle) {
+function getGoLiveResetStatus(dbHandle, { nowMs = Date.now() } = {}) {
   const salesCount = safeCount(
     dbHandle,
     'documents',
@@ -148,8 +153,20 @@ function getGoLiveResetStatus(dbHandle) {
   const distinctSaleDays = countDistinctActiveSaleDays(dbHandle);
   const manualLocked = getSettingValue(dbHandle, GOLIVE_RESET_LOCKED_KEY) === 'true';
   const autoLocked = distinctSaleDays > AUTO_LOCK_SALE_DAYS_THRESHOLD;
-  const isLocked = manualLocked || autoLocked;
-  const lockReason = manualLocked ? 'manual' : autoLocked ? 'auto_production_days' : null;
+  const rawOverrideUntil = getSettingValue(dbHandle, GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY);
+  const overrideUntilMs = rawOverrideUntil ? Date.parse(rawOverrideUntil) : NaN;
+  const autoLockOverridden =
+    !manualLocked && autoLocked && Number.isFinite(overrideUntilMs) && overrideUntilMs > nowMs;
+  const autoLockOverrideUntil = autoLockOverridden ? new Date(overrideUntilMs).toISOString() : null;
+  const autoLockOverrideRemainingSec = autoLockOverridden
+    ? Math.max(1, Math.ceil((overrideUntilMs - nowMs) / 1000))
+    : 0;
+  const isLocked = manualLocked || (autoLocked && !autoLockOverridden);
+  const lockReason = manualLocked
+    ? 'manual'
+    : autoLocked && !autoLockOverridden
+      ? 'auto_production_days'
+      : null;
   const lockedAt = getSettingValue(dbHandle, GOLIVE_RESET_LOCKED_AT_KEY);
   const lockedBy = getSettingValue(dbHandle, GOLIVE_RESET_LOCKED_BY_KEY);
   const dbEpoch = getOrCreateDbEpoch(dbHandle);
@@ -173,6 +190,10 @@ function getGoLiveResetStatus(dbHandle) {
     autoLockThresholdDays: AUTO_LOCK_SALE_DAYS_THRESHOLD,
     manualLocked,
     autoLocked,
+    autoLockOverridden,
+    autoLockOverrideUntil,
+    autoLockOverrideRemainingSec,
+    autoLockOverridePhrase: GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE,
     isLocked,
     lockReason,
     lockedAt,
@@ -242,6 +263,41 @@ function lockGoLiveReset(dbHandle, { actor = 'admin', actorId = null, ip = null 
     }
   })();
   return getGoLiveResetStatus(dbHandle);
+}
+
+function unlockAutoGoLiveResetTemporarily(
+  dbHandle,
+  { actor = 'admin', actorId = null, durationMinutes = 15, ip = null, nowMs = Date.now() } = {}
+) {
+  const manualLocked = getSettingValue(dbHandle, GOLIVE_RESET_LOCKED_KEY) === 'true';
+  if (manualLocked) {
+    throw makeResetError(
+      'MANUAL_LOCK_IRREVOCABLE',
+      'القفل اليدوي النهائي بعد الانطلاق صلب ولا يمكن فتحه مؤقتاً.',
+      403
+    );
+  }
+  const safeMinutes = Math.min(Math.max(Number(durationMinutes) || 15, 1), 60);
+  const untilIso = new Date(nowMs + safeMinutes * 60 * 1000).toISOString();
+  const actorLabel = String(actor || 'admin').trim() || 'admin';
+  dbHandle.transaction(() => {
+    const upsert = dbHandle.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    upsert.run(GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY, untilIso);
+    upsert.run(GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY, actorLabel);
+    if (hasTable(dbHandle, 'audit_log')) {
+      appendFromActor(dbHandle, {
+        actor: actorLabel,
+        actorId,
+        actorRole: 'admin',
+        action: 'SYSTEM_GOLIVE_AUTO_LOCK_OVERRIDDEN',
+        entityType: 'system',
+        entityId: 'golive_reset',
+        details: { overrideUntil: untilIso, durationMinutes: safeMinutes },
+        ip,
+      });
+    }
+  })();
+  return getGoLiveResetStatus(dbHandle, { nowMs });
 }
 
 function getCommonColumns(sourceDb, targetDb, tableName) {
@@ -461,12 +517,12 @@ function buildCleanGoLiveDatabase({
         409
       );
     }
-    if (previousStatus.isLocked && !allowOverrideLock) {
+    if (previousStatus.manualLocked || (previousStatus.isLocked && !allowOverrideLock)) {
       throw makeResetError(
         'GOLIVE_RESET_LOCKED',
-        previousStatus.lockReason === 'auto_production_days'
-          ? `أداة التصفير مقفلة تلقائياً لأن النظام يحتوي مبيعات حقيقية عبر ${previousStatus.distinctSaleDays} أيام مختلفة (أكثر من ${AUTO_LOCK_SALE_DAYS_THRESHOLD} أيام).`
-          : 'أداة التصفير مقفلة نهائياً بعد الانطلاق الفعلي لحماية بيانات المحل.',
+        previousStatus.manualLocked
+          ? 'أداة التصفير مقفلة نهائياً بعد الانطلاق الفعلي لحماية بيانات المحل.'
+          : `أداة التصفير مقفلة تلقائياً لأن النظام يحتوي مبيعات حقيقية عبر ${previousStatus.distinctSaleDays} أيام مختلفة (أكثر من ${AUTO_LOCK_SALE_DAYS_THRESHOLD} أيام).`,
         403
       );
     }
@@ -483,7 +539,7 @@ function buildCleanGoLiveDatabase({
     freshDb.pragma('journal_mode = WAL');
     freshDb.pragma('synchronous = FULL');
     freshDb.pragma('foreign_keys = ON');
-    runMigrations(freshDb);
+    runMigrations(freshDb, { preMigrationBackup: false });
 
     const nextDbEpoch = crypto.randomUUID();
     const keptImageNames = new Set();
@@ -803,13 +859,17 @@ function pruneOldBackupsForFactoryWipe({ backupsDir, keepBackupPath }) {
 module.exports = {
   GO_LIVE_RESET_MODES,
   GO_LIVE_CONFIRMATION_PHRASE,
+  GOLIVE_AUTO_LOCK_OVERRIDE_PHRASE,
   AUTO_LOCK_SALE_DAYS_THRESHOLD,
   SYSTEM_DB_EPOCH_KEY,
   GOLIVE_RESET_LOCKED_KEY,
+  GOLIVE_AUTO_LOCK_OVERRIDE_UNTIL_KEY,
+  GOLIVE_AUTO_LOCK_OVERRIDE_BY_KEY,
   getOrCreateDbEpoch,
   getGoLiveResetStatus,
   verifyAdminResetPin,
   lockGoLiveReset,
+  unlockAutoGoLiveResetTemporarily,
   createPreGoLiveBackup,
   buildCleanGoLiveDatabase,
   cleanupUploadsForGoLive,

@@ -1,52 +1,7 @@
 const { db: defaultDb } = require('../db');
 const { readJsonMoneyCents, fromCents, toCents, mulCents, subCents } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
-
-const ALGIERS_TZ = 'Africa/Algiers';
-const algiersDateFormatter = new Intl.DateTimeFormat('en-CA', {
-  timeZone: ALGIERS_TZ,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-/**
- * Converts any stored date/timestamp string to a YYYY-MM-DD date in Africa/Algiers timezone.
- * Handles ISO strings ('2026-10-24T23:30:00Z'), space-separated ('2026-10-24 23:30'),
- * plain YYYY-MM-DD, or missing timezone suffix (treating stored timestamp as UTC).
- */
-function getAlgiersDate(dateStr) {
-  if (!dateStr) return null;
-  const str = String(dateStr).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-    return str;
-  }
-  let iso = str;
-  if (!iso.includes('T') && iso.includes(' ')) {
-    iso = iso.replace(' ', 'T');
-  }
-  if (!iso.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(iso)) {
-    iso += 'Z';
-  }
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) {
-    return str.substring(0, 10);
-  }
-  return algiersDateFormatter.format(d);
-}
-
-/**
- * Returns today's date formatted as YYYY-MM-DD in Africa/Algiers timezone.
- */
-function isValidYmd(ymd) {
-  if (!ymd || typeof ymd !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
-  const d = new Date(`${ymd}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === ymd;
-}
-
-function getTodayAlgiers() {
-  return algiersDateFormatter.format(new Date());
-}
+const { getAlgiersDate, isValidYmd, getTodayAlgiers } = require('../utils/algiersDate');
 
 /**
  * Computes REAL profit, net revenue, COGS, expenses, and margins for a given date range
