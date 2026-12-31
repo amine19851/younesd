@@ -23,7 +23,7 @@
     "defaultBranch": "main",
     "mainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
     "mainShaMeasuredAt": "2026-12-31T19:50:00Z",
-    "localMainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
+    "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
     "currentLocalMainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
     "localMainMeasuredAt": "2026-12-31T19:50:00Z",
     "mainSyncNote": "Synced on home machine after PR #496 (AUD-360-1, db12f72) following Go-Live Fixes (#494), Price Bulk Import (#495), AGENTS v2 (#492), and 360° Inventory (#486-#491) & POS (#482-#485) waves with public GitHub Actions CI active and green across all 4 workflows (4/4).",
