@@ -421,18 +421,30 @@ function App() {
       const canReadLedger = roleName === 'admin' || roleName === 'manager';
 
       try {
-        const [custRes, ledgerData, docData, settingsRes, prodRes] = await Promise.all([
-          CustomersAPI.getAll().catch(() => null),
-          canReadLedger
-            ? apiFetch<LedgerEntry[]>('/api/ledger').catch(() => null)
-            : Promise.resolve(null),
-          canReadDocuments
-            ? apiFetch<ErpDocument[]>('/api/documents?excludeCarts=1').catch(() => null)
-            : Promise.resolve(null),
-          apiFetch<{ success: boolean; settings: Partial<AppState['settings']> }>(
-            '/api/settings'
-          ).catch(() => null),
+        // Stage 1: POS critical catalog, customers, and settings
+        const [settingsRes, prodRes, custRes] = await Promise.all([
+          apiFetch<{ success: boolean; settings: Partial<AppState['settings']> }>('/api/settings', {
+            timeoutMs: 20000,
+            retries: 0,
+          }).catch(() => null),
           ProductsAPI.getAll().catch(() => null),
+          CustomersAPI.getAll().catch(() => null),
+        ]);
+
+        // Stage 2: Accounting history (documents & ledger) sequenced to avoid 5-way SQLite stampede
+        const [docData, ledgerData] = await Promise.all([
+          canReadDocuments
+            ? apiFetch<ErpDocument[]>('/api/documents?excludeCarts=1', {
+                timeoutMs: 35000,
+                retries: 0,
+              }).catch(() => null)
+            : Promise.resolve(null),
+          canReadLedger
+            ? apiFetch<LedgerEntry[]>('/api/ledger', {
+                timeoutMs: 35000,
+                retries: 0,
+              }).catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         if (prodRes) {

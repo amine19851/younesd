@@ -27,11 +27,12 @@ export function isTransientNetworkError(err: unknown): boolean {
   }
 
   if (err && typeof err === 'object') {
-    const { name, message } = err as { name?: unknown; message?: unknown };
+    const { name, message, code } = err as { name?: unknown; message?: unknown; code?: unknown };
+    if (code === 'REQUEST_TIMEOUT') return true;
     if (name === 'AbortError' || name === 'TimeoutError') return true;
     if (name === 'AppError' && status === 0) return true;
     if (typeof message === 'string') {
-      return /failed to fetch|networkerror|network error|load failed|err_connection|timeout|aborted|offline/i.test(
+      return /failed to fetch|networkerror|network error|load failed|err_connection|timeout|timed out|aborted|offline|انتهت مهلة/i.test(
         message
       );
     }

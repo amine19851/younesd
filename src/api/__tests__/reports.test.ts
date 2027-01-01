@@ -38,7 +38,10 @@ describe('src/api/reports.ts', () => {
     });
 
     const res = await fetchSummary({ from: '2026-11-01', to: '2026-11-16' });
-    expect(apiFetch).toHaveBeenCalledWith('/api/reports/summary?from=2026-11-01&to=2026-11-16');
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/api/reports/summary?from=2026-11-01&to=2026-11-16',
+      expect.objectContaining({ timeoutMs: 35000, retries: 0 })
+    );
     expect(res.revenue).toBe(5000);
     expect(res.profit).toBe(2000);
   });
@@ -52,7 +55,10 @@ describe('src/api/reports.ts', () => {
     });
 
     const res = await fetchValuation({ from: '', to: '' });
-    expect(apiFetch).toHaveBeenCalledWith('/api/reports/valuation');
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/api/reports/valuation',
+      expect.objectContaining({ timeoutMs: 35000, retries: 0 })
+    );
     expect(res.totalValue).toBe(120000);
   });
 
@@ -73,7 +79,10 @@ describe('src/api/reports.ts', () => {
     });
 
     const res = await fetchMovements({ from: '2026-11-16', to: '2026-11-16' });
-    expect(apiFetch).toHaveBeenCalledWith('/api/reports/movements?from=2026-11-16&to=2026-11-16');
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/api/reports/movements?from=2026-11-16&to=2026-11-16',
+      expect.objectContaining({ timeoutMs: 35000, retries: 0 })
+    );
     expect(res.totalOut).toBe(5);
   });
 
@@ -88,7 +97,8 @@ describe('src/api/reports.ts', () => {
       sortBy: 'revenue',
     });
     expect(apiFetch).toHaveBeenCalledWith(
-      '/api/reports/top-products?from=2026-11-01&to=2026-11-16&sortBy=revenue'
+      '/api/reports/top-products?from=2026-11-01&to=2026-11-16&sortBy=revenue',
+      expect.objectContaining({ timeoutMs: 35000, retries: 0 })
     );
     expect(res.items).toHaveLength(1);
   });
@@ -111,7 +121,10 @@ describe('src/api/reports.ts', () => {
     });
 
     const res = await fetchLowStock();
-    expect(apiFetch).toHaveBeenCalledWith('/api/reports/low-stock');
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/api/reports/low-stock',
+      expect.objectContaining({ timeoutMs: 35000, retries: 0 })
+    );
     expect(res.count).toBe(1);
   });
 

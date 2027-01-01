@@ -757,6 +757,7 @@ export function useCheckoutSubmit({
         if (!err || typeof err !== 'object') return false;
         const rec = err as { status?: unknown; name?: unknown; message?: unknown; code?: unknown };
         if (typeof rec.status === 'number' && rec.status === 0) return true;
+        if (rec.code === 'REQUEST_TIMEOUT') return true;
         if (
           rec.name === 'TypeError' &&
           typeof rec.message === 'string' &&
@@ -767,7 +768,7 @@ export function useCheckoutSubmit({
         if (
           typeof rec.message === 'string' &&
           !rec.code &&
-          /failed to fetch|network error|request timed out|econnrefused|load failed/i.test(
+          /failed to fetch|network error|request timed out|انتهت مهلة|econnrefused|load failed/i.test(
             rec.message
           )
         ) {

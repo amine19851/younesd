@@ -766,7 +766,8 @@ export default function ImportCenterSettings() {
             errorDetails?: StructuredImportErrorDetail[];
           }>(endpoint, {
             method: 'POST',
-            timeoutMs: 30000,
+            timeoutMs: 60000,
+            retries: 0,
             headers: {
               'Idempotency-Key': isPriceUpdateRequest
                 ? `${batchId}:price-chunk:${chunkIndex}`

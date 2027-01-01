@@ -45,7 +45,7 @@ function fetchBackendSession({
   backendPort,
   cookieValue,
   httpModule = defaultHttp,
-  timeoutMs = 3000,
+  timeoutMs = 8000,
 }) {
   return new Promise((resolve, reject) => {
     const req = httpModule.request(
@@ -104,7 +104,7 @@ async function assertAdminIpcSession(
     backendPort = 3000,
     httpModule = defaultHttp,
     requireChangedCredentials = true,
-    timeoutMs = 3000,
+    timeoutMs = 8000,
   } = {}
 ) {
   const cookieValue = await readSessionCookieFromEvent(event, backendPort);

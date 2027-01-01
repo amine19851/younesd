@@ -110,6 +110,19 @@ function normalizeEndpoint(ep: string): string {
   return e;
 }
 
+export function resolveOutboxTimeoutMs(endpoint: string): number {
+  const lower = (endpoint || '').toLowerCase();
+  if (
+    lower.includes('/purchase') ||
+    lower.includes('/bulk') ||
+    lower.includes('/import') ||
+    lower.includes('/receipts')
+  ) {
+    return 45000;
+  }
+  return 25000;
+}
+
 function serializePayloadWithIdempotency(payload: unknown, idempotencyKey: string): string {
   if (
     payload &&
@@ -216,7 +229,7 @@ async function runFlushPass(): Promise<void> {
         body: serializePayloadWithIdempotency(freshItem.payload, freshItem.idempotencyKey),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(15000)
+            ? AbortSignal.timeout(resolveOutboxTimeoutMs(finalEndpoint))
             : undefined,
       });
 
@@ -453,7 +466,7 @@ export async function flushOutbox(): Promise<void> {
 }
 
 // Recover stale inflight items abandoned by crash or abrupt reload
-export async function recoverStaleInflightItems(timeoutMs = 45000): Promise<number> {
+export async function recoverStaleInflightItems(timeoutMs = 65000): Promise<number> {
   if (!db?.outbox?.where) return 0;
   try {
     const cutoff = Date.now() - timeoutMs;

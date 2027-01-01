@@ -13,6 +13,9 @@ const { authMiddleware } = require('./middleware/auth');
 const app = express();
 app.set('trust proxy', false); // LAN/VPN deployment, XFF must never be trusted
 const server = http.createServer(app);
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 150000;
 
 const socketService = require('./services/socketService');
 socketService.initRealtime(server);

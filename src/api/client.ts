@@ -6,14 +6,20 @@ export function getApiBase(): string {
   return API_BASE || window.location.origin;
 }
 
+export const REQUEST_TIMEOUT_CODE = 'REQUEST_TIMEOUT';
+export const REQUEST_TIMEOUT_MESSAGE =
+  'انتهت مهلة انتظار استجابة الخادم — يرجى المحاولة مجدداً أو التحقق من الشبكة';
+
 export class AppError extends Error {
   status: number;
   payload: unknown;
-  constructor(message: string, status: number, payload?: unknown) {
+  code?: string;
+  constructor(message: string, status: number, payload?: unknown, code?: string) {
     super(message);
     this.name = 'AppError';
     this.status = status;
     this.payload = payload;
+    if (code) this.code = code;
   }
 }
 
@@ -28,6 +34,7 @@ function authHeaders(): Record<string, string> {
 
 export type ApiFetchOptions = RequestInit & {
   timeoutMs?: number;
+  bodyReadTimeoutMs?: number;
   retries?: number;
   skipAuthLogout?: boolean;
 };
@@ -36,9 +43,17 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: ApiFetchOptions = {}
 ): Promise<T> {
-  const { timeoutMs = 15000, retries = 1, skipAuthLogout = false, headers, ...rest } = options;
+  const {
+    timeoutMs = 15000,
+    bodyReadTimeoutMs,
+    retries: rawRetries,
+    skipAuthLogout = false,
+    headers,
+    ...rest
+  } = options;
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const method = rest.method?.toUpperCase() || 'GET';
+  const retries = rawRetries ?? (method === 'GET' || method === 'HEAD' ? 1 : 0);
   const isFormData = typeof FormData !== 'undefined' && rest.body instanceof FormData;
   const customHeaders: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -64,7 +79,10 @@ export async function apiFetch<T = unknown>(
   let attempt = 0;
   while (true) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => controller.abort(),
+      timeoutMs
+    );
     try {
       const res = await fetch(url, {
         ...rest,
@@ -73,6 +91,12 @@ export async function apiFetch<T = unknown>(
         headers: customHeaders,
         credentials: 'include',
       });
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      const resolvedBodyTimeoutMs = bodyReadTimeoutMs ?? Math.max(timeoutMs, 30000);
+      timer = setTimeout(() => controller.abort(), resolvedBodyTimeoutMs);
       const status = typeof res.status === 'number' ? res.status : res.ok ? 200 : 500;
       const hasHeadersGet = typeof res.headers?.get === 'function';
       const contentType = hasHeadersGet ? (res.headers.get('content-type') ?? '') : '';
@@ -133,10 +157,17 @@ export async function apiFetch<T = unknown>(
         continue;
       }
       if (err instanceof AppError) throw err;
-      if (isAbort) throw new AppError('Request timed out', 0);
+      if (isAbort) {
+        throw new AppError(
+          REQUEST_TIMEOUT_MESSAGE,
+          0,
+          { code: REQUEST_TIMEOUT_CODE },
+          REQUEST_TIMEOUT_CODE
+        );
+      }
       throw new AppError((err as Error).message || 'Network error', 0);
     } finally {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
     }
   }
 }
@@ -144,7 +175,8 @@ export async function apiFetch<T = unknown>(
 // ─── الدوال القديمة للتوافقية (Wrappers) ─────────────────────
 
 export const ProductsAPI = {
-  getAll: (options?: ApiFetchOptions) => apiFetch<Product[]>('/api/products', options),
+  getAll: (options?: ApiFetchOptions) =>
+    apiFetch<Product[]>('/api/products', { timeoutMs: 35000, retries: 0, ...options }),
 
   create: (p: unknown) =>
     apiFetch<{ success: boolean; product: Product }>('/api/products', {
@@ -190,7 +222,8 @@ export const ProductsAPI = {
       imageUrl?: string;
       url?: string;
     }>(
-      `/api/products/smart-lookup-barcode?barcode=${encodeURIComponent(barcode)}&downloadImage=${downloadImage ? '1' : '0'}`
+      `/api/products/smart-lookup-barcode?barcode=${encodeURIComponent(barcode)}&downloadImage=${downloadImage ? '1' : '0'}`,
+      { timeoutMs: 22000, retries: 0 }
     ),
   startBulkAutoFetchImages: () =>
     apiFetch<{ success: boolean; total?: number; count?: number; message?: string }>(
@@ -264,11 +297,14 @@ export const InventoryAPI = {
   packUnpack: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/inventory/pack-unpack', { method: 'POST', body: JSON.stringify(body) }),
 
-  diagnose: () => apiFetch<unknown>('/api/system/doctor/diagnose'),
+  diagnose: () =>
+    apiFetch<unknown>('/api/system/doctor/diagnose', { timeoutMs: 35000, retries: 0 }),
 
   fix: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/system/doctor/fix', {
       method: 'POST',
+      timeoutMs: 45000,
+      retries: 0,
       body: JSON.stringify({
         ...body,
         idempotencyKey:
@@ -280,14 +316,25 @@ export const InventoryAPI = {
     }),
 
   merge: (body: Record<string, unknown>) =>
-    apiFetch<unknown>('/api/system/doctor/merge', { method: 'POST', body: JSON.stringify(body) }),
+    apiFetch<unknown>('/api/system/doctor/merge', {
+      method: 'POST',
+      timeoutMs: 45000,
+      retries: 0,
+      body: JSON.stringify(body),
+    }),
 
   purchase: (body: Record<string, unknown>) =>
-    apiFetch<unknown>('/api/purchase', { method: 'POST', body: JSON.stringify(body) }),
+    apiFetch<unknown>('/api/purchase', {
+      method: 'POST',
+      timeoutMs: 45000,
+      retries: 0,
+      body: JSON.stringify(body),
+    }),
 };
 
 export const CustomersAPI = {
-  getAll: (options?: ApiFetchOptions) => apiFetch<Customer[]>('/api/customers', options),
+  getAll: (options?: ApiFetchOptions) =>
+    apiFetch<Customer[]>('/api/customers', { timeoutMs: 35000, retries: 0, ...options }),
   getById: (id: string | number, options?: RequestInit) =>
     apiFetch<{ success: boolean; customer: Customer }>(`/api/customers/${id}`, options),
 
@@ -440,7 +487,11 @@ export const DocumentsAPI = {
     if (params?.to) qs.set('to', params.to);
     if (params?.search) qs.set('search', params.search);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<ErpDocument[]>(`/api/documents${suffix}`, options);
+    return apiFetch<ErpDocument[]>(`/api/documents${suffix}`, {
+      timeoutMs: 35000,
+      retries: 0,
+      ...options,
+    });
   },
   getById: async (id: string): Promise<ErpDocument> => {
     try {
@@ -911,7 +962,7 @@ export const SystemAPI = {
     apiFetch<ManualBackupResponse>('/api/backup', {
       method: 'POST',
       retries: 0,
-      timeoutMs: 30000,
+      timeoutMs: 90000,
     }),
   syncOffsiteBackup: () =>
     apiFetch<{ success: boolean; file?: string; status?: BackupStatus; message?: string }>(
@@ -919,7 +970,7 @@ export const SystemAPI = {
       {
         method: 'POST',
         retries: 0,
-        timeoutMs: 45000,
+        timeoutMs: 120000,
       }
     ),
   exportLogs: (limit = 200) =>
@@ -1255,6 +1306,8 @@ export const MobileAPI = {
       missingBarcodes?: string[];
     }>('/api/mobile/counts/bulk-approve', {
       method: 'POST',
+      timeoutMs: 45000,
+      retries: 0,
       body: JSON.stringify(body),
     }),
   registerDevice: (device_id: string, device_name: string) =>
@@ -1345,6 +1398,8 @@ export const MobileAPI = {
       duplicate?: boolean;
     }>(`/api/mobile/receipts/${id}/approve`, {
       method: 'POST',
+      timeoutMs: 45000,
+      retries: 0,
       headers: { 'Idempotency-Key': idemKey },
       body: JSON.stringify({ ...body, idempotencyKey: idemKey }),
     });
@@ -1547,6 +1602,7 @@ export const SyncAPI = {
 export const SuppliersAPI = {
   getAll: (options?: ApiFetchOptions) =>
     apiFetch<{ suppliers?: unknown[] }>('/api/suppliers', {
+      timeoutMs: 30000,
       retries: 0,
       ...options,
     }),
@@ -1574,5 +1630,5 @@ export const TreasuryAPI = {
 
 export const LedgerAPI = {
   getAll: (options?: ApiFetchOptions) =>
-    apiFetch<unknown[]>('/api/ledger', { retries: 0, ...options }),
+    apiFetch<unknown[]>('/api/ledger', { timeoutMs: 35000, retries: 0, ...options }),
 };
