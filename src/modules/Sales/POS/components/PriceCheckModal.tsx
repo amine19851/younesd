@@ -7,8 +7,12 @@ import {
   getAdditionalBarcodes,
   getPackTiers,
   parseBarcodeOrScale,
+  type ParseBarcodeOptions,
 } from '../../../../shared/utils/scaleBarcode';
 import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeArabic';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import { useStore } from '../../../../store/useStore';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 
 export interface PriceCheckModalProps {
   isOpen: boolean;
@@ -27,6 +31,54 @@ export const PriceCheckModal: React.FC<PriceCheckModalProps> = ({
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const settings = useStore(state => state.settings);
+
+  const scaleOptions = useMemo<ParseBarcodeOptions>(() => {
+    const weightPrefixes =
+      typeof settings?.scaleWeightPrefixes === 'string' && settings.scaleWeightPrefixes.trim()
+        ? settings.scaleWeightPrefixes
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : undefined;
+    const pricePrefixes =
+      typeof settings?.scalePricePrefixes === 'string' && settings.scalePricePrefixes.trim()
+        ? settings.scalePricePrefixes
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : undefined;
+    const parsedDivisor = Number(settings?.scalePriceDivisor);
+    return {
+      weightPrefixes,
+      pricePrefixes,
+      priceDivisor: Number.isFinite(parsedDivisor) && parsedDivisor > 0 ? parsedDivisor : 1,
+      validateChecksum:
+        typeof settings?.scaleValidateChecksum === 'boolean'
+          ? settings.scaleValidateChecksum
+          : undefined,
+    };
+  }, [settings]);
+
+  useBarcodeScanner(scannedCode => {
+    const raw = scannedCode.trim();
+    if (!raw) return;
+    const normalized = normalizeAzertyBarcodeInput(raw, 3);
+    const parsed =
+      parseBarcodeOrScale(raw, products, scaleOptions) ??
+      (normalized !== raw ? parseBarcodeOrScale(normalized, products, scaleOptions) : null);
+    if (parsed) {
+      setSelectedProduct(parsed.product);
+      setNotFoundCode(null);
+      setQuery('');
+      posSounds.playAdd();
+    } else {
+      setSelectedProduct(null);
+      setNotFoundCode(raw);
+      setQuery('');
+      posSounds.playError();
+    }
+  }, isOpen);
 
   useEffect(() => {
     if (!isOpen) {
@@ -91,8 +143,8 @@ export const PriceCheckModal: React.FC<PriceCheckModalProps> = ({
 
     const normalized = normalizeAzertyBarcodeInput(raw, 3);
     const parsed =
-      parseBarcodeOrScale(raw, products) ??
-      (normalized !== raw ? parseBarcodeOrScale(normalized, products) : null);
+      parseBarcodeOrScale(raw, products, scaleOptions) ??
+      (normalized !== raw ? parseBarcodeOrScale(normalized, products, scaleOptions) : null);
     if (parsed) {
       setSelectedProduct(parsed.product);
       setNotFoundCode(null);

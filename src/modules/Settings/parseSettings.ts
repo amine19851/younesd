@@ -39,6 +39,7 @@ export interface AppSettings {
   // Electronic Scale & Barcodes
   scaleWeightPrefixes: string;
   scalePricePrefixes: string;
+  scalePriceDivisor: number;
   scaleValidateChecksum: boolean;
 
   // Network & LAN
@@ -165,6 +166,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geminiPrompt: '',
   scaleWeightPrefixes: '20,21,24,25,26,27,28,29',
   scalePricePrefixes: '22,23',
+  scalePriceDivisor: 1,
   scaleValidateChecksum: false,
   allowLan: false,
   importRoundTo5: true,
@@ -248,6 +250,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'arabicRasterMode',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
+  'scalePriceDivisor',
   'scaleValidateChecksum',
   'allowLan',
   'importRoundTo5',
@@ -321,6 +324,7 @@ const NUMBER_KEYS = new Set([
   'quickReturnMaxCashDzd',
   'negativeStockMaxCap',
   'soundVolume',
+  'scalePriceDivisor',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
@@ -365,6 +369,10 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
     Number.isFinite(result.negativeStockMaxCap) && result.negativeStockMaxCap > 0
       ? Math.min(Math.round(result.negativeStockMaxCap * 1000) / 1000, MAX_NEGATIVE_STOCK_CAP)
       : 0;
+  result.scalePriceDivisor =
+    Number.isFinite(result.scalePriceDivisor) && result.scalePriceDivisor > 0
+      ? result.scalePriceDivisor
+      : 1;
 
   const rawPaperSize = String(raw.paperSize ?? '');
   result.paperSize = VALID_PAPER_SIZES.has(rawPaperSize)
@@ -407,12 +415,14 @@ export function sanitizeSettingsForServer(
       result[key] = parseBoolean(value, false);
     } else if (NUMBER_KEYS.has(key)) {
       const parsedNum = parseNumber(value, 0);
-      result[key] =
-        key === 'negativeStockMaxCap'
-          ? parsedNum > 0
-            ? Math.min(Math.round(parsedNum * 1000) / 1000, MAX_NEGATIVE_STOCK_CAP)
-            : 0
-          : parsedNum;
+      if (key === 'negativeStockMaxCap') {
+        result[key] =
+          parsedNum > 0 ? Math.min(Math.round(parsedNum * 1000) / 1000, MAX_NEGATIVE_STOCK_CAP) : 0;
+      } else if (key === 'scalePriceDivisor') {
+        result[key] = parsedNum > 0 ? parsedNum : 1;
+      } else {
+        result[key] = parsedNum;
+      }
     } else if (key === 'negativeStockMode') {
       const trimmed = String(value).trim();
       result[key] = VALID_NEGATIVE_STOCK_MODES.has(trimmed as NegativeStockMode) ? trimmed : 'off';

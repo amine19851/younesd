@@ -21,6 +21,10 @@ import { ReturnResultView } from './ReturnResultView';
 import { ReturnsHistoryTab } from './ReturnsHistoryTab';
 import { Modal } from '../../../shared/components/Modal';
 import { formatDZD } from '../../../shared/utils/format';
+import { useStore } from '../../../store/useStore';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { parseBarcodeOrScale } from '../../../shared/utils/scaleBarcode';
+import { posSounds } from '../../../shared/utils/audioUtils';
 import { RETURN_REASONS, type ReturnReason, type ReturnLineDraft } from '../types';
 
 export interface StartPosExchangePayload {
@@ -45,9 +49,44 @@ export function ReturnsScreen({
 }) {
   const [activeTab, setActiveTab] = useState<'new_return' | 'history'>('new_return');
   const [showEligibleDropdown, setShowEligibleDropdown] = useState(false);
+  const products = useStore(state => state.products);
 
   const r = useReturn();
   const historyHook = useReturnsHistory(isOpen);
+
+  useBarcodeScanner(
+    scannedCode => {
+      const clean = scannedCode.trim();
+      if (!clean) return;
+      if (r.lines.length === 0 || /^DOC-/i.test(clean)) {
+        r.setDocId(clean);
+        void r.loadSale(clean);
+        posSounds.playAdd();
+        return;
+      }
+      const resolved = parseBarcodeOrScale(clean, products);
+      if (!resolved) {
+        posSounds.playError();
+        notify.warning(`لم يتم العثور على منتج بالباركود: ${clean}`);
+        return;
+      }
+      const targetLine = r.lines.find(l => String(l.id) === String(resolved.product.id));
+      if (!targetLine) {
+        posSounds.playError();
+        notify.warning(`الصنف "${resolved.product.name}" غير موجود في فاتورة البيع المحددة`);
+        return;
+      }
+      if (targetLine.remaining <= 0) {
+        posSounds.playError();
+        notify.warning(`تم إرجاع كامل كمية "${targetLine.name}" مسبقاً`);
+        return;
+      }
+      const nextQty = Math.min(targetLine.remaining, targetLine.qtyToReturn + (resolved.qty || 1));
+      r.setQty(targetLine.id, nextQty);
+      posSounds.playAdd();
+    },
+    isOpen && activeTab === 'new_return' && r.status !== 'done'
+  );
 
   if (!isOpen) return null;
 

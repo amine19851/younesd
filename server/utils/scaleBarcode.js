@@ -189,77 +189,227 @@ function buildPackMatch(product, packBarcode, packInfo) {
   };
 }
 
+function getEquivalentBarcodeVariants(rawCode) {
+  const clean = String(rawCode || '').trim();
+  if (!clean) return [];
+  const variants = [clean];
+  if (/^\d{12}$/.test(clean)) {
+    variants.push(`0${clean}`);
+  } else if (/^0\d{12}$/.test(clean)) {
+    variants.push(clean.slice(1));
+  }
+  return variants;
+}
+
+function formatGs1ExpiryDate(yymmdd) {
+  if (!/^\d{6}$/.test(yymmdd)) return undefined;
+  const yy = parseInt(yymmdd.slice(0, 2), 10);
+  const mm = parseInt(yymmdd.slice(2, 4), 10);
+  let dd = parseInt(yymmdd.slice(4, 6), 10);
+  if (mm < 1 || mm > 12) return undefined;
+  const year = 2000 + yy;
+  const lastDay = new Date(Date.UTC(year, mm, 0)).getUTCDate();
+  if (dd === 0) dd = lastDay;
+  else if (dd < 1 || dd > lastDay) return undefined;
+  return `${year}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
+const GS1_GROUP_SEPARATOR = String.fromCharCode(29);
+
+function parseGs1Barcode(rawCode) {
+  let s = String(rawCode || '')
+    .trim()
+    .replace(/^\](?:C1|e0|d2|Q3)/, '');
+  while (s.startsWith(GS1_GROUP_SEPARATOR)) {
+    s = s.slice(1);
+  }
+  if (s.length < 16) return null;
+
+  let gtin14 = '';
+  let expiryDate;
+  let batchNumber;
+  let qty;
+
+  if (s.startsWith('(')) {
+    const tokenRe = /\((\d{2,4})\)([^()]+)/g;
+    let match;
+    while ((match = tokenRe.exec(s)) !== null) {
+      const ai = match[1];
+      const val = match[2].trim();
+      if (ai === '01' && /^\d{14}$/.test(val)) gtin14 = val;
+      else if (ai === '17' && /^\d{6}$/.test(val)) expiryDate = formatGs1ExpiryDate(val);
+      else if (ai === '10' && val.length > 0 && val.length <= 20) batchNumber = val;
+      else if ((ai === '30' || ai === '37') && /^\d{1,8}$/.test(val)) {
+        const parsedQty = parseInt(val, 10);
+        if (parsedQty > 0) qty = parsedQty;
+      } else if (/^310[0-5]$/.test(ai) && /^\d{6}$/.test(val)) {
+        const weight = parseInt(val, 10) / 10 ** parseInt(ai[3], 10);
+        if (weight > 0) qty = Number(weight.toFixed(3));
+      }
+    }
+  } else if (/^01\d{14}/.test(s)) {
+    gtin14 = s.slice(2, 16);
+    let idx = 16;
+    while (idx < s.length) {
+      if (s[idx] === '\x1d') {
+        idx++;
+        continue;
+      }
+      const next2 = s.slice(idx, idx + 2);
+      const next4 = s.slice(idx, idx + 4);
+      if (next2 === '17' && /^\d{6}/.test(s.slice(idx + 2, idx + 8))) {
+        expiryDate = formatGs1ExpiryDate(s.slice(idx + 2, idx + 8));
+        idx += 8;
+      } else if (next2 === '11' && /^\d{6}/.test(s.slice(idx + 2, idx + 8))) {
+        idx += 8;
+      } else if (/^310[0-5]$/.test(next4) && /^\d{6}/.test(s.slice(idx + 4, idx + 10))) {
+        const weight = parseInt(s.slice(idx + 4, idx + 10), 10) / 10 ** parseInt(next4[3], 10);
+        if (weight > 0) qty = Number(weight.toFixed(3));
+        idx += 10;
+      } else if (next2 === '10') {
+        const gsPos = s.indexOf('\x1d', idx + 2);
+        const rawBatch = gsPos >= 0 ? s.slice(idx + 2, gsPos) : s.slice(idx + 2);
+        if (rawBatch.length > 0 && rawBatch.length <= 20) batchNumber = rawBatch;
+        idx = gsPos >= 0 ? gsPos + 1 : s.length;
+      } else if (next2 === '30' || next2 === '37') {
+        const gsPos = s.indexOf('\x1d', idx + 2);
+        const rawCount = gsPos >= 0 ? s.slice(idx + 2, gsPos) : s.slice(idx + 2);
+        if (/^\d{1,8}$/.test(rawCount)) {
+          const parsedQty = parseInt(rawCount, 10);
+          if (parsedQty > 0) qty = parsedQty;
+        }
+        idx = gsPos >= 0 ? gsPos + 1 : s.length;
+      } else {
+        break;
+      }
+    }
+  }
+
+  if (!gtin14) return null;
+  return {
+    gtin14,
+    normalizedBarcode: gtin14.startsWith('0') ? gtin14.slice(1) : gtin14,
+    ...(expiryDate ? { expiryDate } : {}),
+    ...(batchNumber ? { batchNumber } : {}),
+    ...(qty !== undefined ? { qty } : {}),
+  };
+}
+
+function resolveDirectScannedProductWithDb(db, clean) {
+  const variants = getEquivalentBarcodeVariants(clean);
+  if (variants.length === 0) return null;
+
+  for (const variant of variants) {
+    const byPrimary = db
+      .prepare(
+        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND barcode = ? LIMIT 1"
+      )
+      .get(variant);
+    if (byPrimary) {
+      return { product: byPrimary, qty: 1, isScale: false, matchedTier: 'retail' };
+    }
+  }
+
+  // Fallback to packTiers / additionalBarcodes in metadata
+  const variantSet = new Set(variants);
+  for (const variant of variants) {
+    const candidates = db
+      .prepare(
+        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 15"
+      )
+      .all(`%"${variant}"%`);
+    for (const cand of candidates) {
+      const meta = safeParseMeta(cand.metadata);
+      if (Array.isArray(meta.packTiers)) {
+        const tier = meta.packTiers.find(
+          t =>
+            t &&
+            typeof t.barcode === 'string' &&
+            variantSet.has(t.barcode.trim()) &&
+            Number(t.units) > 0
+        );
+        if (tier) {
+          const unitPrice =
+            typeof tier.unitPriceCents === 'number' && tier.unitPriceCents > 0
+              ? tier.unitPriceCents / 100
+              : typeof tier.unitPrice === 'number' && tier.unitPrice > 0
+                ? tier.unitPrice
+                : undefined;
+          return buildPackMatch(cand, clean, {
+            matchedTier: 'pack',
+            units: tier.units,
+            label: tier.label || `عبوة ×${Math.round(Number(tier.units))}`,
+            isWholesale: false,
+            customPrice: unitPrice,
+          });
+        }
+      }
+      if (
+        Array.isArray(meta.additionalBarcodes) &&
+        meta.additionalBarcodes.some(b => variantSet.has(String(b || '').trim()))
+      ) {
+        return { product: cand, qty: 1, isScale: false, matchedTier: 'retail' };
+      }
+    }
+  }
+
+  for (const variant of variants) {
+    const byWholesale = db
+      .prepare(
+        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND wholesaleBarcode = ? LIMIT 1"
+      )
+      .get(variant);
+    if (byWholesale) {
+      const units =
+        Number.isFinite(Number(byWholesale.unitsPerPack)) && Number(byWholesale.unitsPerPack) > 1
+          ? Math.round(Number(byWholesale.unitsPerPack))
+          : 1;
+      const hasWholesalePrice =
+        (Number(byWholesale.wholesalePriceCents) || 0) > 0 ||
+        (Number(byWholesale.wholesalePrice) || 0) > 0;
+      if (units <= 1 && !hasWholesalePrice) {
+        return { product: byWholesale, qty: 1, isScale: false, matchedTier: 'retail' };
+      }
+      return buildPackMatch(byWholesale, clean, {
+        matchedTier: 'wholesale',
+        units,
+        isWholesale: hasWholesalePrice,
+      });
+    }
+  }
+
+  return null;
+}
+
 /**
- * Unified product/scale/pack barcode resolver shared between desktop LAN phone routes
+ * Unified product/scale/pack/GS1 barcode resolver shared between desktop LAN phone routes
  * and mobile live-scan endpoints.
  */
 function resolveScannedProductWithDb(db, rawBarcode) {
   const clean = String(rawBarcode || '').trim();
   if (!db || !clean) return null;
 
-  const byPrimary = db
-    .prepare(
-      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND barcode = ? LIMIT 1"
-    )
-    .get(clean);
-  if (byPrimary) {
-    return { product: byPrimary, qty: 1, isScale: false, matchedTier: 'retail' };
-  }
+  const direct = resolveDirectScannedProductWithDb(db, clean);
+  if (direct) return direct;
 
-  // Fallback to packTiers / additionalBarcodes in metadata
-  const candidates = db
-    .prepare(
-      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 15"
-    )
-    .all(`%"${clean}"%`);
-  for (const cand of candidates) {
-    const meta = safeParseMeta(cand.metadata);
-    if (Array.isArray(meta.packTiers)) {
-      const tier = meta.packTiers.find(
-        t => t && typeof t.barcode === 'string' && t.barcode.trim() === clean && Number(t.units) > 0
-      );
-      if (tier) {
-        const unitPrice =
-          typeof tier.unitPriceCents === 'number' && tier.unitPriceCents > 0
-            ? tier.unitPriceCents / 100
-            : typeof tier.unitPrice === 'number' && tier.unitPrice > 0
-              ? tier.unitPrice
-              : undefined;
-        return buildPackMatch(cand, clean, {
-          matchedTier: 'pack',
-          units: tier.units,
-          label: tier.label || `عبوة ×${Math.round(Number(tier.units))}`,
-          isWholesale: false,
-          customPrice: unitPrice,
-        });
+  if (clean.length >= 16) {
+    const gs1 = parseGs1Barcode(clean);
+    if (gs1) {
+      const gs1Match =
+        resolveDirectScannedProductWithDb(db, gs1.normalizedBarcode) ||
+        resolveDirectScannedProductWithDb(db, gs1.gtin14);
+      if (gs1Match) {
+        return {
+          ...gs1Match,
+          qty:
+            gs1.qty !== undefined && gs1.qty > 0
+              ? Number((gs1Match.qty * gs1.qty).toFixed(3))
+              : gs1Match.qty,
+          ...(gs1.expiryDate ? { expiryDate: gs1.expiryDate } : {}),
+          ...(gs1.batchNumber ? { batchNumber: gs1.batchNumber } : {}),
+        };
       }
     }
-    if (Array.isArray(meta.additionalBarcodes) && meta.additionalBarcodes.includes(clean)) {
-      return { product: cand, qty: 1, isScale: false, matchedTier: 'retail' };
-    }
-  }
-
-  const byWholesale = db
-    .prepare(
-      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND wholesaleBarcode = ? LIMIT 1"
-    )
-    .get(clean);
-  if (byWholesale) {
-    const units =
-      Number.isFinite(Number(byWholesale.unitsPerPack)) && Number(byWholesale.unitsPerPack) > 1
-        ? Math.round(Number(byWholesale.unitsPerPack))
-        : 1;
-    const hasWholesalePrice =
-      (Number(byWholesale.wholesalePriceCents) || 0) > 0 ||
-      (Number(byWholesale.wholesalePrice) || 0) > 0;
-    if (units <= 1 && !hasWholesalePrice) {
-      return { product: byWholesale, qty: 1, isScale: false, matchedTier: 'retail' };
-    }
-    return buildPackMatch(byWholesale, clean, {
-      matchedTier: 'wholesale',
-      units,
-      isWholesale: hasWholesalePrice,
-    });
   }
 
   const scaleMatch = parseScaleBarcodeWithDb(db, clean);
@@ -286,5 +436,6 @@ module.exports = {
   validateEan13Checksum,
   getScaleSettings,
   parseScaleBarcodeWithDb,
+  parseGs1Barcode,
   resolveScannedProductWithDb,
 };

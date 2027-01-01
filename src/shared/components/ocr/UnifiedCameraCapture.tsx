@@ -58,9 +58,12 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const cameraRequestIdRef = useRef<number>(0);
 
   // Stop active camera stream tracks
   const stopCameraStream = useCallback(() => {
+    cameraRequestIdRef.current += 1;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => {
         try {
@@ -71,12 +74,16 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
       });
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
   }, []);
 
   // Start live webcam stream
   const startCameraStream = useCallback(
     async (targetFacing: 'environment' | 'user' = facingMode) => {
       stopCameraStream();
+      const requestId = ++cameraRequestIdRef.current;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setCameraAvailable(false);
         setMode('upload');
@@ -95,20 +102,35 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
         };
 
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        // If component unmounted or user switched modes while getUserMedia was pending, stop tracks immediately!
+        if (!isMountedRef.current || requestId !== cameraRequestIdRef.current) {
+          stream.getTracks().forEach(track => {
+            try {
+              track.stop();
+            } catch {
+              /* ignore */
+            }
+          });
+          return;
+        }
         streamRef.current = stream;
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
-        setCameraAvailable(true);
+        if (isMountedRef.current && requestId === cameraRequestIdRef.current) {
+          setCameraAvailable(true);
+        }
       } catch (err) {
         if (process.env.NODE_ENV !== 'test') {
           console.warn('Unable to access webcam stream:', err);
         }
-        setCameraAvailable(false);
-        setMode('upload');
-        notify.warning('تعذر الوصول إلى الكاميرا. يرجى التأكد من منح الإذن أو رفع ملف صورة.');
+        if (isMountedRef.current && requestId === cameraRequestIdRef.current) {
+          setCameraAvailable(false);
+          setMode('upload');
+          notify.warning('تعذر الوصول إلى الكاميرا. يرجى التأكد من منح الإذن أو رفع ملف صورة.');
+        }
       }
     },
     [facingMode, stopCameraStream]
@@ -135,7 +157,9 @@ export const UnifiedCameraCapture: React.FC<UnifiedCameraCaptureProps> = ({
 
   // Cleanup stream on component unmount only
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopCameraStream();
     };
   }, [stopCameraStream]);

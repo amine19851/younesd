@@ -45,7 +45,11 @@ export function BarcodeScannerModal({
         const { Html5Qrcode: Html5QrcodeCtor } = await import('html5-qrcode');
         if (!mounted) return;
 
-        const scanner = new Html5QrcodeCtor(containerId);
+        // Enable Chromium hardware BarcodeDetector API when available for fast 1D/2D decoding
+        const scanner = new Html5QrcodeCtor(containerId, {
+          useBarCodeDetectorIfSupported: true,
+          verbose: false,
+        } as never);
         scannerRef.current = scanner;
 
         await scanner.start(
@@ -54,12 +58,17 @@ export function BarcodeScannerModal({
             fps: 15,
             qrbox: { width: 260, height: 160 },
             aspectRatio: 1.333333,
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
           },
           (decodedText: string) => {
             if (!mounted || isStoppingRef.current) return;
             isStoppingRef.current = true;
             onScanRef.current(decodedText.trim());
-            stopScanner();
+            void stopScanner();
             onCloseRef.current();
           },
           () => {
@@ -67,9 +76,12 @@ export function BarcodeScannerModal({
           }
         );
 
-        if (mounted) {
-          setIsInitializing(false);
+        // Guard against unmount completing while scanner.start() was still awaiting getUserMedia
+        if (!mounted) {
+          await stopScanner();
+          return;
         }
+        setIsInitializing(false);
       } catch (err) {
         logger.error('Failed to start barcode camera scanner:', err);
         if (mounted) {
@@ -82,16 +94,35 @@ export function BarcodeScannerModal({
     };
 
     const stopScanner = async () => {
-      if (scannerRef.current) {
+      const currentScanner = scannerRef.current;
+      scannerRef.current = null;
+      if (currentScanner) {
         try {
-          if (scannerRef.current.isScanning) {
-            await scannerRef.current.stop();
+          if (currentScanner.isScanning) {
+            await currentScanner.stop();
           }
-          scannerRef.current.clear();
+          currentScanner.clear();
         } catch (err) {
           logger.warn('Error stopping barcode camera scanner:', err);
         }
-        scannerRef.current = null;
+      }
+      // Belt-and-suspenders: release any orphaned MediaStream tracks on video elements inside container
+      if (typeof document !== 'undefined') {
+        const containerEl = document.getElementById(containerId);
+        const videos = containerEl?.querySelectorAll('video') ?? [];
+        videos.forEach(video => {
+          const mediaStream = video.srcObject as MediaStream | null;
+          if (mediaStream && typeof mediaStream.getTracks === 'function') {
+            mediaStream.getTracks().forEach(track => {
+              try {
+                track.stop();
+              } catch {
+                /* ignore */
+              }
+            });
+          }
+          video.srcObject = null;
+        });
       }
     };
 

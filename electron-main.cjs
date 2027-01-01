@@ -1505,6 +1505,27 @@ if (!gotTheLock) {
       });
     }
 
+    if (
+      session &&
+      session.defaultSession &&
+      typeof session.defaultSession.setPermissionCheckHandler === 'function'
+    ) {
+      session.defaultSession.setPermissionCheckHandler(
+        (webContents, permission, requestingOrigin) => {
+          const originUrl =
+            requestingOrigin ||
+            (typeof webContents?.getURL === 'function' ? webContents.getURL() : '');
+          const allowedOrigin = isAllowedNavigationUrl(originUrl);
+          return Boolean(
+            allowedOrigin &&
+            (permission === 'media' ||
+              permission === 'mediaKeySystem' ||
+              permission === 'clipboard-read')
+          );
+        }
+      );
+    }
+
     const bootDesktop = (options = {}) => {
       if (options.portBlocked) {
         createWindow({ portBlocked: true });

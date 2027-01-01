@@ -30,6 +30,7 @@ const PUBLIC_SETTING_KEYS = new Set([
   'arabicRasterMode',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
+  'scalePriceDivisor',
   'scaleValidateChecksum',
   'tvaEnabled',
   'tvaMode',
