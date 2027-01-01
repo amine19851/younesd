@@ -61,9 +61,12 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
     try {
       const res =
         mode === 'local'
-          ? await apiFetch<RestockApiResponse>('/api/predictive-restock?mode=local')
+          ? await apiFetch<RestockApiResponse>('/api/predictive-restock?mode=local', {
+              timeoutMs: 25000,
+              retries: 0,
+            })
           : await apiFetch<RestockApiResponse>(`/api/predictive-restock?mode=${mode}`, {
-              timeoutMs: 55000,
+              timeoutMs: 70000,
               retries: 0,
             });
       if (res?.success && Array.isArray(res.recommendations)) {
@@ -74,6 +77,33 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
         setRestockError(res?.error || 'تعذر تحميل توصيات إعادة التزويد');
       }
     } catch (err: unknown) {
+      const errRec = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+      const isTimeoutErr =
+        errRec?.code === 'REQUEST_TIMEOUT' ||
+        errRec?.status === 504 ||
+        (err instanceof Error && /timed out|انتهت مهلة/i.test(err.message));
+      if (mode === 'auto' && isTimeoutErr) {
+        try {
+          const localRes = await apiFetch<RestockApiResponse>(
+            '/api/predictive-restock?mode=local',
+            {
+              timeoutMs: 25000,
+              retries: 0,
+            }
+          );
+          if (localRes?.success && Array.isArray(localRes.recommendations)) {
+            setRestockItems(localRes.recommendations);
+            setRestockSource('local');
+            setSelectedRestockIds(new Set(localRes.recommendations.map(r => String(r.productId))));
+            setRestockError(
+              'استغرق التحليل عبر Gemini وقتاً أطول من المعتاد؛ تم عرض توصيات التزويد المحلية تلقائياً.'
+            );
+            return;
+          }
+        } catch {
+          // Keep original timeout message below
+        }
+      }
       setRestockError(err instanceof Error ? err.message : 'تعذر الاتصال بخدمة التوصيات الذكية');
     } finally {
       setRestockLoading(false);

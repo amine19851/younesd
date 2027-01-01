@@ -116,7 +116,10 @@ describe('AIInsightsTab', () => {
     fireEvent.click(localBtn);
 
     await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/api/ai/financial-insights?mode=local');
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/ai/financial-insights?mode=local',
+        expect.objectContaining({ timeoutMs: 25000, retries: 0 })
+      );
       expect(screen.getByText(/صافي المبيعات 50,000 د.ج/)).toBeTruthy();
       expect(screen.getByTestId('insights-source-badge')).toHaveTextContent(
         'تحليل إحصائي محلي دقيق'
@@ -168,9 +171,38 @@ describe('AIInsightsTab', () => {
     await waitFor(() => {
       expect(apiFetch).toHaveBeenCalledWith(
         '/api/ai/financial-insights?refresh=1',
-        expect.objectContaining({ timeoutMs: 55000, retries: 0 })
+        expect.objectContaining({ timeoutMs: 70000, retries: 0 })
       );
       expect(screen.getByText('تقرير محدث من Gemini')).toBeTruthy();
+    });
+  });
+
+  it('auto-falls back to ?mode=local when AI insights times out with REQUEST_TIMEOUT', async () => {
+    const timeoutErr = Object.assign(new Error('انتهت مهلة الاتصال بالخادم'), {
+      status: 0,
+      code: 'REQUEST_TIMEOUT',
+    });
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce({
+        success: true,
+        source: 'local',
+        insights: {
+          executiveSummary: 'تحليل محلي بديل بعد انقطاع المهلة',
+          strengths: ['استمرارية فورية'],
+          warnings: [],
+          recommendations: ['أعد المحاولة عند تحسن الإنترنت'],
+        },
+      });
+
+    render(<AIInsightsTab />);
+    fireEvent.click(screen.getByRole('button', { name: /توليد تقرير ذكي/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('تحليل محلي بديل بعد انقطاع المهلة')).toBeTruthy();
+      expect(screen.getByTestId('insights-source-badge')).toHaveTextContent(
+        'تحليل إحصائي محلي دقيق'
+      );
     });
   });
 });
