@@ -1,6 +1,6 @@
 import { getMobileDatabaseDriver, type MobileDatabaseDriver } from './sqliteDriver';
 
-export const MOBILE_SQLITE_SCHEMA_VERSION = 5;
+export const MOBILE_SQLITE_SCHEMA_VERSION = 6;
 
 const MIGRATION_V1_SQL = `
   CREATE TABLE IF NOT EXISTS catalog_products (
@@ -317,6 +317,27 @@ export async function runMobileSqliteMigrations(driver: MobileDatabaseDriver): P
         FROM catalog_products p;
       `);
 
+      await tx.execAsync('PRAGMA user_version = 5;');
+    });
+  }
+
+  if (currentVersion < 6) {
+    await driver.withExclusiveTransactionAsync(async tx => {
+      const ocrCols = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(ocr_queue_local);');
+      const ocrColNames = new Set(ocrCols.map(c => c.name));
+      if (!ocrColNames.has('images_json')) {
+        await tx.execAsync('ALTER TABLE ocr_queue_local ADD COLUMN images_json TEXT;');
+      }
+      if (!ocrColNames.has('retry_count')) {
+        await tx.execAsync(
+          'ALTER TABLE ocr_queue_local ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
+      if (!ocrColNames.has('permanent_failed')) {
+        await tx.execAsync(
+          'ALTER TABLE ocr_queue_local ADD COLUMN permanent_failed INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
       await tx.execAsync(`PRAGMA user_version = ${MOBILE_SQLITE_SCHEMA_VERSION};`);
     });
   }

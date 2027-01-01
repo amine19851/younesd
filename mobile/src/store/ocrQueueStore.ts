@@ -83,10 +83,9 @@ export const useOcrQueueStore = create<OcrQueueState>()(
         set({ pendingDrafts: [...current, item] });
         void upsertOcrQueueItemSqlite({
           ...item,
-          imageBase64:
-            item.imagesBase64 && item.imagesBase64.length > 1
-              ? JSON.stringify(item.imagesBase64)
-              : item.imageBase64,
+          ...(item.imagesBase64 && item.imagesBase64.length > 0
+            ? { imagesBase64: item.imagesBase64 }
+            : {}),
         }).catch(() => false);
         return { ok: true, item };
       },
@@ -99,6 +98,8 @@ export const useOcrQueueStore = create<OcrQueueState>()(
       },
 
       setOcrDraftError: (id, error, options) => {
+        let nextRetriesForDb = 0;
+        let permanentFailedForDb = false;
         set(state => ({
           pendingDrafts: state.pendingDrafts.map(d => {
             if (d.id !== id) return d;
@@ -108,6 +109,8 @@ export const useOcrQueueStore = create<OcrQueueState>()(
             const permanentFailed =
               Boolean(d.permanentFailed) ||
               (Boolean(options?.permanentClientError) && nextRetries >= MAX_OCR_PERMANENT_RETRIES);
+            nextRetriesForDb = nextRetries;
+            permanentFailedForDb = permanentFailed;
             return {
               ...d,
               lastError: error,
@@ -116,7 +119,10 @@ export const useOcrQueueStore = create<OcrQueueState>()(
             };
           }),
         }));
-        void updateOcrQueueErrorSqlite(id, error).catch(() => false);
+        void updateOcrQueueErrorSqlite(id, error, {
+          retryCount: nextRetriesForDb,
+          permanentFailed: permanentFailedForDb,
+        }).catch(() => false);
       },
 
       resetOcrDraftForRetry: id => {
@@ -125,7 +131,10 @@ export const useOcrQueueStore = create<OcrQueueState>()(
             d.id === id ? { ...d, lastError: null, retryCount: 0, permanentFailed: false } : d
           ),
         }));
-        void updateOcrQueueErrorSqlite(id, null).catch(() => false);
+        void updateOcrQueueErrorSqlite(id, null, {
+          retryCount: 0,
+          permanentFailed: false,
+        }).catch(() => false);
       },
 
       clearOcrQueue: () => {
@@ -138,6 +147,20 @@ export const useOcrQueueStore = create<OcrQueueState>()(
         const rows = await loadOcrQueueFromSqlite().catch(() => null);
         if (!rows || rows.length === 0) return;
 
+        const parseImagesJson = (raw?: string | null): string[] | undefined => {
+          if (!raw) return undefined;
+          try {
+            const parsed = JSON.parse(raw) as unknown;
+            if (Array.isArray(parsed)) {
+              const list = parsed.filter((x): x is string => typeof x === 'string' && x.length > 0);
+              return list.length > 0 ? list : undefined;
+            }
+          } catch {
+            // ignore malformed images_json
+          }
+          return undefined;
+        };
+
         const current = get().pendingDrafts;
         const sqlById = new Map(rows.map(r => [r.id, r]));
         const seen = new Set<string>();
@@ -145,27 +168,37 @@ export const useOcrQueueStore = create<OcrQueueState>()(
           seen.add(existing.id);
           const sqlRow = sqlById.get(existing.id);
           if (!sqlRow) return existing;
+          const sqlImages = parseImagesJson(sqlRow.images_json);
           return {
             ...existing,
             ...(sqlRow.image_base64 && !existing.imageBase64
               ? { imageBase64: sqlRow.image_base64 }
               : {}),
+            ...(sqlImages && (!existing.imagesBase64 || existing.imagesBase64.length === 0)
+              ? { imagesBase64: sqlImages }
+              : {}),
             ...(sqlRow.mime_type && !existing.mimeType ? { mimeType: sqlRow.mime_type } : {}),
             ...(sqlRow.invoice_text && !existing.text ? { text: sqlRow.invoice_text } : {}),
+            retryCount: existing.retryCount ?? (Number(sqlRow.retry_count) || 0),
+            permanentFailed: existing.permanentFailed ?? Boolean(sqlRow.permanent_failed),
           };
         });
 
         for (const r of rows) {
           if (seen.has(r.id)) continue;
+          const sqlImages = parseImagesJson(r.images_json);
           merged.push({
             id: r.id,
             idempotencyKey: r.idempotency_key,
             mode: r.mode === 'text' ? 'text' : 'image',
             ...(r.image_base64 ? { imageBase64: r.image_base64 } : {}),
+            ...(sqlImages ? { imagesBase64: sqlImages } : {}),
             ...(r.mime_type ? { mimeType: r.mime_type } : {}),
             ...(r.invoice_text ? { text: r.invoice_text } : {}),
             createdAt: Number(r.created_at) || Date.now(),
             lastError: r.last_error ?? null,
+            retryCount: Number(r.retry_count) || 0,
+            permanentFailed: Boolean(r.permanent_failed),
           });
         }
 
@@ -175,12 +208,12 @@ export const useOcrQueueStore = create<OcrQueueState>()(
     {
       name: OCR_QUEUE_STORAGE_KEY,
       storage: createJSONStorage(() => AsyncStorage),
-      // NEVER persist multi-MB imageBase64 inside AsyncStorage (Android 2MB CursorWindow / 6MB RKStorage limit).
-      // Full image drafts live safely in SQLite `ocr_queue_local`; only tiny text drafts remain as fallback.
+      // NEVER persist multi-MB imageBase64/imagesBase64 inside AsyncStorage (Android 2MB CursorWindow / 6MB RKStorage limit).
+      // Full image drafts live safely in SQLite `ocr_queue_local` as compact `file-ref://` pointers; only tiny text drafts remain as fallback.
       partialize: state => ({
         pendingDrafts: state.pendingDrafts
           .filter(d => d.mode === 'text')
-          .map(({ imageBase64: _stripped, ...rest }) => rest),
+          .map(({ imageBase64: _stripped, imagesBase64: _strippedPages, ...rest }) => rest),
       }),
     }
   )

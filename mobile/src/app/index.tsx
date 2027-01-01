@@ -20,7 +20,9 @@ import {
 } from '@/components/scanner/ScannerModals';
 import { ScannerTopHeader } from '@/components/scanner/ScannerTopHeader';
 import {
+  isBarcodeWithinActiveRoi,
   ScannerViewfinder,
+  type BarcodeScanBounds,
   type ReticleFlash,
 } from '@/components/scanner/ScannerViewfinder';
 import { useActiveCamera } from '@/hooks/useActiveCamera';
@@ -94,10 +96,11 @@ export default function ScannerScreen() {
   const [ghostImageBase64, setGhostImageBase64] = useState<string | null>(null);
   const [isCapturingGhost, setIsCapturingGhost] = useState(false);
 
-  // Cooldowns (320ms global, 650ms same-barcode to support rapid 1 item/sec shelf counts) + Live FIFO queue
+  // Cooldowns + Frame-Release Absence Gate (240ms gap required before re-accepting same barcode) + Live FIFO queue
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBarcodeRef = useRef<string>('');
   const lastSameTimeRef = useRef<number>(0);
+  const lastSameFrameSeenAtRef = useRef<number>(0);
   const lastAnyTimeRef = useRef<number>(0);
   const liveQueueRef = useRef<string[]>([]);
   const liveDrainingRef = useRef(false);
@@ -313,14 +316,9 @@ export default function ScannerScreen() {
           showMobileToast({ message: res.message, tone: 'danger' });
         } else if (res.found === false) {
           flashReticle('ghost');
-          playScanFeedbackSound('warning');
-          triggerHaptic('warning');
           showMobileToast({ message: res.message, tone: 'warning' });
         } else {
-          flashReticle('success');
-          playScanFeedbackSound('success');
-          triggerHaptic('success');
-          showMobileToast({ message: res.message, tone: 'success', durationMs: 1800 });
+          showMobileToast({ message: res.message, tone: 'success', durationMs: 1600 });
         }
       }
     } finally {
@@ -448,6 +446,10 @@ export default function ScannerScreen() {
           barcode: cleanBarcode,
           price: priceText,
         });
+        // Optimistic local feedback before LAN HTTP round-trip eliminates perceived lag
+        flashReticle(catalogProd ? 'success' : 'ghost');
+        playScanFeedbackSound(catalogProd ? 'success' : 'warning');
+        triggerHaptic(catalogProd ? 'light' : 'warning');
         liveQueueRef.current.push(cleanBarcode);
         void drainLiveQueue();
         return;
@@ -525,17 +527,24 @@ export default function ScannerScreen() {
   );
 
   const handleBarCodeScanned = useCallback(
-    ({ data }: { type: string; data: string }) => {
+    ({ data, bounds }: { type: string; data: string; bounds?: BarcodeScanBounds }) => {
       if (scanPaused || !cameraActive || anySheetOpen || ghostCameraPreviewMode) return;
+      if (!isBarcodeWithinActiveRoi(bounds)) return;
       const now = Date.now();
       const cleanBarcode = (data || '').trim();
       if (!cleanBarcode) return;
       // Guard against false unknown-product scans before SQLite catalog finishes cold-boot hydration
       if (!isCatalogHydrated && !isPairingQrString(cleanBarcode)) return;
 
-      if (now - lastAnyTimeRef.current < 320) return;
-      if (cleanBarcode === lastBarcodeRef.current && now - lastSameTimeRef.current < 650) {
-        return;
+      if (cleanBarcode === lastBarcodeRef.current) {
+        const frameGapMs = now - lastSameFrameSeenAtRef.current;
+        lastSameFrameSeenAtRef.current = now;
+        if (frameGapMs < 240 || now - lastSameTimeRef.current < 520) {
+          return;
+        }
+      } else {
+        if (now - lastAnyTimeRef.current < 280) return;
+        lastSameFrameSeenAtRef.current = now;
       }
       lastAnyTimeRef.current = now;
       lastBarcodeRef.current = cleanBarcode;

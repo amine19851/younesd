@@ -284,8 +284,8 @@ export const sendPhoneOcrInvoice = async ({
 
   const bodyPayload: Record<string, unknown> = {};
   if (cleanImages.length > 1) {
+    // Avoid duplicating page 0 inside imageBase64 when sending multi-page images[] (saves 33-50% Wi-Fi bandwidth)
     bodyPayload.images = cleanImages;
-    bodyPayload.imageBase64 = cleanImages[0]!.image;
     bodyPayload.mimeType = cleanImages[0]!.mimeType;
   } else if (cleanImages.length === 1) {
     bodyPayload.imageBase64 = cleanImages[0]!.image;
@@ -320,7 +320,7 @@ export const sendPhoneOcrInvoice = async ({
         headers,
         body: JSON.stringify(bodyPayload),
       },
-      cleanImages.length > 1 ? 80_000 : 60_000
+      cleanImages.length > 1 ? 105_000 : 75_000
     );
 
     if (response.status === 413) {

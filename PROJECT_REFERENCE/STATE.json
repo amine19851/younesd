@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-31T19:50:00Z",
+  "updatedAt": "2027-01-01T16:50:00Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -21,34 +21,58 @@
     "repoPrivate": false,
     "repoOwnerType": "User",
     "defaultBranch": "main",
-    "mainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
-    "mainShaMeasuredAt": "2026-12-31T19:50:00Z",
+    "mainSha": "e251da5",
+    "mainShaMeasuredAt": "2027-01-01T16:50:00Z",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
-    "currentLocalMainSha": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
-    "localMainMeasuredAt": "2026-12-31T19:50:00Z",
-    "mainSyncNote": "Synced on home machine after PR #496 (AUD-360-1, db12f72) following Go-Live Fixes (#494), Price Bulk Import (#495), AGENTS v2 (#492), and 360° Inventory (#486-#491) & POS (#482-#485) waves with public GitHub Actions CI active and green across all 4 workflows (4/4).",
+    "currentLocalMainSha": "e251da5",
+    "localMainMeasuredAt": "2027-01-01T16:50:00Z",
+    "mainSyncNote": "Synced on home machine through AI/OCR/Scanner 360 Waves 1-4 (PR #498 ee52823, PR #499 7449683, PR #500 45d635f, PR #501 e251da5) and preparing Wave 5 Mobile v1.5.1 (versionCode 13) with public GitHub Actions CI active and green across all 4 workflows (4/4).",
     "mainProtected": false,
-    "mainProtectedMeasuredAt": "2026-12-31T19:50:00Z",
+    "mainProtectedMeasuredAt": "2027-01-01T16:50:00Z",
     "mainProtectedNote": "Repository is public with unlimited GitHub Actions CI (4/4 workflows green); guarded by PR-Guard workflow + local PRO-GUARD-01 hooks.",
     "openPullRequests": 0,
-    "openPullRequestsMeasuredAt": "2026-12-31T19:50:00Z",
+    "openPullRequestsMeasuredAt": "2027-01-01T16:50:00Z",
     "remoteBranchCount": 2,
-    "branchListMeasuredAt": "2026-12-31T19:50:00Z",
+    "branchListMeasuredAt": "2027-01-01T16:50:00Z",
     "lastMerge": {
-      "pr": 496,
-      "mergeCommit": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
-      "base": "ab90362",
-      "head": "db12f72",
-      "mergedAt": "2026-12-31T18:41:47Z",
+      "pr": 501,
+      "mergeCommit": "e251da5",
+      "base": "45d635f",
+      "head": "e251da5",
+      "mergedAt": "2027-01-01T16:45:00Z",
       "mergedBy": "amine19851",
-      "title": "feat(audio,mobile): المحرك الصوتي الهجين للحاسوب (WebAudio+PCM WAV) والهاتف (AudioTrack 44.1kHz + 20ms Pre-Roll) Zebra 2400Hz (AUD-360-1)",
+      "title": "feat(ocr-ui): Wave 4 split-screen OCR workspace, EAN-13 generator, bounded linker & aliases manager (#501)",
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mobileCiConclusion": "success",
-      "checksCompletedAt": "2026-12-31T18:41:00Z",
+      "checksCompletedAt": "2027-01-01T16:44:59Z",
       "mergeConditionRespected": true
     },
     "previousMerges": [
+      {
+        "pr": 500,
+        "mergeCommit": "45d635f",
+        "mergedAt": "2027-01-01T16:17:00Z",
+        "title": "feat(ocr): Wave 3 Algerian bilingual OCR engine, phonetic matching & manager intake (#500)"
+      },
+      {
+        "pr": 499,
+        "mergeCommit": "7449683",
+        "mergedAt": "2027-01-01T15:10:00Z",
+        "title": "feat(scanner): Wave 2 Desktop HID AZERTY/Arabic decoding, GS1-128/UPC-A & 6-screen scanner parity (#499)"
+      },
+      {
+        "pr": 498,
+        "mergeCommit": "ee52823",
+        "mergedAt": "2027-01-01T14:20:00Z",
+        "title": "feat(ai): Wave 1 AI Core 360 gemini-helium default, 502/503 auth safety, Buffer sharp & SSRF-hardened smart images (#498)"
+      },
+      {
+        "pr": 496,
+        "mergeCommit": "db12f72181a35e78c2810cd3ea70ae6f2b890b50",
+        "mergedAt": "2026-12-31T18:41:47Z",
+        "title": "feat(audio,mobile): المحرك الصوتي الهجين للحاسوب (WebAudio+PCM WAV) والهاتف (AudioTrack 44.1kHz + 20ms Pre-Roll) Zebra 2400Hz (AUD-360-1)"
+      },
       {
         "pr": 495,
         "mergeCommit": "ab903621965d84b8b5db7d771e4d9fe60c044631",
