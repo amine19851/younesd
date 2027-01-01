@@ -11,7 +11,11 @@ const { GEMINI_API_KEY } = require('../config/env');
 const { uploadsDir } = require('../config/paths');
 const { toCents, fromCents, addCents, subCents, mulCents } = require('../money');
 const { stringSimilarity } = require('../utils/stringSimilarity');
-const { normalizeOcrText, tokenizeOcrText } = require('../utils/normalizeArabic');
+const {
+  normalizeOcrText,
+  tokenizeOcrText,
+  computeCrossScriptPhoneticScore,
+} = require('../utils/normalizeArabic');
 const {
   OFFICIAL_FALLBACK_MODELS,
   RETIRED_OR_INVALID_MODELS,
@@ -25,6 +29,14 @@ const {
 
 const MAX_OCR_MEDIA_BYTES = 12 * 1024 * 1024; // 12MB decoded total
 const MAX_OCR_PAGES = 5;
+const MAX_OCR_PDF_PAGES = 10;
+
+function countPdfPagesApprox(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return 0;
+  const text = buffer.toString('latin1');
+  const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
+  return matches ? matches.length : 0;
+}
 
 const ALLOWED_OCR_MIMES = new Set([
   'image/jpeg',
@@ -261,6 +273,17 @@ async function runVisionWithFallback({
 
   const mediaParts = parsedEntries.map(entry => {
     const verifiedMime = assertValidMediaSignature(entry.buffer, entry.declaredMime);
+    if (verifiedMime === 'application/pdf') {
+      const pdfPages = countPdfPagesApprox(entry.buffer);
+      if (pdfPages > MAX_OCR_PDF_PAGES) {
+        const err = new Error(
+          `عدد صفحات ملف PDF (${pdfPages}) يتجاوز الحد الأقصى المسموح (${MAX_OCR_PDF_PAGES} صفحات للفاتورة الواحدة).`
+        );
+        err.status = 400;
+        err.code = 'PDF_TOO_MANY_PAGES';
+        throw err;
+      }
+    }
     return {
       data: entry.base64Data,
       mimeType: verifiedMime,
@@ -506,12 +529,16 @@ function computeCandidateSimilarityScore(rawQuery, candidateName) {
   const dice = stringSimilarity.compareTwoStrings(normQuery, normCand);
   const tokenOverlap =
     commonNonStopTokens / Math.max(1, Math.min(queryTokens.length, candTokens.length));
+  const phoneticScore = computeCrossScriptPhoneticScore(rawQuery, candidateName);
 
-  if (commonNonStopTokens === 0 && dice < 0.62) {
+  if (commonNonStopTokens === 0 && dice < 0.62 && phoneticScore < 0.72) {
     return 0;
   }
 
   let combinedScore = dice * 0.6 + tokenOverlap * 0.4;
+  if (phoneticScore >= 0.72) {
+    combinedScore = Math.max(combinedScore, phoneticScore * 0.78);
+  }
   if (hasCapacityMismatch(rawQuery, candidateName)) {
     combinedScore -= 0.45;
   }
@@ -633,15 +660,21 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
     .all();
 
   const barcodeMap = new Map();
+  const registerBarcodeMap = (rawCode, prod) => {
+    const clean = String(rawCode || '').trim();
+    if (!clean) return;
+    if (!barcodeMap.has(clean)) barcodeMap.set(clean, prod);
+    if (/^\d{12}$/.test(clean) && !barcodeMap.has(`0${clean}`)) {
+      barcodeMap.set(`0${clean}`, prod);
+    } else if (/^0\d{12}$/.test(clean) && !barcodeMap.has(clean.slice(1))) {
+      barcodeMap.set(clean.slice(1), prod);
+    }
+  };
   const exactNormMap = new Map();
   const compactNormMap = new Map();
   for (const prod of activeProducts) {
-    if (prod.barcode && !barcodeMap.has(String(prod.barcode).trim())) {
-      barcodeMap.set(String(prod.barcode).trim(), prod);
-    }
-    if (prod.wholesaleBarcode && !barcodeMap.has(String(prod.wholesaleBarcode).trim())) {
-      barcodeMap.set(String(prod.wholesaleBarcode).trim(), prod);
-    }
+    registerBarcodeMap(prod.barcode, prod);
+    registerBarcodeMap(prod.wholesaleBarcode, prod);
     if (
       prod.metadata &&
       typeof prod.metadata === 'string' &&
@@ -651,18 +684,12 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         const meta = JSON.parse(prod.metadata);
         if (Array.isArray(meta?.additionalBarcodes)) {
           for (const extra of meta.additionalBarcodes) {
-            const cleanExtra = String(extra || '').trim();
-            if (cleanExtra && !barcodeMap.has(cleanExtra)) {
-              barcodeMap.set(cleanExtra, prod);
-            }
+            registerBarcodeMap(extra, prod);
           }
         }
         if (Array.isArray(meta?.packTiers)) {
           for (const tier of meta.packTiers) {
-            const cleanTier = String(tier?.barcode || '').trim();
-            if (cleanTier && !barcodeMap.has(cleanTier)) {
-              barcodeMap.set(cleanTier, prod);
-            }
+            registerBarcodeMap(tier?.barcode, prod);
           }
         }
       } catch {
@@ -677,9 +704,19 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
 
   let totalCalculatedItemsCents = 0;
 
-  const enrichedItems = (rawProducts || []).map(item => {
+  const CARRY_FORWARD_ROW_RE =
+    /^(?:report(?:\s+page)?(?:\s*\d+)?|a\s*reporter|à\s*reporter|sous[\s-]*total(?:\s+page)?(?:\s*\d+)?|total\s+report[eé](?:\s*\d+)?|total\s+page\s*\d*)$/i;
+
+  const filteredRawProducts = (rawProducts || []).filter(item => {
+    if (!item || typeof item !== 'object') return false;
+    const label = String(item.productName ?? item.name ?? '').trim();
+    if (!label) return false;
+    return !CARRY_FORWARD_ROW_RE.test(label);
+  });
+
+  const enrichedItems = filteredRawProducts.map(item => {
     try {
-      const rawName = String(item.productName || '').trim();
+      const rawName = String(item.productName ?? item.name ?? '').trim();
       const normRawName = normalizeOcrText(rawName);
       const compactRawName = normRawName.replace(/\s+/g, '');
       const rawBarcode = String(item.barcode || '').trim();
@@ -689,17 +726,65 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
           ? Math.round(rawPackUnits)
           : extractPackUnitsFromText(rawName);
       const packMeta = detectedPackUnits ? { detectedPackUnits } : {};
-      const qty = Number(item.qty) || 0;
-      const buyPriceNum = Number(item.buyPrice) || 0;
-      const buyPriceCents = toCents(buyPriceNum);
-      const buyPrice = fromCents(buyPriceCents);
-      const calculatedTotalCents = mulCents(buyPriceCents, qty);
-      const calculatedTotal = fromCents(calculatedTotalCents);
-      const printedTotalCents = toCents(Number(item.total) || 0);
-      const isMathCorrected = Math.abs(printedTotalCents - calculatedTotalCents) > 1;
-      item.total = calculatedTotal;
+      const paidQty = Math.max(0, Number(item.qty ?? item.quantity) || 0);
+      const freeQtyRaw = Number(item.freeQty);
+      const freeQty = Number.isFinite(freeQtyRaw) && freeQtyRaw > 0 ? freeQtyRaw : 0;
+      const remiseRaw = Number(item.remisePct);
+      const remisePct =
+        Number.isFinite(remiseRaw) && remiseRaw > 0 && remiseRaw <= 100 ? remiseRaw : 0;
+      const tvaRateRaw = Number(item.tvaRatePct);
+      const tvaRatePct =
+        Number.isFinite(tvaRateRaw) && tvaRateRaw >= 0 && tvaRateRaw <= 100 ? tvaRateRaw : null;
 
-      totalCalculatedItemsCents = addCents(totalCalculatedItemsCents, calculatedTotalCents);
+      const buyPriceNum = Math.max(0, Number(item.buyPrice) || 0);
+      const buyPriceCents = toCents(buyPriceNum);
+      const grossBuyPrice = fromCents(buyPriceCents);
+      const grossTotalCents = mulCents(buyPriceCents, paidQty);
+      const printedTotalCents = toCents(Math.max(0, Number(item.total ?? item.totalCost) || 0));
+
+      let effectiveLineTotalCents;
+      let isMathCorrected;
+      if (remisePct > 0) {
+        const expectedDiscountedCents = Math.round(grossTotalCents * (1 - remisePct / 100));
+        const tolerance = Math.max(100, Math.round(grossTotalCents * 0.02));
+        if (
+          printedTotalCents > 0 &&
+          Math.abs(printedTotalCents - expectedDiscountedCents) <= tolerance
+        ) {
+          effectiveLineTotalCents = printedTotalCents;
+          isMathCorrected = false;
+        } else {
+          effectiveLineTotalCents = expectedDiscountedCents;
+          isMathCorrected = Math.abs(printedTotalCents - expectedDiscountedCents) > 1;
+        }
+      } else if (paidQty === 0 && freeQty > 0) {
+        effectiveLineTotalCents = 0;
+        isMathCorrected = false;
+      } else {
+        effectiveLineTotalCents = grossTotalCents;
+        isMathCorrected = Math.abs(printedTotalCents - grossTotalCents) > 1;
+      }
+
+      const effectiveStockQty = Number((paidQty + freeQty).toFixed(4));
+      const effectiveBuyPriceCents =
+        effectiveStockQty > 0 && (remisePct > 0 || freeQty > 0)
+          ? Math.round(effectiveLineTotalCents / effectiveStockQty)
+          : buyPriceCents;
+      const buyPrice = fromCents(effectiveBuyPriceCents);
+      const effectiveQty = freeQty > 0 ? effectiveStockQty : paidQty;
+      const effectiveTotal = fromCents(effectiveLineTotalCents);
+
+      const commercialMeta = {
+        rawExtractedName: rawName,
+        qty: effectiveQty,
+        buyPrice,
+        total: effectiveTotal,
+        ...(remisePct > 0 ? { remisePct, grossUnitPrice: grossBuyPrice } : {}),
+        ...(freeQty > 0 ? { freeQty, paidQty } : {}),
+        ...(tvaRatePct !== null ? { tvaRatePct } : {}),
+      };
+
+      totalCalculatedItemsCents = addCents(totalCalculatedItemsCents, effectiveLineTotalCents);
 
       // Tier 0: Exact Barcode Match (O(1) in-memory map preloaded from activeProducts)
       if (rawBarcode) {
@@ -709,6 +794,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
           return {
             ...item,
             ...packMeta,
+            ...commercialMeta,
             productName: rawName,
             internalId: barcodeMatch.id,
             internalName: barcodeMatch.name,
@@ -738,6 +824,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         return {
           ...item,
           ...packMeta,
+          ...commercialMeta,
           productName: rawName,
           internalId: aliasMatch.id,
           internalName: aliasMatch.name,
@@ -760,6 +847,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         return {
           ...item,
           ...packMeta,
+          ...commercialMeta,
           productName: rawName,
           internalId: exactMatch.id,
           internalName: exactMatch.name,
@@ -773,7 +861,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         };
       }
 
-      // Tier 3: Ranked Safe Fuzzy Match (Yellow confidence)
+      // Tier 3: Ranked Safe Fuzzy Match (Yellow confidence — includes Arabic<->French phonetic bridge)
       const fuzzyMatch = findBestFuzzyMatch(rawName, activeProducts, prod => [prod.name]);
 
       if (fuzzyMatch) {
@@ -781,6 +869,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
         return {
           ...item,
           ...packMeta,
+          ...commercialMeta,
           productName: rawName,
           internalId: fuzzyMatch.id,
           internalName: fuzzyMatch.name,
@@ -798,6 +887,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
       return {
         ...item,
         ...packMeta,
+        ...commercialMeta,
         productName: rawName,
         matchType: 'new', // 🔴 Red
         isMathCorrected,
@@ -1031,6 +1121,9 @@ const SUPPLIER_INVOICE_RESPONSE_SCHEMA = {
           barcode: { type: ['string', 'null'] },
           expiryDate: { type: ['string', 'null'] },
           packUnits: { type: ['number', 'null'] },
+          remisePct: { type: ['number', 'null'] },
+          freeQty: { type: ['number', 'null'] },
+          tvaRatePct: { type: ['number', 'null'] },
           qty: { type: 'number' },
           buyPrice: { type: 'number' },
           total: { type: 'number' },
@@ -1046,27 +1139,37 @@ const SUPPLIER_INVOICE_RESPONSE_SCHEMA = {
  * Scans a supplier invoice or delivery note (Bon de Livraison) using Gemini Vision API.
  */
 async function scanSupplierInvoice({ image, images, mimeType, supplierId, customApiKey, signal }) {
-  const prompt = `You are an expert OCR accountant specialized in Algerian commercial invoices and delivery notes (Facture / Bon de Livraison). Extract the invoice details from the image.
+  const prompt = `You are an expert OCR accountant specialized in Algerian bilingual Arabic/French commercial invoices and delivery notes (Facture / Bon de Livraison). Extract ALL line items across all pages cleanly.
+Rules:
+- IGNORE intermediate page carry-forward / subtotal rows such as "Report", "À reporter", "Sous-total page", or "Total reporté" so items are NEVER double-counted.
+- If a line has a line discount column ("Rem %", "Remise"), extract remisePct (0..100) and keep the printed NET HT total in "total".
+- If a line has free bonus units ("UG", "Gratuit", "Bonus"), put the paid quantity in "qty" and the free bonus quantity in "freeQty".
+- If a line shows carton/pack count ("Colis", "PCB", "Fardeau xN", "Carton de N"), put N in "packUnits".
+- If a TVA rate column (0, 9, or 19%) is printed per line, extract "tvaRatePct".
 Return a strict JSON object with this exact structure:
 {
   "meta": {
     "supplierName": "String or empty",
     "invoiceNumber": "String or empty",
     "date": "YYYY-MM-DD or empty",
-    "subtotal": Number or 0 (HT / sum of items before tax & timbre),
-    "discount": Number or 0,
+    "subtotal": Number or 0 (HT / net sum of items before TVA & timbre),
+    "discount": Number or 0 (document-level global discount only),
     "taxAmount": Number or 0 (TVA amount if printed, else 0),
     "stampDuty": Number or 0 (Timbre fiscal / droit de timbre if printed, else 0),
     "totalTTC": Number or 0
   },
   "products": [
     {
-      "productName": "String",
+      "productName": "String (exact Arabic or French designation as printed)",
       "barcode": "String (EAN-13/UPC if printed, else null)",
       "expiryDate": "YYYY-MM-DD or null (if printed on line)",
-      "qty": Number,
-      "buyPrice": Number (unit price of a single item),
-      "total": Number (line total = buyPrice * qty)
+      "packUnits": Number or null (units per carton/colis/PCB if printed),
+      "remisePct": Number or null (line discount percentage 0..100 if printed),
+      "freeQty": Number or null (free UG/Gratuit bonus units if printed),
+      "tvaRatePct": Number or null (0, 9, or 19 if printed),
+      "qty": Number (paid quantity),
+      "buyPrice": Number (unit HT price before line remise),
+      "total": Number (printed net HT line total)
     }
   ]
 }
@@ -1079,6 +1182,7 @@ Return ONLY valid JSON. Nothing else.`;
     customApiKey,
     prompt,
     responseSchema: SUPPLIER_INVOICE_RESPONSE_SCHEMA,
+    resolution: 'ultra_high',
     missingImageMessage: 'لا توجد صورة للمسح الضوئي.',
     failureMessage: 'فشل الذكاء الاصطناعي في تحليل الفاتورة عبر جميع النماذج.',
     signal,
@@ -1827,7 +1931,9 @@ module.exports = {
   ALLOWED_ATTACHMENT_ENTITY_TYPES,
   MAX_OCR_MEDIA_BYTES,
   MAX_OCR_PAGES,
+  MAX_OCR_PDF_PAGES,
   MAX_ATTACHMENT_BYTES,
+  countPdfPagesApprox,
   getActiveApiKey,
   getValidFallbackModels,
   normalizeInlineImage,

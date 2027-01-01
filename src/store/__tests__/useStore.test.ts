@@ -284,6 +284,43 @@ describe('useStore', () => {
       res.newInvoice.id
     );
     expect((purchaseOp?.payload as Record<string, unknown>)?.poId).toBe(res.newPO.id);
+
+    // Wave 3 (OCR-BACKEND-360): purchase payload passes sellPrice & barcode atomically and new OCR items have wholesalePrice=0
+    vi.mocked(enqueue).mockClear();
+    await ingestOcrInvoice(
+      [
+        {
+          productId: 'prod-wac-1',
+          barcode: 'WAC-001',
+          name: 'منتج متعدد المخزون',
+          qty: 3,
+          buyPrice: 180,
+          sellPrice: 275,
+          isNew: false,
+        },
+        {
+          barcode: '6130009998887',
+          name: 'حليب هامش بسيط',
+          qty: 10,
+          buyPrice: 95,
+          sellPrice: 100,
+          isNew: true,
+        },
+      ],
+      'sup-wac',
+      1490,
+      'INV-W3-CHECK',
+      { targetLocation: 'warehouse' }
+    );
+    const w3Calls = vi.mocked(enqueue).mock.calls.map(c => c[0]);
+    const prodCreateOp = w3Calls.find(op => op.endpoint === '/api/products');
+    const purOpW3 = w3Calls.find(op => op.endpoint === '/api/purchase');
+    expect((prodCreateOp?.payload as Record<string, unknown>)?.wholesalePrice).toBe(0);
+    expect((prodCreateOp?.payload as Record<string, unknown>)?.wholesalePriceCents).toBe(0);
+    expect((purOpW3?.payload as Record<string, unknown>)?.location).toBe('warehouse');
+    const purItems = (purOpW3?.payload as { products?: Array<Record<string, unknown>> })?.products;
+    expect(purItems?.[0]?.sellPrice).toBe(275);
+    expect(purItems?.[0]?.barcode).toBe('WAC-001');
   });
 
   it('handles setSuppliers correctly', async () => {

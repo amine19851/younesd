@@ -48,9 +48,14 @@ export interface InvoiceOCRModalProps {
 export interface ReviewItem {
   id: string;
   productName: string;
+  rawExtractedName?: string;
+  userConfirmedMatch?: boolean;
   qty: number;
   buyPrice: number;
   total: number;
+  remisePct?: number;
+  freeQty?: number;
+  tvaRatePct?: number;
   internalId?: string | number;
   internalName?: string;
   matchType: 'alias' | 'exact' | 'fuzzy' | 'new';
@@ -94,11 +99,15 @@ export interface ScanResponseData {
   };
   products?: Array<{
     productName: string;
+    rawExtractedName?: string;
     barcode?: string | null;
     expiryDate?: string | null;
     qty: number;
     buyPrice: number;
     total: number;
+    remisePct?: number | null;
+    freeQty?: number | null;
+    tvaRatePct?: number | null;
     internalId?: string | number;
     internalName?: string;
     matchType?: 'alias' | 'exact' | 'fuzzy' | 'new';
@@ -281,7 +290,10 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
       const parsedItems: ReviewItem[] = (response.products || []).map(p => {
         const qty = Number(p.qty) || 1;
         const buyPrice = Number(p.buyPrice) || 0;
-        const lineTot = Number((qty * buyPrice).toFixed(2));
+        const lineTot =
+          p.total !== undefined && Number.isFinite(Number(p.total)) && Number(p.total) >= 0
+            ? Number(Number(p.total).toFixed(2))
+            : Number((qty * buyPrice).toFixed(2));
         const matchedProd = p.internalId
           ? products.find(prod => String(prod.id) === String(p.internalId))
           : undefined;
@@ -300,15 +312,25 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
               ? regexPack
               : undefined;
 
+        const resolvedMatchType = p.matchType || (p.internalId ? 'exact' : 'new');
+        const extractedRaw = (p.rawExtractedName || p.productName || '').trim();
+
         return {
           id: uuid(),
           productName: p.productName || 'صنف غير مسمى',
+          rawExtractedName: extractedRaw,
+          userConfirmedMatch: resolvedMatchType === 'exact' || resolvedMatchType === 'alias',
           qty,
           buyPrice,
           total: lineTot,
+          ...(typeof p.remisePct === 'number' && p.remisePct > 0 ? { remisePct: p.remisePct } : {}),
+          ...(typeof p.freeQty === 'number' && p.freeQty > 0 ? { freeQty: p.freeQty } : {}),
+          ...(typeof p.tvaRatePct === 'number' && p.tvaRatePct >= 0
+            ? { tvaRatePct: p.tvaRatePct }
+            : {}),
           internalId: p.internalId,
           internalName: p.internalName || matchedProd?.name,
-          matchType: p.matchType || (p.internalId ? 'exact' : 'new'),
+          matchType: resolvedMatchType,
           isMathCorrected: p.isMathCorrected,
           priceIncreased: Boolean(p.priceIncreased),
           oldPrice: p.oldPrice ?? matchedProd?.buyPrice,
@@ -447,6 +469,8 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         {
           id: uuid(),
           productName: 'طماطم مصطفى 800غ (وصل المورد)',
+          rawExtractedName: 'طماطم مصطفى 800غ (وصل المورد)',
+          userConfirmedMatch: true,
           qty: 48,
           buyPrice: secondProd ? secondProd.buyPrice : 180,
           total: 48 * (secondProd ? secondProd.buyPrice : 180),
@@ -523,6 +547,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         internalName: undefined,
         matchType: 'new',
         isNew: true,
+        userConfirmedMatch: false,
         oldPrice: undefined,
         priceIncreased: false,
       });
@@ -541,6 +566,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
       internalName: prod.name,
       matchType: 'exact',
       isNew: false,
+      userConfirmedMatch: true,
       oldPrice: prod.buyPrice,
       priceIncreased,
       suggestedRetailPrice: priceIncreased ? Math.ceil(buyPrice * 1.25) : prod.sellPrice,
@@ -741,21 +767,41 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         });
       }
 
-      // التعلم التلقائي: حفظ الأسماء البديلة للأصناف المرتبطة بمنتجات داخلية لتعزيز دقة التعرف مستقبلاً
-      const aliasesToLearn = items.filter(
-        it =>
-          it.internalId &&
-          it.productName.trim() &&
-          it.productName.trim().toLowerCase() !== (it.internalName || '').trim().toLowerCase()
-      );
-      if (aliasesToLearn.length > 0) {
+      // التعلم التلقائي الآمن (يمنع تسميم item_aliases):
+      // نحفظ الاسم الأصلي المستخرج (rawExtractedName) فقط عند وجود تأكيد فعلي من المستخدم أو تطابق موثق،
+      // ولا نعتمد التخمين الضبابي غير المؤكد تلقائياً كمرادف دائم بثقة 100%.
+      const aliasesToLearn = items
+        .map(it => {
+          const aliasSourceName = (it.rawExtractedName || it.productName).trim();
+          if (!aliasSourceName) return null;
+          if (!it.isNew && it.internalId && it.userConfirmedMatch) {
+            if (aliasSourceName.toLowerCase() !== (it.internalName || '').trim().toLowerCase()) {
+              return { sourceName: aliasSourceName, productId: it.internalId };
+            }
+          }
+          if (it.isNew && aliasSourceName.toLowerCase() !== it.productName.trim().toLowerCase()) {
+            const latestProducts = useStore.getState().products;
+            const createdProd = latestProducts.find(
+              p =>
+                !String(p.id).startsWith('tmp_') &&
+                ((it.barcode && String(p.barcode || '').trim() === String(it.barcode).trim()) ||
+                  p.name.trim().toLowerCase() === it.productName.trim().toLowerCase())
+            );
+            if (createdProd) {
+              return { sourceName: aliasSourceName, productId: createdProd.id };
+            }
+          }
+          return null;
+        })
+        .filter((entry): entry is { sourceName: string; productId: string | number } =>
+          Boolean(entry)
+        );
+      if (aliasesToLearn.length > 0 && typeof AiAPI.saveAlias === 'function') {
         Promise.allSettled(
-          aliasesToLearn.map(it =>
-            AiAPI.saveAlias(it.productName.trim(), it.internalId!, selectedSupplierId).catch(
-              err => {
-                console.warn('Failed to auto-save item alias:', it.productName, err);
-              }
-            )
+          aliasesToLearn.map(entry =>
+            AiAPI.saveAlias(entry.sourceName, entry.productId, selectedSupplierId).catch(err => {
+              console.warn('Failed to auto-save item alias:', entry.sourceName, err);
+            })
           )
         ).catch(() => {});
       }

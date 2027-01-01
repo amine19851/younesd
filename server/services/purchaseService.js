@@ -4,7 +4,14 @@ const { db } = dbModule;
 const { idem } = require('./idempotencyService');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
-const { fromCents, toCents, addCents, subCents, mulCents } = require('../money');
+const {
+  fromCents,
+  toCents,
+  addCents,
+  subCents,
+  mulCents,
+  normalizeSalePriceDinars,
+} = require('../money');
 const AppError = require('../errors/AppError');
 const { syncProductExpiryBatchesMirror } = require('./fefoService');
 const {
@@ -15,7 +22,11 @@ const {
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('./profitService');
 const { appendFromActor } = require('./auditLog.service');
-const { isCompositeProductRow, isProductDeletedOrArchived } = require('./barcodeUniquenessService');
+const {
+  assertBarcodesUniqueAcrossProducts,
+  isCompositeProductRow,
+  isProductDeletedOrArchived,
+} = require('./barcodeUniquenessService');
 
 /**
  * Normalizes PO items stored in purchase_orders.notes JSON across legacy desktop and server callers.
@@ -148,13 +159,16 @@ function resolveActiveSupplier(supplierId) {
   return { supplierName: supplier.name, supplierObj: supplier };
 }
 
-function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdBy }) {
+function applyPurchaseLineItems(
+  productsList,
+  { docId, defaultLocation, createdBy, actorRole = 'admin' }
+) {
   const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
   const updateShopProductStmt = db.prepare(
-    'UPDATE products SET buyPrice=?, buyPriceCents=?, shopStock=?, expiryBatches=?, status=? WHERE id=?'
+    "UPDATE products SET buyPrice=?, buyPriceCents=?, sellPrice=?, sellPriceCents=?, barcode=?, shopStock=?, expiryBatches=?, status=?, updated_at=datetime('now') WHERE id=?"
   );
   const updateWarehouseProductStmt = db.prepare(
-    'UPDATE products SET buyPrice=?, buyPriceCents=?, warehouseStock=?, expiryBatches=?, status=? WHERE id=?'
+    "UPDATE products SET buyPrice=?, buyPriceCents=?, sellPrice=?, sellPriceCents=?, barcode=?, warehouseStock=?, expiryBatches=?, status=?, updated_at=datetime('now') WHERE id=?"
   );
 
   let totalAmountCents = 0;
@@ -291,10 +305,59 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
     const nextStatus =
       nextTotalStock <= 0 ? 'out' : nextTotalStock <= minThreshold ? 'low' : 'good';
 
+    let nextSellPrice = existing.sellPrice ?? 0;
+    let nextSellPriceCents =
+      typeof existing.sellPriceCents === 'number'
+        ? existing.sellPriceCents
+        : toCents(existing.sellPrice || 0);
+    const rawNewSell = p.sellPrice ?? p.newSellPrice;
+    if (
+      rawNewSell !== undefined &&
+      rawNewSell !== null &&
+      rawNewSell !== '' &&
+      Number(rawNewSell) > 0
+    ) {
+      const normalizedSell = Number(normalizeSalePriceDinars(rawNewSell));
+      if (Number.isFinite(normalizedSell) && normalizedSell > 0) {
+        const candidateSellCents = toCents(normalizedSell);
+        if (candidateSellCents <= wacBuyCents) {
+          if (!p.forcePrice) {
+            throw new AppError(
+              'سعر البيع يجب أن يكون أكبر من تكلفة الشراء',
+              400,
+              'PRICE_BELOW_COST'
+            );
+          }
+          if (actorRole && actorRole !== 'admin' && actorRole !== 'owner') {
+            throw new AppError(
+              'البيع بأقل من سعر التكلفة محصور بصلاحية المالك (admin) فقط.',
+              403,
+              'FORCE_PRICE_ADMIN_ONLY'
+            );
+          }
+        }
+        nextSellPrice = normalizedSell;
+        nextSellPriceCents = candidateSellCents;
+      }
+    }
+
+    let nextBarcode = existing.barcode ?? '';
+    const candidateBarcode = typeof p.barcode === 'string' ? p.barcode.trim() : '';
+    if (!String(existing.barcode || '').trim() && candidateBarcode) {
+      assertBarcodesUniqueAcrossProducts(db, {
+        excludeProductId: existing.id,
+        barcodes: [candidateBarcode],
+      });
+      nextBarcode = candidateBarcode;
+    }
+
     if (targetLoc === 'warehouse') {
       updateWarehouseProductStmt.run(
         wacBuyPrice,
         wacBuyCents,
+        nextSellPrice,
+        nextSellPriceCents,
+        nextBarcode,
         newWarehouseStock,
         JSON.stringify(mergedBatches),
         nextStatus,
@@ -304,6 +367,9 @@ function applyPurchaseLineItems(productsList, { docId, defaultLocation, createdB
       updateShopProductStmt.run(
         wacBuyPrice,
         wacBuyCents,
+        nextSellPrice,
+        nextSellPriceCents,
+        nextBarcode,
         newShopStock,
         JSON.stringify(mergedBatches),
         nextStatus,
@@ -733,10 +799,17 @@ function recordPurchaseReceipt({ body, idempotencyKey, actor, ip = null }) {
       const nowStr = getNowAlgiersStamp();
 
       const { supplierName, supplierObj } = resolveActiveSupplier(supplierId);
+      const rawActorRole = actor?.role;
+      const normalizedActorRole = String(
+        typeof rawActorRole === 'string' ? rawActorRole : rawActorRole?.name || 'admin'
+      )
+        .trim()
+        .toLowerCase();
       const lineResult = applyPurchaseLineItems(productsList, {
         docId,
         defaultLocation,
         createdBy: actor?.username || 'system',
+        actorRole: normalizedActorRole,
       });
       changedProductIds = lineResult.changedProductIds;
 

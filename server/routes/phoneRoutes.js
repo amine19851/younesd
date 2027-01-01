@@ -215,6 +215,57 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
             signal: controller.signal,
           });
     if (!enrichedDraft?.success) {
+      if (normalizedPages.length > 0 && enrichedDraft?.needsManualReview) {
+        const manualPayload = {
+          success: true,
+          needsManualReview: true,
+          rawText: enrichedDraft.rawText || '',
+          error:
+            enrichedDraft.error ||
+            'تعذر الهيكلة الآلية للفاتورة؛ تم حفظ الصور للمراجعة والإدخال اليدوي على الحاسوب.',
+          meta: { supplierName: '', invoiceNumber: '', subtotal: 0, totalTTC: 0 },
+          products: [],
+        };
+        const manualDraftId = savePendingOcrDraft(db, {
+          deviceId,
+          userId,
+          payload: manualPayload,
+          idempotencyKey: resolvedIdemKey,
+        });
+        if (manualDraftId) {
+          for (const page of normalizedPages) {
+            try {
+              ocrService.saveDocumentAttachment({
+                entityType: 'ocr_draft',
+                entityId: String(manualDraftId),
+                imageBase64: page.image,
+                mimeType: page.mimeType,
+              });
+            } catch (attErr) {
+              if (process.env.NODE_ENV !== 'test') {
+                console.warn(
+                  'Non-fatal phone OCR manual-review attachment save failure:',
+                  attErr?.message || attErr
+                );
+              }
+            }
+          }
+        }
+        const manualAttachments = manualDraftId
+          ? ocrService.getDocumentAttachments('ocr_draft', String(manualDraftId))
+          : [];
+        const manualEmitPayload = manualDraftId
+          ? { ...manualPayload, draftId: manualDraftId, attachments: manualAttachments }
+          : { ...manualPayload, attachments: manualAttachments };
+        io.emit('phone_scan_ocr_invoice', manualEmitPayload);
+        return res.json({
+          success: true,
+          needsManualReview: true,
+          draftId: manualDraftId,
+          attachments: manualAttachments,
+          items: manualEmitPayload,
+        });
+      }
       return res.status(422).json({
         success: false,
         error: enrichedDraft?.error || 'تعذر تحليل الفاتورة عبر OCR',
