@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Card } from '../../../shared/components/ui/Card';
 import { apiFetch } from '../../../api/client';
-import { Sparkles, TrendingUp, AlertTriangle, Lightbulb, Activity } from 'lucide-react';
+import { Sparkles, TrendingUp, AlertTriangle, Lightbulb, Activity, RefreshCw } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 interface AIInsights {
@@ -27,20 +27,40 @@ export function AIInsightsTab() {
   const [source, setSource] = useState<'ai' | 'local' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchInsights = async (mode: 'auto' | 'local' = 'auto') => {
+  const fetchInsights = async (mode: 'auto' | 'local' = 'auto', refresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const endpoint =
-        mode === 'local' ? '/api/ai/financial-insights?mode=local' : '/api/ai/financial-insights';
-      const data = (await apiFetch(endpoint)) as APIResponse;
+      const data = (
+        mode === 'local'
+          ? await apiFetch('/api/ai/financial-insights?mode=local')
+          : await apiFetch(
+              refresh ? '/api/ai/financial-insights?refresh=1' : '/api/ai/financial-insights',
+              { timeoutMs: 55000, retries: 0 }
+            )
+      ) as APIResponse;
       if (data.success && data.insights) {
         setInsights(data.insights);
         setSource(data.source || (mode === 'local' ? 'local' : 'ai'));
       } else {
+        if (data?.localInsights) {
+          setInsights(data.localInsights);
+          setSource('local');
+        }
         setError(data.error || data.message || 'تعذر جلب التحليلات الذكية');
       }
     } catch (err: unknown) {
+      const maybePayload =
+        err && typeof err === 'object' && 'payload' in err
+          ? (err as { payload?: unknown }).payload
+          : null;
+      if (maybePayload && typeof maybePayload === 'object') {
+        const payload = maybePayload as APIResponse;
+        if (payload.localInsights) {
+          setInsights(payload.localInsights);
+          setSource('local');
+        }
+      }
       if (err instanceof Error) {
         setError(err.message);
       } else {
@@ -90,6 +110,19 @@ export function AIInsightsTab() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {insights && (
+            <button
+              type="button"
+              data-testid="refresh-ai-insights-btn"
+              onClick={() => void fetchInsights('auto', true)}
+              disabled={loading}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 font-bold text-sm rounded-xl border border-slate-200 dark:border-slate-700 transition-colors disabled:opacity-50"
+              title="تحديث التقرير وتجاوز الكاش"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              تحديث
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void fetchInsights('local')}
@@ -165,12 +198,14 @@ export function AIInsightsTab() {
               <TrendingUp className="text-emerald-500" /> نقاط القوة
             </h4>
             <ul className="space-y-3">
-              {insights.strengths.map((s: string, i: number) => (
-                <li key={i} className="flex gap-3 text-slate-700 dark:text-slate-200">
-                  <span className="text-emerald-500 mt-1">●</span>
-                  <span>{s}</span>
-                </li>
-              ))}
+              {(Array.isArray(insights.strengths) ? insights.strengths : []).map(
+                (s: string, i: number) => (
+                  <li key={i} className="flex gap-3 text-slate-700 dark:text-slate-200">
+                    <span className="text-emerald-500 mt-1">●</span>
+                    <span>{s}</span>
+                  </li>
+                )
+              )}
             </ul>
           </Card>
 
@@ -179,12 +214,14 @@ export function AIInsightsTab() {
               <AlertTriangle className="text-amber-500" /> تحذيرات
             </h4>
             <ul className="space-y-3">
-              {insights.warnings.map((w: string, i: number) => (
-                <li key={i} className="flex gap-3 text-slate-700 dark:text-slate-200">
-                  <span className="text-amber-500 mt-1">●</span>
-                  <span>{w}</span>
-                </li>
-              ))}
+              {(Array.isArray(insights.warnings) ? insights.warnings : []).map(
+                (w: string, i: number) => (
+                  <li key={i} className="flex gap-3 text-slate-700 dark:text-slate-200">
+                    <span className="text-amber-500 mt-1">●</span>
+                    <span>{w}</span>
+                  </li>
+                )
+              )}
             </ul>
           </Card>
 
@@ -193,17 +230,19 @@ export function AIInsightsTab() {
               <Lightbulb className="text-blue-500" /> توصيات استراتيجية
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {insights.recommendations.map((r: string, i: number) => (
-                <div
-                  key={i}
-                  className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 flex gap-3 items-start"
-                >
-                  <span className="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-black rounded-lg">
-                    {i + 1}
-                  </span>
-                  <p className="text-slate-700 dark:text-slate-200 font-semibold pt-1">{r}</p>
-                </div>
-              ))}
+              {(Array.isArray(insights.recommendations) ? insights.recommendations : []).map(
+                (r: string, i: number) => (
+                  <div
+                    key={i}
+                    className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 flex gap-3 items-start"
+                  >
+                    <span className="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-black rounded-lg">
+                      {i + 1}
+                    </span>
+                    <p className="text-slate-700 dark:text-slate-200 font-semibold pt-1">{r}</p>
+                  </div>
+                )
+              )}
             </div>
           </Card>
         </motion.div>

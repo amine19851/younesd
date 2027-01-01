@@ -21,16 +21,20 @@ describe('Wave AI-W1: Gemini 4 Models, Interactions Config, Task Timeouts, Token
     db.prepare("DELETE FROM ai_prompt_cache WHERE cache_key LIKE 'ocr:v1:%'").run();
   });
 
-  it('includes full Gen 4 active lineup (hydrogen, neon, argon, carbon) while keeping fast lite fallback', () => {
-    expect(aiService.OFFICIAL_FALLBACK_MODELS).toContain('gemini-4-hydrogen');
+  it('defaults to gemini-helium, keeps active Gen 4 + lite lineup, and retires gemini-4-argon', () => {
+    expect(aiService.DEFAULT_GEMINI_MODEL).toBe('gemini-helium');
+    expect(aiService.OFFICIAL_FALLBACK_MODELS[0]).toBe('gemini-helium');
+    expect(aiService.OFFICIAL_FALLBACK_MODELS[1]).toBe('gemini-4-hydrogen');
+    expect(aiService.OFFICIAL_FALLBACK_MODELS[2]).toBe('gemini-3.5-flash-lite');
     expect(aiService.OFFICIAL_FALLBACK_MODELS).toContain('gemini-4-neon');
-    expect(aiService.OFFICIAL_FALLBACK_MODELS).toContain('gemini-4-argon');
     expect(aiService.OFFICIAL_FALLBACK_MODELS).toContain('gemini-4-carbon');
-    expect(aiService.OFFICIAL_FALLBACK_MODELS[1]).toBe('gemini-3.5-flash-lite');
+    expect(aiService.OFFICIAL_FALLBACK_MODELS).not.toContain('gemini-4-argon');
 
+    expect(aiService.resolveActiveGeminiModel('gemini-helium')).toBe('gemini-helium');
     expect(aiService.resolveActiveGeminiModel('gemini-4-neon')).toBe('gemini-4-neon');
     expect(aiService.resolveActiveGeminiModel('gemini-4-carbon')).toBe('gemini-4-carbon');
-    expect(aiService.resolveActiveGeminiModel('gemini-2.0-flash')).toBe('gemini-4-hydrogen');
+    expect(aiService.resolveActiveGeminiModel('gemini-4-argon')).toBe('gemini-4-carbon');
+    expect(aiService.resolveActiveGeminiModel('gemini-2.0-flash')).toBe('gemini-helium');
   });
 
   it('wires system_instruction and generation_config.temperature from explicit options and saved settings', async () => {
@@ -154,5 +158,97 @@ describe('Wave AI-W1: Gemini 4 Models, Interactions Config, Task Timeouts, Token
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     const result = ocrService.normalizeInlineImage({ image: validPng, mimeType: 'image/png' });
     expect(result).toEqual({ data: validPng, mimeType: 'image/png' });
+  });
+
+  it('falls back when interaction.status is incomplete or returns invalid JSON, without poisoning ai_prompt_cache', async () => {
+    const schema = {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+    };
+
+    const mockCreate = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'incomplete',
+        output_text: '{"ok": true}',
+      })
+      .mockResolvedValueOnce({
+        status: 'completed',
+        output_text: 'not valid json at all',
+      })
+      .mockResolvedValueOnce({
+        status: 'completed',
+        output_text: '{"ok": true}',
+        usage: { total_tokens: 90 },
+      });
+
+    const res = await aiService.runAiWithFallback({
+      prompt: 'return schema json',
+      responseSchema: schema,
+      client: { interactions: { create: mockCreate } },
+      customApiKey: 'test-key',
+      cacheKey: 'test-ai-w1:validated-json',
+      cacheTtlSeconds: 600,
+      trackQuota: false,
+    });
+
+    expect(mockCreate).toHaveBeenCalledTimes(3);
+    expect(res.text).toBe('{"ok": true}');
+    const cachedRow = db
+      .prepare('SELECT response_json FROM ai_prompt_cache WHERE cache_key = ?')
+      .get('test-ai-w1:validated-json');
+    expect(cachedRow?.response_json).toBe('{"ok": true}');
+  });
+
+  it('invalidates corrupt cached JSON before returning and re-fetches valid schema JSON', async () => {
+    const schema = {
+      type: 'object',
+      properties: { summary: { type: 'string' } },
+      required: ['summary'],
+    };
+    aiService.setCachedAiResponse({
+      cacheKey: 'test-ai-w1:corrupt-cache',
+      responseText: 'CORRUPT_NOT_JSON',
+      modelUsed: 'gemini-helium',
+      tokensUsed: 5,
+    });
+
+    const mockCreate = vi.fn().mockResolvedValueOnce({
+      status: 'completed',
+      output_text: '{"summary":"recovered"}',
+    });
+
+    const res = await aiService.runAiWithFallback({
+      prompt: 'recover summary',
+      responseSchema: schema,
+      client: { interactions: { create: mockCreate } },
+      customApiKey: 'test-key',
+      cacheKey: 'test-ai-w1:corrupt-cache',
+      cacheTtlSeconds: 600,
+      trackQuota: false,
+    });
+
+    expect(res.cached).toBe(false);
+    expect(res.text).toBe('{"summary":"recovered"}');
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps upstream 401/403 API key errors to 502 AI_AUTH_ERROR (never 401 that triggers app logout)', async () => {
+    const authErr = new Error('API_KEY_INVALID');
+    authErr.status = 401;
+    const mockCreate = vi.fn().mockRejectedValue(authErr);
+
+    await expect(
+      aiService.runAiWithFallback({
+        prompt: 'hello',
+        client: { interactions: { create: mockCreate } },
+        customApiKey: 'bad-key',
+        trackQuota: false,
+      })
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'AI_AUTH_ERROR',
+    });
   });
 });

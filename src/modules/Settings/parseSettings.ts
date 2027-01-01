@@ -160,7 +160,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showLogoOnInvoice: false,
   posEnterCheckoutMode: 'two_step',
   geminiApiKey: '',
-  geminiModel: 'gemini-4-hydrogen',
+  geminiModel: 'gemini-helium',
   geminiTemperature: 0.2,
   geminiPrompt: '',
   scaleWeightPrefixes: '20,21,24,25,26,27,28,29',

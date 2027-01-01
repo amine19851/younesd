@@ -254,7 +254,7 @@ async function runVisionWithFallback({
   const apiKey = customApiKey || getActiveApiKey();
   if (!apiKey) {
     const error = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
-    error.status = 401;
+    error.status = 503;
     error.code = 'AI_KEY_MISSING';
     throw error;
   }

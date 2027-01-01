@@ -66,6 +66,7 @@ describe('AiSettings Component', () => {
 
     expect(screen.getByText(/محرك الذكاء الاصطناعي والمسح الضوئي/i)).toBeInTheDocument();
     expect(screen.getByText(/المفتاح مثبت ونشط في الخادم/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini Helium/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 4 Hydrogen/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 4 Neon/i)).toBeInTheDocument();
     expect(screen.getByText(/Gemini 4 Carbon/i)).toBeInTheDocument();
@@ -271,5 +272,20 @@ describe('AiSettings Component', () => {
         geminiPrompt: 'اختصر التحليل في نقاط عملية',
       });
     });
+  });
+
+  it('shows .env badge and hides DB clear button when key is configured only via environment', async () => {
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        geminiModel: 'gemini-helium',
+        _secrets: { geminiApiKey_set: false, geminiApiKey_env_set: true },
+      },
+    });
+
+    await renderComponent();
+
+    expect(screen.getByText(/المفتاح نشط من بيئة الخادم \(\.env\)/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('clear-gemini-key-btn')).not.toBeInTheDocument();
   });
 });

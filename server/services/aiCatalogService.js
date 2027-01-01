@@ -23,9 +23,34 @@ const ALLOWED_STANDARD_CATEGORIES = [
 ];
 
 let isBulkCategorizing = false;
+let cancelBulkCategorizeRequested = false;
+let bulkCategorizeProgress = {
+  running: false,
+  current: 0,
+  total: 0,
+  categorizedCount: 0,
+  failedCount: 0,
+  cancelled: false,
+  lastProductName: '',
+};
 
 function getIsBulkCategorizing() {
   return isBulkCategorizing;
+}
+
+function getBulkCategorizeStatus() {
+  return {
+    ...bulkCategorizeProgress,
+    running: isBulkCategorizing,
+  };
+}
+
+function requestCancelBulkCategorize() {
+  if (isBulkCategorizing) {
+    cancelBulkCategorizeRequested = true;
+    return true;
+  }
+  return false;
 }
 
 function listUncategorizedProducts(targetDb = defaultDb) {
@@ -37,7 +62,7 @@ function listUncategorizedProducts(targetDb = defaultDb) {
          AND (
            category IS NULL
            OR TRIM(category) = ''
-           OR category = 'أخرى'
+           OR TRIM(category) IN ('أخرى', 'عام', 'غير مصنف')
          )`
     )
     .all();
@@ -100,6 +125,25 @@ async function runBulkAutoCategorize({
   };
 
   for (let i = 0; i < total; i += effectiveChunkSize) {
+    if (cancelBulkCategorizeRequested) {
+      bulkCategorizeProgress = {
+        ...bulkCategorizeProgress,
+        current: currentProcessed,
+        total,
+        categorizedCount: categorizedIds.length,
+        failedCount,
+        cancelled: true,
+      };
+      emitProgress({
+        current: currentProcessed,
+        total,
+        productName: '',
+        status: 'cancelled',
+        cancelled: true,
+      });
+      break;
+    }
+
     const chunk = productsToCategorize.slice(i, i + effectiveChunkSize);
     const allowedChunkById = new Map(chunk.map(p => [Number(p.id), p]));
 
@@ -122,7 +166,6 @@ async function runBulkAutoCategorize({
         customApiKey: apiKey,
         preferredModel: geminiModelName,
         taskProfile: 'catalog',
-        temperature: 0.1,
         trackQuota: !client,
         responseSchema: {
           type: 'array',
@@ -154,6 +197,15 @@ async function runBulkAutoCategorize({
             categorizedIds.push(numericId);
             handledIdsInChunk.add(numericId);
             currentProcessed++;
+            bulkCategorizeProgress = {
+              running: isBulkCategorizing,
+              current: currentProcessed,
+              total,
+              categorizedCount: categorizedIds.length,
+              failedCount,
+              cancelled: false,
+              lastProductName: targetProd.name || '',
+            };
             emitProgress({
               current: currentProcessed,
               total,
@@ -251,6 +303,17 @@ function startBulkAutoCategorizeBackground(options) {
     return false;
   }
   isBulkCategorizing = true;
+  cancelBulkCategorizeRequested = false;
+  const totalCount = Array.isArray(options?.products) ? options.products.length : 0;
+  bulkCategorizeProgress = {
+    running: true,
+    current: 0,
+    total: totalCount,
+    categorizedCount: 0,
+    failedCount: 0,
+    cancelled: false,
+    lastProductName: '',
+  };
   (async () => {
     try {
       await runBulkAutoCategorize(options);
@@ -260,6 +323,8 @@ function startBulkAutoCategorizeBackground(options) {
       }
     } finally {
       isBulkCategorizing = false;
+      cancelBulkCategorizeRequested = false;
+      bulkCategorizeProgress = { ...bulkCategorizeProgress, running: false };
     }
   })();
   return true;
@@ -269,6 +334,8 @@ module.exports = {
   BULK_CATEGORIZE_CHUNK_SIZE,
   ALLOWED_STANDARD_CATEGORIES,
   getIsBulkCategorizing,
+  getBulkCategorizeStatus,
+  requestCancelBulkCategorize,
   listUncategorizedProducts,
   runBulkAutoCategorize,
   startBulkAutoCategorizeBackground,

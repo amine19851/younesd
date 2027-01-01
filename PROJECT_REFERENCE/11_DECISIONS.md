@@ -1737,3 +1737,22 @@ Forensic review of the AI/OCR stack revealed:
 ### Consequences
 
 - Unifies typography, sound signatures (`Zebra 2400Hz`), and high-contrast ergonomics across both the Windows POS Desktop (`SuperPOS-Setup-1.1.1.exe`) and Android Companion (`YounesPOS.apk v1.5.0 / vc12`) with zero external CDN dependencies and zero new SQL migrations.
+
+---
+
+## ADR-AI-OCR-SCANNER-360-01 — World-Class 360° Upgrade of AI Engine, Invoice OCR & Barcode/Camera Scanners (`AI-CORE-360`..`MOBILE-SCAN-OCR-360`)
+
+- **Date:** `2027-01-01`
+- **Status:** `Accepted by Owner (5 Sequential Waves)`
+- **Zero-Migration Invariant:** Delivered across 5 isolated waves with **zero new SQL migration files** in `server/migrations/` and zero edits to `server/money.js` or `server/services/ledger.service.js`.
+- **Waves:**
+  1. `Wave 1 (AI-CORE-360)`: Eliminate HTTP `401` force-logout on missing/invalid `geminiApiKey` (`503 AI_KEY_MISSING` / `502 AI_AUTH_ERROR` + client/mobile `AI_*` guards), scope `aiLimiter` away from lightweight `/status`, `/cancel`, attachment, and alias routes, stop `ai_prompt_cache` poisoning by checking `interaction.status` and validating JSON schemas inside the fallback loop prior to cache write, adopt **`gemini-helium`** as `DEFAULT_GEMINI_MODEL` (retiring `gemini-4-argon`), stop copying plaintext `process.env.GEMINI_API_KEY` into SQLite `settings`, align frontend `apiFetch` timeouts (`55s–65s, retries: 0`), harden smart image fetching (redirects, OpenFoodFacts text search, Arabic query preservation, buffer-based `sharp` preventing Windows `EBUSY`, server-side remote URL import), and include `'عام'`/`'غير مصنف'` in Auto-Categorizer & Data Doctor.
+  2. `Wave 2 (SCAN-DESKTOP-360)`: Physical `e.code` HID barcode decoder in `useBarcodeScanner.ts` (immune to French AZERTY, Belgian/Mac AZERTY `§`/`!`, Arabic `ar-DZ`, preserving `CODE-128` `-`), Input Snapshot & Rollback for `ProductForm`/`CountTable`, Desktop `scalePriceDivisor` + `PLU` zero-stripping + `UPC-A <-> EAN-13` + `GS1-128`, webcam unmount stream leak fix + hardware `BarcodeDetector`, and full scanner parity across Purchases, Transfers, Returns, PriceCheck, and Labels.
+  3. `Wave 3 (OCR-BACKEND-360)`: Algerian bilingual `ultra_high` OCR schema (`Remise %`, `Gratuit/UG`, `Colis/PCB`, `TVA 0/9/19%`, ignoring multi-page `Report/Sous-total`, PDF page cap, manual-review fallback instead of `422`), atomic persistence of updated `sellPrice` & missing `barcode` during purchase intake, removal of synthetic `0.9 * sellPrice` `wholesalePrice`, Owner-approved `manager` product-creation/sellPrice authorization during purchase/OCR intake, non-poisoning `item_aliases` (`rawExtractedName` + confirmed/new items only), and Arabic↔French phonetic transliteration matching.
+  4. `Wave 4 (OCR-WORKSPACE-360)`: Split-Screen Review Workspace (`max-w-7xl` side-by-side Zoom/Pan/Rotate/Page `1..N` viewer), virtualized searchable product combobox, interactive Barcode column, `المحل / المستودع` target location selector, cent-accurate carton unpack & `5 DZD` rounding, live `Socket.IO` active-review protection, and `OCR Aliases Manager`.
+  5. `Wave 5 (MOBILE-SCAN-OCR-360)`: Mobile camera Frame-Release Cooldown + `autofocus="on"` + `ROI bounds` + optimistic `Live POS` haptic/tick + `packTiers` `* units` price fix + `warehouse.tsx`/`HardwareScannerWedge` parity, per-page disk offloading eliminating Android `2MB CursorWindow` crash on multi-page offline OCR + `105s/75s` timeouts + multi-select gallery, and building final `SuperPOS-Setup-1.1.1.exe` + signed `YounesPOS.apk` (`v1.5.1 / vc13`).
+
+### Owner-Approved Policies
+
+1. **Manager Purchase/OCR Intake Authority:** `manager` role is authorized to create new products and update `sellPrice` during supplier purchase/OCR intake; destructive product deletion (`DELETE /api/products`), below-cost overrides (`forcePrice`), and Go-Live reset remain strictly `admin`-only.
+2. **Default Gemini Model:** `gemini-helium` is the default fast/token-efficient model (`DEFAULT_GEMINI_MODEL`), with automatic fallback to `gemini-4-hydrogen` -> `gemini-3.5-flash-lite` -> `gemini-4-neon` -> `gemini-4-carbon` -> `gemini-3.1-flash-lite`; `gemini-4-argon` is retired and mapped to `gemini-4-carbon`.

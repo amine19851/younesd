@@ -83,6 +83,19 @@ const aiLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: { xForwardedForHeader: false },
+  skip: req => {
+    const p = String(req.originalUrl || req.url || '').split('?')[0];
+    return (
+      p.endsWith('/status') ||
+      p.endsWith('/cancel') ||
+      p.startsWith('/api/ocr/attachments') ||
+      p.startsWith('/api/ocr/aliases') ||
+      p.startsWith('/api/ocr/supplier-aliases') ||
+      p === '/api/ocr/save-alias' ||
+      p === '/api/ocr/save-supplier-alias' ||
+      p === '/api/ocr/check-duplicate-invoice'
+    );
+  },
 });
 
 app.use('/api', globalLimiter);
@@ -331,8 +344,8 @@ const { db } = require('./db');
 // are left unseeded so new installs configure their own shop profile cleanly.
 {
   const defaults = [
-    { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
-    { key: 'geminiModel', value: 'gemini-4-hydrogen' },
+    { key: 'geminiApiKey', value: '' },
+    { key: 'geminiModel', value: 'gemini-helium' },
     { key: 'geminiTemperature', value: '0.2' },
     { key: 'autoBackupLocal', value: 'true' },
     {

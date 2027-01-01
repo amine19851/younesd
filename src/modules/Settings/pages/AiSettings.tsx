@@ -54,10 +54,16 @@ interface TestGeminiResponse {
 
 const AVAILABLE_MODELS = [
   {
+    id: 'gemini-helium',
+    name: 'Gemini Helium (موصى به)',
+    badge: 'افتراضي فائق السرعة',
+    desc: 'النموذج الأحدث والأكثر كفاءة في السرعة والتوكنات للمهام اليومية وتصنيف الكتالوج وفواتير الموردين.',
+  },
+  {
     id: 'gemini-4-hydrogen',
-    name: 'Gemini 4 Hydrogen (موصى به)',
-    badge: 'الجيل الرابع الأحدث',
-    desc: 'النموذج الأسرع والأعلى دقة متعددة الوسائط لقراءة فواتير الموردين (OCR) باللغتين العربية والفرنسية والملفات الطويلة.',
+    name: 'Gemini 4 Hydrogen',
+    badge: 'الجيل الرابع السريع',
+    desc: 'نموذج الجيل الرابع عالي الدقة متعددة الوسائط لقراءة فواتير الموردين باللغتين العربية والفرنسية والملفات الطويلة.',
   },
   {
     id: 'gemini-4-neon',
@@ -70,12 +76,6 @@ const AVAILABLE_MODELS = [
     name: 'Gemini 4 Carbon',
     badge: 'أقوى استدلال',
     desc: 'أقوى نماذج الجيل الرابع للفواتير الورقية الصعبة، الخط اليدوي، والجداول متعددة الصفحات المعقدة.',
-  },
-  {
-    id: 'gemini-4-argon',
-    name: 'Gemini 4 Argon',
-    badge: 'تحليل متوازن',
-    desc: 'نموذج متطور من الجيل الرابع لمعالجة الجداول الفاتورية والتصنيف الذكي بدقة عالية.',
   },
   {
     id: 'gemini-3.5-flash-lite',
@@ -92,20 +92,38 @@ const AVAILABLE_MODELS = [
 ];
 
 const RETIRED_UI_MODELS = new Set([
+  'gemini-4-argon',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
+  'gemini-3-flash-preview',
   'gemini-2.5-flash',
+  'gemini-2.5-pro',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-2.0-flash-exp',
   'gemini-1.5-flash',
+  'gemini-1.5-pro',
 ]);
 
 function normalizeUiModelId(rawModel: unknown): string {
   const clean = typeof rawModel === 'string' ? rawModel.trim() : '';
-  if (!clean || RETIRED_UI_MODELS.has(clean)) {
-    return clean === 'gemini-2.5-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
+  const lower = clean.toLowerCase();
+  if (lower === 'gemini-4-argon') return 'gemini-4-carbon';
+  if (lower === 'gemini-2.5-flash-lite' || lower === 'gemini-2.0-flash-lite') {
+    return 'gemini-3.5-flash-lite';
+  }
+  if (
+    !clean ||
+    RETIRED_UI_MODELS.has(lower) ||
+    lower.includes('preview') ||
+    lower.includes('latest') ||
+    lower.startsWith('gemini-1.') ||
+    lower.startsWith('gemini-2.')
+  ) {
+    return 'gemini-helium';
   }
   return clean;
 }
@@ -129,20 +147,36 @@ export default function AiSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
   const currentUser = useStore(state => state.currentUser);
-  const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
+  const roleName =
+    typeof currentUser?.role === 'string' ? currentUser.role : currentUser?.role?.name;
+  const canEdit = !roleName || roleName === 'admin' || roleName === 'owner';
 
   const secrets = (settings._secrets as Record<string, boolean> | undefined) || {};
-  const isKeyConfigured = Boolean(secrets.geminiApiKey_set || secrets.geminiApiKey_env_set);
+  const isDbKeySet = Boolean(secrets.geminiApiKey_set);
+  const isEnvKeySet = Boolean(secrets.geminiApiKey_env_set);
+  const isKeyConfigured = isDbKeySet || isEnvKeySet;
 
   const initialTemperature = normalizeUiTemperature(settings.geminiTemperature);
   const initialPrompt = normalizeUiPrompt(settings.geminiPrompt);
+  const settingsSyncSignature = `${normalizeUiModelId(settings.geminiModel)}|${initialTemperature}|${initialPrompt}`;
 
+  const [syncedSignature, setSyncedSignature] = useState(settingsSyncSignature);
   const [form, setForm] = useState({
     geminiApiKey: '',
     geminiModel: normalizeUiModelId(settings.geminiModel),
     geminiTemperature: initialTemperature,
     geminiPrompt: initialPrompt,
   });
+
+  if (syncedSignature !== settingsSyncSignature) {
+    setSyncedSignature(settingsSyncSignature);
+    setForm(prev => ({
+      ...prev,
+      geminiModel: normalizeUiModelId(settings.geminiModel),
+      geminiTemperature: initialTemperature,
+      geminiPrompt: initialPrompt,
+    }));
+  }
 
   const [showKey, setShowKey] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -284,6 +318,8 @@ export default function AiSettings() {
           modelName: form.geminiModel,
           apiKey: form.geminiApiKey || undefined,
         }),
+        timeoutMs: 20000,
+        retries: 0,
       });
 
       if (res?.success) {
@@ -411,7 +447,7 @@ export default function AiSettings() {
               {isKeyConfigured && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-400 px-2.5 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  المفتاح مثبت ونشط في الخادم
+                  {isDbKeySet ? 'المفتاح مثبت ونشط في الخادم' : 'المفتاح نشط من بيئة الخادم (.env)'}
                 </span>
               )}
             </div>
@@ -595,7 +631,7 @@ export default function AiSettings() {
                 اختبار الاتصال
               </button>
 
-              {isKeyConfigured && canEdit && (
+              {isDbKeySet && canEdit && (
                 <button
                   type="button"
                   data-testid="clear-gemini-key-btn"

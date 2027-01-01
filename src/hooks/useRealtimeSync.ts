@@ -738,6 +738,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       window.dispatchEvent(new CustomEvent('bulk-categorize-progress', { detail: payload }));
     });
 
+    socket.on('bulk_image_progress', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('bulk-image-progress', { detail: payload }));
+    });
+
     socket.on('ledger_delta', (payload: DeltaPayload<LedgerEntry>) => {
       if (payload && Array.isArray(payload.upsert) && payload.upsert.length > 0) {
         void mergeLedgerDelta(payload.upsert);

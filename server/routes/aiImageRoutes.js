@@ -22,7 +22,12 @@ const OPEN_FACTS_SOURCES = [
 ];
 const BARCODE_EAN_REGEX = /^\d{8,14}$/;
 
-function fetchTextWithTimeout(targetUrl, headers, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
+function fetchTextWithTimeout(
+  targetUrl,
+  headers,
+  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+  redirectCount = 0
+) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (err, value) => {
@@ -31,6 +36,10 @@ function fetchTextWithTimeout(targetUrl, headers, timeoutMs = EXTERNAL_IMAGE_HTT
       if (err) reject(err);
       else resolve(value);
     };
+
+    if (redirectCount > MAX_IMAGE_REDIRECTS) {
+      return finish(new Error('Too many redirects while fetching external text'));
+    }
 
     let parsedUrl;
     try {
@@ -47,6 +56,29 @@ function fetchTextWithTimeout(targetUrl, headers, timeoutMs = EXTERNAL_IMAGE_HTT
         timeout: timeoutMs,
       },
       res => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          const location = res.headers.location;
+          res.resume();
+          if (!location) {
+            return finish(new Error('Redirect response missing Location header'));
+          }
+          let redirectUrl;
+          try {
+            redirectUrl = new URL(location, targetUrl).toString();
+          } catch {
+            return finish(new Error('Invalid redirect Location header'));
+          }
+          const redirectedHost = new URL(redirectUrl).hostname.toLowerCase();
+          const originalHost = parsedUrl.hostname.toLowerCase();
+          if (redirectedHost !== originalHost && !isSafeExternalUrl(redirectUrl)) {
+            return finish(new Error('Unsafe redirect URL blocked (SSRF protection)'));
+          }
+          fetchTextWithTimeout(redirectUrl, headers, timeoutMs, redirectCount + 1)
+            .then(data => finish(null, data))
+            .catch(err => finish(err));
+          return;
+        }
+
         if (res.statusCode && res.statusCode >= 400) {
           res.resume();
           return finish(new Error(`External request failed with HTTP ${res.statusCode}`));
@@ -107,13 +139,53 @@ function getJson(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_M
   );
 }
 
+async function searchOpenFoodFactsByText(query, fetchTextFn = fetchTextWithTimeout) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+  const targetUrl = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(cleanQuery)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,product_name_ar,product_name_fr,image_front_url,image_url`;
+  try {
+    const text = await fetchTextFn(
+      targetUrl,
+      {
+        'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
+        Accept: 'application/json',
+      },
+      BARCODE_LOOKUP_TIMEOUT_MS
+    );
+    const parsed = JSON.parse(text);
+    const products = Array.isArray(parsed?.products) ? parsed.products : [];
+    const results = [];
+    for (const prod of products) {
+      const imgUrl = String(prod?.image_front_url || prod?.image_url || '').trim();
+      if (imgUrl && isSafeExternalUrl(imgUrl)) {
+        results.push({
+          image: imgUrl,
+          title: String(prod?.product_name_ar || prod?.product_name_fr || prod?.product_name || ''),
+          source: 'openfoodfacts_text',
+        });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 async function searchDuckDuckGoImage(query) {
-  const enhancedQuery = query + ' product isolated white background';
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+  const hasArabic = /[\u0600-\u06FF]/.test(cleanQuery);
+  const enhancedQuery = hasArabic ? cleanQuery : `${cleanQuery} product isolated white background`;
   const userAgent =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36';
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
   const startUrl = `https://duckduckgo.com/?q=${encodeURIComponent(enhancedQuery)}`;
 
-  const html = await getHtml(startUrl, userAgent);
+  let html = '';
+  try {
+    html = await getHtml(startUrl, userAgent);
+  } catch {
+    return [];
+  }
   const regex = /vqd=['"]?([^'"&]+)['"]?/;
   let match = html.match(regex);
   let vqd;
@@ -121,17 +193,29 @@ async function searchDuckDuckGoImage(query) {
     const regex2 = /vqd\s*[:=]\s*['"]([^'"]+)['"]/;
     const match2 = html.match(regex2);
     if (!match2) {
-      throw new Error('Could not extract VQD token from DuckDuckGo');
+      return [];
     }
     vqd = match2[1];
   } else {
     vqd = match[1];
   }
 
-  const searchUrl = `https://duckduckgo.com/i.js?q=${encodeURIComponent(enhancedQuery)}&vqd=${vqd}&f=,,,&o=json`;
-  const jsonText = await getJson(searchUrl, userAgent);
-  const json = JSON.parse(jsonText);
-  return json.results || [];
+  try {
+    const searchUrl = `https://duckduckgo.com/i.js?q=${encodeURIComponent(enhancedQuery)}&vqd=${vqd}&f=,,,&o=json`;
+    const jsonText = await getJson(searchUrl, userAgent);
+    const json = JSON.parse(jsonText);
+    return Array.isArray(json?.results) ? json.results : [];
+  } catch {
+    return [];
+  }
+}
+
+async function smartProductImageSearch(query) {
+  const offResults = await searchOpenFoodFactsByText(query);
+  if (offResults.length > 0) {
+    return offResults;
+  }
+  return searchDuckDuckGoImage(query);
 }
 
 const MAX_IMAGE_REDIRECTS = 3;
@@ -278,8 +362,8 @@ function downloadFile(
       lookup: ssrfSafeLookup,
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
-        Referer: `${parsedUrl.protocol}//${parsedUrl.host}`,
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+        Accept: 'image/webp,image/apng,image/*,*/*;q=0.8',
       },
       timeout: timeoutMs,
     };
@@ -309,8 +393,16 @@ function downloadFile(
         return finish(new Error(`Failed to download image. Status code: ${res.statusCode}`));
       }
 
-      const contentType = res.headers['content-type'] || '';
-      if (!contentType.startsWith('image/')) {
+      const contentType = String(res.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const allowedDownloadType =
+        (contentType.startsWith('image/') &&
+          contentType !== 'image/svg+xml' &&
+          contentType !== 'image/x-icon') ||
+        contentType === 'application/octet-stream';
+      if (!allowedDownloadType) {
         res.resume();
         return finish(new Error(`Invalid content-type: ${contentType}`));
       }
@@ -434,18 +526,27 @@ async function lookupOpenProductFactsByBarcode(rawBarcode, fetchTextFn = fetchTe
           candidateImageUrl && isSafeExternalUrl(candidateImageUrl) ? candidateImageUrl : '';
         const tags = Array.isArray(prod.categories_tags) ? prod.categories_tags : [];
         let categoryHint = '';
-        if (src.name === 'openbeautyfacts') {
-          categoryHint = 'عناية شخصية';
-        } else if (
-          tags.some(t => /beverage|drink|water|juice|soda|milk|boisson/i.test(String(t)))
+        if (
+          src.name === 'openbeautyfacts' ||
+          tags.some(t => /cleaning|detergent|soap|hygiene|nettoy|shampoo|cosmetic/i.test(String(t)))
         ) {
+          categoryHint = 'منظفات';
+        } else if (tags.some(t => /coffee|tea|caf[eé]|th[eé]|infusion/i.test(String(t)))) {
+          categoryHint = 'قهوة وشاي';
+        } else if (
+          tags.some(t => /dair(?:y|ies)|cheese|yogurt|lait|fromage|beurre/i.test(String(t)))
+        ) {
+          categoryHint = 'ألبان';
+        } else if (tags.some(t => /beverage|drink|water|juice|soda|boisson/i.test(String(t)))) {
           categoryHint = 'مشروبات';
-        } else if (tags.some(t => /dair(?:y|ies)|cheese|yogurt|lait|fromage/i.test(String(t)))) {
-          categoryHint = 'ألبان وأجبان';
-        } else if (tags.some(t => /cleaning|detergent|soap|hygiene|nettoy/i.test(String(t)))) {
-          categoryHint = 'مواد التنظيف';
+        } else if (
+          tags.some(t =>
+            /biscuit|chocolate|chocolat|candy|sweet|cake|snack|g[aâ]teau/i.test(String(t))
+          )
+        ) {
+          categoryHint = 'حلويات';
         } else if (rawName) {
-          categoryHint = 'مواد غذائية';
+          categoryHint = 'مواد أساسية';
         }
 
         if (combinedName || safeImageUrl) {
@@ -473,7 +574,7 @@ function createAiImageRouter({
   requireRole,
   io,
   logAudit,
-  imageSearchFn = searchDuckDuckGoImage,
+  imageSearchFn = smartProductImageSearch,
   imageDownloadFn = downloadFile,
   barcodeLookupFn = lookupOpenProductFactsByBarcode,
   bulkDelayMs = 1500,
@@ -841,6 +942,32 @@ function createAiImageRouter({
     }
   });
 
+  router.post('/import-remote-image', requireRole('admin', 'manager'), async (req, res) => {
+    try {
+      const rawUrl = String(req.body?.imageUrl || '').trim();
+      if (!rawUrl || !isSafeExternalUrl(rawUrl)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_IMAGE_URL',
+          error: 'رابط الصورة غير صالح أو محظور لأسباب أمنية.',
+        });
+      }
+      const uploadDir = ensureUploadsDir();
+      try {
+        const localUrl = await downloadAndProcessRemoteImage(rawUrl, uploadDir, 'prod-ext');
+        return res.json({ success: true, imageUrl: localUrl, url: localUrl });
+      } catch (dlErr) {
+        return res.status(422).json({
+          success: false,
+          code: dlErr?.code || 'REMOTE_IMAGE_IMPORT_FAILED',
+          error: 'تعذر تحميل الصورة من الرابط الخارجي أو أن الملف ليس صورة صالحة.',
+        });
+      }
+    } catch (error) {
+      sendInternalError(res, error, 'Import Remote Image Error', { includeSuccessFalse: true });
+    }
+  });
+
   let isBulkFetching = false;
   let cancelBulkFetchRequested = false;
   let bulkFetchProgress = {
@@ -1100,7 +1227,9 @@ module.exports = {
   lookupOpenProductFactsByBarcode,
   getHtml,
   getJson,
+  searchOpenFoodFactsByText,
   searchDuckDuckGoImage,
+  smartProductImageSearch,
   isSafeExternalUrl,
   downloadFile,
   ssrfSafeLookup,

@@ -190,6 +190,59 @@ export default function BulkImageImportTab() {
   );
 
   useEffect(() => {
+    if (typeof ProductsAPI.getBulkAutoFetchStatus !== 'function') return;
+    let active = true;
+    void ProductsAPI.getBulkAutoFetchStatus()
+      .then(st => {
+        if (!active || !st) return;
+        if (st.running || (st.total || 0) > 0) {
+          setAutoFetchState({
+            running: Boolean(st.running),
+            current: st.current || 0,
+            total: st.total || 0,
+            succeeded: st.succeeded || 0,
+            failed: st.failed || 0,
+            cancelled: Boolean(st.cancelled),
+            lastProductName: st.lastProductName,
+          });
+        }
+      })
+      .catch(() => {});
+
+    const onRealtimeProgress = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          current?: number;
+          total?: number;
+          succeeded?: number;
+          failed?: number;
+          cancelled?: boolean;
+          productName?: string;
+        }>
+      ).detail;
+      if (!detail || !active) return;
+      const cur = detail.current ?? 0;
+      const tot = detail.total ?? 0;
+      const cancelled = Boolean(detail.cancelled);
+      setAutoFetchState({
+        running: !cancelled && (tot === 0 || cur < tot),
+        current: cur,
+        total: tot,
+        succeeded: detail.succeeded ?? 0,
+        failed: detail.failed ?? 0,
+        cancelled,
+        lastProductName: detail.productName,
+      });
+    };
+
+    window.addEventListener('bulk-image-progress', onRealtimeProgress);
+    return () => {
+      active = false;
+      window.removeEventListener('bulk-image-progress', onRealtimeProgress);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!autoFetchState?.running) return;
     if (typeof ProductsAPI.getBulkAutoFetchStatus !== 'function') return;
     let active = true;
@@ -232,7 +285,7 @@ export default function BulkImageImportTab() {
         /* ignore polling hiccup */
       }
     };
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = window.setInterval(() => void poll(), 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
