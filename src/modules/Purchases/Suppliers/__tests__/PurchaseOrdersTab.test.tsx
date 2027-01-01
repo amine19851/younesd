@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import PurchaseOrdersTab from '../PurchaseOrdersTab';
 import { useStore } from '../../../../store/useStore';
@@ -353,6 +353,77 @@ describe('PurchaseOrdersTab', () => {
     } finally {
       getReceiptsSpy.mockRestore();
       approveReceiptSpy.mockRestore();
+    }
+  });
+
+  it('[OCR-W4] يحمي جلسة مراجعة OCR المفتوحة من الكتابة الفوقية عند وصول مسودة هاتفية جديدة عبر Socket.IO', async () => {
+    const { notify } = await import('../../../../shared/notify');
+    const getPendingOcrSpy = vi
+      .spyOn(MobileAPI, 'getPendingOcrDrafts')
+      .mockResolvedValue({ success: true, drafts: [] });
+
+    try {
+      render(<PurchaseOrdersTab />);
+
+      // 1. Arrive first phone OCR draft -> opens InvoiceOCRModal with BL-ACTIVE-1
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('phone_scan_ocr_invoice', {
+            detail: {
+              success: true,
+              draftId: 101,
+              meta: { invoiceNumber: 'BL-ACTIVE-1', date: '2026-12-20' },
+              products: [
+                {
+                  productName: 'سكر أبيض 1 كغ',
+                  qty: 5,
+                  buyPrice: 95,
+                  total: 475,
+                  matchType: 'new',
+                  isNew: true,
+                },
+              ],
+            },
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('BL-ACTIVE-1')).toBeInTheDocument();
+      });
+
+      // 2. Arrive SECOND phone OCR draft while modal is STILL open -> MUST NOT overwrite BL-ACTIVE-1
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('phone_scan_ocr_invoice', {
+            detail: {
+              success: true,
+              draftId: 102,
+              meta: { invoiceNumber: 'BL-OVERWRITE-2', date: '2026-12-21' },
+              products: [
+                {
+                  productName: 'ملح الطعام',
+                  qty: 20,
+                  buyPrice: 30,
+                  total: 600,
+                  matchType: 'new',
+                  isNew: true,
+                },
+              ],
+            },
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(notify.info).toHaveBeenCalledWith(
+          expect.stringContaining('حُفظت في قائمة الانتظار')
+        );
+      });
+      expect(screen.getByDisplayValue('BL-ACTIVE-1')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('BL-OVERWRITE-2')).not.toBeInTheDocument();
+    } finally {
+      getPendingOcrSpy.mockRestore();
     }
   });
 });
