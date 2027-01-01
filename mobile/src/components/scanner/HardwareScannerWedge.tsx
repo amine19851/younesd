@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Platform, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, TextInput, View } from 'react-native';
 
 export interface HardwareScannerWedgeProps {
   enabled: boolean;
@@ -46,8 +46,14 @@ export function HardwareScannerWedge({ enabled, onScan }: HardwareScannerWedgePr
     const focusTimer = setTimeout(() => {
       inputRef.current?.focus();
     }, 250);
+    const kbSub = Keyboard.addListener('keyboardDidHide', () => {
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 120);
+    });
     return () => {
       clearTimeout(focusTimer);
+      kbSub.remove();
       if (flushTimerRef.current) {
         clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
@@ -86,6 +92,13 @@ export function HardwareScannerWedge({ enabled, onScan }: HardwareScannerWedgePr
         }}
         onSubmitEditing={e => {
           flushBuffer(e.nativeEvent.text || bufferRef.current);
+        }}
+        onBlur={() => {
+          if (enabled) {
+            setTimeout(() => {
+              inputRef.current?.focus();
+            }, 150);
+          }
         }}
         style={styles.hiddenInput}
       />

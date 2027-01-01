@@ -196,15 +196,28 @@ export default function MobileOcrScreen() {
         showMobileToast({ message: 'إذن الوصول إلى المعرض غير ممنوح.', tone: 'warning' });
         return;
       }
+      const remainingSlots = Math.max(1, MAX_OCR_CAPTURE_PAGES - capturedPages.length);
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.9,
+        allowsMultipleSelection: remainingSlots > 1,
+        selectionLimit: remainingSlots,
       });
-      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+      const selectedAssets = (picked.assets ?? [])
+        .filter(a => Boolean(a?.uri))
+        .slice(0, remainingSlots);
+      if (picked.canceled || selectedAssets.length === 0) return;
       setIsProcessing(true);
-      setStageLabel('جاري ضغط صورة الفاتورة المختارة...');
-      const compressed = await compressInvoiceImage(picked.assets[0].uri);
-      setCapturedPages(prev => [...prev, compressed]);
+      const compressedPages: Array<{ uri: string; base64: string }> = [];
+      for (let i = 0; i < selectedAssets.length; i += 1) {
+        setStageLabel(
+          selectedAssets.length > 1
+            ? `جاري ضغط صور الفاتورة (${i + 1}/${selectedAssets.length})...`
+            : 'جاري ضغط صورة الفاتورة المختارة...'
+        );
+        compressedPages.push(await compressInvoiceImage(selectedAssets[i]!.uri));
+      }
+      setCapturedPages(prev => [...prev, ...compressedPages].slice(0, MAX_OCR_CAPTURE_PAGES));
       setIsAddingExtraPage(false);
       setLastResult(null);
       playScanFeedbackSound('success');

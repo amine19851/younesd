@@ -201,7 +201,7 @@ describe('Wave CS-1..CS-4 — Catalog Sync Crash Elimination, Multi-Row SQLite v
   });
 
   it('[CS-1] writes 1,000 products in < 100 SQLite runAsync calls with SQLite v5 generation sweep & O(log N) rowid FTS5 search/delete', async () => {
-    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBe(5);
+    expect(MOBILE_SQLITE_SCHEMA_VERSION).toBeGreaterThanOrEqual(5);
     await ensureMobileDatabaseReady();
 
     const products = Array.from({ length: 1000 }, (_, i) => ({

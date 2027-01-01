@@ -47,6 +47,7 @@ import { AppButton, AppCard, AppText, BottomSheet, SegmentedControl, StatusBadge
 import { triggerHaptic } from '@/utils/haptics';
 import { playScanFeedbackSound } from '@/utils/scanSound';
 import { parseManualQuantity } from '@/utils/money';
+import { isPairingQrString } from '@/utils/pairingQr';
 import { RTL_ALIGN, RTL_ROW } from '@/utils/rtl';
 import {
   buildDamageWriteoffOutboxEvent,
@@ -81,11 +82,13 @@ export default function WarehouseScreen() {
   const resetTorch = useCallback(() => setTorchEnabled(false), []);
   const { cameraActive, isScreenFocused } = useActiveCamera({
     enabled: cameraModalOpen,
+    idleTimeoutMs: 60_000,
     keepAwakeTag: 'younespos-warehouse-ops',
     onDeactivate: resetTorch,
   });
 
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+  const lastSameFrameSeenAtRef = useRef<number>(0);
   const [isSyncingOutbox, setIsSyncingOutbox] = useState(false);
   const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
   const [deadLetterEvents, setDeadLetterEvents] = useState<OutboxEventRecord[]>([]);
@@ -901,13 +904,73 @@ export default function WarehouseScreen() {
     );
   };
 
+  const handleAddTransferCodeContinuous = async (rawCode: string) => {
+    const res = await resolveWarehouseScanToBaseUnitsAsync(
+      rawCode,
+      useCatalogStore.getState().resolveScannedBarcodeAsync,
+      scaleConfig ?? undefined,
+      { allowPriceScale: false }
+    );
+    if (!res.ok) {
+      playScanFeedbackSound('warning');
+      triggerHaptic('warning');
+      showMobileToast({ tone: 'warning', message: res.message });
+      return;
+    }
+    const qtyToAdd = res.baseUnitsQty > 0 ? res.baseUnitsQty : 1;
+    const cleanBatch = trfBatchInput.trim() || undefined;
+    setTransferLines(prev => {
+      const existingIdx = prev.findIndex(
+        l => l.barcode === res.product.barcode && (l.batchNumber || undefined) === cleanBatch
+      );
+      if (existingIdx >= 0) {
+        return prev.map((l, idx) =>
+          idx === existingIdx
+            ? { ...l, baseUnitsQty: Number((l.baseUnitsQty + qtyToAdd).toFixed(3)) }
+            : l
+        );
+      }
+      return [
+        {
+          productId: res.product.id,
+          barcode: res.product.barcode,
+          productName: res.product.name,
+          baseUnitsQty: Number(qtyToAdd.toFixed(3)),
+          ...(cleanBatch ? { batchNumber: cleanBatch } : {}),
+        },
+        ...prev,
+      ];
+    });
+    setLastCameraScanLabel(`${res.product.name} (+${Number(qtyToAdd.toFixed(3))})`);
+    playScanFeedbackSound('success');
+    triggerHaptic('success');
+  };
+
   const handleCameraBarcodeScanned = (rawData: string) => {
     const clean = rawData.trim();
     if (!clean) return;
-    const now = Date.now();
-    const cooldownMs = cameraPurpose === 'receiving' && continuousReceiving ? 850 : 1200;
-    if (lastScanRef.current.code === clean && now - lastScanRef.current.at < cooldownMs) {
+    if (!useCatalogStore.getState().isHydrated) return;
+    if (isPairingQrString(clean)) {
+      triggerHaptic('warning');
+      showMobileToast({
+        tone: 'warning',
+        message: 'هذا رمز اقتران بالحاسوب — امسحه من شاشة الماسح الرئيسية أو الإعدادات.',
+      });
       return;
+    }
+    const now = Date.now();
+    const cooldownMs =
+      (cameraPurpose === 'receiving' || cameraPurpose === 'transfer') && continuousReceiving
+        ? 650
+        : 1100;
+    if (lastScanRef.current.code === clean) {
+      const frameGapMs = now - lastSameFrameSeenAtRef.current;
+      lastSameFrameSeenAtRef.current = now;
+      if (frameGapMs < 240 || now - lastScanRef.current.at < cooldownMs) {
+        return;
+      }
+    } else {
+      lastSameFrameSeenAtRef.current = now;
     }
     lastScanRef.current = { code: clean, at: now };
 
@@ -920,14 +983,27 @@ export default function WarehouseScreen() {
         setCameraModalOpen(false);
       }
     } else {
-      setCameraModalOpen(false);
-      void handlePickTransferCode(clean);
+      if (continuousReceiving) {
+        void handleAddTransferCodeContinuous(clean);
+      } else {
+        setCameraModalOpen(false);
+        void handlePickTransferCode(clean);
+      }
     }
   };
 
   const handleHardwareScannerScan = (rawData: string) => {
     const clean = rawData.trim();
     if (!clean) return;
+    if (!useCatalogStore.getState().isHydrated) return;
+    if (isPairingQrString(clean)) {
+      triggerHaptic('warning');
+      showMobileToast({
+        tone: 'warning',
+        message: 'هذا رمز اقتران بالحاسوب — امسحه من شاشة الماسح الرئيسية أو الإعدادات.',
+      });
+      return;
+    }
     const now = Date.now();
     if (lastScanRef.current.code === clean && now - lastScanRef.current.at < 700) {
       return;
@@ -937,7 +1013,7 @@ export default function WarehouseScreen() {
     if (section === 'receiving') {
       void handleAddReceivingCode(clean);
     } else if (section === 'transfer') {
-      void handlePickTransferCode(clean);
+      void handleAddTransferCodeContinuous(clean);
     } else {
       void handleLookupCode(clean);
     }
@@ -1126,6 +1202,7 @@ export default function WarehouseScreen() {
         onToggleLockBatchExpiry={() => setLockBatchExpiry(v => !v)}
         lastScannedLabel={lastCameraScanLabel}
         receivingLinesCount={receivingLines.length}
+        transferLinesCount={transferLines.length}
         torchEnabled={torchEnabled}
         onToggleTorch={() => setTorchEnabled(v => !v)}
         onBarcodeScanned={handleCameraBarcodeScanned}

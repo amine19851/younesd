@@ -38,6 +38,7 @@ interface WarehouseCameraModalProps {
   onToggleLockBatchExpiry?: () => void;
   lastScannedLabel?: string | null;
   receivingLinesCount: number;
+  transferLinesCount?: number;
   torchEnabled: boolean;
   onToggleTorch: () => void;
   onBarcodeScanned: (code: string) => void;
@@ -54,6 +55,7 @@ export function WarehouseCameraModal({
   onToggleLockBatchExpiry,
   lastScannedLabel = null,
   receivingLinesCount,
+  transferLinesCount = 0,
   torchEnabled,
   onToggleTorch,
   onBarcodeScanned,
@@ -75,10 +77,12 @@ export function WarehouseCameraModal({
             <AppText variant="section" tone="inverse" numberOfLines={1}>
               {title}
             </AppText>
-            {purpose === 'receiving' ? (
+            {purpose === 'receiving' || purpose === 'transfer' ? (
               <AppText variant="micro" style={{ color: '#cbd5e1' }}>
                 {continuousReceiving
-                  ? `وضع المسح المستمر مفعّل • الممسوح: ${receivingLinesCount} سطر`
+                  ? `وضع المسح المستمر مفعّل • الممسوح: ${
+                      purpose === 'receiving' ? receivingLinesCount : transferLinesCount
+                    } سطر`
                   : 'يغلق بعد كل مسحة — فعّل المسح المستمر للطلبيات الكبيرة'}
               </AppText>
             ) : null}
@@ -90,6 +94,7 @@ export function WarehouseCameraModal({
           {cameraActive ? (
             <CameraView
               facing="back"
+              autofocus="on"
               zoom={cameraZoom}
               enableTorch={torchEnabled}
               barcodeScannerSettings={WAREHOUSE_BARCODE_SCANNER_SETTINGS}
@@ -119,7 +124,7 @@ export function WarehouseCameraModal({
                 </AppText>
               </Pressable>
 
-              {purpose === 'receiving' ? (
+              {purpose === 'receiving' || purpose === 'transfer' ? (
                 <Pressable
                   onPress={() => {
                     triggerHaptic('selection');

@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { MobileCatalogProductLike, MobilePackTier } from '../utils/scaleBarcode';
+import {
+  getEquivalentBarcodeCandidates,
+  type MobileCatalogProductLike,
+  type MobilePackTier,
+} from '../utils/scaleBarcode';
 import { ensureMobileDatabaseReady } from './migrations';
 import type { MobileDatabaseDriver, SqlBindValue } from './sqliteDriver';
 
@@ -747,6 +751,19 @@ export async function findProductByBarcodeSqlite(
   if (!clean) return null;
   const driver = await ensureMobileDatabaseReady();
   if (!driver) return null;
+
+  const candidates = getEquivalentBarcodeCandidates(clean);
+  if (candidates.length > 1) {
+    const row = await driver.getFirstAsync<{ raw_json: string }>(
+      `SELECT p.raw_json
+         FROM catalog_barcodes b
+         INNER JOIN catalog_products p ON p.id = b.product_id
+        WHERE b.barcode IN (?, ?)
+        LIMIT 1`,
+      [candidates[0]!, candidates[1]!]
+    );
+    return row?.raw_json ? parseRawProduct(row.raw_json) : null;
+  }
 
   const row = await driver.getFirstAsync<{ raw_json: string }>(
     `SELECT p.raw_json

@@ -39,6 +39,24 @@ const BARCODE_SCANNER_SETTINGS: BarcodeSettings = {
   barcodeTypes: [...BARCODE_TYPES],
 };
 
+export interface BarcodeScanBounds {
+  origin?: { x?: number; y?: number };
+  size?: { width?: number; height?: number };
+}
+
+export function isBarcodeWithinActiveRoi(bounds?: BarcodeScanBounds): boolean {
+  if (!bounds?.origin || !bounds?.size) return true;
+  const y = Number(bounds.origin.y);
+  const h = Number(bounds.size.height);
+  if (!Number.isFinite(y) || !Number.isFinite(h)) return true;
+  // Filter peripheral edge noise only when coordinates are normalized [0..1]
+  if (y >= 0 && y <= 1 && h >= 0 && h <= 1) {
+    const centerY = y + h / 2;
+    return centerY >= 0.12 && centerY <= 0.88;
+  }
+  return true;
+}
+
 interface ScannerViewfinderProps {
   cameraRef: React.RefObject<CameraView | null>;
   hasPermission: boolean | null;
@@ -53,7 +71,7 @@ interface ScannerViewfinderProps {
   isThermalStandby?: boolean;
   onWakeCamera?: () => void;
   reticleFlash: ReticleFlash;
-  onBarcodeScanned?: (event: { type: string; data: string }) => void;
+  onBarcodeScanned?: (event: { type: string; data: string; bounds?: BarcodeScanBounds }) => void;
   onRequestPermission: () => void;
   onOpenManual: () => void;
   ghostPreviewMode: boolean;
@@ -188,6 +206,7 @@ export function ScannerViewfinder({
         <CameraView
           ref={cameraRef}
           facing="back"
+          autofocus="on"
           zoom={cameraZoom}
           enableTorch={torchEnabled}
           onCameraReady={() => setCameraReady(true)}

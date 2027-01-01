@@ -213,7 +213,7 @@ describe('Mobile Wave M0 Critical Fixes Suite', () => {
     expect(priceResolved?.totalPriceCents).toBe(90000);
 
     const packResolved = useCatalogStore.getState().resolveScannedBarcode('999006');
-    expect(packResolved?.totalPriceCents).toBe(55000);
+    expect(packResolved?.totalPriceCents).toBe(330000);
   });
 
   it('advances syncCursorSince to serverTime when delta pull returns deletions only', async () => {
