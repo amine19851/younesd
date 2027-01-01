@@ -44,7 +44,17 @@ async function processImage(inputPath) {
       : finalOutputPath;
 
   try {
-    await sharp(inputPath)
+    // Read into Buffer before calling sharp so libvips never retains an open Windows NTFS file handle (EBUSY)
+    const inputBuffer = fs.readFileSync(inputPath);
+    const detectedMime = detectImageMagicMime(inputBuffer);
+    if (!detectedMime) {
+      const sigErr = new Error('Invalid image file signature');
+      sigErr.statusCode = 400;
+      sigErr.code = 'INVALID_IMAGE_SIGNATURE';
+      throw sigErr;
+    }
+
+    await sharp(inputBuffer)
       .resize({
         width: 400,
         height: 400,
@@ -64,6 +74,13 @@ async function processImage(inputPath) {
     if (tempOutputPath !== finalOutputPath && fs.existsSync(tempOutputPath)) {
       try {
         fs.unlinkSync(tempOutputPath);
+      } catch {
+        /* ignore cleanup error */
+      }
+    }
+    if (inputPath !== finalOutputPath && fs.existsSync(inputPath)) {
+      try {
+        fs.unlinkSync(inputPath);
       } catch {
         /* ignore cleanup error */
       }

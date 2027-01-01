@@ -60,6 +60,12 @@ export function classifyMobileAuthFailure(
   }
 
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
+  if (code.startsWith('AI_')) {
+    return {
+      handled: false,
+      message: body?.error || 'خدمة الذكاء الاصطناعي غير مهيأة حالياً في الحاسوب.',
+    };
+  }
   if (code === 'DEVICE_REVOKED') {
     return {
       handled: true,

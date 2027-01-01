@@ -21,10 +21,6 @@ type ApiErrorPayload = {
   error?: string;
 };
 
-type DiagnosticsResponse = {
-  url: string;
-};
-
 function authHeaders(): Record<string, string> {
   const token = localStorage.getItem('younes_api_token');
   return token ? { Authorization: `Bearer ${token.replace(/^"|"$/g, '').trim()}` } : {};
@@ -114,7 +110,8 @@ export async function apiFetch<T = unknown>(
           errorCode === 'INVALID_SUPERVISOR_PIN' ||
           errorCode === 'VOID_PIN_REQUIRED' ||
           errorCode === 'SUPERVISOR_PIN_REQUIRED';
-        if (status === 401 && !skipAuthLogout && !isSupervisorPinAuthError) {
+        const isExternalAiError = errorCode.startsWith('AI_');
+        if (status === 401 && !skipAuthLogout && !isSupervisorPinAuthError && !isExternalAiError) {
           clearApiToken();
           if (typeof window !== 'undefined') {
             const isIdleTimeout = errorMessage === 'SESSION_IDLE_TIMEOUT';
@@ -167,9 +164,20 @@ export const ProductsAPI = {
     if (query) params.set('q', query);
     if (barcode) params.set('barcode', barcode);
     return apiFetch<{ success?: boolean; imageUrl?: string; url: string; source?: string }>(
-      `/api/fetch-temp-image?${params.toString()}`
+      `/api/fetch-temp-image?${params.toString()}`,
+      { timeoutMs: 35000, retries: 0 }
     );
   },
+  importRemoteImage: (imageUrl: string) =>
+    apiFetch<{ success: boolean; imageUrl?: string; url?: string; error?: string }>(
+      '/api/import-remote-image',
+      {
+        method: 'POST',
+        body: JSON.stringify({ imageUrl }),
+        timeoutMs: 20000,
+        retries: 0,
+      }
+    ),
   smartLookupBarcode: (barcode: string, downloadImage = true) =>
     apiFetch<{
       success: boolean;
@@ -207,6 +215,22 @@ export const ProductsAPI = {
     ),
   bulkAutoCategorize: () =>
     apiFetch<unknown>('/api/products/bulk-auto-categorize', { method: 'POST' }),
+  getBulkCategorizeStatus: () =>
+    apiFetch<{
+      success: boolean;
+      running: boolean;
+      current: number;
+      total: number;
+      categorizedCount: number;
+      failedCount: number;
+      cancelled: boolean;
+      lastProductName?: string;
+    }>('/api/products/bulk-auto-categorize/status'),
+  cancelBulkCategorize: () =>
+    apiFetch<{ success: boolean; cancelling: boolean }>(
+      '/api/products/bulk-auto-categorize/cancel',
+      { method: 'POST' }
+    ),
   getImage: (id: string | number) =>
     apiFetch<{ success: boolean; imageUrl: string }>(`/api/products/${id}/image`),
   addBatch: (
@@ -623,24 +647,27 @@ export const AiAPI = {
     }>('/api/ocr/extract-date', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 45000,
+      timeoutMs: 65000,
       retries: 0,
     }),
   voiceCommand: (text: string) =>
-    apiFetch<unknown>('/api/voice-command', { method: 'POST', body: JSON.stringify({ text }) }),
+    apiFetch<unknown>('/api/voice-command', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+      timeoutMs: 40000,
+      retries: 0,
+    }),
 
-  restockAdvice: () => apiFetch<unknown>('/api/predictive-restock'),
+  restockAdvice: () =>
+    apiFetch<unknown>('/api/predictive-restock', { timeoutMs: 55000, retries: 0 }),
 
-  analytics: (query: string, stats?: unknown) =>
+  analytics: (query: string) =>
     apiFetch<unknown>('/api/phone/analytics', {
       method: 'POST',
-      body: JSON.stringify({ query, stats }),
+      body: JSON.stringify({ query }),
+      timeoutMs: 40000,
+      retries: 0,
     }),
-};
-
-export const ImagesAPI = {
-  search: (q: string) =>
-    apiFetch<DiagnosticsResponse>(`/api/search-image?q=${encodeURIComponent(q)}`),
 };
 
 export function getApiToken(): string | null {

@@ -24,6 +24,7 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [logs, setLogs] = useState<BulkCategorizeLog[]>([]);
   const [isStarted, setIsStarted] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const pendingUpdatesRef = useRef<Map<number, string>>(new Map());
@@ -48,6 +49,17 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
   };
 
   useEffect(() => {
+    if (typeof ProductsAPI.getBulkCategorizeStatus === 'function') {
+      void ProductsAPI.getBulkCategorizeStatus()
+        .then(st => {
+          if (st?.running && (st.total || 0) > 0) {
+            setIsStarted(true);
+            setProgress({ current: st.current || 0, total: st.total || 0 });
+          }
+        })
+        .catch(() => {});
+    }
+
     const handleProgress = (event: Event) => {
       const data = (
         event as CustomEvent<{
@@ -55,16 +67,28 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
           total: number;
           productId?: number;
           productName: string;
-          status: 'success' | 'failed';
+          status: 'success' | 'failed' | 'cancelled';
           category?: string;
+          cancelled?: boolean;
         }>
       ).detail;
       if (!data) return;
 
+      if (data.status === 'cancelled' || data.cancelled) {
+        setIsCancelling(false);
+        setProgress({ current: data.current, total: data.total });
+        flushUpdates();
+        return;
+      }
+
       setIsStarted(true);
       setProgress({ current: data.current, total: data.total });
       setLogs((prev: BulkCategorizeLog[]) => [
-        { name: data.productName, status: data.status, category: data.category },
+        {
+          name: data.productName,
+          status: data.status === 'success' ? 'success' : 'failed',
+          category: data.category,
+        },
         ...prev.slice(0, 19),
       ]);
 
@@ -133,6 +157,16 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
     }
   };
 
+  const handleCancel = async () => {
+    if (isCancelling || typeof ProductsAPI.cancelBulkCategorize !== 'function') return;
+    setIsCancelling(true);
+    try {
+      await ProductsAPI.cancelBulkCategorize();
+    } catch {
+      setIsCancelling(false);
+    }
+  };
+
   const percentage = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
   return (
@@ -163,8 +197,9 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
                   هل تريد ترتيب مخزنك سحرياً؟
                 </h3>
                 <p className="text-slate-500 dark:text-slate-400 max-w-sm text-sm">
-                  سيقوم الذكاء الاصطناعي (Gemini) بالبحث عن كافة المنتجات التي لا تمتلك تصنيفاً،
-                  ويقوم بتخمين التصنيف المناسب لها فوراً (مثال: حليب المراعي ➔ ألبان وأجبان).
+                  سيقوم الذكاء الاصطناعي (Gemini) بالبحث عن كافة المنتجات غير المصنّفة (بما فيها
+                  تصنيف «عام» و«أخرى»)، وتوزيعها على الأقسام المعيارية فوراً (مثال: حليب كانديا ➔
+                  ألبان).
                 </p>
               </div>
 
@@ -198,8 +233,20 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
                     transition={{ duration: 0.3 }}
                   />
                 </div>
-                <div className="mt-3 text-sm text-slate-500 dark:text-slate-400 font-medium">
-                  تم تصنيف {progress.current} من أصل {progress.total} منتج
+                <div className="mt-3 flex items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400 font-medium">
+                  <span>
+                    تم تصنيف {progress.current} من أصل {progress.total} منتج
+                  </span>
+                  {progress.total > 0 && progress.current < progress.total && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCancel()}
+                      disabled={isCancelling}
+                      className="px-3 py-1 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 disabled:opacity-50"
+                    >
+                      {isCancelling ? 'جاري الإيقاف...' : 'إيقاف التصنيف'}
+                    </button>
+                  )}
                 </div>
                 {progress.current === progress.total && progress.total > 0 && (
                   <div className="mt-4 inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2 rounded-lg">

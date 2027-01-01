@@ -59,7 +59,13 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
     setRestockLoading(true);
     setRestockError(null);
     try {
-      const res = await apiFetch<RestockApiResponse>(`/api/predictive-restock?mode=${mode}`);
+      const res =
+        mode === 'local'
+          ? await apiFetch<RestockApiResponse>('/api/predictive-restock?mode=local')
+          : await apiFetch<RestockApiResponse>(`/api/predictive-restock?mode=${mode}`, {
+              timeoutMs: 55000,
+              retries: 0,
+            });
       if (res?.success && Array.isArray(res.recommendations)) {
         setRestockItems(res.recommendations);
         setRestockSource(res.source || (mode === 'local' ? 'local' : 'ai'));

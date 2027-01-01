@@ -33,7 +33,8 @@ describe('Bundle 2 Regression Fixes: CICD-01 & DB-01', () => {
     expect(map.has('storeRc')).toBe(false);
     expect(map.has('storeNis')).toBe(false);
 
-    expect(map.get('geminiModel')).toBe('gemini-4-hydrogen');
+    expect(map.get('geminiModel')).toBe('gemini-helium');
+    expect(map.get('geminiApiKey')).toBe('');
     expect(map.get('autoBackupLocal')).toBe('true');
 
     const serialized = JSON.stringify(initialSeedRows);

@@ -32,7 +32,9 @@ const {
 } = require('../services/backupService');
 const {
   getAiUsage,
+  getGeminiApiKey,
   getGeminiModelName,
+  invalidateAiCache,
   resolveActiveGeminiModel,
   runInteractionWithTimeout,
 } = require('../services/aiService');
@@ -637,6 +639,14 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
     }
     if (
       settingsToUpdate &&
+      ['geminiModel', 'geminiPrompt', 'geminiTemperature', 'currency'].some(k =>
+        Object.prototype.hasOwnProperty.call(settingsToUpdate, k)
+      )
+    ) {
+      invalidateAiCache('ai:*');
+    }
+    if (
+      settingsToUpdate &&
       Object.prototype.hasOwnProperty.call(settingsToUpdate, 'autoBackupLocal') &&
       process.env.NODE_ENV !== 'test'
     ) {
@@ -671,12 +681,12 @@ router.post('/settings', requireRole('admin', 'owner'), (req, res) => {
 
 // 2b. Domain-scoped settings (Modular Settings Architecture)
 // 3. Test Gemini API Key
-router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
+router.post('/settings/test-gemini', requireRole('admin', 'owner'), async (req, res) => {
   const { modelName, apiKey: clientApiKey } = req.body || {};
   // Load the key from client payload if provided, otherwise from server DB settings or env
   const apiKey =
     (clientApiKey && String(clientApiKey).trim()) ||
-    db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
+    (typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '') ||
     process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.json({ success: false, message: 'API Key is required.' });
@@ -689,7 +699,7 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   try {
     const rawTarget =
       (modelName && String(modelName).trim()) ||
-      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-4-hydrogen');
+      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-helium');
     const targetModel =
       typeof resolveActiveGeminiModel === 'function'
         ? resolveActiveGeminiModel(rawTarget)
@@ -723,20 +733,22 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
     const errMsg =
       status === 401 || status === 403
         ? 'مفتاح API غير صالح أو لا يملك صلاحية الوصول.'
-        : status === 429
-          ? 'تم تجاوز الحد المسموح للاستخدام (Rate Limit). يرجى المحاولة لاحقاً.'
-          : error?.code === 'AI_TIMEOUT'
-            ? 'انتهت مهلة الاتصال بخدمة Gemini.'
-            : status >= 500
-              ? 'خدمة Gemini غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.'
-              : 'تعذر الاتصال بخدمة Gemini. تحقق من الإنترنت ومفتاح API.';
+        : status === 404
+          ? 'النموذج المحدد غير متوفر أو متقاعد في خدمة Gemini.'
+          : status === 429
+            ? 'تم تجاوز الحد المسموح للاستخدام (Rate Limit). يرجى المحاولة لاحقاً.'
+            : error?.code === 'AI_TIMEOUT'
+              ? 'انتهت مهلة الاتصال بخدمة Gemini.'
+              : status >= 500
+                ? 'خدمة Gemini غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.'
+                : 'تعذر الاتصال بخدمة Gemini. تحقق من الإنترنت ومفتاح API.';
     res.json({ success: false, message: 'فشل الاتصال: ' + errMsg });
   } finally {
     res.off('close', abortIfClosed);
   }
 });
 
-router.delete('/settings/secret/:key', requireRole('admin'), (req, res) => {
+router.delete('/settings/secret/:key', requireRole('admin', 'owner'), (req, res) => {
   const { key } = req.params;
   if (!SETTINGS_KEY_ALLOWLIST.has(key) || !isSecretSettingKey(key)) {
     return res.status(400).json({ success: false, error: 'مفتاح غير مصرح به للحذف' });
@@ -861,7 +873,8 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
       if (!isComposite && Number(p.buyPrice) <= 0) {
         zeroCostProducts.push(p);
       }
-      if (!p.category || p.category === 'أخرى') {
+      const cleanCat = typeof p.category === 'string' ? p.category.trim() : '';
+      if (!cleanCat || ['أخرى', 'عام', 'غير مصنف'].includes(cleanCat)) {
         uncategorizedProducts.push(p);
       }
       if (!p.imageUrl) {

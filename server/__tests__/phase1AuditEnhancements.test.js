@@ -124,7 +124,8 @@ describe('Phase 1 Audit Enhancements (Security, Restore, AI Quota, Attachments, 
         try {
           getGenAI();
         } catch (err) {
-          expect(err.status).toBe(401);
+          expect(err.status).toBe(503);
+          expect(err.code).toBe('AI_KEY_MISSING');
         }
       } finally {
         if (prevEnv !== undefined) process.env.GEMINI_API_KEY = prevEnv;

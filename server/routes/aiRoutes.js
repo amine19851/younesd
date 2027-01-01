@@ -94,7 +94,7 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
         .status(e.status)
         .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
     }
-    if (e?.status === 504 || e?.status === 502) {
+    if (e?.status === 502 || e?.status === 503 || e?.status === 504) {
       return res
         .status(e.status)
         .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
@@ -118,18 +118,27 @@ function handleOcrRouteError(res, error, fallbackMessage) {
   const lowerMsg = msg.toLowerCase();
   const status = Number(error?.status || error?.statusCode || 0);
 
+  if (error?.code === 'AI_KEY_MISSING' || status === 503) {
+    return res.status(503).json({
+      success: false,
+      code: error?.code || 'AI_KEY_MISSING',
+      error: msg || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
+    });
+  }
+
   if (
     status === 401 ||
+    error?.code === 'AI_AUTH_ERROR' ||
     lowerMsg.includes('api key not valid') ||
     lowerMsg.includes('api_key_invalid')
   ) {
-    return res.status(401).json({
+    return res.status(502).json({
       success: false,
-      code: error?.code || 'AI_AUTH_ERROR',
+      code: 'AI_AUTH_ERROR',
       error:
         lowerMsg.includes('api key not valid') || lowerMsg.includes('api_key_invalid')
           ? 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.'
-          : msg || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
+          : msg || 'مفتاح Gemini API غير صالح أو لا يملك صلاحية الوصول.',
     });
   }
 
@@ -538,7 +547,7 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
     res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
-    if (error.status && error.status < 500) {
+    if (error.status && (error.status < 500 || [502, 503, 504].includes(error.status))) {
       return res
         .status(error.status)
         .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
@@ -550,11 +559,29 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
 });
 
 // --- BULK AUTO CATEGORIZE WITH AI (Batched 25/req, Delta-Sync updated_at + Audit) ---
+router.get(
+  '/products/bulk-auto-categorize/status',
+  requireRole('admin', 'manager'),
+  (_req, res) => {
+    res.json({ success: true, ...aiCatalogService.getBulkCategorizeStatus() });
+  }
+);
+
+router.post(
+  '/products/bulk-auto-categorize/cancel',
+  requireRole('admin', 'manager'),
+  (_req, res) => {
+    const cancelling = aiCatalogService.requestCancelBulkCategorize();
+    res.json({ success: true, cancelling });
+  }
+);
+
 router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), async (req, res) => {
   const geminiApiKey = getGeminiApiKey();
   if (!geminiApiKey) {
-    return res.status(400).json({
+    return res.status(503).json({
       success: false,
+      code: 'AI_KEY_MISSING',
       error: 'مفتاح Gemini API غير مهيأ — يرجى إعداده في الإعدادات.',
       message: 'Gemini API key not configured — set it in Settings',
     });
@@ -620,7 +647,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
-    if (error.status && error.status < 500) {
+    if (error.status && (error.status < 500 || [502, 503, 504].includes(error.status))) {
       return res.status(error.status).json({
         success: false,
         code: error.code,

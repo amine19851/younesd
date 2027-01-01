@@ -39,7 +39,10 @@ import {
   sendLiveBarcodeScan,
   exchangePairingCode,
 } from '../services/syncService';
-import { resolveOrGenerateDeviceId } from '../services/mobileAuthGuard';
+import {
+  classifyMobileAuthFailure,
+  resolveOrGenerateDeviceId,
+} from '../services/mobileAuthGuard';
 
 describe('Mobile Wave M1-B Auth Guard & Temporary Pairing Exchange', () => {
   beforeEach(() => {
@@ -175,5 +178,19 @@ describe('Mobile Wave M1-B Auth Guard & Temporary Pairing Exchange', () => {
     expect(useSettingsStore.getState().deviceId).toBe('device-expo-a1b2');
     expect(useSettingsStore.getState().apiToken).toBe('permanent-hmac-backed-token');
     expect(useSettingsStore.getState().authError).toBeNull();
+  });
+
+  it('ignores AI_* error codes on 401/403 so missing/invalid Gemini keys never trigger device logout', () => {
+    const missingKey = classifyMobileAuthFailure(401, {
+      code: 'AI_KEY_MISSING',
+      error: 'لم يتم تكوين مفتاح Gemini',
+    });
+    expect(missingKey.handled).toBe(false);
+
+    const upstreamAuth = classifyMobileAuthFailure(403, {
+      code: 'AI_AUTH_ERROR',
+      error: 'مفتاح Gemini غير صالح',
+    });
+    expect(upstreamAuth.handled).toBe(false);
   });
 });

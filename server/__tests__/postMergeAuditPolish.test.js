@@ -80,7 +80,7 @@ describe('Post-Merge Audit Polish Verifications', () => {
     db.prepare(
       `INSERT INTO products (id, name, barcode, buyPrice, buyPriceCents, sellPrice, sellPriceCents, shopStock, warehouseStock, category, status, metadata)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(3, 'منتج نشط بدون سعر', 'ACT-3', 100, 10000, 0, 0, 5, 0, 'عام', 'active', '{}');
+    ).run(3, 'منتج نشط بدون سعر', 'ACT-3', 100, 10000, 0, 0, 5, 0, 'مشروبات', 'active', '{}');
 
     const res = await fetch(`${baseUrl}/api/system/doctor/diagnose`, {
       headers: { 'X-Test-Role': 'admin' },

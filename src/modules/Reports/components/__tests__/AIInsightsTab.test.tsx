@@ -123,4 +123,54 @@ describe('AIInsightsTab', () => {
       );
     });
   });
+
+  it('auto-displays fallback localInsights when AI endpoint fails with payload and supports refresh=1', async () => {
+    const errWithPayload = Object.assign(new Error('مفتاح Gemini غير مهيأ'), {
+      status: 503,
+      code: 'AI_KEY_MISSING',
+      payload: {
+        success: false,
+        localInsights: {
+          executiveSummary: 'ملخص محلي فوري تلقائي',
+          strengths: ['نقطة قوة محلية'],
+          warnings: [],
+          recommendations: ['أضف مفتاح Gemini'],
+        },
+      },
+    });
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(errWithPayload)
+      .mockResolvedValueOnce({
+        success: true,
+        source: 'ai',
+        insights: {
+          executiveSummary: 'تقرير محدث من Gemini',
+          strengths: ['نمو قوي'],
+          warnings: [],
+          recommendations: ['توسع'],
+        },
+      });
+
+    render(<AIInsightsTab />);
+
+    fireEvent.click(screen.getByRole('button', { name: /توليد تقرير ذكي/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('ملخص محلي فوري تلقائي')).toBeTruthy();
+      expect(screen.getByText('مفتاح Gemini غير مهيأ')).toBeTruthy();
+      expect(screen.getByTestId('insights-source-badge')).toHaveTextContent(
+        'تحليل إحصائي محلي دقيق'
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('refresh-ai-insights-btn'));
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/ai/financial-insights?refresh=1',
+        expect.objectContaining({ timeoutMs: 55000, retries: 0 })
+      );
+      expect(screen.getByText('تقرير محدث من Gemini')).toBeTruthy();
+    });
+  });
 });

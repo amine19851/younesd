@@ -196,7 +196,7 @@ describe('Wave 4: Smart Product Images (WebP/Barcode) & OCR Capacity/Pack Guards
     const directLookup = await lookupOpenProductFactsByBarcode('6130001001234', mockFetchText);
     expect(directLookup.found).toBe(true);
     expect(directLookup.name).toBe('Lait Candia 1L');
-    expect(directLookup.categoryHint).toBe('ألبان وأجبان');
+    expect(directLookup.categoryHint).toBe('ألبان');
 
     // Non-EAN codes return found: false immediately without network calls
     mockFetchText.mockClear();

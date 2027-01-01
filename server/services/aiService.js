@@ -4,7 +4,7 @@ const { GEMINI_API_KEY } = require('../config/env');
 const { db } = require('../db');
 
 const DAILY_AI_QUOTA_LIMIT = 1500;
-const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 18000;
 const DEFAULT_TOTAL_BUDGET_MS = 40000;
 
@@ -17,15 +17,16 @@ const AI_TASK_PROFILES = Object.freeze({
 });
 
 const OFFICIAL_FALLBACK_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
   'gemini-4-neon',
-  'gemini-4-argon',
   'gemini-4-carbon',
   'gemini-3.1-flash-lite',
 ];
 
 const RETIRED_OR_INVALID_MODELS = new Set([
+  'gemini-4-argon',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -69,7 +70,7 @@ function createGeminiClient(customApiKey) {
   const key = String(customApiKey || getGeminiApiKey() || '').trim();
   if (!key) {
     const err = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
-    err.status = 401;
+    err.status = 503;
     err.code = 'AI_KEY_MISSING';
     throw err;
   }
@@ -104,6 +105,9 @@ function resolveActiveGeminiModel(candidate) {
   const raw = String(candidate || '').trim();
   if (!raw) return DEFAULT_GEMINI_MODEL;
   const lower = raw.toLowerCase();
+  if (lower === 'gemini-4-argon') {
+    return 'gemini-4-carbon';
+  }
   if (lower === 'gemini-2.5-flash-lite' || lower === 'gemini-2.0-flash-lite') {
     return 'gemini-3.5-flash-lite';
   }
@@ -375,19 +379,104 @@ function trackAiUsage() {
   return enforceAndTrackAiUsage();
 }
 
+function extractBalancedJsonCandidate(text) {
+  const str = String(text || '');
+  const firstObj = str.indexOf('{');
+  const firstArr = str.indexOf('[');
+  let start = -1;
+  if (firstObj >= 0 && firstArr >= 0) start = Math.min(firstObj, firstArr);
+  else start = Math.max(firstObj, firstArr);
+  if (start < 0) return '';
+
+  const openChar = str[start];
+  const closeChar = openChar === '{' ? '}' : ']';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < str.length; i++) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === openChar) {
+      depth++;
+    } else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) {
+        return str.slice(start, i + 1);
+      }
+    }
+  }
+  return '';
+}
+
 function safeParseAiJson(rawText) {
   const cleaned = String(rawText || '')
     .replace(/```json/gi, '')
     .replace(/```/g, '')
     .trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
+  if (!cleaned) {
     const err = new Error('تعذر تحليل مخرجات الذكاء الاصطناعي كصيغة JSON صالحة.');
     err.status = 502;
     err.code = 'AI_INVALID_JSON';
     throw err;
   }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const extracted = extractBalancedJsonCandidate(cleaned);
+    if (extracted) {
+      try {
+        return JSON.parse(extracted);
+      } catch {
+        /* fall through to structured error */
+      }
+    }
+    const err = new Error('تعذر تحليل مخرجات الذكاء الاصطناعي كصيغة JSON صالحة.');
+    err.status = 502;
+    err.code = 'AI_INVALID_JSON';
+    throw err;
+  }
+}
+
+function validateParsedAiSchema(parsed, responseSchema) {
+  if (!responseSchema || typeof responseSchema !== 'object') return true;
+  if (responseSchema.type === 'array') {
+    if (!Array.isArray(parsed)) {
+      const err = new Error('مخرجات الذكاء الاصطناعي لا تطابق مخطط المصفوفة المتوقع.');
+      err.status = 502;
+      err.code = 'AI_INVALID_JSON';
+      throw err;
+    }
+    return true;
+  }
+  if (responseSchema.type === 'object') {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const err = new Error('مخرجات الذكاء الاصطناعي لا تطابق مخطط الكائن المتوقع.');
+      err.status = 502;
+      err.code = 'AI_INVALID_JSON';
+      throw err;
+    }
+    const requiredKeys = Array.isArray(responseSchema.required) ? responseSchema.required : [];
+    for (const key of requiredKeys) {
+      if (parsed[key] === undefined) {
+        const err = new Error(`مخرجات الذكاء الاصطناعي ناقصة للحقل المطلوب (${key}).`);
+        err.status = 502;
+        err.code = 'AI_INVALID_JSON';
+        throw err;
+      }
+    }
+  }
+  return true;
 }
 
 function extractInteractionText(interaction) {
@@ -420,7 +509,13 @@ function extractInteractionText(interaction) {
 
 function getDefaultThinkingLevelForModel(modelName) {
   const lower = String(modelName || '').toLowerCase();
-  if (lower.startsWith('gemini-4-') || lower === 'gemini-3.5-flash-lite') {
+  if (lower === 'gemini-3.5-flash-lite' || lower === 'gemini-3.1-flash-lite') {
+    return 'minimal';
+  }
+  if (lower === 'gemini-4-carbon') {
+    return 'medium';
+  }
+  if (lower === 'gemini-helium' || lower.startsWith('gemini-4-')) {
     return 'low';
   }
   return undefined;
@@ -568,7 +663,26 @@ async function runInteractionWithTimeout({
       signal: attemptController.signal,
     });
 
+    const interactionStatus = String(interaction?.status || '').toLowerCase();
+    if (
+      interactionStatus &&
+      ['incomplete', 'failed', 'cancelled', 'requires_continuation'].includes(interactionStatus)
+    ) {
+      const incompleteErr = new Error(
+        `أعاد النموذج (${resolvedModel}) استجابة غير مكتملة (${interactionStatus}).`
+      );
+      incompleteErr.status = 502;
+      incompleteErr.code = 'AI_INCOMPLETE_RESPONSE';
+      throw incompleteErr;
+    }
+
     const text = extractInteractionText(interaction);
+    if (responseSchema && !text) {
+      const emptyErr = new Error(`أعاد النموذج (${resolvedModel}) مخرجات فارغة.`);
+      emptyErr.status = 502;
+      emptyErr.code = 'AI_INCOMPLETE_RESPONSE';
+      throw emptyErr;
+    }
     const tokensUsed = extractInteractionTokens(interaction);
     return { interaction, text, model: resolvedModel, tokensUsed };
   } catch (err) {
@@ -629,20 +743,32 @@ async function runAiWithFallback({
   if (cacheKey && !cacheBypass) {
     const hit = getCachedAiResponse(cacheKey, cacheTtlSeconds);
     if (hit) {
-      return {
-        interaction: null,
-        text: hit.text,
-        usedModel: hit.usedModel,
-        tokensUsed: hit.tokensUsed,
-        cached: true,
-      };
+      let cacheValid = true;
+      if (responseSchema) {
+        try {
+          const parsedHit = safeParseAiJson(hit.text);
+          validateParsedAiSchema(parsedHit, responseSchema);
+        } catch {
+          cacheValid = false;
+          invalidateAiCache(cacheKey);
+        }
+      }
+      if (cacheValid) {
+        return {
+          interaction: null,
+          text: hit.text,
+          usedModel: hit.usedModel,
+          tokensUsed: hit.tokensUsed,
+          cached: true,
+        };
+      }
     }
   }
 
   const apiKey = String(customApiKey || getGeminiApiKey() || '').trim();
   if (!apiKey && !client) {
     const error = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
-    error.status = 401;
+    error.status = 503;
     error.code = 'AI_KEY_MISSING';
     throw error;
   }
@@ -695,6 +821,10 @@ async function runAiWithFallback({
         signal,
         thinkingLevel,
       });
+      if (responseSchema) {
+        const parsed = safeParseAiJson(res.text);
+        validateParsedAiSchema(parsed, responseSchema);
+      }
       response = res;
       usedModel = res.model || modelName;
       break;
@@ -715,16 +845,22 @@ async function runAiWithFallback({
     }
     if (lastError && isNonRetriableAiError(lastError)) {
       const errMsg = String(lastError.message || '');
-      const status =
-        lastError.status ||
-        lastError.statusCode ||
-        (errMsg.toLowerCase().includes('api key') ? 401 : 400);
+      const rawStatus = Number(lastError.status || lastError.statusCode || 0);
+      const isUpstreamKeyErr =
+        rawStatus === 401 ||
+        rawStatus === 403 ||
+        errMsg.toLowerCase().includes('api key') ||
+        errMsg.toLowerCase().includes('api_key_invalid') ||
+        errMsg.toLowerCase().includes('permission denied');
       const err = new Error(
-        status === 401 || status === 403
+        isUpstreamKeyErr
           ? 'مفتاح Gemini API غير صالح أو لا يملك صلاحية الوصول.'
           : failureMessage || 'بيانات الطلب غير صالحة.'
       );
-      err.status = status;
+      err.status = isUpstreamKeyErr ? 502 : rawStatus || 400;
+      if (isUpstreamKeyErr) {
+        err.code = 'AI_AUTH_ERROR';
+      }
       throw err;
     }
     if (lastError?.status === 504 || lastError?.code === 'AI_TIMEOUT') {
@@ -802,6 +938,7 @@ module.exports = {
   enforceAndTrackAiUsage,
   trackAiUsage,
   safeParseAiJson,
+  validateParsedAiSchema,
   extractInteractionText,
   isNonRetriableAiError,
   buildMultimodalInput,

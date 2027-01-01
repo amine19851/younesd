@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import express from 'express';
 
 const { db } = require('../db');
 const aiCatalogService = require('../services/aiCatalogService');
+const { processImage } = require('../services/imageService');
 const {
   createAiImageRouter,
   getHtml,
@@ -203,6 +207,51 @@ describe('Wave AI-W3: Batched Auto-Categorize, Mobile Delta-Sync updated_at, Aud
       await new Promise(r => setTimeout(r, 120));
     } finally {
       await new Promise(resolve => srv.close(resolve));
+    }
+  });
+
+  it('includes عام and غير مصنف in listUncategorizedProducts alongside empty and أخرى', () => {
+    db.prepare(
+      `INSERT INTO products (name, barcode, buyPrice, sellPrice, shopStock, warehouseStock, category)
+       VALUES
+         ('منتج عام', 'AIW3-UNC-1', 100, 120, 5, 0, 'عام'),
+         ('منتج غير مصنف', 'AIW3-UNC-2', 100, 120, 5, 0, 'غير مصنف'),
+         ('منتج مصنف سليم', 'AIW3-UNC-3', 100, 120, 5, 0, 'مشروبات')`
+    ).run();
+
+    const list = aiCatalogService.listUncategorizedProducts(db);
+    const names = list.map(p => p.name);
+    expect(names).toContain('منتج عام');
+    expect(names).toContain('منتج غير مصنف');
+    expect(names).not.toContain('منتج مصنف سليم');
+  });
+
+  it('follows HTTP 302 redirects cleanly in getJson and rejects fake-signature temp files via Buffer in processImage', async () => {
+    const redirectServer = http.createServer((req, res) => {
+      if (req.url === '/start') {
+        res.writeHead(302, { Location: '/final' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, hopped: true }));
+    });
+    await new Promise(resolve => redirectServer.listen(0, '127.0.0.1', resolve));
+    const port = redirectServer.address().port;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-img-sig-'));
+    const fakePath = path.join(tmpDir, 'fake.jpg');
+    fs.writeFileSync(fakePath, '<html>not an image</html>');
+
+    try {
+      const jsonText = await getJson(`http://127.0.0.1:${port}/start`, 'SuperPOS-Test', 2000);
+      expect(JSON.parse(jsonText)).toEqual({ ok: true, hopped: true });
+
+      await expect(processImage(fakePath)).rejects.toThrow(/signature/i);
+      expect(fs.existsSync(fakePath)).toBe(false);
+    } finally {
+      await new Promise(resolve => redirectServer.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

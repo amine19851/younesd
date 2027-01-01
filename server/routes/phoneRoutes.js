@@ -269,7 +269,7 @@ router.post('/phone/ocr', mobileDeviceAuthLimiter, requirePhoneOcrAuth, async (r
         .status(error.status)
         .json({ success: false, code: error.code, error: error.message });
     }
-    if (error.status === 502 || error.status === 504) {
+    if (error.status === 502 || error.status === 503 || error.status === 504) {
       return res
         .status(error.status)
         .json({ success: false, code: error.code, error: error.message });
@@ -348,7 +348,7 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     res.json(result);
   } catch (error) {
     if (error?.code === 'CLIENT_ABORTED' || res.writableEnded) return;
-    if (error.status && error.status < 500) {
+    if (error.status && (error.status < 500 || [502, 503, 504].includes(error.status))) {
       return res.status(error.status).json({
         success: false,
         code: error.code,

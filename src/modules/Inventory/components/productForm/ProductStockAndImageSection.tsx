@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Download, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
 import { formatBytesArabic, getBase64SizeInBytes } from '../../../../utils/imageCompression';
 import * as ApiClient from '../../../../api/client';
@@ -43,6 +43,37 @@ export function ProductStockAndImageSection({
   onClearImage,
 }: ProductStockAndImageSectionProps) {
   const [isSmartFetchingImage, setIsSmartFetchingImage] = useState(false);
+  const [isImportingRemoteUrl, setIsImportingRemoteUrl] = useState(false);
+  const [previewFailedUrl, setPreviewFailedUrl] = useState<string | null>(null);
+
+  const isExternalHttpUrl = /^https?:\/\//i.test((formData.imageUrl || '').trim());
+  const previewFailed = Boolean(previewFailedUrl && previewFailedUrl === formData.imageUrl);
+
+  const handleImportRemoteImageUrl = async () => {
+    const rawUrl = (formData.imageUrl || '').trim();
+    if (!/^https?:\/\//i.test(rawUrl)) return;
+    setIsImportingRemoteUrl(true);
+    try {
+      const importFn = ApiClient.ProductsAPI?.importRemoteImage;
+      if (typeof importFn !== 'function') {
+        notify.warning('ميزة استيراد الروابط الخارجية غير متاحة حالياً');
+        return;
+      }
+      const res = await importFn(rawUrl);
+      const localUrl = res?.imageUrl || res?.url || '';
+      if (res?.success && localUrl) {
+        setFormData(prev => ({ ...prev, imageUrl: localUrl }));
+        setPreviewFailedUrl(null);
+        notify.success('تم استيراد الصورة محلياً بصيغة WebP لتعمل أوفلاين');
+      } else {
+        notify.warning(res?.error || 'تعذر تحميل الصورة من الرابط المحدد');
+      }
+    } catch {
+      notify.warning('تعذر استيراد الرابط الخارجي — تحقق من صحته أو ارفع الصورة من الجهاز');
+    } finally {
+      setIsImportingRemoteUrl(false);
+    }
+  };
 
   const handleSmartFetchImage = async () => {
     const query = (formData.name || '').trim();
@@ -281,24 +312,24 @@ export function ProductStockAndImageSection({
 
           {formData.imageUrl && (
             <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
-              <img
-                src={(() => {
-                  const u = formData.imageUrl;
-                  if (!u || u.startsWith('data:') || /^https?:\/\//i.test(u)) return u;
-                  try {
-                    const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
-                    if (typeof fn === 'function') return (fn as (s: string) => string)(u);
-                  } catch {
-                    // fallback when test mock omits getAssetUrl
-                  }
-                  return u;
-                })()}
-                alt="معاينة صورة المنتج"
-                className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
-                onError={e => {
-                  (e.target as HTMLImageElement).style.display = 'none';
-                }}
-              />
+              {!previewFailed && (
+                <img
+                  src={(() => {
+                    const u = formData.imageUrl;
+                    if (!u || u.startsWith('data:') || /^https?:\/\//i.test(u)) return u;
+                    try {
+                      const fn = (ApiClient as Record<string, unknown>).getAssetUrl;
+                      if (typeof fn === 'function') return (fn as (s: string) => string)(u);
+                    } catch {
+                      // fallback when test mock omits getAssetUrl
+                    }
+                    return u;
+                  })()}
+                  alt="معاينة صورة المنتج"
+                  className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
+                  onError={() => setPreviewFailedUrl(formData.imageUrl)}
+                />
+              )}
               <div className="flex-1 min-w-0">
                 {formData.imageUrl.startsWith('data:') ? (
                   <div className="space-y-0.5">
@@ -317,11 +348,35 @@ export function ProductStockAndImageSection({
                     </p>
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate" dir="ltr">
-                    {formData.imageUrl}
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate" dir="ltr">
+                      {formData.imageUrl}
+                    </p>
+                    {previewFailed && (
+                      <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                        تعذر عرض المعاينة (قد يكون الرابط خارجياً محجوباً بسياسة الأمان) — اضغط «حفظ
+                        محلياً» لاستيرادها.
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
+              {isExternalHttpUrl && (
+                <button
+                  type="button"
+                  data-testid="import-remote-image-btn"
+                  onClick={() => void handleImportRemoteImageUrl()}
+                  disabled={isImportingRemoteUrl}
+                  className="px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 disabled:opacity-50"
+                >
+                  {isImportingRemoteUrl ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  حفظ محلياً
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClearImage}

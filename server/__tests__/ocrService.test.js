@@ -81,9 +81,11 @@ describe('OCR Service (ocrService.js) - محرك التعرف الذكي وال�
     expect(modelsWithFictional).not.toContain('gemini-2.0-flash-exp');
     expect(modelsWithFictional).not.toContain('gemini-2.5-flash');
     expect(modelsWithFictional).not.toContain('gemini-2.0-flash');
+    expect(modelsWithFictional).toContain('gemini-helium');
     expect(modelsWithFictional).toContain('gemini-4-hydrogen');
     expect(modelsWithFictional).toContain('gemini-3.5-flash-lite');
-    expect(modelsWithFictional).toContain('gemini-4-argon');
+    expect(modelsWithFictional).not.toContain('gemini-4-argon');
+    expect(modelsWithFictional).toContain('gemini-4-carbon');
     expect(modelsWithFictional).toContain('gemini-3.1-flash-lite');
 
     const modelsWithPreview = ocrService.getValidFallbackModels('gemini-3-flash-preview');
@@ -94,7 +96,8 @@ describe('OCR Service (ocrService.js) - محرك التعرف الذكي وال�
     expect(aiService.resolveActiveGeminiModel('gemini-2.5-flash-lite')).toBe(
       'gemini-3.5-flash-lite'
     );
-    expect(aiService.resolveActiveGeminiModel('gemini-3.8-flash')).toBe('gemini-4-hydrogen');
+    expect(aiService.resolveActiveGeminiModel('gemini-4-argon')).toBe('gemini-4-carbon');
+    expect(aiService.resolveActiveGeminiModel('gemini-3.8-flash')).toBe('gemini-helium');
   });
 
   it('يطابق المنتجات التامة بالاسم (Exact Name Match) ويرصد ارتفاع الأسعار', () => {
@@ -391,8 +394,8 @@ describe('OCR Service (ocrService.js) - محرك التعرف الذكي وال�
 
     expect(mockCreate).toHaveBeenCalledTimes(2);
     expect(mockCreate.mock.calls[0][0].model).toBe('gemini-4-hydrogen');
-    expect(mockCreate.mock.calls[1][0].model).toBe('gemini-3.5-flash-lite');
-    expect(result.usedModel).toBe('gemini-3.5-flash-lite');
+    expect(mockCreate.mock.calls[1][0].model).toBe('gemini-helium');
+    expect(result.usedModel).toBe('gemini-helium');
   });
 
   it('يفضل الأسماء البديلة المخصصة للمورد على الاسم العام ويطبع الحروف العربية واللاتينية', () => {
