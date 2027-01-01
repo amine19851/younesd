@@ -708,14 +708,15 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
     /^(?:report(?:\s+page)?(?:\s*\d+)?|a\s*reporter|à\s*reporter|sous[\s-]*total(?:\s+page)?(?:\s*\d+)?|total\s+report[eé](?:\s*\d+)?|total\s+page\s*\d*)$/i;
 
   const filteredRawProducts = (rawProducts || []).filter(item => {
-    const label = String(item?.productName || '').trim();
+    if (!item || typeof item !== 'object') return false;
+    const label = String(item.productName ?? item.name ?? '').trim();
     if (!label) return false;
     return !CARRY_FORWARD_ROW_RE.test(label);
   });
 
   const enrichedItems = filteredRawProducts.map(item => {
     try {
-      const rawName = String(item.productName || '').trim();
+      const rawName = String(item.productName ?? item.name ?? '').trim();
       const normRawName = normalizeOcrText(rawName);
       const compactRawName = normRawName.replace(/\s+/g, '');
       const rawBarcode = String(item.barcode || '').trim();
@@ -725,7 +726,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
           ? Math.round(rawPackUnits)
           : extractPackUnitsFromText(rawName);
       const packMeta = detectedPackUnits ? { detectedPackUnits } : {};
-      const paidQty = Math.max(0, Number(item.qty) || 0);
+      const paidQty = Math.max(0, Number(item.qty ?? item.quantity) || 0);
       const freeQtyRaw = Number(item.freeQty);
       const freeQty = Number.isFinite(freeQtyRaw) && freeQtyRaw > 0 ? freeQtyRaw : 0;
       const remiseRaw = Number(item.remisePct);
@@ -739,7 +740,7 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}, options = {}) {
       const buyPriceCents = toCents(buyPriceNum);
       const grossBuyPrice = fromCents(buyPriceCents);
       const grossTotalCents = mulCents(buyPriceCents, paidQty);
-      const printedTotalCents = toCents(Math.max(0, Number(item.total) || 0));
+      const printedTotalCents = toCents(Math.max(0, Number(item.total ?? item.totalCost) || 0));
 
       let effectiveLineTotalCents;
       let isMathCorrected;
