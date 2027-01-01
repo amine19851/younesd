@@ -3,7 +3,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { InvoiceOCRModal } from '../components/InvoiceOCRModal';
+import { InvoiceOCRModal, type ScanResponseData } from '../components/InvoiceOCRModal';
 import { useStore } from '../../../../store/useStore';
 import { AiAPI } from '../../../../api/client';
 import type { Supplier } from '../../../../data/procurementTypes';
@@ -841,6 +841,91 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
         entityType: 'supplier_invoice',
         entityId: 'INV-PHONE-1',
       });
+    });
+  });
+
+  it('يمنع تسميم item_aliases بتخمينات fuzzy غير المؤكدة ويحفظ rawExtractedName فقط بعد تأكيد الربط', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-FUZZY-1' },
+      newInvoice: { id: 'INV-FUZZY-1' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    const fuzzyDraft: ScanResponseData = {
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق',
+        invoiceNumber: 'BL-FUZZY-9',
+        date: '2026-12-01',
+        subtotal: 4500,
+        totalTTC: 4500,
+      },
+      products: [
+        {
+          productName: 'HUILE ELIO 5L BIDON',
+          rawExtractedName: 'HUILE ELIO 5L BIDON',
+          qty: 10,
+          buyPrice: 450,
+          remisePct: 10,
+          total: 4500,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'fuzzy',
+          isNew: false,
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={fuzzyDraft}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    // 1. Confirm WITHOUT user linking/confirming the fuzzy guess -> saveAlias MUST NOT be called!
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+    expect(AiAPI.saveAlias).not.toHaveBeenCalled();
+
+    // 2. Re-open with a fresh draft, explicitly select the product in the link dropdown -> saveAlias IS called with rawExtractedName
+    vi.mocked(AiAPI.saveAlias).mockClear();
+    ingestOcrInvoiceMock.mockClear();
+    const secondDraft: ScanResponseData = { ...fuzzyDraft, meta: { ...fuzzyDraft.meta } };
+    rerender(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={secondDraft}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    const linkSelects = screen.getAllByRole('combobox');
+    const productLinkSelect = linkSelects.find(el =>
+      Array.from((el as HTMLSelectElement).options).some(opt => opt.value === 'prod-1')
+    );
+    expect(productLinkSelect).toBeTruthy();
+    fireEvent.change(productLinkSelect!, { target: { value: 'prod-1' } });
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+      expect(AiAPI.saveAlias).toHaveBeenCalledWith('HUILE ELIO 5L BIDON', 'prod-1', 'sup-1');
     });
   });
 });

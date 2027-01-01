@@ -211,11 +211,25 @@ export const createInventorySlice: StateCreator<
     const poItems: PurchaseOrderItem[] = [];
     const updatedProductsMap = new Map<string, Product>();
     const newProductsToCreate: Product[] = [];
-    const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
+    const targetLocation: 'warehouse' | 'shop' =
+      options?.targetLocation === 'warehouse' || options?.targetLocation === 'shop'
+        ? options.targetLocation
+        : warehouseEnabled || Boolean(state.settings?.enableWarehouse)
+          ? 'warehouse'
+          : 'shop';
+    const isAdminActor = (() => {
+      const rawRole = state.currentUser?.role;
+      if (!rawRole) return true;
+      const name = typeof rawRole === 'string' ? rawRole : rawRole.name;
+      return !name || name === 'admin';
+    })();
     const purchaseProductsPayload: Array<{
       productId: string | number;
       qtyAdded: number;
       buyPrice: number;
+      sellPrice?: number;
+      barcode?: string;
+      forcePrice?: boolean;
       location: 'warehouse' | 'shop';
       batchNumber?: string;
       expiryDate?: string;
@@ -284,7 +298,7 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(newBuyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          ...(warehouseEnabled
+          ...(targetLocation === 'warehouse'
             ? { warehouseStock: oldWarehouse + qty }
             : { shopStock: oldShop + qty }),
           expiryBatches: newBatches,
@@ -311,10 +325,10 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(p.buyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
-          wholesalePriceCents: mulCents(toCents(p.sellPrice), 0.9),
-          shopStock: warehouseEnabled ? 0 : qty,
-          warehouseStock: warehouseEnabled ? qty : 0,
+          wholesalePrice: 0,
+          wholesalePriceCents: 0,
+          shopStock: targetLocation === 'warehouse' ? 0 : qty,
+          warehouseStock: targetLocation === 'warehouse' ? qty : 0,
           minStock: 10,
           expiryBatches: newBatches,
           salesHistory: [],
@@ -341,10 +355,14 @@ export const createInventorySlice: StateCreator<
       });
 
       if (resolvedProductId) {
+        const allowBelowCostForce = p.sellPrice > 0 && p.sellPrice <= p.buyPrice && isAdminActor;
         purchaseProductsPayload.push({
           productId: resolvedProductId,
           qtyAdded: qty,
           buyPrice: p.buyPrice,
+          ...(p.sellPrice > 0 ? { sellPrice: p.sellPrice } : {}),
+          ...(finalBarcode ? { barcode: finalBarcode } : {}),
+          ...(allowBelowCostForce ? { forcePrice: true } : {}),
           location: targetLocation,
           ...(assignedBatchNo ? { batchNumber: assignedBatchNo } : {}),
           ...(p.expiryDate ? { expiryDate: p.expiryDate } : {}),
@@ -410,7 +428,7 @@ export const createInventorySlice: StateCreator<
           shopStock: 0,
           warehouseStock: 0,
           expiryBatches: [],
-          ...(newProd.sellPrice <= newProd.buyPrice ? { forcePrice: true } : {}),
+          ...(newProd.sellPrice <= newProd.buyPrice && isAdminActor ? { forcePrice: true } : {}),
           idempotencyKey: newProd.id,
         },
         idempotencyKey: `OCR-PROD-${newProd.id}`,

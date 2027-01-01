@@ -40,6 +40,7 @@ export type OcrIngestOptions = {
   discountAmount?: number;
   taxAmount?: number;
   stampDuty?: number;
+  targetLocation?: 'shop' | 'warehouse';
 };
 
 export type ArrayUpdater<T> = T[] | ((prev: T[]) => T[]);

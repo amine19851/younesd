@@ -51,6 +51,14 @@ const { formatAlgiersDateKey } = require('../utils/time');
 const { uploadsDir } = require('../config/paths');
 const { persistDataUrlAsWebp } = require('../services/imageService');
 
+function resolveRoleName(user) {
+  const raw = user?.role;
+  const name = typeof raw === 'string' ? raw : raw?.name;
+  return String(name || '')
+    .trim()
+    .toLowerCase();
+}
+
 function coerceOptionalSalePrice(rawVal) {
   if (rawVal === undefined) return undefined;
   if (rawVal === null || rawVal === '') return 0;
@@ -414,185 +422,201 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
 });
 
 // ==========================================
-// POST /api/products
+// POST /api/products (Admin + Manager for purchase/OCR intake; below-cost forcePrice remains admin-only)
 // ==========================================
-router.post('/products', requireRole('admin'), lockDateGuard, validateProduct, async (req, res) => {
-  try {
-    const p = req.body;
+router.post(
+  '/products',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  validateProduct,
+  async (req, res) => {
+    try {
+      const p = req.body;
 
-    if (typeof p.imageUrl === 'string' && p.imageUrl.trim().startsWith('data:image/')) {
-      p.imageUrl = await persistDataUrlAsWebp(p.imageUrl, uploadsDir, 'prod');
-    }
+      if (typeof p.imageUrl === 'string' && p.imageUrl.trim().startsWith('data:image/')) {
+        p.imageUrl = await persistDataUrlAsWebp(p.imageUrl, uploadsDir, 'prod');
+      }
 
-    if (p.sellPrice !== undefined) p.sellPrice = coerceOptionalSalePrice(p.sellPrice);
-    if (p.creditPrice !== undefined) p.creditPrice = coerceOptionalSalePrice(p.creditPrice);
-    if (p.wholesalePrice !== undefined)
-      p.wholesalePrice = coerceOptionalSalePrice(p.wholesalePrice);
-    if (p.semiWholesalePrice !== undefined)
-      p.semiWholesalePrice = coerceOptionalSalePrice(p.semiWholesalePrice);
-    if (p.metadata !== undefined) {
-      p.metadata = normalizePackTiersMetadata(parseMetadataObject(p.metadata));
-    }
+      if (p.sellPrice !== undefined) p.sellPrice = coerceOptionalSalePrice(p.sellPrice);
+      if (p.creditPrice !== undefined) p.creditPrice = coerceOptionalSalePrice(p.creditPrice);
+      if (p.wholesalePrice !== undefined)
+        p.wholesalePrice = coerceOptionalSalePrice(p.wholesalePrice);
+      if (p.semiWholesalePrice !== undefined)
+        p.semiWholesalePrice = coerceOptionalSalePrice(p.semiWholesalePrice);
+      if (p.metadata !== undefined) {
+        p.metadata = normalizePackTiersMetadata(parseMetadataObject(p.metadata));
+      }
 
-    const reqShop = p.shopStock !== undefined ? Number(p.shopStock) : 0;
-    const reqWh = p.warehouseStock !== undefined ? Number(p.warehouseStock) : 0;
-    if (!Number.isFinite(reqShop) || reqShop < 0 || !Number.isFinite(reqWh) || reqWh < 0) {
-      return res.status(400).json({
-        error: 'لا يمكن إنشاء منتج برصيد مخزون سالب',
-        code: 'NEGATIVE_STOCK_NOT_ALLOWED',
-      });
-    }
-
-    const isIncomingComposite = isCompositeProductRow({ metadata: p.metadata });
-    if (isIncomingComposite) {
-      p.shopStock = 0;
-      p.warehouseStock = 0;
-      p.expiryBatches = [];
-    }
-    const opIdemKey = extractIdempotencyKey(req) || p.idempotencyKey;
-    if (opIdemKey) {
-      p.idempotencyKey = opIdemKey;
-      const existIdem = db
-        .prepare('SELECT * FROM products WHERE idempotencyKey = ?')
-        .get(opIdemKey);
-      if (existIdem)
-        return res.json({
-          success: true,
-          duplicate: true,
-          product: existIdem,
-          idMap: { [p.id]: existIdem.id },
+      const reqShop = p.shopStock !== undefined ? Number(p.shopStock) : 0;
+      const reqWh = p.warehouseStock !== undefined ? Number(p.warehouseStock) : 0;
+      if (!Number.isFinite(reqShop) || reqShop < 0 || !Number.isFinite(reqWh) || reqWh < 0) {
+        return res.status(400).json({
+          error: 'لا يمكن إنشاء منتج برصيد مخزون سالب',
+          code: 'NEGATIVE_STOCK_NOT_ALLOWED',
         });
-    }
+      }
 
-    const priceCheck = validatePricing(p.buyPrice, {
-      sellPrice: p.sellPrice,
-      creditPrice: p.creditPrice,
-      wholesalePrice: p.wholesalePrice,
-      semiWholesalePrice: p.semiWholesalePrice,
-    });
-    if (!priceCheck.valid && !p.forcePrice) {
-      return res.status(400).json({
-        error: 'Sale price must be greater than purchase price',
-        field: priceCheck.field,
-        salePrice: priceCheck.salePrice,
-        buyPrice: priceCheck.buyPrice,
-        code: priceCheck.code,
-      });
-    }
-
-    let newProduct;
-    let newProductId;
-    let idMap = {};
-    let initDoc = null;
-    db.transaction(() => {
+      const isIncomingComposite = isCompositeProductRow({ metadata: p.metadata });
       if (isIncomingComposite) {
-        validateCompositeComponents(db, parseMetadataObject(p.metadata), null);
+        p.shopStock = 0;
+        p.warehouseStock = 0;
+        p.expiryBatches = [];
+      }
+      const opIdemKey = extractIdempotencyKey(req) || p.idempotencyKey;
+      if (opIdemKey) {
+        p.idempotencyKey = opIdemKey;
+        const existIdem = db
+          .prepare('SELECT * FROM products WHERE idempotencyKey = ?')
+          .get(opIdemKey);
+        if (existIdem)
+          return res.json({
+            success: true,
+            duplicate: true,
+            product: existIdem,
+            idMap: { [p.id]: existIdem.id },
+          });
       }
 
-      let existingId = null;
-      if (p.barcode && p.barcode.trim() !== '') {
-        const exist = db
-          .prepare(
-            "SELECT id FROM products WHERE barcode = ? AND (status IS NULL OR status != 'deleted')"
-          )
-          .get(p.barcode);
-        if (exist) existingId = exist.id;
-      }
-
-      assertBarcodesUniqueAcrossProducts(db, {
-        excludeProductId: existingId,
-        barcodes: collectProductBarcodes({
-          barcode: p.barcode,
-          wholesaleBarcode: p.wholesaleBarcode,
-          metadata: p.metadata,
-        }),
+      const priceCheck = validatePricing(p.buyPrice, {
+        sellPrice: p.sellPrice,
+        creditPrice: p.creditPrice,
+        wholesalePrice: p.wholesalePrice,
+        semiWholesalePrice: p.semiWholesalePrice,
       });
-
-      let existingProd = null;
-      if (existingId) {
-        existingProd = db
-          .prepare(
-            'SELECT expiryBatches, shopStock, warehouseStock, buyPrice, buyPriceCents, status, minStock FROM products WHERE id = ?'
-          )
-          .get(existingId);
-        const incomingBatches = Array.isArray(p.expiryBatches) ? p.expiryBatches : [];
-        const defaultMergeLoc =
-          (Number(p.warehouseStock) || 0) > 0 && (Number(p.shopStock) || 0) <= 0
-            ? 'warehouse'
-            : 'shop';
-        const mergedBatches = mergeExpiryBatchesWithLocation(
-          existingProd?.expiryBatches,
-          incomingBatches,
-          defaultMergeLoc
-        );
-
-        const existingShop = Number(existingProd?.shopStock) || 0;
-        const existingWarehouse = Number(existingProd?.warehouseStock) || 0;
-        const existingQty = existingShop + existingWarehouse;
-        const existingPositiveQty = Math.max(0, existingShop) + Math.max(0, existingWarehouse);
-        const addedShop = Number(p.shopStock) || 0;
-        const addedWarehouse = Number(p.warehouseStock) || 0;
-        const addedQty = addedShop + addedWarehouse;
-        const coveredShop =
-          existingShop < 0 ? Math.min(Math.max(0, addedShop), Math.abs(existingShop)) : 0;
-        const coveredWarehouse =
-          existingWarehouse < 0
-            ? Math.min(Math.max(0, addedWarehouse), Math.abs(existingWarehouse))
-            : 0;
-        const surplusAddedQty = Math.max(0, addedQty - coveredShop - coveredWarehouse);
-        const existingBuyCents =
-          existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0);
-        const incomingBuyCents =
-          p.buyPrice !== undefined && p.buyPrice !== null ? toCents(p.buyPrice) : existingBuyCents;
-        let resolvedMergeBuyCents = incomingBuyCents;
-        if (addedQty > 0 && p.buyPrice !== undefined && p.buyPrice !== null) {
-          if (existingPositiveQty > 0 && surplusAddedQty > 0) {
-            resolvedMergeBuyCents = computeWeightedAverageCostCents({
-              existingQty: existingPositiveQty,
-              existingCostCents: existingBuyCents,
-              addedQty: surplusAddedQty,
-              addedCostCents: incomingBuyCents,
-            });
-          } else if (existingPositiveQty > 0 && surplusAddedQty === 0) {
-            resolvedMergeBuyCents = existingBuyCents;
-          } else if (surplusAddedQty > 0) {
-            resolvedMergeBuyCents = incomingBuyCents;
-          } else if (
-            (existingShop + addedShop < 0 || existingWarehouse + addedWarehouse < 0) &&
-            existingBuyCents > 0
-          ) {
-            resolvedMergeBuyCents = existingBuyCents;
-          } else {
-            resolvedMergeBuyCents = incomingBuyCents;
-          }
+      if (!priceCheck.valid) {
+        if (!p.forcePrice) {
+          return res.status(400).json({
+            error: 'Sale price must be greater than purchase price',
+            field: priceCheck.field,
+            salePrice: priceCheck.salePrice,
+            buyPrice: priceCheck.buyPrice,
+            code: priceCheck.code,
+          });
         }
-        const resolvedMergeBuyPrice =
-          p.buyPrice !== undefined && p.buyPrice !== null
-            ? fromCents(resolvedMergeBuyCents)
-            : (existingProd?.buyPrice ?? 0);
+        const actorRoleName = resolveRoleName(req.user);
+        if (actorRoleName && actorRoleName !== 'admin' && actorRoleName !== 'owner') {
+          return res.status(403).json({
+            error: 'البيع بأقل من سعر التكلفة محصور بصلاحية المالك (admin) فقط.',
+            code: 'FORCE_PRICE_ADMIN_ONLY',
+          });
+        }
+      }
 
-        const newMergedTotalStock = existingQty + addedQty;
-        const resolvedMergeMinStock =
-          p.minStock !== undefined && p.minStock !== null
-            ? Number(p.minStock)
-            : existingProd?.minStock !== undefined && existingProd?.minStock !== null
-              ? Number(existingProd.minStock)
+      let newProduct;
+      let newProductId;
+      let idMap = {};
+      let initDoc = null;
+      db.transaction(() => {
+        if (isIncomingComposite) {
+          validateCompositeComponents(db, parseMetadataObject(p.metadata), null);
+        }
+
+        let existingId = null;
+        if (p.barcode && p.barcode.trim() !== '') {
+          const exist = db
+            .prepare(
+              "SELECT id FROM products WHERE barcode = ? AND (status IS NULL OR status != 'deleted')"
+            )
+            .get(p.barcode);
+          if (exist) existingId = exist.id;
+        }
+
+        assertBarcodesUniqueAcrossProducts(db, {
+          excludeProductId: existingId,
+          barcodes: collectProductBarcodes({
+            barcode: p.barcode,
+            wholesaleBarcode: p.wholesaleBarcode,
+            metadata: p.metadata,
+          }),
+        });
+
+        let existingProd = null;
+        if (existingId) {
+          existingProd = db
+            .prepare(
+              'SELECT expiryBatches, shopStock, warehouseStock, buyPrice, buyPriceCents, status, minStock FROM products WHERE id = ?'
+            )
+            .get(existingId);
+          const incomingBatches = Array.isArray(p.expiryBatches) ? p.expiryBatches : [];
+          const defaultMergeLoc =
+            (Number(p.warehouseStock) || 0) > 0 && (Number(p.shopStock) || 0) <= 0
+              ? 'warehouse'
+              : 'shop';
+          const mergedBatches = mergeExpiryBatchesWithLocation(
+            existingProd?.expiryBatches,
+            incomingBatches,
+            defaultMergeLoc
+          );
+
+          const existingShop = Number(existingProd?.shopStock) || 0;
+          const existingWarehouse = Number(existingProd?.warehouseStock) || 0;
+          const existingQty = existingShop + existingWarehouse;
+          const existingPositiveQty = Math.max(0, existingShop) + Math.max(0, existingWarehouse);
+          const addedShop = Number(p.shopStock) || 0;
+          const addedWarehouse = Number(p.warehouseStock) || 0;
+          const addedQty = addedShop + addedWarehouse;
+          const coveredShop =
+            existingShop < 0 ? Math.min(Math.max(0, addedShop), Math.abs(existingShop)) : 0;
+          const coveredWarehouse =
+            existingWarehouse < 0
+              ? Math.min(Math.max(0, addedWarehouse), Math.abs(existingWarehouse))
+              : 0;
+          const surplusAddedQty = Math.max(0, addedQty - coveredShop - coveredWarehouse);
+          const existingBuyCents =
+            existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0);
+          const incomingBuyCents =
+            p.buyPrice !== undefined && p.buyPrice !== null
+              ? toCents(p.buyPrice)
+              : existingBuyCents;
+          let resolvedMergeBuyCents = incomingBuyCents;
+          if (addedQty > 0 && p.buyPrice !== undefined && p.buyPrice !== null) {
+            if (existingPositiveQty > 0 && surplusAddedQty > 0) {
+              resolvedMergeBuyCents = computeWeightedAverageCostCents({
+                existingQty: existingPositiveQty,
+                existingCostCents: existingBuyCents,
+                addedQty: surplusAddedQty,
+                addedCostCents: incomingBuyCents,
+              });
+            } else if (existingPositiveQty > 0 && surplusAddedQty === 0) {
+              resolvedMergeBuyCents = existingBuyCents;
+            } else if (surplusAddedQty > 0) {
+              resolvedMergeBuyCents = incomingBuyCents;
+            } else if (
+              (existingShop + addedShop < 0 || existingWarehouse + addedWarehouse < 0) &&
+              existingBuyCents > 0
+            ) {
+              resolvedMergeBuyCents = existingBuyCents;
+            } else {
+              resolvedMergeBuyCents = incomingBuyCents;
+            }
+          }
+          const resolvedMergeBuyPrice =
+            p.buyPrice !== undefined && p.buyPrice !== null
+              ? fromCents(resolvedMergeBuyCents)
+              : (existingProd?.buyPrice ?? 0);
+
+          const newMergedTotalStock = existingQty + addedQty;
+          const resolvedMergeMinStock =
+            p.minStock !== undefined && p.minStock !== null
+              ? Number(p.minStock)
+              : existingProd?.minStock !== undefined && existingProd?.minStock !== null
+                ? Number(existingProd.minStock)
+                : 10;
+          const effectiveMin =
+            Number.isFinite(resolvedMergeMinStock) && resolvedMergeMinStock >= 0
+              ? resolvedMergeMinStock
               : 10;
-        const effectiveMin =
-          Number.isFinite(resolvedMergeMinStock) && resolvedMergeMinStock >= 0
-            ? resolvedMergeMinStock
-            : 10;
-        const autoStatus =
-          existingProd?.status === 'deleted' || existingProd?.status === 'archived'
-            ? existingProd.status
-            : newMergedTotalStock <= 0
-              ? 'out'
-              : effectiveMin > 0 && newMergedTotalStock <= effectiveMin
-                ? 'low'
-                : 'good';
+          const autoStatus =
+            existingProd?.status === 'deleted' || existingProd?.status === 'archived'
+              ? existingProd.status
+              : newMergedTotalStock <= 0
+                ? 'out'
+                : effectiveMin > 0 && newMergedTotalStock <= effectiveMin
+                  ? 'low'
+                  : 'good';
 
-        db.prepare(
-          `
+          db.prepare(
+            `
           UPDATE products SET 
             wholesaleBarcode = COALESCE(?, wholesaleBarcode), name = COALESCE(?, name), category = COALESCE(?, category),
             unitType = COALESCE(?, unitType), unitsPerPack = COALESCE(?, unitsPerPack),
@@ -606,64 +630,64 @@ router.post('/products', requireRole('admin'), lockDateGuard, validateProduct, a
             allowNegativeStock = COALESCE(?, allowNegativeStock), updated_at = datetime('now')
           WHERE id = ?
         `
-        ).run(
-          p.wholesaleBarcode,
-          p.name,
-          p.category,
-          p.unitType,
-          p.unitsPerPack,
-          resolvedMergeBuyPrice,
-          resolvedMergeBuyCents,
-          p.sellPrice,
-          p.sellPrice !== undefined ? toCents(p.sellPrice) : null,
-          p.creditPrice,
-          p.creditPrice !== undefined ? toCents(p.creditPrice) : null,
-          p.wholesalePrice,
-          p.wholesalePrice !== undefined ? toCents(p.wholesalePrice) : null,
-          p.semiWholesalePrice,
-          p.semiWholesalePrice !== undefined ? toCents(p.semiWholesalePrice) : null,
-          p.shopStock || 0,
-          p.warehouseStock || 0,
-          p.minStock,
-          JSON.stringify(mergedBatches),
-          p.status ?? null,
-          autoStatus,
-          p.imageUrl,
-          p.allowNegativeStock !== undefined
-            ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
-            : null,
-          existingId
-        );
-        newProductId = existingId;
-        if (incomingBatches.length > 0) {
-          syncProductBatches(
-            db,
-            existingId,
-            mergedBatches,
-            fromCents(incomingBuyCents),
-            defaultMergeLoc
+          ).run(
+            p.wholesaleBarcode,
+            p.name,
+            p.category,
+            p.unitType,
+            p.unitsPerPack,
+            resolvedMergeBuyPrice,
+            resolvedMergeBuyCents,
+            p.sellPrice,
+            p.sellPrice !== undefined ? toCents(p.sellPrice) : null,
+            p.creditPrice,
+            p.creditPrice !== undefined ? toCents(p.creditPrice) : null,
+            p.wholesalePrice,
+            p.wholesalePrice !== undefined ? toCents(p.wholesalePrice) : null,
+            p.semiWholesalePrice,
+            p.semiWholesalePrice !== undefined ? toCents(p.semiWholesalePrice) : null,
+            p.shopStock || 0,
+            p.warehouseStock || 0,
+            p.minStock,
+            JSON.stringify(mergedBatches),
+            p.status ?? null,
+            autoStatus,
+            p.imageUrl,
+            p.allowNegativeStock !== undefined
+              ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
+              : null,
+            existingId
           );
-        }
-        reconcileBatchesAfterStockChange(db, {
-          productId: existingId,
-          newShopStock: existingShop + addedShop,
-          newWarehouseStock: existingWarehouse + addedWarehouse,
-        });
-        syncProductExpiryBatchesMirror(db, existingId);
-      } else {
-        const initBuy = Number(p.buyPrice) || 0;
-        const initSell = Number(p.sellPrice) || 0;
-        const initCredit = Number(p.creditPrice) || 0;
-        const initWholesale = Number(p.wholesalePrice) || 0;
-        const initSemiWholesale = Number(p.semiWholesalePrice) || 0;
-        const initMinStock =
-          p.minStock !== undefined &&
-          p.minStock !== null &&
-          Number.isFinite(Number(p.minStock)) &&
-          Number(p.minStock) >= 0
-            ? Number(p.minStock)
-            : 10;
-        const stmt = db.prepare(`
+          newProductId = existingId;
+          if (incomingBatches.length > 0) {
+            syncProductBatches(
+              db,
+              existingId,
+              mergedBatches,
+              fromCents(incomingBuyCents),
+              defaultMergeLoc
+            );
+          }
+          reconcileBatchesAfterStockChange(db, {
+            productId: existingId,
+            newShopStock: existingShop + addedShop,
+            newWarehouseStock: existingWarehouse + addedWarehouse,
+          });
+          syncProductExpiryBatchesMirror(db, existingId);
+        } else {
+          const initBuy = Number(p.buyPrice) || 0;
+          const initSell = Number(p.sellPrice) || 0;
+          const initCredit = Number(p.creditPrice) || 0;
+          const initWholesale = Number(p.wholesalePrice) || 0;
+          const initSemiWholesale = Number(p.semiWholesalePrice) || 0;
+          const initMinStock =
+            p.minStock !== undefined &&
+            p.minStock !== null &&
+            Number.isFinite(Number(p.minStock)) &&
+            Number(p.minStock) >= 0
+              ? Number(p.minStock)
+              : 10;
+          const stmt = db.prepare(`
           INSERT INTO products (
             barcode, wholesaleBarcode, name, category, unitType, unitsPerPack,
             buyPrice, buyPriceCents, sellPrice, sellPriceCents, creditPrice, creditPriceCents,
@@ -671,158 +695,163 @@ router.post('/products', requireRole('admin'), lockDateGuard, validateProduct, a
             shopStock, warehouseStock, minStock, expiryBatches, salesHistory, status, imageUrl, metadata, idempotencyKey, allowNegativeStock
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        const info = stmt.run(
-          p.barcode || '',
-          p.wholesaleBarcode || '',
-          p.name,
-          p.category || '',
-          p.unitType || 'piece',
-          p.unitsPerPack || 1,
-          initBuy,
-          toCents(initBuy),
-          initSell,
-          toCents(initSell),
-          initCredit,
-          toCents(initCredit),
-          initWholesale,
-          toCents(initWholesale),
-          initSemiWholesale,
-          toCents(initSemiWholesale),
-          p.shopStock || 0,
-          p.warehouseStock || 0,
-          initMinStock,
-          JSON.stringify(p.expiryBatches || []),
-          JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]),
-          p.status || 'good',
-          p.imageUrl || '',
-          JSON.stringify(p.metadata || {}),
-          p.idempotencyKey || null,
-          p.allowNegativeStock !== undefined
-            ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
-            : 0
-        );
-        newProductId = info.lastInsertRowid;
-        syncProductBatches(db, newProductId, p.expiryBatches, initBuy);
-        if (isIncomingComposite || (p.shopStock || 0) > 0 || (p.warehouseStock || 0) > 0) {
-          reconcileBatchesAfterStockChange(db, {
-            productId: newProductId,
-            newShopStock: p.shopStock || 0,
-            newWarehouseStock: p.warehouseStock || 0,
+          const info = stmt.run(
+            p.barcode || '',
+            p.wholesaleBarcode || '',
+            p.name,
+            p.category || '',
+            p.unitType || 'piece',
+            p.unitsPerPack || 1,
+            initBuy,
+            toCents(initBuy),
+            initSell,
+            toCents(initSell),
+            initCredit,
+            toCents(initCredit),
+            initWholesale,
+            toCents(initWholesale),
+            initSemiWholesale,
+            toCents(initSemiWholesale),
+            p.shopStock || 0,
+            p.warehouseStock || 0,
+            initMinStock,
+            JSON.stringify(p.expiryBatches || []),
+            JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]),
+            p.status || 'good',
+            p.imageUrl || '',
+            JSON.stringify(p.metadata || {}),
+            p.idempotencyKey || null,
+            p.allowNegativeStock !== undefined
+              ? normalizeAllowNegativeStockFlag(p.allowNegativeStock)
+              : 0
+          );
+          newProductId = info.lastInsertRowid;
+          syncProductBatches(db, newProductId, p.expiryBatches, initBuy);
+          if (isIncomingComposite || (p.shopStock || 0) > 0 || (p.warehouseStock || 0) > 0) {
+            reconcileBatchesAfterStockChange(db, {
+              productId: newProductId,
+              newShopStock: p.shopStock || 0,
+              newWarehouseStock: p.warehouseStock || 0,
+            });
+          }
+          syncProductExpiryBatchesMirror(db, newProductId);
+        }
+
+        const addedShopQty = Number(p.shopStock) || 0;
+        const addedWarehouseQty = Number(p.warehouseStock) || 0;
+        const totalAddedQty = addedShopQty + addedWarehouseQty;
+        const unitCostCents =
+          existingId && p.buyPrice === undefined
+            ? (existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0))
+            : toCents(p.buyPrice || 0);
+
+        if (totalAddedQty !== 0) {
+          initDoc = recordInventoryVarianceDocAndLedger(db, {
+            qtyDelta: totalAddedQty,
+            unitCostCents,
+            docPrefix: 'DOC-INV-INIT',
+            voucherType: existingId ? 'Product Barcode Merge Stock' : 'Initial Stock',
+            reference: `PRODUCT-${newProductId}`,
+            description: existingId
+              ? `إضافة رصيد منتج بالباركود: ${p.name || newProductId}`
+              : `رصيد افتتاحي للمنتج: ${p.name || newProductId}`,
+            metadata: {
+              productId: Number(newProductId),
+              shopStock: addedShopQty,
+              warehouseStock: addedWarehouseQty,
+            },
+            actorId: req.user?.id ?? null,
           });
         }
-        syncProductExpiryBatchesMirror(db, newProductId);
+
+        const initVoucherRef = initDoc?.docId || 'Initial Stock';
+        if (addedShopQty > 0) {
+          dbModule.recordStockLedgerEntry(db, {
+            productId: newProductId,
+            location: 'shop',
+            qtyChange: addedShopQty,
+            valuationRateCents: unitCostCents,
+            voucherType: 'Manual Adjustment',
+            voucherRef: initVoucherRef,
+            createdBy: req.user?.username || 'system',
+          });
+        }
+        if (addedWarehouseQty > 0) {
+          dbModule.recordStockLedgerEntry(db, {
+            productId: newProductId,
+            location: 'warehouse',
+            qtyChange: addedWarehouseQty,
+            valuationRateCents: unitCostCents,
+            voucherType: 'Manual Adjustment',
+            voucherRef: initVoucherRef,
+            createdBy: req.user?.username || 'system',
+          });
+        }
+        newProduct = enrichProductForDelta(
+          db,
+          db.prepare('SELECT * FROM products WHERE id = ?').get(newProductId)
+        );
+
+        if (p.id && typeof p.id === 'string' && p.id.startsWith('tmp_')) {
+          idMap[p.id] = newProductId;
+        }
+        if (p.idempotencyKey) {
+          idem.recordOp(p.idempotencyKey, JSON.stringify({ product: newProduct, idMap }));
+        }
+      })();
+      io.emit('products_delta', [newProduct]);
+      if (initDoc) {
+        try {
+          emitDocumentsDelta(io, db, [initDoc.docId]);
+          emitLedgerDelta(io, db, initDoc.docId);
+        } catch {
+          // ignore in minimal DB schemas
+        }
       }
-
-      const addedShopQty = Number(p.shopStock) || 0;
-      const addedWarehouseQty = Number(p.warehouseStock) || 0;
-      const totalAddedQty = addedShopQty + addedWarehouseQty;
-      const unitCostCents =
-        existingId && p.buyPrice === undefined
-          ? (existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0))
-          : toCents(p.buyPrice || 0);
-
-      if (totalAddedQty !== 0) {
-        initDoc = recordInventoryVarianceDocAndLedger(db, {
-          qtyDelta: totalAddedQty,
-          unitCostCents,
-          docPrefix: 'DOC-INV-INIT',
-          voucherType: existingId ? 'Product Barcode Merge Stock' : 'Initial Stock',
-          reference: `PRODUCT-${newProductId}`,
-          description: existingId
-            ? `إضافة رصيد منتج بالباركود: ${p.name || newProductId}`
-            : `رصيد افتتاحي للمنتج: ${p.name || newProductId}`,
-          metadata: {
-            productId: Number(newProductId),
-            shopStock: addedShopQty,
-            warehouseStock: addedWarehouseQty,
-          },
-          actorId: req.user?.id ?? null,
+      res.json({ success: true, product: newProduct, idMap });
+    } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+          ...(error.field ? { field: error.field } : {}),
+          ...(error.details ? { details: error.details } : {}),
         });
       }
-
-      const initVoucherRef = initDoc?.docId || 'Initial Stock';
-      if (addedShopQty > 0) {
-        dbModule.recordStockLedgerEntry(db, {
-          productId: newProductId,
-          location: 'shop',
-          qtyChange: addedShopQty,
-          valuationRateCents: unitCostCents,
-          voucherType: 'Manual Adjustment',
-          voucherRef: initVoucherRef,
-          createdBy: req.user?.username || 'system',
+      if (
+        error &&
+        (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409)
+      ) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
         });
       }
-      if (addedWarehouseQty > 0) {
-        dbModule.recordStockLedgerEntry(db, {
-          productId: newProductId,
-          location: 'warehouse',
-          qtyChange: addedWarehouseQty,
-          valuationRateCents: unitCostCents,
-          voucherType: 'Manual Adjustment',
-          voucherRef: initVoucherRef,
-          createdBy: req.user?.username || 'system',
+      if (isStockLedgerError(error)) {
+        return res.status(500).json({
+          error: 'فشل تسجيل الرصيد الافتتاحي للمنتج في دفتر المخزون.',
+          code: 'LEDGER_WRITE_FAILED',
         });
       }
-      newProduct = enrichProductForDelta(
-        db,
-        db.prepare('SELECT * FROM products WHERE id = ?').get(newProductId)
-      );
-
-      if (p.id && typeof p.id === 'string' && p.id.startsWith('tmp_')) {
-        idMap[p.id] = newProductId;
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        if (req.body.idempotencyKey) {
+          const again = idem.findOp(req.body.idempotencyKey);
+          if (again)
+            return res.json({
+              success: true,
+              duplicate: true,
+              ...JSON.parse(again.result_payload),
+            });
+        }
+        return res.status(409).json({
+          error: 'الباركود مسجل مسبقاً لصنف آخر',
+          code: 'BARCODE_CONFLICT',
+        });
       }
-      if (p.idempotencyKey) {
-        idem.recordOp(p.idempotencyKey, JSON.stringify({ product: newProduct, idMap }));
-      }
-    })();
-    io.emit('products_delta', [newProduct]);
-    if (initDoc) {
-      try {
-        emitDocumentsDelta(io, db, [initDoc.docId]);
-        emitLedgerDelta(io, db, initDoc.docId);
-      } catch {
-        // ignore in minimal DB schemas
-      }
+      sendInternalError(res, error, 'POST /products');
     }
-    res.json({ success: true, product: newProduct, idMap });
-  } catch (error) {
-    if (error instanceof AppError) {
-      return res.status(error.statusCode).json({
-        error: error.message,
-        ...(error.code ? { code: error.code } : {}),
-        ...(error.field ? { field: error.field } : {}),
-        ...(error.details ? { details: error.details } : {}),
-      });
-    }
-    if (
-      error &&
-      (error.statusCode === 404 || error.statusCode === 400 || error.statusCode === 409)
-    ) {
-      return res.status(error.statusCode).json({
-        error: error.message,
-        ...(error.code ? { code: error.code } : {}),
-      });
-    }
-    if (isStockLedgerError(error)) {
-      return res.status(500).json({
-        error: 'فشل تسجيل الرصيد الافتتاحي للمنتج في دفتر المخزون.',
-        code: 'LEDGER_WRITE_FAILED',
-      });
-    }
-    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      if (req.body.idempotencyKey) {
-        const again = idem.findOp(req.body.idempotencyKey);
-        if (again)
-          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
-      }
-      return res.status(409).json({
-        error: 'الباركود مسجل مسبقاً لصنف آخر',
-        code: 'BARCODE_CONFLICT',
-      });
-    }
-    sendInternalError(res, error, 'POST /products');
   }
-});
+);
 
 // ==========================================
 // PUT /api/products/:id
@@ -871,14 +900,23 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, async (req, res
         semiWholesalePrice: p.semiWholesalePrice,
       });
 
-      if (!priceCheck.valid && !p.forcePrice) {
-        return res.status(400).json({
-          error: 'Sale price must be greater than purchase price',
-          field: priceCheck.field,
-          salePrice: priceCheck.salePrice,
-          buyPrice: priceCheck.buyPrice,
-          code: priceCheck.code,
-        });
+      if (!priceCheck.valid) {
+        if (!p.forcePrice) {
+          return res.status(400).json({
+            error: 'Sale price must be greater than purchase price',
+            field: priceCheck.field,
+            salePrice: priceCheck.salePrice,
+            buyPrice: priceCheck.buyPrice,
+            code: priceCheck.code,
+          });
+        }
+        const actorRoleName = resolveRoleName(req.user);
+        if (actorRoleName && actorRoleName !== 'admin' && actorRoleName !== 'owner') {
+          return res.status(403).json({
+            error: 'البيع بأقل من سعر التكلفة محصور بصلاحية المالك (admin) فقط.',
+            code: 'FORCE_PRICE_ADMIN_ONLY',
+          });
+        }
       }
     }
     let updatedProduct;
