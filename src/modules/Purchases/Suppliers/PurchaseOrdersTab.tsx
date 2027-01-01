@@ -162,15 +162,27 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     };
   }, []);
 
+  const isOcrModalOpenRef = React.useRef(isOcrModalOpen);
+  useEffect(() => {
+    isOcrModalOpenRef.current = isOcrModalOpen;
+  }, [isOcrModalOpen]);
+
   useEffect(() => {
     const handlePhoneOcrDraft = (event: Event) => {
       const detail = (event as CustomEvent<(ScanResponseData & { draftId?: number }) | undefined>)
         .detail;
       if (detail && Array.isArray(detail.products)) {
+        void refreshPendingOcrDrafts();
+        window.dispatchEvent(new CustomEvent('mobile-ocr-drafts-updated'));
+        if (isOcrModalOpenRef.current) {
+          notify.info(
+            'وصلت مسودة فاتورة جديدة من الهاتف — حُفظت في قائمة الانتظار ريثما تكمل المراجعة الحالية.'
+          );
+          return;
+        }
         setPhoneOcrDraft(detail);
         setActiveOcrDraftId(typeof detail.draftId === 'number' ? detail.draftId : null);
         setIsOcrModalOpen(true);
-        void refreshPendingOcrDrafts();
       }
     };
     window.addEventListener('phone_scan_ocr_invoice', handlePhoneOcrDraft);

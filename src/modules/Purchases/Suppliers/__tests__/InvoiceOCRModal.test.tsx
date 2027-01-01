@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { InvoiceOCRModal, type ScanResponseData } from '../components/InvoiceOCRModal';
 import { useStore } from '../../../../store/useStore';
@@ -23,6 +23,8 @@ vi.mock('../../../../api/client', () => ({
     scanInvoice: vi.fn(),
     saveAlias: vi.fn().mockResolvedValue({ success: true }),
     saveSupplierAlias: vi.fn().mockResolvedValue({ success: true }),
+    listAliases: vi.fn().mockResolvedValue({ success: true, aliases: [] }),
+    deleteAlias: vi.fn().mockResolvedValue({ success: true, deletedId: 1 }),
     attachDocument: vi.fn().mockResolvedValue({ success: true }),
     checkDuplicateInvoice: vi.fn().mockResolvedValue({ success: true, duplicate: null }),
   },
@@ -926,6 +928,330 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
     await waitFor(() => {
       expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
       expect(AiAPI.saveAlias).toHaveBeenCalledWith('HUILE ELIO 5L BIDON', 'prod-1', 'sup-1');
+    });
+  });
+
+  it('[OCR-W4] يعرض معاينة الوصل المقسومة (Split-Screen) مع التكبير والتدوير والإخفاء', async () => {
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق',
+        invoiceNumber: 'BL-SPLIT-1',
+        date: '2026-12-10',
+        subtotal: 600,
+        totalTTC: 600,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          qty: 1,
+          buyPrice: 600,
+          total: 600,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,splitPreviewImg';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'split.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-document-viewer')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('ocr-zoom-in'));
+    expect(screen.getByTestId('ocr-zoom-reset')).toHaveTextContent('125%');
+
+    fireEvent.click(screen.getByTestId('ocr-rotate-90'));
+    const previewImg = screen.getByAltText('معاينة صفحة 1') as HTMLImageElement;
+    expect(previewImg.style.transform).toContain('rotate(90deg)');
+
+    fireEvent.click(screen.getByTestId('ocr-zoom-out'));
+    expect(screen.getByTestId('ocr-zoom-reset')).toHaveTextContent('100%');
+
+    fireEvent.click(screen.getByTestId('ocr-zoom-reset'));
+    expect(previewImg.style.transform).toContain('rotate(0deg)');
+
+    fireEvent.click(screen.getByTestId('ocr-toggle-split-preview'));
+    expect(screen.queryByTestId('ocr-document-viewer')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ocr-toggle-split-preview'));
+    expect(screen.getByTestId('ocr-document-viewer')).toBeInTheDocument();
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('[OCR-W4] يولّد باركود EAN-13 صالح، ويقرّب البيع لـ 5 د.ج، ويؤكد الربط التقريبي، ويحافظ على إجمالي الكرتون غير القابل للقسمة', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-W4-EAN' },
+      newInvoice: { id: 'INV-W4-EAN' },
+    });
+    useStore.setState({ ingestOcrInvoice: ingestOcrInvoiceMock });
+
+    const draft: ScanResponseData = {
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق',
+        invoiceNumber: 'BL-W4-TOOLS',
+        date: '2026-12-12',
+        subtotal: 2680,
+        totalTTC: 2680,
+      },
+      products: [
+        {
+          productName: 'كرتون عصير رامي 12 قطعة',
+          qty: 1,
+          buyPrice: 2500,
+          total: 2500,
+          detectedPackUnits: 12,
+          matchType: 'new',
+          isNew: true,
+          suggestedRetailPrice: 3123,
+        },
+        {
+          productName: 'TOMATE MUSTAPHA 800G',
+          rawExtractedName: 'TOMATE MUSTAPHA 800G',
+          qty: 1,
+          buyPrice: 180,
+          total: 180,
+          internalId: 'prod-2',
+          internalName: 'طماطم مصبرة مصطفى 800غ',
+          matchType: 'fuzzy',
+          isNew: false,
+          suggestedRetailPrice: 221,
+        },
+      ],
+    };
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={draft}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-generate-ean13-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('ocr-generate-ean13-btn'));
+    const barcodeInput = screen.getByLabelText(
+      'باركود كرتون عصير رامي 12 قطعة'
+    ) as HTMLInputElement;
+    expect(barcodeInput.value).toMatch(/^200\d{10}$/);
+    const digits = barcodeInput.value.split('').map(Number);
+    const checksum =
+      (10 -
+        (digits.slice(0, 12).reduce((acc, d, idx) => acc + (idx % 2 === 0 ? d : d * 3), 0) % 10)) %
+      10;
+    expect(digits[12]).toBe(checksum);
+
+    fireEvent.click(screen.getByTestId('ocr-unpack-pack-btn'));
+    expect(screen.getByDisplayValue('12')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('208.33')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ocr-round-5dzd-btn'));
+    expect(screen.getByDisplayValue('265')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('225')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ocr-confirm-fuzzy-btn'));
+    expect(screen.queryByTestId('ocr-confirm-fuzzy-btn')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+    const [payload, , grandTotal] = ingestOcrInvoiceMock.mock.calls[0] as [
+      Array<{ barcode?: string; sellPrice?: number }>,
+      string,
+      number,
+    ];
+    expect(grandTotal).toBe(2680);
+    expect(payload[0]?.barcode).toBe(barcodeInput.value);
+    expect(payload[0]?.sellPrice).toBe(265);
+    expect(AiAPI.saveAlias).toHaveBeenCalledWith('TOMATE MUSTAPHA 800G', 'prod-2', 'sup-1');
+  });
+
+  it('[OCR-W4] يحدّ خيارات قائمة ربط المخزون بـ 40 منتجاً كحد أقصى ويدعم الفلترة السريعة واختيار المستودع', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-W4-WH' },
+      newInvoice: { id: 'INV-W4-WH' },
+    });
+    useStore.setState({
+      ingestOcrInvoice: ingestOcrInvoiceMock,
+      settings: { enableWarehouse: true } as unknown as ReturnType<
+        typeof useStore.getState
+      >['settings'],
+    });
+
+    const largeCatalog: Product[] = Array.from({ length: 120 }, (_, idx) => ({
+      id: `cat-prod-${idx + 1}`,
+      name: idx === 95 ? 'حليب كانديا شوكو 1 لتر' : `منتج تجاري رقم ${idx + 1}`,
+      barcode: `613999000${String(idx + 1).padStart(4, '0')}`,
+      buyPrice: 100,
+      sellPrice: 130,
+      warehouseStock: 10,
+      shopStock: 5,
+      category: 'عام',
+      minStock: 2,
+    }));
+
+    const draft: ScanResponseData = {
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق',
+        invoiceNumber: 'BL-W4-WH-1',
+        date: '2026-12-15',
+        subtotal: 500,
+        totalTTC: 500,
+      },
+      products: [
+        {
+          productName: 'بند جديد',
+          qty: 5,
+          buyPrice: 100,
+          total: 500,
+          matchType: 'new',
+          isNew: true,
+        },
+      ],
+    };
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={largeCatalog}
+        initialPhoneDraft={draft}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-product-linker-filter')).toBeInTheDocument();
+    });
+
+    const linkSelect = screen
+      .getAllByRole('combobox')
+      .find(el =>
+        Array.from((el as HTMLSelectElement).options).some(opt => opt.value === 'NEW')
+      ) as HTMLSelectElement;
+    expect(linkSelect.options.length).toBeLessThanOrEqual(41);
+
+    fireEvent.change(screen.getByTestId('ocr-product-linker-filter'), {
+      target: { value: 'كانديا' },
+    });
+    expect(Array.from(linkSelect.options).some(opt => opt.value === 'cat-prod-96')).toBe(true);
+
+    fireEvent.click(screen.getByTestId('ocr-target-location-warehouse'));
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+    const opts = ingestOcrInvoiceMock.mock.calls[0]?.[4] as Record<string, unknown>;
+    expect(opts.targetLocation).toBe('warehouse');
+
+    act(() => {
+      useStore.setState({
+        settings: { enableWarehouse: false } as unknown as ReturnType<
+          typeof useStore.getState
+        >['settings'],
+      });
+    });
+  });
+
+  it('[OCR-W4] يفتح لوحة إدارة المرادفات المتعلّمة ويعرضها ويحذفها مباشرة من نافذة OCR', async () => {
+    vi.mocked(AiAPI.listAliases).mockResolvedValueOnce({
+      success: true,
+      aliases: [
+        {
+          id: 42,
+          supplier_item_name: 'HUILE ELIO 5L BID',
+          internal_product_id: 'prod-1',
+          product_name: 'زيت المائدة إيليو 5 لتر',
+          supplier_name: 'مؤسسة الوفاق',
+        },
+      ],
+    });
+    vi.mocked(AiAPI.deleteAlias).mockResolvedValueOnce({ success: true, deletedId: 42 });
+
+    const draft: ScanResponseData = {
+      success: true,
+      meta: {
+        supplierName: 'مؤسسة الوفاق',
+        invoiceNumber: 'BL-W4-ALIAS',
+        date: '2026-12-16',
+        subtotal: 600,
+        totalTTC: 600,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          qty: 1,
+          buyPrice: 600,
+          total: 600,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    };
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialPhoneDraft={draft}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-open-aliases-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('ocr-open-aliases-btn'));
+
+    await waitFor(() => {
+      expect(AiAPI.listAliases).toHaveBeenCalledWith('', 100);
+      expect(screen.getByText('HUILE ELIO 5L BID')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByLabelText('حذف مرادف HUILE ELIO 5L BID'));
+
+    await waitFor(() => {
+      expect(AiAPI.deleteAlias).toHaveBeenCalledWith(42);
+      expect(screen.queryByText('HUILE ELIO 5L BID')).not.toBeInTheDocument();
     });
   });
 });

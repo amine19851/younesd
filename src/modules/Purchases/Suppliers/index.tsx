@@ -38,6 +38,7 @@ import { enqueue } from '../../../db/outbox';
 import { notify } from '../../../shared/notify';
 import { generateSupplierWhatsAppLink } from '../../../utils/whatsapp';
 import { uuid } from '../../../lib/uuid';
+import { MobileAPI } from '../../../api/client';
 
 type View =
   | { mode: 'list' }
@@ -66,6 +67,53 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   const [view, setView] = useState<View>({ mode: 'list' });
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
+  const [pendingPoInboxCount, setPendingPoInboxCount] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    const refreshPendingCount = async () => {
+      try {
+        const [draftsRes, receiptsRes] = await Promise.allSettled([
+          typeof MobileAPI?.getPendingOcrDrafts === 'function'
+            ? MobileAPI.getPendingOcrDrafts('pending')
+            : Promise.resolve(null),
+          typeof MobileAPI?.getPendingReceipts === 'function'
+            ? MobileAPI.getPendingReceipts()
+            : Promise.resolve(null),
+        ]);
+        if (!active) return;
+        const draftsCount =
+          draftsRes.status === 'fulfilled' &&
+          draftsRes.value?.success &&
+          Array.isArray(draftsRes.value.drafts)
+            ? draftsRes.value.drafts.length
+            : 0;
+        const receiptsCount =
+          receiptsRes.status === 'fulfilled' &&
+          receiptsRes.value?.success &&
+          Array.isArray(receiptsRes.value.receipts)
+            ? receiptsRes.value.receipts.length
+            : 0;
+        const nextCount = draftsCount + receiptsCount;
+        setPendingPoInboxCount(prev => (prev === nextCount ? prev : nextCount));
+      } catch {
+        // non-fatal background count
+      }
+    };
+    void refreshPendingCount();
+    const onUpdated = () => {
+      void refreshPendingCount();
+    };
+    window.addEventListener('phone_scan_ocr_invoice', onUpdated);
+    window.addEventListener('mobile-ocr-drafts-updated', onUpdated);
+    window.addEventListener('mobile-po-receipts-updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('phone_scan_ocr_invoice', onUpdated);
+      window.removeEventListener('mobile-ocr-drafts-updated', onUpdated);
+      window.removeEventListener('mobile-po-receipts-updated', onUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     if (pendingPurchaseDraft && pendingPurchaseDraft.items.length > 0) {
@@ -562,13 +610,22 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </button>
         <button
           onClick={() => setTab('purchaseOrders')}
-          className={`pb-2 text-sm font-bold border-b-2 transition-colors ${
+          className={`pb-2 text-sm font-bold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
             tab === 'purchaseOrders'
               ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
               : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200'
           }`}
         >
-          أوامر الشراء (Bons de Commande)
+          <span>أوامر الشراء (Bons de Commande)</span>
+          {pendingPoInboxCount > 0 && (
+            <span
+              data-testid="po-pending-inbox-badge"
+              className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-sm"
+              title="مسودات OCR واستلامات هاتفية بانتظار المراجعة"
+            >
+              {pendingPoInboxCount}
+            </span>
+          )}
         </button>
       </div>
 

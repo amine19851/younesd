@@ -536,6 +536,31 @@ export const AiAPI = {
       body: JSON.stringify({ rawSupplierName, internalSupplierId }),
     }),
 
+  listAliases: (search = '', limit = 100) =>
+    apiFetch<{
+      success: boolean;
+      aliases: Array<{
+        id: number;
+        supplier_item_name: string;
+        supplier_id?: string | null;
+        internal_product_id: string | number;
+        confidence_score?: number;
+        created_at?: string;
+        product_name?: string | null;
+        supplier_name?: string | null;
+      }>;
+    }>(
+      `/api/ocr/aliases?search=${encodeURIComponent(search)}&limit=${encodeURIComponent(String(limit))}`
+    ),
+
+  deleteAlias: (id: number) =>
+    apiFetch<{ success: boolean; deletedId: number }>(
+      `/api/ocr/aliases/${encodeURIComponent(String(id))}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
   scanExpense: (image: string, mimeType: string) =>
     apiFetch<{
       success: boolean;

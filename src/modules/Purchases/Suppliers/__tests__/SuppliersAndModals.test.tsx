@@ -10,6 +10,7 @@ import SupplierStatementView from '../components/SupplierStatement';
 import SupplierProfile from '../components/SupplierProfile';
 import SuppliersPage from '../index';
 import { useStore } from '../../../../store/useStore';
+import { MobileAPI } from '../../../../api/client';
 import type { Supplier, PurchaseOrder, SupplierInvoice } from '../../../../data/procurementTypes';
 import type { SupplierStatement } from '../utils/supplierLedger';
 
@@ -583,6 +584,56 @@ describe('Suppliers and Purchases Modals & Flows', () => {
       fireEvent.click(payInvoiceBtn);
 
       expect(onPayInvoice).toHaveBeenCalledWith('INV-PROF-1');
+    });
+
+    it('[OCR-W4] يعرض شارة عدّاد المسودات والاستلامات الهاتفية المعلقة على تبويب أوامر الشراء', async () => {
+      const draftsSpy = vi.spyOn(MobileAPI, 'getPendingOcrDrafts').mockResolvedValue({
+        success: true,
+        drafts: [
+          {
+            id: 1,
+            supplier_name: 'مورد',
+            invoice_number: 'BL-1',
+            status: 'pending',
+            created_at: 0,
+            payload: { success: true, products: [] },
+          } as unknown as import('../../../../api/client').PendingOcrDraft,
+          {
+            id: 2,
+            supplier_name: 'مورد',
+            invoice_number: 'BL-2',
+            status: 'pending',
+            created_at: 0,
+            payload: { success: true, products: [] },
+          } as unknown as import('../../../../api/client').PendingOcrDraft,
+        ],
+      });
+      const receiptsSpy = vi.spyOn(MobileAPI, 'getPendingReceipts').mockResolvedValue({
+        success: true,
+        receipts: [
+          {
+            id: 50,
+            event_id: 'ev-50',
+            device_id: 'dev-1',
+            device_name: 'هاتف',
+            po_id: null,
+            supplier_id: null,
+            location: 'shop',
+            items: [],
+            status: 'pending',
+            created_at: 0,
+          },
+        ],
+      });
+
+      try {
+        render(<SuppliersPage />);
+        const badge = await screen.findByTestId('po-pending-inbox-badge');
+        expect(badge).toHaveTextContent('3');
+      } finally {
+        draftsSpy.mockRestore();
+        receiptsSpy.mockRestore();
+      }
     });
   });
 });
