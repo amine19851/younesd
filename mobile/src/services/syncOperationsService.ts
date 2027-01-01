@@ -320,7 +320,7 @@ export const sendPhoneOcrInvoice = async ({
         headers,
         body: JSON.stringify(bodyPayload),
       },
-      cleanImages.length > 1 ? 105_000 : 75_000
+      cleanImages.length > 1 ? 110_000 : 85_000
     );
 
     if (response.status === 413) {

@@ -63,7 +63,10 @@ describe('LowStockRadar AI-W4 Smart Restock Integration', () => {
     fireEvent.click(screen.getByTestId('restock-load-local-btn'));
 
     await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/api/predictive-restock?mode=local');
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/predictive-restock?mode=local',
+        expect.objectContaining({ timeoutMs: 25000, retries: 0 })
+      );
       expect(screen.getByText('زيت المائدة 5 لتر')).toBeInTheDocument();
       expect(screen.getByText('+47')).toBeInTheDocument();
     });
@@ -83,5 +86,47 @@ describe('LowStockRadar AI-W4 Smart Restock Integration', () => {
       },
     ]);
     expect(window.location.hash).toBe('#/suppliers');
+  });
+
+  it('auto-falls back to ?mode=local when AI restock analysis times out with REQUEST_TIMEOUT', async () => {
+    const timeoutErr = Object.assign(new Error('انتهت مهلة الاتصال بالخادم'), {
+      status: 0,
+      code: 'REQUEST_TIMEOUT',
+    });
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce({
+        success: true,
+        source: 'local',
+        recommendations: [
+          {
+            productId: 77,
+            productName: 'زيت المائدة 5 لتر',
+            currentStock: 2,
+            minStock: 10,
+            dailyVelocity: 2.5,
+            recommendedQty: 30,
+            reason: 'تحليل محلي تلقائي',
+          },
+        ],
+      });
+
+    render(<LowStockRadar items={[]} isLoading={false} />);
+    fireEvent.click(screen.getByTestId('restock-load-ai-btn'));
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenNthCalledWith(
+        1,
+        '/api/predictive-restock?mode=auto',
+        expect.objectContaining({ timeoutMs: 70000, retries: 0 })
+      );
+      expect(apiFetch).toHaveBeenNthCalledWith(
+        2,
+        '/api/predictive-restock?mode=local',
+        expect.objectContaining({ timeoutMs: 25000, retries: 0 })
+      );
+      expect(screen.getByText('زيت المائدة 5 لتر')).toBeInTheDocument();
+      expect(screen.getByText('+30')).toBeInTheDocument();
+    });
   });
 });

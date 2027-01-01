@@ -33,10 +33,13 @@ export function AIInsightsTab() {
     try {
       const data = (
         mode === 'local'
-          ? await apiFetch('/api/ai/financial-insights?mode=local')
+          ? await apiFetch('/api/ai/financial-insights?mode=local', {
+              timeoutMs: 25000,
+              retries: 0,
+            })
           : await apiFetch(
               refresh ? '/api/ai/financial-insights?refresh=1' : '/api/ai/financial-insights',
-              { timeoutMs: 55000, retries: 0 }
+              { timeoutMs: 70000, retries: 0 }
             )
       ) as APIResponse;
       if (data.success && data.insights) {
@@ -50,6 +53,7 @@ export function AIInsightsTab() {
         setError(data.error || data.message || 'تعذر جلب التحليلات الذكية');
       }
     } catch (err: unknown) {
+      let hasFallbackInsights = false;
       const maybePayload =
         err && typeof err === 'object' && 'payload' in err
           ? (err as { payload?: unknown }).payload
@@ -59,6 +63,31 @@ export function AIInsightsTab() {
         if (payload.localInsights) {
           setInsights(payload.localInsights);
           setSource('local');
+          hasFallbackInsights = true;
+        }
+      }
+      const errRec = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+      const isTimeoutErr =
+        errRec?.code === 'REQUEST_TIMEOUT' ||
+        errRec?.status === 504 ||
+        (err instanceof Error && /timed out|انتهت مهلة/i.test(err.message));
+
+      if (mode !== 'local' && !hasFallbackInsights && isTimeoutErr && !insights) {
+        try {
+          const localData = (await apiFetch('/api/ai/financial-insights?mode=local', {
+            timeoutMs: 25000,
+            retries: 0,
+          })) as APIResponse;
+          if (localData?.success && localData.insights) {
+            setInsights(localData.insights);
+            setSource('local');
+            setError(
+              'استغرق التحليل عبر Gemini وقتاً أطول من المعتاد؛ تم عرض التحليل الإحصائي المحلي الدقيق تلقائياً.'
+            );
+            return;
+          }
+        } catch {
+          // Keep original timeout error below
         }
       }
       if (err instanceof Error) {
@@ -75,7 +104,10 @@ export function AIInsightsTab() {
     setLoading(true);
     setError(null);
     try {
-      const data = (await apiFetch('/api/ai/financial-insights?mode=local')) as APIResponse;
+      const data = (await apiFetch('/api/ai/financial-insights?mode=local', {
+        timeoutMs: 25000,
+        retries: 0,
+      })) as APIResponse;
       if (data?.success && data.insights) {
         setInsights(data.insights);
         setSource('local');

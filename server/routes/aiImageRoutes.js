@@ -14,6 +14,8 @@ const { sendInternalError } = require('../utils/sendInternalError');
 
 const EXTERNAL_IMAGE_HTTP_TIMEOUT_MS = 8000;
 const BARCODE_LOOKUP_TIMEOUT_MS = 4500;
+const SMART_BARCODE_ROUTE_BUDGET_MS = 14000;
+const FETCH_TEMP_IMAGE_ROUTE_BUDGET_MS = 25000;
 const MAX_EXTERNAL_TEXT_BYTES = 2 * 1024 * 1024; // 2 MB cap for HTML/JSON search pages
 const OPEN_FACTS_SOURCES = [
   { name: 'openfoodfacts', baseUrl: 'https://world.openfoodfacts.org/api/v2/product' },
@@ -22,20 +24,60 @@ const OPEN_FACTS_SOURCES = [
 ];
 const BARCODE_EAN_REGEX = /^\d{8,14}$/;
 
+function createExternalAbortError(message = 'External request aborted') {
+  const err = new Error(message);
+  err.code = 'ABORT_ERR';
+  return err;
+}
+
 function fetchTextWithTimeout(
   targetUrl,
   headers,
   timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
-  redirectCount = 0
+  redirectCount = 0,
+  signal = undefined,
+  deadlineAt = undefined
 ) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let deadlineTimer = null;
+    let req = null;
+    const effectiveDeadline = typeof deadlineAt === 'number' ? deadlineAt : Date.now() + timeoutMs;
+
+    const cleanup = () => {
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
     const finish = (err, value) => {
       if (settled) return;
       settled = true;
+      cleanup();
       if (err) reject(err);
       else resolve(value);
     };
+
+    const onAbort = () => {
+      const abortErr = createExternalAbortError();
+      if (req) req.destroy(abortErr);
+      finish(abortErr);
+    };
+
+    if (signal?.aborted) {
+      return finish(createExternalAbortError());
+    }
+
+    const remainingMs = effectiveDeadline - Date.now();
+    if (remainingMs <= 0) {
+      const timeoutErr = new Error(`External request timed out after ${timeoutMs}ms`);
+      timeoutErr.code = 'ETIMEDOUT';
+      return finish(timeoutErr);
+    }
 
     if (redirectCount > MAX_IMAGE_REDIRECTS) {
       return finish(new Error('Too many redirects while fetching external text'));
@@ -48,12 +90,17 @@ function fetchTextWithTimeout(
       return finish(new Error('Invalid external request URL'));
     }
 
+    const activeTimeoutMs = Math.max(1, Math.min(timeoutMs, remainingMs));
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     const requester = parsedUrl.protocol === 'https:' ? https : http;
-    const req = requester.get(
+    req = requester.get(
       targetUrl,
       {
         headers,
-        timeout: timeoutMs,
+        timeout: activeTimeoutMs,
       },
       res => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
@@ -73,7 +120,18 @@ function fetchTextWithTimeout(
           if (redirectedHost !== originalHost && !isSafeExternalUrl(redirectUrl)) {
             return finish(new Error('Unsafe redirect URL blocked (SSRF protection)'));
           }
-          fetchTextWithTimeout(redirectUrl, headers, timeoutMs, redirectCount + 1)
+          if (deadlineTimer) {
+            clearTimeout(deadlineTimer);
+            deadlineTimer = null;
+          }
+          fetchTextWithTimeout(
+            redirectUrl,
+            headers,
+            timeoutMs,
+            redirectCount + 1,
+            signal,
+            effectiveDeadline
+          )
             .then(data => finish(null, data))
             .catch(err => finish(err));
           return;
@@ -98,18 +156,31 @@ function fetchTextWithTimeout(
       }
     );
 
-    req.setTimeout(timeoutMs, () => {
+    const triggerTimeout = () => {
       const timeoutErr = new Error(`External request timed out after ${timeoutMs}ms`);
       timeoutErr.code = 'ETIMEDOUT';
       req.destroy(timeoutErr);
       finish(timeoutErr);
-    });
+    };
+
+    deadlineTimer = setTimeout(triggerTimeout, activeTimeoutMs);
+    if (typeof deadlineTimer.unref === 'function') {
+      deadlineTimer.unref();
+    }
+
+    req.setTimeout(activeTimeoutMs, triggerTimeout);
 
     req.on('error', err => finish(err));
   });
 }
 
-function getHtml(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
+function getHtml(
+  targetUrl,
+  userAgent,
+  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+  signal = undefined,
+  deadlineAt = undefined
+) {
   return fetchTextWithTimeout(
     targetUrl,
     {
@@ -118,11 +189,20 @@ function getHtml(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_M
         'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.9',
     },
-    timeoutMs
+    timeoutMs,
+    0,
+    signal,
+    deadlineAt
   );
 }
 
-function getJson(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS) {
+function getJson(
+  targetUrl,
+  userAgent,
+  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+  signal = undefined,
+  deadlineAt = undefined
+) {
   return fetchTextWithTimeout(
     targetUrl,
     {
@@ -135,23 +215,33 @@ function getJson(targetUrl, userAgent, timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_M
       'Sec-Fetch-Site': 'same-origin',
       'X-Requested-With': 'XMLHttpRequest',
     },
-    timeoutMs
+    timeoutMs,
+    0,
+    signal,
+    deadlineAt
   );
 }
 
-async function searchOpenFoodFactsByText(query, fetchTextFn = fetchTextWithTimeout) {
+async function searchOpenFoodFactsByText(query, fetchTextFn = fetchTextWithTimeout, options = {}) {
   const cleanQuery = String(query || '').trim();
-  if (!cleanQuery) return [];
+  if (!cleanQuery || options?.signal?.aborted) return [];
   const targetUrl = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(cleanQuery)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,product_name_ar,product_name_fr,image_front_url,image_url`;
   try {
-    const text = await fetchTextFn(
-      targetUrl,
-      {
-        'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
-        Accept: 'application/json',
-      },
-      BARCODE_LOOKUP_TIMEOUT_MS
-    );
+    const reqHeaders = {
+      'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
+      Accept: 'application/json',
+    };
+    const text =
+      options?.signal || typeof options?.deadlineAt === 'number'
+        ? await fetchTextFn(
+            targetUrl,
+            reqHeaders,
+            BARCODE_LOOKUP_TIMEOUT_MS,
+            0,
+            options.signal,
+            options.deadlineAt
+          )
+        : await fetchTextFn(targetUrl, reqHeaders, BARCODE_LOOKUP_TIMEOUT_MS);
     const parsed = JSON.parse(text);
     const products = Array.isArray(parsed?.products) ? parsed.products : [];
     const results = [];
@@ -171,9 +261,9 @@ async function searchOpenFoodFactsByText(query, fetchTextFn = fetchTextWithTimeo
   }
 }
 
-async function searchDuckDuckGoImage(query) {
+async function searchDuckDuckGoImage(query, options = {}) {
   const cleanQuery = String(query || '').trim();
-  if (!cleanQuery) return [];
+  if (!cleanQuery || options?.signal?.aborted) return [];
   const hasArabic = /[\u0600-\u06FF]/.test(cleanQuery);
   const enhancedQuery = hasArabic ? cleanQuery : `${cleanQuery} product isolated white background`;
   const userAgent =
@@ -182,7 +272,13 @@ async function searchDuckDuckGoImage(query) {
 
   let html = '';
   try {
-    html = await getHtml(startUrl, userAgent);
+    html = await getHtml(
+      startUrl,
+      userAgent,
+      EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+      options?.signal,
+      options?.deadlineAt
+    );
   } catch {
     return [];
   }
@@ -202,7 +298,13 @@ async function searchDuckDuckGoImage(query) {
 
   try {
     const searchUrl = `https://duckduckgo.com/i.js?q=${encodeURIComponent(enhancedQuery)}&vqd=${vqd}&f=,,,&o=json`;
-    const jsonText = await getJson(searchUrl, userAgent);
+    const jsonText = await getJson(
+      searchUrl,
+      userAgent,
+      EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+      options?.signal,
+      options?.deadlineAt
+    );
     const json = JSON.parse(jsonText);
     return Array.isArray(json?.results) ? json.results : [];
   } catch {
@@ -210,12 +312,19 @@ async function searchDuckDuckGoImage(query) {
   }
 }
 
-async function smartProductImageSearch(query) {
-  const offResults = await searchOpenFoodFactsByText(query);
+async function smartProductImageSearch(query, options = {}) {
+  if (options?.signal?.aborted) return [];
+  const offResults = await searchOpenFoodFactsByText(query, fetchTextWithTimeout, options);
   if (offResults.length > 0) {
     return offResults;
   }
-  return searchDuckDuckGoImage(query);
+  if (
+    options?.signal?.aborted ||
+    (typeof options?.deadlineAt === 'number' && options.deadlineAt - Date.now() < 1500)
+  ) {
+    return [];
+  }
+  return searchDuckDuckGoImage(query, options);
 }
 
 const MAX_IMAGE_REDIRECTS = 3;
@@ -337,22 +446,71 @@ function downloadFile(
   fileUrl,
   outputPath,
   redirectCount = 0,
-  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS
+  timeoutMs = EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+  signal = undefined,
+  deadlineAt = undefined
 ) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let deadlineTimer = null;
+    let activeFileStream = null;
+    let req = null;
+    const effectiveDeadline = typeof deadlineAt === 'number' ? deadlineAt : Date.now() + timeoutMs;
+
+    const cleanup = () => {
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const cleanupStreamAndFile = () => {
+      if (activeFileStream) {
+        activeFileStream.destroy();
+        activeFileStream = null;
+        fs.unlink(outputPath, () => {});
+      }
+    };
+
     const finish = err => {
       if (settled) return;
       settled = true;
+      cleanup();
       if (err) reject(err);
       else resolve();
     };
+
+    const onAbort = () => {
+      const abortErr = createExternalAbortError('Image download aborted');
+      cleanupStreamAndFile();
+      if (req) req.destroy(abortErr);
+      finish(abortErr);
+    };
+
+    if (signal?.aborted) {
+      return finish(createExternalAbortError('Image download aborted'));
+    }
+
+    const remainingMs = effectiveDeadline - Date.now();
+    if (remainingMs <= 0) {
+      const timeoutErr = new Error(`Image download timed out after ${timeoutMs}ms`);
+      timeoutErr.code = 'ETIMEDOUT';
+      return finish(timeoutErr);
+    }
 
     if (redirectCount > MAX_IMAGE_REDIRECTS) {
       return finish(new Error('Too many redirects while downloading image'));
     }
     if (!isSafeExternalUrl(fileUrl)) {
       return finish(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
+    }
+
+    const activeTimeoutMs = Math.max(1, Math.min(timeoutMs, remainingMs));
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onAbort, { once: true });
     }
 
     const parsedUrl = new URL(fileUrl);
@@ -365,11 +523,10 @@ function downloadFile(
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
         Accept: 'image/webp,image/apng,image/*,*/*;q=0.8',
       },
-      timeout: timeoutMs,
+      timeout: activeTimeoutMs,
     };
 
-    let activeFileStream = null;
-    const req = requester.get(fileUrl, options, res => {
+    req = requester.get(fileUrl, options, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
         const location = res.headers.location;
         res.resume();
@@ -382,7 +539,18 @@ function downloadFile(
         } catch {
           return finish(new Error('Invalid redirect Location header'));
         }
-        downloadFile(redirectUrl, outputPath, redirectCount + 1, timeoutMs)
+        if (deadlineTimer) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+        downloadFile(
+          redirectUrl,
+          outputPath,
+          redirectCount + 1,
+          timeoutMs,
+          signal,
+          effectiveDeadline
+        )
           .then(() => finish(null))
           .catch(finish);
         return;
@@ -423,8 +591,7 @@ function downloadFile(
         if (downloadedBytes > MAX_IMAGE_DOWNLOAD_BYTES && !aborted) {
           aborted = true;
           req.destroy();
-          fileStream.destroy();
-          fs.unlink(outputPath, () => {});
+          cleanupStreamAndFile();
           finish(new Error('Image stream exceeded maximum allowed download size (5MB)'));
         }
       });
@@ -432,15 +599,15 @@ function downloadFile(
       res.on('error', err => {
         if (aborted) return;
         aborted = true;
-        fileStream.destroy();
-        fs.unlink(outputPath, () => {});
+        cleanupStreamAndFile();
         finish(err);
       });
 
       res.pipe(fileStream);
 
       fileStream.on('finish', () => {
-        if (aborted) return;
+        if (aborted || settled) return;
+        activeFileStream = null;
         fileStream.close();
         finish(null);
       });
@@ -448,27 +615,28 @@ function downloadFile(
       fileStream.on('error', err => {
         if (aborted) return;
         aborted = true;
-        fs.unlink(outputPath, () => {});
+        cleanupStreamAndFile();
         finish(err);
       });
     });
 
-    req.setTimeout(timeoutMs, () => {
+    const triggerTimeout = () => {
       const timeoutErr = new Error(`Image download timed out after ${timeoutMs}ms`);
       timeoutErr.code = 'ETIMEDOUT';
-      if (activeFileStream) {
-        activeFileStream.destroy();
-        fs.unlink(outputPath, () => {});
-      }
+      cleanupStreamAndFile();
       req.destroy(timeoutErr);
       finish(timeoutErr);
-    });
+    };
+
+    deadlineTimer = setTimeout(triggerTimeout, activeTimeoutMs);
+    if (typeof deadlineTimer.unref === 'function') {
+      deadlineTimer.unref();
+    }
+
+    req.setTimeout(activeTimeoutMs, triggerTimeout);
 
     req.on('error', err => {
-      if (activeFileStream) {
-        activeFileStream.destroy();
-        fs.unlink(outputPath, () => {});
-      }
+      cleanupStreamAndFile();
       finish(err);
     });
   });
@@ -487,23 +655,40 @@ function cleanupUploadedFiles(files) {
   }
 }
 
-async function lookupOpenProductFactsByBarcode(rawBarcode, fetchTextFn = fetchTextWithTimeout) {
+async function lookupOpenProductFactsByBarcode(
+  rawBarcode,
+  fetchTextFn = fetchTextWithTimeout,
+  options = {}
+) {
   const cleanBarcode = String(rawBarcode || '').trim();
   if (!BARCODE_EAN_REGEX.test(cleanBarcode) || cleanBarcode === '999999999') {
     return { found: false };
   }
+  if (options?.signal?.aborted) {
+    return { found: false };
+  }
 
-  for (const src of OPEN_FACTS_SOURCES) {
-    const targetUrl = `${src.baseUrl}/${encodeURIComponent(cleanBarcode)}.json?fields=product_name,product_name_ar,product_name_fr,brands,quantity,categories_tags,image_front_url,image_url`;
-    try {
-      const text = await fetchTextFn(
-        targetUrl,
-        {
-          'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
-          Accept: 'application/json',
-        },
-        BARCODE_LOOKUP_TIMEOUT_MS
-      );
+  const reqHeaders = {
+    'User-Agent': 'SuperPOS-SmartCatalog/1.1 (+https://github.com/amine19851/younesd)',
+    Accept: 'application/json',
+  };
+
+  // Query all 3 Open*Facts registries in parallel (cuts worst-case latency from 13.5s -> 4.5s)
+  // while strictly preserving priority: openfoodfacts -> openbeautyfacts -> openproductsfacts
+  const settled = await Promise.allSettled(
+    OPEN_FACTS_SOURCES.map(async src => {
+      const targetUrl = `${src.baseUrl}/${encodeURIComponent(cleanBarcode)}.json?fields=product_name,product_name_ar,product_name_fr,brands,quantity,categories_tags,image_front_url,image_url`;
+      const text =
+        options?.signal || typeof options?.deadlineAt === 'number'
+          ? await fetchTextFn(
+              targetUrl,
+              reqHeaders,
+              BARCODE_LOOKUP_TIMEOUT_MS,
+              0,
+              options.signal,
+              options.deadlineAt
+            )
+          : await fetchTextFn(targetUrl, reqHeaders, BARCODE_LOOKUP_TIMEOUT_MS);
       const parsed = JSON.parse(text);
       if (parsed && parsed.status === 1 && parsed.product) {
         const prod = parsed.product;
@@ -561,8 +746,13 @@ async function lookupOpenProductFactsByBarcode(rawBarcode, fetchTextFn = fetchTe
           };
         }
       }
-    } catch {
-      // Try next Open*Facts registry silently
+      return { found: false };
+    })
+  );
+
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled' && outcome.value?.found) {
+      return outcome.value;
     }
   }
 
@@ -799,14 +989,28 @@ function createAiImageRouter({
     }
   );
 
-  async function downloadAndProcessRemoteImage(imgUrl, uploadDir, filePrefix) {
+  async function downloadAndProcessRemoteImage(imgUrl, uploadDir, filePrefix, options = {}) {
     let ext = path.extname(url.parse(imgUrl).pathname || '');
     if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
       ext = '.jpg';
     }
     const fileName = `${filePrefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
     const filePath = path.join(uploadDir, fileName);
-    await imageDownloadFn(imgUrl, filePath);
+    if (
+      imageDownloadFn === downloadFile &&
+      (options?.signal || typeof options?.deadlineAt === 'number')
+    ) {
+      await imageDownloadFn(
+        imgUrl,
+        filePath,
+        0,
+        EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
+        options.signal,
+        options.deadlineAt
+      );
+    } else {
+      await imageDownloadFn(imgUrl, filePath);
+    }
     const finalPath = await processImage(filePath);
     return `/uploads/${path.basename(finalPath)}`;
   }
@@ -827,6 +1031,12 @@ function createAiImageRouter({
     '/products/smart-lookup-barcode',
     requireRole('admin', 'manager'),
     async (req, res) => {
+      const controller = new AbortController();
+      const deadlineAt = Date.now() + SMART_BARCODE_ROUTE_BUDGET_MS;
+      const abortIfClosed = () => {
+        if (!res.writableEnded) controller.abort();
+      };
+      res.on('close', abortIfClosed);
       try {
         const barcode = String(req.query.barcode || '').trim();
         if (!BARCODE_EAN_REGEX.test(barcode) || barcode === '999999999') {
@@ -834,19 +1044,25 @@ function createAiImageRouter({
         }
         const downloadImage =
           req.query.downloadImage !== '0' && req.query.downloadImage !== 'false';
-        const lookup = await barcodeLookupFn(barcode);
+        const routeOpts = { signal: controller.signal, deadlineAt };
+        const lookup =
+          barcodeLookupFn === lookupOpenProductFactsByBarcode
+            ? await barcodeLookupFn(barcode, fetchTextWithTimeout, routeOpts)
+            : await barcodeLookupFn(barcode);
+        if (controller.signal.aborted || res.writableEnded) return;
         if (!lookup || !lookup.found) {
           return res.json({ success: true, found: false });
         }
 
         let localImageUrl = '';
-        if (downloadImage && lookup.imageUrl) {
+        if (downloadImage && lookup.imageUrl && deadlineAt - Date.now() >= 1500) {
           try {
             const uploadDir = ensureUploadsDir();
             localImageUrl = await downloadAndProcessRemoteImage(
               lookup.imageUrl,
               uploadDir,
-              `bc-${barcode}`
+              `bc-${barcode}`,
+              routeOpts
             );
           } catch (err) {
             if (process.env.NODE_ENV !== 'test') {
@@ -855,6 +1071,7 @@ function createAiImageRouter({
           }
         }
 
+        if (controller.signal.aborted || res.writableEnded) return;
         return res.json({
           success: true,
           found: true,
@@ -867,12 +1084,22 @@ function createAiImageRouter({
           url: localImageUrl,
         });
       } catch (error) {
-        sendInternalError(res, error, 'Smart Barcode Lookup Error');
+        if (!res.writableEnded) {
+          sendInternalError(res, error, 'Smart Barcode Lookup Error');
+        }
+      } finally {
+        res.off('close', abortIfClosed);
       }
     }
   );
 
   router.get('/fetch-temp-image', requireRole('admin', 'manager'), async (req, res) => {
+    const controller = new AbortController();
+    const deadlineAt = Date.now() + FETCH_TEMP_IMAGE_ROUTE_BUDGET_MS;
+    const abortIfClosed = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.on('close', abortIfClosed);
     try {
       const q = String(req.query.q || '').trim();
       const barcode = String(req.query.barcode || '').trim();
@@ -880,6 +1107,7 @@ function createAiImageRouter({
         return res.status(400).json({ error: 'Missing query parameter q or barcode' });
       }
 
+      const routeOpts = { signal: controller.signal, deadlineAt };
       const uploadDir = ensureUploadsDir();
       let success = false;
       let localImageUrl = '';
@@ -891,14 +1119,23 @@ function createAiImageRouter({
         : BARCODE_EAN_REGEX.test(q)
           ? q
           : '';
-      if (candidateBarcode) {
+      if (candidateBarcode && !controller.signal.aborted && deadlineAt - Date.now() >= 1500) {
         try {
-          const lookup = await barcodeLookupFn(candidateBarcode);
-          if (lookup?.found && lookup.imageUrl) {
+          const lookup =
+            barcodeLookupFn === lookupOpenProductFactsByBarcode
+              ? await barcodeLookupFn(candidateBarcode, fetchTextWithTimeout, routeOpts)
+              : await barcodeLookupFn(candidateBarcode);
+          if (
+            lookup?.found &&
+            lookup.imageUrl &&
+            !controller.signal.aborted &&
+            deadlineAt - Date.now() >= 1500
+          ) {
             localImageUrl = await downloadAndProcessRemoteImage(
               lookup.imageUrl,
               uploadDir,
-              `temp-bc-${candidateBarcode}`
+              `temp-bc-${candidateBarcode}`,
+              routeOpts
             );
             success = true;
             source = lookup.source || 'openfoodfacts';
@@ -913,17 +1150,27 @@ function createAiImageRouter({
       }
 
       // 2. Name / query search fallback
-      if (!success) {
+      if (!success && !controller.signal.aborted && deadlineAt - Date.now() >= 1500) {
         const searchQuery = q || barcode;
-        const results = await imageSearchFn(searchQuery);
+        const results =
+          imageSearchFn === smartProductImageSearch
+            ? await imageSearchFn(searchQuery, routeOpts)
+            : await imageSearchFn(searchQuery);
+        if (controller.signal.aborted || res.writableEnded) return;
         if (!Array.isArray(results) || results.length === 0) {
           return res.status(404).json({ error: 'No images found for this product' });
         }
 
-        for (let i = 0; i < Math.min(results.length, 5); i++) {
+        for (let i = 0; i < Math.min(results.length, 3); i++) {
+          if (controller.signal.aborted || deadlineAt - Date.now() < 1500) break;
           const imgUrl = results[i].image;
           try {
-            localImageUrl = await downloadAndProcessRemoteImage(imgUrl, uploadDir, 'temp');
+            localImageUrl = await downloadAndProcessRemoteImage(
+              imgUrl,
+              uploadDir,
+              'temp',
+              routeOpts
+            );
             success = true;
             break;
           } catch (err) {
@@ -932,13 +1179,18 @@ function createAiImageRouter({
         }
       }
 
+      if (controller.signal.aborted || res.writableEnded) return;
       if (!success) {
         return res.status(500).json({ error: 'Failed to download any candidate image' });
       }
 
       res.json({ success: true, imageUrl: localImageUrl, url: localImageUrl, source });
     } catch (error) {
-      sendInternalError(res, error, 'Fetch Temp Image Error');
+      if (!res.writableEnded) {
+        sendInternalError(res, error, 'Fetch Temp Image Error');
+      }
+    } finally {
+      res.off('close', abortIfClosed);
     }
   });
 
@@ -1223,8 +1475,11 @@ function createAiImageRouter({
 module.exports = {
   EXTERNAL_IMAGE_HTTP_TIMEOUT_MS,
   BARCODE_LOOKUP_TIMEOUT_MS,
+  SMART_BARCODE_ROUTE_BUDGET_MS,
+  FETCH_TEMP_IMAGE_ROUTE_BUDGET_MS,
   createAiImageRouter,
   lookupOpenProductFactsByBarcode,
+  fetchTextWithTimeout,
   getHtml,
   getJson,
   searchOpenFoodFactsByText,

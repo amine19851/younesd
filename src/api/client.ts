@@ -553,7 +553,7 @@ export const AiAPI = {
       body: JSON.stringify(
         images && images.length > 0 ? { images, mimeType } : { image, mimeType }
       ),
-      timeoutMs: 85000,
+      timeoutMs: 110000,
       retries: 0,
     }),
 
@@ -627,7 +627,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-expense', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 65000,
+      timeoutMs: 85000,
       retries: 0,
     }),
 
@@ -646,7 +646,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-product-label', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 65000,
+      timeoutMs: 85000,
       retries: 0,
     }),
 
@@ -665,7 +665,7 @@ export const AiAPI = {
     }>('/api/ocr/scan-payment-slip', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 65000,
+      timeoutMs: 85000,
       retries: 0,
     }),
 
@@ -723,25 +723,25 @@ export const AiAPI = {
     }>('/api/ocr/extract-date', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
-      timeoutMs: 65000,
+      timeoutMs: 85000,
       retries: 0,
     }),
   voiceCommand: (text: string) =>
     apiFetch<unknown>('/api/voice-command', {
       method: 'POST',
       body: JSON.stringify({ text }),
-      timeoutMs: 40000,
+      timeoutMs: 55000,
       retries: 0,
     }),
 
   restockAdvice: () =>
-    apiFetch<unknown>('/api/predictive-restock', { timeoutMs: 55000, retries: 0 }),
+    apiFetch<unknown>('/api/predictive-restock', { timeoutMs: 70000, retries: 0 }),
 
   analytics: (query: string) =>
     apiFetch<unknown>('/api/phone/analytics', {
       method: 'POST',
       body: JSON.stringify({ query }),
-      timeoutMs: 40000,
+      timeoutMs: 70000,
       retries: 0,
     }),
 };

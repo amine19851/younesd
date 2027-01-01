@@ -709,7 +709,8 @@ router.post('/settings/test-gemini', requireRole('admin', 'owner'), async (req, 
       apiKey,
       model: targetModel,
       input: "Reply with EXACTLY the word 'OK' and nothing else.",
-      timeoutMs: 15000,
+      thinkingLevel: 'minimal',
+      timeoutMs: 20000,
       signal: controller.signal,
     });
 

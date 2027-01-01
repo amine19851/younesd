@@ -318,7 +318,7 @@ export default function AiSettings() {
           modelName: form.geminiModel,
           apiKey: form.geminiApiKey || undefined,
         }),
-        timeoutMs: 20000,
+        timeoutMs: 30000,
         retries: 0,
       });
 
