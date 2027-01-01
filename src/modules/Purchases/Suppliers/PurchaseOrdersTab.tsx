@@ -48,6 +48,9 @@ import {
 } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { logger } from '../../../shared/utils/logger';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { parseBarcodeOrScale } from '../../../shared/utils/scaleBarcode';
+import { posSounds } from '../../../shared/utils/audioUtils';
 
 type NewPoItem = {
   productId?: string | number;
@@ -625,19 +628,42 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   };
 
   const handleBarcodeChange = (val: string) => {
-    const found = products.find((p: Product) => p.barcode === val || p.wholesaleBarcode === val);
-    if (found) {
-      setNewItemForm({
-        ...newItemForm,
-        barcode: val,
+    const resolved = parseBarcodeOrScale(val, products);
+    if (resolved) {
+      const found = resolved.product;
+      setNewItemForm(prev => ({
+        ...prev,
+        barcode: found.barcode || val,
         productName: found.name,
         unitPrice: found.buyPrice.toString(),
-      });
-      // Optionally focus qty field here in a real DOM ref setup
+        qty: resolved.qty > 1 ? String(resolved.qty) : prev.qty || '1',
+        expiryDate: resolved.expiryDate || prev.expiryDate,
+      }));
     } else {
-      setNewItemForm({ ...newItemForm, barcode: val });
+      setNewItemForm(prev => ({ ...prev, barcode: val }));
     }
   };
+
+  useBarcodeScanner(scannedCode => {
+    const clean = scannedCode.trim();
+    if (!clean) return;
+    const resolved = parseBarcodeOrScale(clean, products);
+    if (resolved) {
+      const found = resolved.product;
+      setNewItemForm(prev => ({
+        ...prev,
+        barcode: found.barcode || clean,
+        productName: found.name,
+        unitPrice: found.buyPrice.toString(),
+        qty: resolved.qty > 1 ? String(resolved.qty) : prev.qty || '1',
+        expiryDate: resolved.expiryDate || prev.expiryDate,
+      }));
+      posSounds.playAdd();
+    } else {
+      setNewItemForm(prev => ({ ...prev, barcode: clean }));
+      posSounds.playError();
+    }
+  }, isNewModalOpen && !isOcrModalOpen);
 
   const handleAddItem = () => {
     if (!newItemForm.productName?.trim()) {

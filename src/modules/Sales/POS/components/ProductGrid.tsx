@@ -363,6 +363,7 @@ export const ProductGrid = React.memo(
       (state: AppState) => state.settings?.scaleWeightPrefixes
     );
     const scalePricePrefixesRaw = useStore((state: AppState) => state.settings?.scalePricePrefixes);
+    const scalePriceDivisorRaw = useStore((state: AppState) => state.settings?.scalePriceDivisor);
     const scaleValidateChecksum = useStore(
       (state: AppState) => state.settings?.scaleValidateChecksum
     );
@@ -381,13 +382,21 @@ export const ProductGrid = React.memo(
               .map(s => s.trim())
               .filter(Boolean)
           : undefined;
+      const parsedDivisor = Number(scalePriceDivisorRaw);
+      const priceDivisor = Number.isFinite(parsedDivisor) && parsedDivisor > 0 ? parsedDivisor : 1;
       return {
         weightPrefixes,
         pricePrefixes,
+        priceDivisor,
         validateChecksum:
           typeof scaleValidateChecksum === 'boolean' ? scaleValidateChecksum : undefined,
       };
-    }, [scaleWeightPrefixesRaw, scalePricePrefixesRaw, scaleValidateChecksum]);
+    }, [
+      scaleWeightPrefixesRaw,
+      scalePricePrefixesRaw,
+      scalePriceDivisorRaw,
+      scaleValidateChecksum,
+    ]);
     const upsertProduct = useStore((state: AppState) => state.upsertProduct);
     const currentUser = useStore((state: AppState) => state.currentUser);
     const canQuickEdit =

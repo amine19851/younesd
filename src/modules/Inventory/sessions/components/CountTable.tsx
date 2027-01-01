@@ -3,6 +3,7 @@ import { useNewSessionStore, type NewSessionState } from '../store/useNewSession
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Trash2 } from 'lucide-react';
 import { Badge } from '../../../../shared/components/ui/Badge';
+import { isLikelyScannerKeyEvent } from '../../../../shared/utils/normalizeArabic';
 
 const formatDZD = (num: number) => {
   return new Intl.NumberFormat('ar-DZ', {
@@ -30,7 +31,7 @@ export const CountTable: React.FC = () => {
     currentValue: number
   ) => {
     const now = performance.now();
-    if (/^\d$/.test(e.key)) {
+    if (isLikelyScannerKeyEvent(e)) {
       const delta = now - scannerBurstRef.current.lastTs;
       if (delta > 0 && delta < 55) {
         scannerBurstRef.current.rapidCount += 1;

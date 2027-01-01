@@ -17,6 +17,13 @@ import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 import { formatDZDPlain } from '../../../../shared/utils/format';
 import { normalizeArabic } from '../../../../shared/utils/normalizeArabic';
+import {
+  getAdditionalBarcodes,
+  getPackTiers,
+  parseBarcodeOrScale,
+} from '../../../../shared/utils/scaleBarcode';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { ShelfLabel, type LabelTemplate } from './ShelfLabel';
 import { notify } from '../../../../shared/notify';
 
@@ -83,10 +90,28 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (!q) return true;
       const matchName = normalizeArabic(p.name).includes(q);
-      const matchBarcode = (p.barcode || '').toLowerCase().includes(q);
+      const matchBarcode =
+        (p.barcode || '').toLowerCase().includes(q) ||
+        (p.wholesaleBarcode || '').toLowerCase().includes(q) ||
+        getAdditionalBarcodes(p).some(b => b.toLowerCase().includes(q)) ||
+        getPackTiers(p).some(t => t.barcode.toLowerCase().includes(q));
       return matchName || matchBarcode;
     });
   }, [products, categoryFilter, deferredSearch]);
+
+  useBarcodeScanner(scannedCode => {
+    const resolved = parseBarcodeOrScale(scannedCode, products);
+    if (!resolved) {
+      posSounds.playError();
+      notify.warning(`لم يتم العثور على منتج بالباركود: ${scannedCode}`);
+      return;
+    }
+    setSelectedMap(prev => ({
+      ...prev,
+      [resolved.product.id]: Math.min(500, (prev[resolved.product.id] || 0) + 1),
+    }));
+    posSounds.playAdd();
+  }, isOpen);
 
   // Selected products with their copy counts expanded
   const labelQueue = useMemo(() => {

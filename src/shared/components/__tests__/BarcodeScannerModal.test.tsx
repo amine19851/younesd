@@ -156,4 +156,31 @@ describe('BarcodeScannerModal Component', () => {
     expect(secondClose).toHaveBeenCalled();
     expect(firstScan).not.toHaveBeenCalled();
   });
+
+  it('stops and clears the camera immediately if unmounted while scanner.start() is still pending', async () => {
+    let resolveStart!: () => void;
+    mockStart.mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          resolveStart = resolve;
+        })
+    );
+
+    const { unmount } = render(
+      <BarcodeScannerModal isOpen={true} onClose={vi.fn()} onScan={vi.fn()} />
+    );
+
+    await waitFor(() => {
+      expect(mockStart).toHaveBeenCalledTimes(1);
+    });
+
+    // Unmount before start() finishes resolving
+    unmount();
+    resolveStart();
+
+    await waitFor(() => {
+      expect(mockStop).toHaveBeenCalled();
+      expect(mockClear).toHaveBeenCalled();
+    });
+  });
 });

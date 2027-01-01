@@ -75,4 +75,147 @@ describe('useBarcodeScanner', () => {
       window.removeEventListener('keydown', bubbleListener);
     }
   });
+
+  it('decodes physical e.code across Belgian/Mac AZERTY (§/!), Arabic ar-DZ, and preserves CODE-128 hyphens', () => {
+    const onScan = vi.fn();
+    let now = 20_000;
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      renderHook(() => useBarcodeScanner(onScan, true));
+
+      // 1. Belgian/Mac AZERTY: Algerian EAN-13 starting with 61308 ('§' on Digit6, '!' on Digit8)
+      const belgianEvents = [
+        { key: '§', code: 'Digit6' },
+        { key: '&', code: 'Digit1' },
+        { key: '"', code: 'Digit3' },
+        { key: 'à', code: 'Digit0' },
+        { key: '!', code: 'Digit8' },
+        { key: 'é', code: 'Digit2' },
+      ];
+      for (const ev of belgianEvents) {
+        now += 6;
+        window.dispatchEvent(new KeyboardEvent('keydown', { ...ev, cancelable: true }));
+      }
+      now += 6;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      expect(onScan).toHaveBeenLastCalledWith('613082');
+
+      // 2. Arabic (ar-DZ) OS layout scanning CODE-128 "DOC-SAL-105" via US-HID scanner
+      now += 300;
+      const arabicCode128 = [
+        { key: 'ي', code: 'KeyD', shiftKey: true },
+        { key: 'خ', code: 'KeyO', shiftKey: true },
+        { key: 'ؤ', code: 'KeyC', shiftKey: true },
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: 'س', code: 'KeyS', shiftKey: true },
+        { key: 'ش', code: 'KeyA', shiftKey: true },
+        { key: 'م', code: 'KeyL', shiftKey: true },
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: '١', code: 'Digit1', shiftKey: false },
+        { key: '٠', code: 'Digit0', shiftKey: false },
+        { key: '٥', code: 'Digit5', shiftKey: false },
+      ];
+      for (const ev of arabicCode128) {
+        now += 5;
+        window.dispatchEvent(new KeyboardEvent('keydown', { ...ev, cancelable: true }));
+      }
+      now += 5;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      expect(onScan).toHaveBeenLastCalledWith('DOC-SAL-105');
+
+      // 3. Synthetic key-only CODE-128 "SKU-100" MUST NOT corrupt '-' into '6'
+      now += 300;
+      for (const ch of ['S', 'K', 'U', '-', '1', '0', '0']) {
+        now += 5;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ch, cancelable: true }));
+      }
+      now += 5;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      expect(onScan).toHaveBeenLastCalledWith('SKU-100');
+    } finally {
+      dateSpy.mockRestore();
+    }
+  });
+
+  it('rolls back leaked characters in focused text inputs on scanner burst while ignoring slow human numpad entry', () => {
+    const onScan = vi.fn();
+    let now = 30_000;
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const input = document.createElement('input');
+    input.value = 'حليب';
+    document.body.appendChild(input);
+
+    const select = document.createElement('select');
+    document.body.appendChild(select);
+
+    try {
+      renderHook(() => useBarcodeScanner(onScan, true));
+
+      // Rapid 13-digit hardware scan while focused in product name input
+      const digits = '6130001234567';
+      for (let i = 0; i < digits.length; i++) {
+        now += 8;
+        const ev = new KeyboardEvent('keydown', {
+          key: digits[i]!,
+          code: `Digit${digits[i]!}`,
+          bubbles: true,
+          cancelable: true,
+        });
+        input.dispatchEvent(ev);
+        // Simulate browser inserting first 2 chars before burst prevention kicks in
+        if (!ev.defaultPrevented) {
+          input.value += digits[i]!;
+        }
+      }
+      now += 8;
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      );
+
+      expect(onScan).toHaveBeenCalledTimes(1);
+      expect(onScan).toHaveBeenCalledWith('6130001234567');
+      // Name input MUST be rolled back cleanly to "حليب"
+      expect(input.value).toBe('حليب');
+
+      // Slow human numpad entry "150" + Enter inside an input MUST NOT fire onScan
+      onScan.mockClear();
+      now += 400;
+      for (const ch of ['1', '5', '0']) {
+        now += 85;
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: ch,
+            code: `Numpad${ch}`,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }
+      now += 85;
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      );
+      expect(onScan).not.toHaveBeenCalled();
+
+      // Focused <select> prevents burst chars from jumping dropdown selection
+      now += 400;
+      select.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '6', code: 'Digit6', bubbles: true, cancelable: true })
+      );
+      now += 6;
+      const secondSelectEv = new KeyboardEvent('keydown', {
+        key: '1',
+        code: 'Digit1',
+        bubbles: true,
+        cancelable: true,
+      });
+      select.dispatchEvent(secondSelectEv);
+      expect(secondSelectEv.defaultPrevented).toBe(true);
+    } finally {
+      dateSpy.mockRestore();
+      input.remove();
+      select.remove();
+    }
+  });
 });

@@ -29,6 +29,10 @@ import { InventoryAPI, AppError, apiFetch } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { BarcodeScannerModal } from '../../../shared/components/BarcodeScannerModal';
+import {
+  parseBarcodeOrScale,
+  type ParsedScaleBarcodeResult,
+} from '../../../shared/utils/scaleBarcode';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { Modal } from '../../../shared/components/Modal';
@@ -348,37 +352,28 @@ export function StockOperations({
   }, []);
 
   const matchProductByScan = useCallback(
-    (codeOrDetail: string | Partial<Product>): Product | undefined => {
+    (codeOrDetail: string | Partial<Product>): ParsedScaleBarcodeResult | null => {
       if (typeof codeOrDetail === 'string') {
         const clean = codeOrDetail.trim();
-        if (!clean) return undefined;
-        return products.find((p: Product) => {
-          if (p.barcode === clean || p.wholesaleBarcode === clean) return true;
-          if (p.metadata && typeof p.metadata === 'object' && !Array.isArray(p.metadata)) {
-            const extras = (p.metadata as { additionalBarcodes?: unknown }).additionalBarcodes;
-            if (Array.isArray(extras) && extras.includes(clean)) return true;
-          }
-          return false;
-        });
+        if (!clean) return null;
+        return parseBarcodeOrScale(clean, products);
       }
       if (codeOrDetail.id != null) {
-        return products.find((p: Product) => String(p.id) === String(codeOrDetail.id));
+        const byId = products.find((p: Product) => String(p.id) === String(codeOrDetail.id));
+        if (byId) return { product: byId, qty: 1, isScale: false };
       }
       if (codeOrDetail.barcode) {
-        return products.find(
-          (p: Product) =>
-            p.barcode === codeOrDetail.barcode || p.wholesaleBarcode === codeOrDetail.barcode
-        );
+        return parseBarcodeOrScale(codeOrDetail.barcode, products);
       }
-      return undefined;
+      return null;
     },
     [products]
   );
 
   const handleBarcodeScan = useCallback(
     (codeOrDetail: string | Partial<Product>) => {
-      const matched = matchProductByScan(codeOrDetail);
-      if (!matched) {
+      const resolved = matchProductByScan(codeOrDetail);
+      if (!resolved) {
         posSounds.playError();
         const label = typeof codeOrDetail === 'string' ? codeOrDetail : codeOrDetail.barcode || '';
         if (label) {
@@ -386,18 +381,28 @@ export function StockOperations({
         }
         return;
       }
+      const matched = resolved.product;
       posSounds.playAdd();
       if (activeTab === 'single') {
         selectProductRecord(matched);
       } else if (activeTab === 'bulk') {
         addBulkItem(matched);
+      } else if (activeTab === 'transfer') {
+        setTransferProductId(String(matched.id));
+        setTransferSearch(matched.name);
+        if (resolved.batchNumber) {
+          setTransferBatchNo(resolved.batchNumber);
+        }
+        if (resolved.qty > 1) {
+          setTransferQty(String(resolved.qty));
+        }
       }
     },
     [matchProductByScan, activeTab, selectProductRecord, addBulkItem]
   );
 
   const scannerEnabled =
-    (activeTab === 'single' || activeTab === 'bulk') &&
+    (activeTab === 'single' || activeTab === 'bulk' || activeTab === 'transfer') &&
     !isCameraScannerOpen &&
     !showBulkConfirmModal;
 

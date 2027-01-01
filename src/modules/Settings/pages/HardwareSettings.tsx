@@ -55,6 +55,11 @@ export default function HardwareSettings() {
         : 85,
       scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
       scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
+      scalePriceDivisor:
+        Number.isFinite(Number(settings.scalePriceDivisor)) &&
+        Number(settings.scalePriceDivisor) > 0
+          ? Number(settings.scalePriceDivisor)
+          : 1,
       scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
       allowLan: Boolean(settings.allowLan),
     }),
@@ -71,6 +76,7 @@ export default function HardwareSettings() {
       settings.soundVolume,
       settings.scaleWeightPrefixes,
       settings.scalePricePrefixes,
+      settings.scalePriceDivisor,
       settings.scaleValidateChecksum,
       settings.allowLan,
     ]
@@ -102,6 +108,7 @@ export default function HardwareSettings() {
     const parsed = parseBarcodeOrScale(code, allProds, {
       weightPrefixes,
       pricePrefixes,
+      priceDivisor: form.scalePriceDivisor,
       validateChecksum: form.scaleValidateChecksum,
     });
     if (parsed) {
@@ -206,6 +213,11 @@ export default function HardwareSettings() {
           : 85,
         scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
         scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
+        scalePriceDivisor:
+          Number.isFinite(Number(settings.scalePriceDivisor)) &&
+          Number(settings.scalePriceDivisor) > 0
+            ? Number(settings.scalePriceDivisor)
+            : 1,
         scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
         allowLan: Boolean(settings.allowLan),
       });
@@ -632,6 +644,31 @@ export default function HardwareSettings() {
                 مفصولة بفواصل، مثال: 22, 23 (الكمية = القيمة / سعر الوحدة)
               </span>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              معامل قسمة السعر المضمّن في باركود الميزان (Scale Price Divisor)
+            </label>
+            <select
+              data-testid="scale-price-divisor-select"
+              value={form.scalePriceDivisor}
+              onChange={e =>
+                setForm(prev => ({
+                  ...prev,
+                  scalePriceDivisor: Math.max(1, Number(e.target.value) || 1),
+                }))
+              }
+              className="w-full text-xs font-bold px-3 py-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none"
+            >
+              <option value={1}>÷ 1 — بالدينار مباشرة (مثال: 00150 = 150 د.ج)</option>
+              <option value={100}>÷ 100 — بالسنتيم (مثال: 15000 = 150.00 د.ج)</option>
+              <option value={10}>÷ 10 — بعشرات السنتيم (مثال: 01500 = 150.0 د.ج)</option>
+            </select>
+            <span className="text-[10px] text-slate-400 mt-1 block">
+              اضبط هذا الخيار حسب برمجة الميزان الإلكتروني لديك لتفادي تضخّم السعر ×100، ويُزامن
+              تلقائياً مع تطبيق الهاتف.
+            </span>
           </div>
 
           <label className="flex items-center gap-3 cursor-pointer pt-1">

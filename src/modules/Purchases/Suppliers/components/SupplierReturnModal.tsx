@@ -19,6 +19,12 @@ import type { Supplier } from '../../../../data/procurementTypes';
 import { uuid } from '../../../../lib/uuid';
 import { notify } from '../../../../shared/notify';
 import { posSounds } from '../../../../shared/utils/audioUtils';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import {
+  getAdditionalBarcodes,
+  getPackTiers,
+  parseBarcodeOrScale,
+} from '../../../../shared/utils/scaleBarcode';
 
 export type ReturnReason =
   | 'تالف / كسر'
@@ -137,7 +143,9 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
         p =>
           (p.name && p.name.toLowerCase().includes(q)) ||
           (p.barcode && p.barcode.toLowerCase().includes(q)) ||
-          (p.wholesaleBarcode && p.wholesaleBarcode.toLowerCase().includes(q))
+          (p.wholesaleBarcode && p.wholesaleBarcode.toLowerCase().includes(q)) ||
+          getAdditionalBarcodes(p).some(b => b.toLowerCase().includes(q)) ||
+          getPackTiers(p).some(t => t.barcode.toLowerCase().includes(q))
       )
       .slice(0, 8);
   }, [products, productSearch]);
@@ -147,6 +155,20 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
     setProductSearch(prod.name);
     setItemUnitPrice(String(prod.buyPrice || 0));
   };
+
+  useBarcodeScanner(scannedCode => {
+    const resolved = parseBarcodeOrScale(scannedCode, products);
+    if (!resolved) {
+      posSounds.playError();
+      notify.warning(`لم يتم العثور على صنف بالباركود: ${scannedCode}`);
+      return;
+    }
+    handleSelectProduct(resolved.product);
+    if (resolved.packUnits && resolved.packUnits > 1) {
+      setItemQty(String(resolved.packUnits));
+    }
+    posSounds.playAdd();
+  }, isOpen);
 
   const handleAddItem = () => {
     const qtyNum = parseFloat(itemQty);

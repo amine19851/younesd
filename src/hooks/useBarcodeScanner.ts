@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { normalizeAzertyBarcodeChar } from '../shared/utils/normalizeArabic';
+import { decodeScannerBurstBuffer, type ScannerKeySample } from '../shared/utils/normalizeArabic';
 
 /**
  * Duration (ms) after a confirmed barcode scan during which an empty trailing
@@ -16,14 +16,55 @@ export const SCAN_TRAILING_ENTER_SWALLOW_MS = 150;
 const BARCODE_SCANNER_BURST_EVENT = 'superpos:barcode-scanner-burst';
 
 const SCAN_BURST_CHAR_MAX_MS = 65;
+const EDITABLE_BURST_MAX_AVG_MS = 45;
+const EDITABLE_BURST_MIN_LEN = 6;
+
+interface InputSnapshot {
+  el: HTMLInputElement | HTMLTextAreaElement;
+  value: string;
+}
+
+function restoreInputSnapshot(snapshot: InputSnapshot | null): void {
+  if (!snapshot) return;
+  const { el, value } = snapshot;
+  if (!el.isConnected || el.value === value) return;
+  try {
+    const proto =
+      el instanceof HTMLTextAreaElement
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) {
+      setter.call(el, value);
+    } else {
+      el.value = value;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  } catch {
+    // Fallback if synthetic element does not support prototype setter
+    try {
+      el.value = value;
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = true) => {
-  const buffer = useRef('');
+  const samplesRef = useRef<ScannerKeySample[]>([]);
+  const intervalsRef = useRef<number[]>([]);
   const lastKeyTime = useRef(0);
   const lastScanAtRef = useRef(0);
+  const inputSnapshotRef = useRef<InputSnapshot | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
+
+    const resetBurst = () => {
+      samplesRef.current = [];
+      intervalsRef.current = [];
+      inputSnapshotRef.current = null;
+    };
 
     const notifyScannerBurst = () => {
       if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
@@ -35,38 +76,63 @@ export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = t
       // Defensive guard against incomplete/synthetic events where key is undefined
       if (typeof e.key !== 'string') return;
 
-      // Ignore complex key combinations
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      // Ignore complex key combinations (allow Shift/AltGr for physical HID symbols)
+      if (e.ctrlKey || e.metaKey || (e.altKey && !e.getModifierState?.('AltGraph'))) return;
+
+      // Ignore standalone modifier keys (e.g. Shift pressed between uppercase CODE-128 characters)
+      if (e.key === 'Shift' || e.key === 'AltGraph' || e.key === 'CapsLock') return;
 
       const targetEl = e.target instanceof HTMLElement ? e.target : null;
-      const isEditableTarget =
+      // Intentionally exclude HTMLSelectElement so native typeahead never mutates dropdowns during scans
+      const isTextEditableTarget =
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement ||
         Boolean(targetEl?.isContentEditable);
+      const isDedicatedBarcodeInput = Boolean(targetEl?.dataset?.barcodeInput === 'true');
 
       const now = Date.now();
       const elapsed = now - lastKeyTime.current;
       lastKeyTime.current = now;
 
       // If more than 100ms has passed since the last keypress,
-      // it's likely a human typing, so clear the buffer.
+      // it's likely a human typing, so clear the burst buffer & snapshot.
       if (elapsed > 100) {
-        buffer.current = '';
+        resetBurst();
       }
 
       if (e.key === 'Enter' || e.key === 'Tab') {
-        const minLen = e.key === 'Tab' ? 6 : 3;
+        const scannedCode = decodeScannerBurstBuffer(samplesRef.current);
+        const minLen =
+          isTextEditableTarget && !isDedicatedBarcodeInput
+            ? EDITABLE_BURST_MIN_LEN
+            : e.key === 'Tab'
+              ? 6
+              : 3;
+
+        let isHardwareSpeedBurst = true;
+        if (isTextEditableTarget && !isDedicatedBarcodeInput) {
+          const ivals = intervalsRef.current;
+          const avgInterval =
+            ivals.length > 0 ? ivals.reduce((sum, v) => sum + v, 0) / ivals.length : 0;
+          const maxInterval = ivals.length > 0 ? Math.max(...ivals) : 0;
+          isHardwareSpeedBurst =
+            elapsed <= SCAN_BURST_CHAR_MAX_MS &&
+            maxInterval <= SCAN_BURST_CHAR_MAX_MS &&
+            avgInterval <= EDITABLE_BURST_MAX_AVG_MS;
+        }
+
         const isValidTerminator =
-          e.key === 'Enter'
-            ? buffer.current.length >= minLen
-            : buffer.current.length >= minLen && elapsed <= 100;
+          scannedCode.length >= minLen &&
+          isHardwareSpeedBurst &&
+          (e.key === 'Enter' || elapsed <= 100);
 
         if (isValidTerminator) {
-          // Fast sequence of characters followed by Enter/Tab => Hardware Barcode Scanner!
-          const scannedCode = buffer.current;
-          buffer.current = '';
+          const snapshotToRestore = inputSnapshotRef.current;
+          resetBurst();
           lastScanAtRef.current = now;
+
+          // Roll back any 1-2 leaked burst characters inside focused text/number inputs BEFORE onScan
+          restoreInputSnapshot(snapshotToRestore);
           notifyScannerBurst();
 
           // Execute callback
@@ -81,26 +147,57 @@ export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = t
         ) {
           // Layer 1 CR+LF / trailing Tab guard: swallow duplicate terminator immediately after scan
           lastScanAtRef.current = 0;
+          resetBurst();
           e.preventDefault();
           e.stopPropagation();
+        } else {
+          resetBurst();
         }
         return;
       }
 
-      // Only capture visible characters (length 1)
-      if (e.key && e.key.length === 1) {
-        const isFastBurstContinuation =
-          buffer.current.length >= 1 && elapsed <= SCAN_BURST_CHAR_MAX_MS;
-        buffer.current += normalizeAzertyBarcodeChar(e.key);
+      // Capture printable characters (length 1) plus GS1-128 FNC1 GroupSeparator
+      const isCapturableKey = e.key.length === 1 || e.key === 'GroupSeparator' || e.key === '\x1d';
+      if (isCapturableKey) {
+        if (
+          samplesRef.current.length === 0 &&
+          (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        ) {
+          inputSnapshotRef.current = { el: e.target, value: e.target.value };
+        }
 
-        if (!isEditableTarget && isFastBurstContinuation) {
+        const isFastBurstContinuation =
+          samplesRef.current.length >= 1 && elapsed <= SCAN_BURST_CHAR_MAX_MS;
+        if (samplesRef.current.length >= 1) {
+          intervalsRef.current.push(elapsed);
+        }
+
+        samplesRef.current.push({
+          key: e.key,
+          code: typeof e.code === 'string' ? e.code : '',
+          shiftKey: Boolean(e.shiftKey),
+        });
+
+        if (!isTextEditableTarget && isFastBurstContinuation) {
           // Prevent mid-scan characters (digits, '-', '+', '*', '/') from leaking into
-          // bubble-phase cart shortcuts (multiplier latch, qty +/-, quick search)
-          if (buffer.current.length === 2) {
+          // bubble-phase cart shortcuts or <select> native typeahead
+          if (samplesRef.current.length === 2) {
             notifyScannerBurst();
           }
           e.preventDefault();
           e.stopPropagation();
+        } else if (
+          isTextEditableTarget &&
+          !isDedicatedBarcodeInput &&
+          samplesRef.current.length >= 3 &&
+          elapsed <= SCAN_BURST_CHAR_MAX_MS
+        ) {
+          // Check that the previous intervals are also scanner-speed before blocking chars 3..N
+          const prevFast = intervalsRef.current.every(v => v <= SCAN_BURST_CHAR_MAX_MS);
+          if (prevFast) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
         }
       }
     };
