@@ -119,6 +119,11 @@ const fullSuiteTrigger = isFullMode
   ? { required: true, file: 'PREPUSH_FULL=1' }
   : requiresFullTestSuite(changedFiles);
 
+const isDocOrGovOnlyFile = f => f.startsWith('PROJECT_REFERENCE/') || f.endsWith('.md');
+const hasDocOrGovChanges = changedFiles.some(isDocOrGovOnlyFile);
+const coreCodeChangedFiles = changedFiles.filter(
+  f => !f.startsWith('mobile/') && !isDocOrGovOnlyFile(f)
+);
 const hasServerChanges = changedFiles.some(f => f.startsWith('server/'));
 const hasMobileChanges = changedFiles.some(f => f.startsWith('mobile/'));
 const workerFlag =
@@ -129,7 +134,7 @@ const workerFlag =
 log(`📋 [prepush] Target branch: ${targetRef}`);
 log(`📋 [prepush] Changed files detected: ${changedFiles.length}`);
 
-// 3. Typecheck with QUALITY_RATCHET_MODE=tsc
+// 3. Typecheck with QUALITY_RATCHET_MODE=tsc (+ mobile typecheck when mobile/ changed)
 log('\n🔍 [2/4] Running typecheck ratchet (QUALITY_RATCHET_MODE=tsc)...');
 try {
   execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'typecheck-ratchet.mjs')], {
@@ -143,6 +148,20 @@ try {
 } catch (err) {
   console.error('\n❌ Typecheck failed.');
   process.exit(err.status ?? 1);
+}
+
+if (hasMobileChanges || isFullMode) {
+  log('\n📱 [2b/4] Running mobile TypeScript check (npm run typecheck:mobile)...');
+  try {
+    execSync('npm run typecheck:mobile', {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+  } catch (err) {
+    console.error('\n❌ Mobile typecheck failed.');
+    process.exit(err.status ?? 1);
+  }
 }
 
 // 4. Vitest execution
@@ -169,6 +188,26 @@ if (fullSuiteTrigger.required) {
     console.error('\n❌ Full test suite failed.');
     process.exit(err.status ?? 1);
   }
+} else if (coreCodeChangedFiles.length === 0) {
+  if (hasDocOrGovChanges) {
+    log('📄 Docs/governance-only changes detected: running targeted governance contracts...');
+    try {
+      execSync(
+        `npx vitest run server/__tests__/bundle5HardeningAndHygiene.test.js scripts/__tests__/wave5GovernanceAndPackaging.test.ts${workerFlag}`,
+        {
+          cwd: rootDir,
+          stdio: 'inherit',
+          env: process.env,
+        }
+      );
+    } catch (err) {
+      sweepTempTestDirs(0);
+      console.error('\n❌ Governance contract tests failed.');
+      process.exit(err.status ?? 1);
+    }
+  } else {
+    log('⏭️  Only mobile/ changes detected; skipping desktop/server Vitest.');
+  }
 } else {
   log(
     `⚡ Running affected tests: vitest run --changed ${targetRef} --passWithNoTests${workerFlag}...`
@@ -188,31 +227,59 @@ if (fullSuiteTrigger.required) {
 sweepTempTestDirs(0);
 
 if (hasMobileChanges || isFullMode) {
-  log('\n📱 [3b/4] Mobile files modified: running mobile unit suite (npm run test:mobile)...');
+  log(
+    '\n📱 [3b/4] Mobile files modified: running mobile unit suite & audit gate (npm run test:mobile + scripts/mobile-audit-gate.mjs)...'
+  );
   try {
     execSync('npm run test:mobile', {
       cwd: rootDir,
       stdio: 'inherit',
       env: process.env,
     });
+    execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'mobile-audit-gate.mjs')], {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
   } catch (err) {
-    console.error('\n❌ Mobile tests failed.');
+    console.error('\n❌ Mobile tests or audit gate failed.');
     process.exit(err.status ?? 1);
   }
 }
 
 // 5. Server check if any file under server/ changed
 if (hasServerChanges || isFullMode) {
-  log('\n🖥️  [4/4] Server files modified: running server check (npm --prefix server run check)...');
-  try {
-    execSync('npm --prefix server run check', {
-      cwd: rootDir,
-      stdio: 'inherit',
-      env: process.env,
-    });
-  } catch (err) {
-    console.error('\n❌ Server check failed.');
-    process.exit(err.status ?? 1);
+  if (isFullMode || fullSuiteTrigger.required) {
+    log('\n🖥️  [4/4] Full server gate: running server check (npm --prefix server run check)...');
+    try {
+      execSync('npm --prefix server run check', {
+        cwd: rootDir,
+        stdio: 'inherit',
+        env: process.env,
+      });
+    } catch (err) {
+      console.error('\n❌ Server check failed.');
+      process.exit(err.status ?? 1);
+    }
+  } else {
+    log(
+      '\n🖥️  [4/4] Fast server gate (affected server tests already ran in [3/4]): syntax + security audit...'
+    );
+    try {
+      execFileSync(process.execPath, ['--check', path.join(rootDir, 'server', 'index.js')], {
+        cwd: rootDir,
+        stdio: 'inherit',
+        env: process.env,
+      });
+      execFileSync(process.execPath, [path.join(rootDir, 'server', 'scripts', 'audit-gate.js')], {
+        cwd: rootDir,
+        stdio: 'inherit',
+        env: process.env,
+      });
+    } catch (err) {
+      console.error('\n❌ Fast server syntax/audit gate failed.');
+      process.exit(err.status ?? 1);
+    }
   }
 } else {
   log('\n⏭️  [4/4] No server/ changes detected; skipping server check.');
