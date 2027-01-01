@@ -53,7 +53,7 @@ describe('AI Bulk Categorize API', () => {
     }
   });
 
-  it('2. should return 400 when geminiApiKey is missing in both ENV and DB', async () => {
+  it('2. should return 503 AI_KEY_MISSING when geminiApiKey is missing in both ENV and DB', async () => {
     originalEnv = process.env.GEMINI_API_KEY;
     process.env.GEMINI_API_KEY = '';
 
@@ -64,8 +64,9 @@ describe('AI Bulk Categorize API', () => {
       headers: { 'Content-Type': 'application/json' },
     });
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(503);
     const data = await res.json();
+    expect(data.code).toBe('AI_KEY_MISSING');
     expect(data.message).toContain('Gemini API key not configured');
 
     if (originalEnv) {
