@@ -24,20 +24,24 @@ const qs = (f: ReportFilters) => {
   return s ? `?${s}` : '';
 };
 
+const REPORT_FETCH_OPTIONS = { timeoutMs: 35000, retries: 0 } as const;
+
 export const fetchSummary = async (f: ReportFilters) =>
-  ReportSummarySchema.parse(await apiFetch(`/api/reports/summary${qs(f)}`));
+  ReportSummarySchema.parse(await apiFetch(`/api/reports/summary${qs(f)}`, REPORT_FETCH_OPTIONS));
 
 export const fetchValuation = async (f: ReportFilters) =>
-  ValuationSchema.parse(await apiFetch(`/api/reports/valuation${qs(f)}`));
+  ValuationSchema.parse(await apiFetch(`/api/reports/valuation${qs(f)}`, REPORT_FETCH_OPTIONS));
 
 export const fetchMovements = async (f: ReportFilters) =>
-  MovementsSchema.parse(await apiFetch(`/api/reports/movements${qs(f)}`));
+  MovementsSchema.parse(await apiFetch(`/api/reports/movements${qs(f)}`, REPORT_FETCH_OPTIONS));
 
 export const fetchTopProducts = async (f: ReportFilters) =>
-  TopProductsSchema.parse(await apiFetch(`/api/reports/top-products${qs(f)}`));
+  TopProductsSchema.parse(
+    await apiFetch(`/api/reports/top-products${qs(f)}`, REPORT_FETCH_OPTIONS)
+  );
 
 export const fetchLowStock = async () =>
-  LowStockResponseSchema.parse(await apiFetch('/api/reports/low-stock'));
+  LowStockResponseSchema.parse(await apiFetch('/api/reports/low-stock', REPORT_FETCH_OPTIONS));
 
 interface PaginatedDocumentsResponse {
   items?: ErpDocument[];
@@ -68,7 +72,8 @@ export const fetchErpDocumentsDetailed = async (
       if (cursor?.lastId) params.set('last_id', cursor.lastId);
 
       const resp = await apiFetch<ErpDocument[] | PaginatedDocumentsResponse>(
-        `/api/documents?${params.toString()}`
+        `/api/documents?${params.toString()}`,
+        REPORT_FETCH_OPTIONS
       );
 
       if (Array.isArray(resp)) {
