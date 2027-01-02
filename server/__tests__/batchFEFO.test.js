@@ -204,11 +204,11 @@ describe('Product Batches & FEFO', () => {
     const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
     db.prepare(
       `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, location, createdAt)
-       VALUES ('B-EARLY', 1, 'LOT-EARLY', '2027-01-01', 400, 1000, 'shop', datetime('now'))`
+       VALUES ('B-EARLY', 1, 'LOT-EARLY', '2030-01-01', 400, 1000, 'shop', datetime('now'))`
     ).run();
     db.prepare(
       `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, location, createdAt)
-       VALUES ('B-LATE', 1, 'LOT-LATE', '2027-06-01', 300, 1200, 'shop', datetime('now'))`
+       VALUES ('B-LATE', 1, 'LOT-LATE', '2030-06-01', 300, 1200, 'shop', datetime('now'))`
     ).run();
 
     // Deduct 5 units -> takes 4 from B-EARLY (400c) and 1 from B-LATE (100c)
