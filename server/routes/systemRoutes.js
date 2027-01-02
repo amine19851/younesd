@@ -309,7 +309,14 @@ const {
   SETTINGS_KEY_ALLOWLIST,
   DOMAIN_ALLOWLIST,
 } = require('../services/settingsAllowlist');
-const { mergeProducts, MergeError } = require('../services/productMergeService');
+const {
+  mergeProducts,
+  consolidateSafeDuplicateGroups,
+  isCorruptUrlBarcode,
+  isShortSerialBarcode,
+  normalizeProductDedupKey,
+  MergeError,
+} = require('../services/productMergeService');
 
 // 1. Get all settings
 router.get('/settings', requireRole('admin', 'manager', 'cashier'), (req, res) => {
@@ -828,13 +835,54 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
       .all();
 
     const barcodeCounts = new Map();
-    const nameCounts = new Map();
+    const dedupNameCounts = new Map();
+    const dedupGroups = new Map();
     for (const p of activeProducts) {
       if (p.barcode) {
         barcodeCounts.set(p.barcode, (barcodeCounts.get(p.barcode) || 0) + 1);
       }
-      if (p.name) {
-        nameCounts.set(p.name, (nameCounts.get(p.name) || 0) + 1);
+      const dedupKey = normalizeProductDedupKey(p.name) || String(p.name || '').trim();
+      if (dedupKey) {
+        dedupNameCounts.set(dedupKey, (dedupNameCounts.get(dedupKey) || 0) + 1);
+        const grp = dedupGroups.get(dedupKey) || [];
+        grp.push(p);
+        dedupGroups.set(dedupKey, grp);
+      }
+    }
+
+    let safeGroupCount = 0;
+    let conflictGroupCount = 0;
+    let duplicateRowsToMerge = 0;
+    for (const grp of dedupGroups.values()) {
+      if (grp.length < 2) continue;
+      const nonCompositeGrp = grp.filter(item => {
+        if (!item.metadata) return true;
+        try {
+          const meta =
+            typeof item.metadata === 'string' ? JSON.parse(item.metadata) : item.metadata;
+          return !(
+            meta?.isComposite === true ||
+            meta?.isComposite === 1 ||
+            meta?.isComposite === 'true'
+          );
+        } catch {
+          return true;
+        }
+      });
+      if (nonCompositeGrp.length < 2) continue;
+      const prices = new Set(
+        nonCompositeGrp.map(item =>
+          typeof item.sellPriceCents === 'number'
+            ? item.sellPriceCents
+            : Math.round((Number(item.sellPrice) || 0) * 100)
+        )
+      );
+      const onlyPrice = prices.values().next().value;
+      if (prices.size === 1 && onlyPrice > 0) {
+        safeGroupCount += 1;
+        duplicateRowsToMerge += nonCompositeGrp.length - 1;
+      } else {
+        conflictGroupCount += 1;
       }
     }
 
@@ -859,10 +907,17 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
         }
       }
 
-      if (Number(p.buyPrice) > Number(p.sellPrice)) {
+      const buyVal = Number(p.buyPrice) || 0;
+      const sellVal = Number(p.sellPrice) || 0;
+      if (buyVal > sellVal || (buyVal > 0 && sellVal > 0 && buyVal === sellVal)) {
         lossProducts.push(p);
       }
-      if (!p.barcode || (barcodeCounts.get(p.barcode) || 0) > 1) {
+      if (
+        !p.barcode ||
+        (barcodeCounts.get(p.barcode) || 0) > 1 ||
+        isCorruptUrlBarcode(p.barcode) ||
+        isShortSerialBarcode(p.barcode)
+      ) {
         barcodeProducts.push(p);
       }
       if (Number(p.sellPrice) <= 0) {
@@ -881,7 +936,8 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
       if (!p.imageUrl) {
         missingImageProducts.push(p);
       }
-      if (p.name && (nameCounts.get(p.name) || 0) > 1) {
+      const dedupKey = normalizeProductDedupKey(p.name) || String(p.name || '').trim();
+      if (dedupKey && (dedupNameCounts.get(dedupKey) || 0) > 1) {
         duplicateNameProducts.push(p);
       }
     }
@@ -889,6 +945,11 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
     res.json({
       success: true,
       negativeStockPolicyActive: isNegativeStockPolicyActive(db),
+      duplicateSummary: {
+        safeGroupCount,
+        conflictGroupCount,
+        rowsToMerge: duplicateRowsToMerge,
+      },
       data: {
         loss: lossProducts,
         barcode: barcodeProducts,
@@ -1055,14 +1116,16 @@ router.post(
             }
           }
         } else if (type === 'missingBarcode' || type === 'barcode') {
-          const missing = db
-            .prepare(
-              `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
-            )
-            .all();
-          for (const prod of missing) {
+          const missingOrCorrupt = db
+            .prepare(`SELECT id, barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER}`)
+            .all()
+            .filter(prod => !prod.barcode || isCorruptUrlBarcode(prod.barcode));
+          const updateBarcodeWithTsStmt = db.prepare(
+            "UPDATE products SET barcode = ?, updated_at = datetime('now') WHERE id = ?"
+          );
+          for (const prod of missingOrCorrupt) {
             const genBarcode = generateUniqueInternalEan13(db, generatedBarcodesSet);
-            updateBarcodeStmt.run(genBarcode, prod.id);
+            updateBarcodeWithTsStmt.run(genBarcode, prod.id);
           }
           if (type === 'barcode') {
             const duplicateBarcodesList = db
@@ -1145,8 +1208,21 @@ router.post(
 router.post('/system/doctor/merge', requireRole('admin'), lockDateGuard, (req, res) => {
   const targetProductId = req.body.targetProductId ?? req.body.masterId;
   const sourceProductIds = req.body.sourceProductIds ?? req.body.duplicateIds;
+  const stockStrategy = req.body.stockStrategy === 'keep_max' ? 'keep_max' : 'sum';
+  const preferStandardBarcode = Boolean(req.body.preferStandardBarcode);
+  const ignoreShortSerialBarcodes = Boolean(req.body.ignoreShortSerialBarcodes);
   try {
-    const { merged } = mergeProducts(db, { targetProductId, sourceProductIds });
+    const result = mergeProducts(db, {
+      targetProductId,
+      sourceProductIds,
+      stockStrategy,
+      preferStandardBarcode,
+      ignoreShortSerialBarcodes,
+      actor: req.user?.username || req.user?.fullName || 'system',
+      actorId: req.user?.id ?? null,
+      recordStockLedgerEntry: dbModule.recordStockLedgerEntry,
+    });
+    const { merged, docId, valueDeltaCents, shopDelta, whDelta } = result;
     const targetProd = db.prepare('SELECT * FROM products WHERE id = ?').get(targetProductId);
     if (targetProd) io.emit('products_delta', [targetProd]);
     if (Array.isArray(sourceProductIds)) {
@@ -1156,19 +1232,33 @@ router.post('/system/doctor/merge', requireRole('admin'), lockDateGuard, (req, r
         }
       }
     }
+    if (shopDelta !== 0 || whDelta !== 0) {
+      io.emit('stock_ledger_updated', true);
+    }
+    if (docId) {
+      emitDocumentsDelta(io, db, [docId]);
+      emitLedgerDelta(io, db, docId);
+    }
     try {
       logAudit(
         req.user?.username || 'system',
         'PRODUCT_MERGE',
         'product',
         String(targetProductId),
-        { targetProductId, sourceProductIds, merged },
+        {
+          targetProductId,
+          sourceProductIds,
+          merged,
+          stockStrategy,
+          valueDeltaCents,
+          docId,
+        },
         req.ip
       );
     } catch {
       /* ignore audit logging failure */
     }
-    res.json({ success: true, merged });
+    res.json({ success: true, merged, stockStrategy, shopDelta, whDelta, valueDeltaCents, docId });
   } catch (err) {
     if (err instanceof MergeError && err.status < 500) {
       return res.status(err.status).json({ success: false, error: err.message });
@@ -1178,6 +1268,78 @@ router.post('/system/doctor/merge', requireRole('admin'), lockDateGuard, (req, r
     });
   }
 });
+
+router.post(
+  '/system/doctor/consolidate-duplicates',
+  requireRole('admin'),
+  lockDateGuard,
+  (req, res) => {
+    const dryRun = Boolean(req.body?.dryRun);
+    const stockStrategy = req.body?.stockStrategy === 'sum' ? 'sum' : 'keep_max';
+    try {
+      const outcome = consolidateSafeDuplicateGroups(db, {
+        dryRun,
+        stockStrategy,
+        actor: req.user?.username || req.user?.fullName || 'system',
+        actorId: req.user?.id ?? null,
+        recordStockLedgerEntry: dbModule.recordStockLedgerEntry,
+      });
+
+      if (!dryRun && outcome.mergedCount > 0) {
+        io.emit('products_updated', { refresh: true });
+        io.emit('stock_ledger_updated', true);
+        if (outcome.docId) {
+          emitDocumentsDelta(io, db, [outcome.docId]);
+          emitLedgerDelta(io, db, outcome.docId);
+        }
+        try {
+          logAudit(
+            req.user?.username || 'system',
+            'PRODUCT_BULK_DEDUP_CONSOLIDATE',
+            'inventory',
+            outcome.docId || 'bulk_dedup',
+            {
+              safeGroupCount: outcome.safeGroupCount,
+              mergedCount: outcome.mergedCount,
+              unitsRemoved: outcome.unitsRemoved,
+              valueReversalCents: outcome.valueReversalCents,
+              stockStrategy,
+              docId: outcome.docId,
+            },
+            req.ip
+          );
+          appendFromActor(db, {
+            actor: req.user?.username || req.user?.fullName || 'system',
+            action: 'PRODUCT_BULK_DEDUP_CONSOLIDATE',
+            entityType: 'inventory',
+            entityId: outcome.docId || 'bulk_dedup',
+            ip: req.ip || null,
+            details: {
+              safeGroupCount: outcome.safeGroupCount,
+              conflictGroupCount: outcome.conflictGroupCount,
+              mergedCount: outcome.mergedCount,
+              unitsRemoved: outcome.unitsRemoved,
+              valueReversalCents: outcome.valueReversalCents,
+              stockStrategy,
+              docId: outcome.docId,
+            },
+          });
+        } catch {
+          /* ignore audit logging failure */
+        }
+      }
+
+      res.json({ success: true, ...outcome });
+    } catch (err) {
+      if (err instanceof MergeError && err.status < 500) {
+        return res.status(err.status).json({ success: false, error: err.message });
+      }
+      return sendInternalError(res, err, 'POST /system/doctor/consolidate-duplicates', {
+        includeSuccessFalse: true,
+      });
+    }
+  }
+);
 
 router.get('/system/network', requireRole('admin', 'manager', 'cashier'), async (req, res) => {
   try {

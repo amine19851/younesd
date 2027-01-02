@@ -1036,11 +1036,11 @@ describe('Task Q-41: Invoice Cancellation Full Atomic Reversal', () => {
     db.prepare(
       `INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
        VALUES (?, ?, ?, 'shop', ?, ?, 2000, datetime('now'))`
-    ).run(`BATCH-T18-1-${compCId}`, compCId, 'LOT-C1', '2027-01-01', 300);
+    ).run(`BATCH-T18-1-${compCId}`, compCId, 'LOT-C1', '2030-01-01', 300);
     db.prepare(
       `INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
        VALUES (?, ?, ?, 'shop', ?, ?, 2000, datetime('now'))`
-    ).run(`BATCH-T18-2-${compCId}`, compCId, 'LOT-C2', '2028-01-01', 500);
+    ).run(`BATCH-T18-2-${compCId}`, compCId, 'LOT-C2', '2031-01-01', 500);
 
     const compARes = db
       .prepare(

@@ -248,6 +248,30 @@ export const ProductsAPI = {
     ),
   bulkAutoCategorize: () =>
     apiFetch<unknown>('/api/products/bulk-auto-categorize', { method: 'POST' }),
+  bulkAutoCategorizeLocal: (body: { dryRun?: boolean } = {}) =>
+    apiFetch<{
+      success: boolean;
+      total: number;
+      categorizedCount: number;
+      unmatchedCount: number;
+      breakdown: Record<string, number>;
+      dryRun?: boolean;
+    }>('/api/products/bulk-auto-categorize/local', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeoutMs: 35000,
+      retries: 0,
+    }),
+  bulkUpdateFields: (body: {
+    productIds: Array<string | number>;
+    updates: { category?: string; minStock?: number };
+  }) =>
+    apiFetch<{ success: boolean; updatedCount: number }>('/api/products/bulk-update-fields', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeoutMs: 35000,
+      retries: 0,
+    }),
   getBulkCategorizeStatus: () =>
     apiFetch<{
       success: boolean;
@@ -319,6 +343,31 @@ export const InventoryAPI = {
     apiFetch<unknown>('/api/system/doctor/merge', {
       method: 'POST',
       timeoutMs: 45000,
+      retries: 0,
+      body: JSON.stringify(body),
+    }),
+
+  consolidateDuplicates: (body: { dryRun?: boolean; stockStrategy?: 'keep_max' | 'sum' } = {}) =>
+    apiFetch<{
+      success: boolean;
+      dryRun?: boolean;
+      safeGroupCount: number;
+      conflictGroupCount: number;
+      rowsToMerge?: number;
+      mergedCount?: number;
+      unitsRemoved: number;
+      valueReversalCents: number;
+      valueReversalDzd: number;
+      docId?: string | null;
+      conflictGroups?: Array<{
+        key: string;
+        sampleName: string;
+        prices: number[];
+        count: number;
+      }>;
+    }>('/api/system/doctor/consolidate-duplicates', {
+      method: 'POST',
+      timeoutMs: 120000,
       retries: 0,
       body: JSON.stringify(body),
     }),

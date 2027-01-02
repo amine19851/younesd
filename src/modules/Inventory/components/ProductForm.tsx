@@ -29,7 +29,19 @@ import {
 } from './productForm/ProductStockAndImageSection';
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
+import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../constants';
+
+function buildFormNameDedupKey(name: string): string {
+  const preserved = String(name || '')
+    .replace(/(\d+)\s*\*\s*(\d+)/g, '$1x$2')
+    .replace(/(\d+)\s*\+\s*(\d+)/g, '$1plus$2');
+  const norm = normalizeArabic(preserved)
+    .replace(/[-_/.,()[\]{}:;'"\\|`~!@#$%^&*+=<>?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return norm ? norm.split(' ').filter(Boolean).sort().join(' ') : '';
+}
 
 // ─── Category chips ────────────────────────────────────────────────────────────
 
@@ -165,6 +177,61 @@ export function ProductForm({
   }, [isOpen, applyScannedBarcodeToActiveField]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [attachingBarcodeToId, setAttachingBarcodeToId] = useState<string | number | null>(null);
+
+  const similarExistingProduct = useMemo(() => {
+    if (productId) return null;
+    const rawName = formData.name.trim();
+    if (rawName.length < 3) return null;
+    const key = buildFormNameDedupKey(rawName);
+    if (!key) return null;
+    return (
+      products.find(p => {
+        if (p.status === 'deleted' || p.status === 'archived') return false;
+        return buildFormNameDedupKey(p.name) === key;
+      }) ?? null
+    );
+  }, [productId, formData.name, products]);
+
+  const handleAttachBarcodeToExisting = async (existing: Product) => {
+    const code = formData.barcode.trim();
+    if (!code || attachingBarcodeToId !== null) return;
+    if (getAllProductBarcodes(existing).includes(code)) {
+      notify.info(`الباركود "${code}" مرتبط بالفعل بالمنتج "${existing.name}"`);
+      return;
+    }
+    const conflict = products.find(
+      p => String(p.id) !== String(existing.id) && getAllProductBarcodes(p).includes(code)
+    );
+    if (conflict) {
+      notify.error(`الباركود "${code}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
+    setAttachingBarcodeToId(existing.id);
+    try {
+      const existingMeta = toProductMetadata(existing.metadata);
+      const prevExtras = Array.isArray(existingMeta.additionalBarcodes)
+        ? existingMeta.additionalBarcodes
+        : [];
+      const { shopStock: _s, warehouseStock: _w, expiryBatches: _b, ...safeExisting } = existing;
+      const res = await ProductsAPI.update(existing.id, {
+        ...safeExisting,
+        metadata: {
+          ...existingMeta,
+          additionalBarcodes: Array.from(new Set([...prevExtras, code])),
+        },
+      });
+      if (res && res.product) {
+        await upsertProduct(res.product);
+        notify.success(`تم إرفاق الباركود "${code}" بالمنتج الموجود "${existing.name}" بنجاح`);
+        onClose();
+      }
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'تعذر إرفاق الباركود بالمنتج الموجود');
+    } finally {
+      setAttachingBarcodeToId(null);
+    }
+  };
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [compressionStats, setCompressionStats] = useState<{
     originalSize: number;
@@ -1133,6 +1200,34 @@ export function ProductForm({
                         <Sparkles className="w-5 h-5" />
                       </button>
                     </div>
+                    {similarExistingProduct && (
+                      <div
+                        data-testid="similar-product-banner"
+                        className="mt-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-xs flex flex-col gap-2"
+                      >
+                        <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200 font-bold">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                          <span>
+                            يوجد منتج مشابه مسجّل مسبقاً: «{similarExistingProduct.name}» (باركود:{' '}
+                            {similarExistingProduct.barcode || 'فارغ'} — السعر:{' '}
+                            {similarExistingProduct.sellPrice} دج)
+                          </span>
+                        </div>
+                        {formData.barcode.trim() && (
+                          <button
+                            type="button"
+                            disabled={attachingBarcodeToId !== null}
+                            onClick={() =>
+                              void handleAttachBarcodeToExisting(similarExistingProduct)
+                            }
+                            className="self-start px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] transition-colors disabled:opacity-50"
+                          >
+                            إرفاق الباركود «{formData.barcode.trim()}» بالمنتج الموجود بدلاً من
+                            إنشاء مكرر
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* التصنيف — chips */}

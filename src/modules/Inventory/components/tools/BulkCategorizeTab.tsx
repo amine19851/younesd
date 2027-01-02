@@ -25,6 +25,13 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
   const [logs, setLogs] = useState<BulkCategorizeLog[]>([]);
   const [isStarted, setIsStarted] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [isRunningLocal, setIsRunningLocal] = useState(false);
+  const [localResult, setLocalResult] = useState<{
+    total: number;
+    categorizedCount: number;
+    unmatchedCount: number;
+    breakdown: Record<string, number>;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const pendingUpdatesRef = useRef<Map<number, string>>(new Map());
@@ -122,6 +129,43 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
     };
   }, []);
 
+  const handleLocalCategorize = async () => {
+    if (isRunningLocal || typeof ProductsAPI.bulkAutoCategorizeLocal !== 'function') return;
+    setIsRunningLocal(true);
+    setError(null);
+    setLocalResult(null);
+    try {
+      const res = await ProductsAPI.bulkAutoCategorizeLocal({ dryRun: false });
+      if (res && res.success) {
+        setLocalResult({
+          total: res.total || 0,
+          categorizedCount: res.categorizedCount || 0,
+          unmatchedCount: res.unmatchedCount || 0,
+          breakdown: res.breakdown || {},
+        });
+        if ((res.categorizedCount || 0) > 0) {
+          const allProducts = await ProductsAPI.getAll();
+          if (Array.isArray(allProducts)) {
+            const { reconcileProducts } = await import('../../../../db/reconcile');
+            const { parseProduct } = await import('../../../../shared/utils/parseProduct');
+            const reconciled = await reconcileProducts(allProducts);
+            const items =
+              reconciled.success && reconciled.items
+                ? reconciled.items
+                : allProducts.map(parseProduct);
+            await useStore.getState().setProducts(items);
+          }
+        }
+      } else {
+        setError('تعذر تشغيل التصنيف المحلي الفوري');
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'فشل الاتصال بالخادم');
+    } finally {
+      setIsRunningLocal(false);
+    }
+  };
+
   const handleStart = async () => {
     setIsStarted(true);
     setError(null);
@@ -210,13 +254,57 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
                 </div>
               )}
 
-              <button
-                onClick={handleStart}
-                className="mt-4 bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-indigo-700 active:scale-95 transition-all shadow-lg shadow-indigo-200 dark:shadow-none flex items-center gap-2"
-              >
-                <Sparkles className="w-5 h-5" />
-                بدء التصنيف الذكي الآن
-              </button>
+              {localResult && (
+                <div className="w-full max-w-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 text-right space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-black text-sm">
+                    <CheckCircle className="w-5 h-5" />
+                    <span>
+                      تم تصنيف {localResult.categorizedCount} من أصل {localResult.total} منتجاً
+                      فوراً!
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    {Object.entries(localResult.breakdown).map(([cat, count]) => (
+                      <span
+                        key={cat}
+                        className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-slate-700 dark:text-slate-200 font-bold"
+                      >
+                        {cat}: {count}
+                      </span>
+                    ))}
+                  </div>
+                  {localResult.unmatchedCount > 0 && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      بقي {localResult.unmatchedCount} منتجاً غير مطابق — يمكنك استكمالها عبر Gemini
+                      AI أو التعديل الجماعي من جدول المنتجات.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3 mt-4">
+                <button
+                  type="button"
+                  onClick={() => void handleLocalCategorize()}
+                  disabled={isRunningLocal}
+                  className="bg-emerald-600 text-white px-7 py-3 rounded-xl font-bold hover:bg-emerald-700 active:scale-95 transition-all shadow-lg shadow-emerald-200 dark:shadow-none flex items-center gap-2 disabled:opacity-50"
+                >
+                  {isRunningLocal ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <CheckCircle className="w-5 h-5" />
+                  )}
+                  تصنيف فوري محلي (بدون إنترنت)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStart}
+                  className="bg-indigo-600 text-white px-7 py-3 rounded-xl font-bold hover:bg-indigo-700 active:scale-95 transition-all shadow-lg shadow-indigo-200 dark:shadow-none flex items-center gap-2"
+                >
+                  <Sparkles className="w-5 h-5" />
+                  بدء التصنيف الذكي (Gemini AI)
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex-1 flex flex-col gap-6">

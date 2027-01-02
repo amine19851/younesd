@@ -1564,4 +1564,147 @@ router.get(
   })
 );
 
+// POST /api/products/bulk-update-fields
+router.post(
+  '/products/bulk-update-fields',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    try {
+      const rawIds = req.body?.productIds;
+      const updates = req.body?.updates;
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'يجب تحديد منتج واحد على الأقل للتحديث الجماعي' });
+      }
+      if (rawIds.length > 5000) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'الحد الأقصى 5000 منتج في العملية الواحدة' });
+      }
+      if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+        return res.status(400).json({ success: false, error: 'حقول التحديث مطلوبة' });
+      }
+
+      const ids = [
+        ...new Set(rawIds.map(v => Number(v)).filter(n => Number.isInteger(n) && n > 0)),
+      ];
+      if (ids.length === 0) {
+        return res.status(400).json({ success: false, error: 'معرّفات المنتجات غير صالحة' });
+      }
+
+      const hasCategory = updates.category !== undefined && updates.category !== null;
+      const hasMinStock = updates.minStock !== undefined && updates.minStock !== null;
+      if (!hasCategory && !hasMinStock) {
+        return res.status(400).json({
+          success: false,
+          error: 'يرجى اختيار حقل واحد على الأقل (التصنيف أو حد النواقص)',
+        });
+      }
+
+      let cleanCategory = null;
+      if (hasCategory) {
+        cleanCategory = String(updates.category).trim().slice(0, 80);
+        if (!cleanCategory) {
+          return res
+            .status(400)
+            .json({ success: false, error: 'اسم التصنيف لا يمكن أن يكون فارغاً' });
+        }
+      }
+
+      let cleanMinStock = null;
+      if (hasMinStock) {
+        const parsed = Number(updates.minStock);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1_000_000) {
+          return res
+            .status(400)
+            .json({ success: false, error: 'حد النواقص يجب أن يكون رقماً >= 0' });
+        }
+        cleanMinStock = Math.round(parsed * 1000) / 1000;
+      }
+
+      let updatedCount = 0;
+      const actor = req.user?.username || req.user?.fullName || 'system';
+
+      db.transaction(() => {
+        const selectStmt = db.prepare(
+          'SELECT id, shopStock, warehouseStock, status FROM products WHERE id = ?'
+        );
+        const updateBothStmt = db.prepare(
+          "UPDATE products SET category = ?, minStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
+        );
+        const updateCatStmt = db.prepare(
+          "UPDATE products SET category = ?, updated_at = datetime('now') WHERE id = ?"
+        );
+        const updateMinStmt = db.prepare(
+          "UPDATE products SET minStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
+        );
+
+        for (const pid of ids) {
+          const row = selectStmt.get(pid);
+          if (!row || row.status === 'deleted' || row.status === 'archived') continue;
+          const total = (Number(row.shopStock) || 0) + (Number(row.warehouseStock) || 0);
+          const nextStatus = hasMinStock
+            ? total <= 0
+              ? 'out'
+              : cleanMinStock > 0 && total <= cleanMinStock
+                ? 'low'
+                : 'good'
+            : row.status;
+
+          if (hasCategory && hasMinStock) {
+            updateBothStmt.run(cleanCategory, cleanMinStock, nextStatus, pid);
+          } else if (hasCategory) {
+            updateCatStmt.run(cleanCategory, pid);
+          } else {
+            updateMinStmt.run(cleanMinStock, nextStatus, pid);
+          }
+          updatedCount += 1;
+        }
+
+        appendFromActor(db, {
+          actor,
+          action: 'PRODUCT_BULK_UPDATE_FIELDS',
+          entityType: 'inventory',
+          entityId: `bulk_${updatedCount}`,
+          ip: req.ip || null,
+          details: {
+            requestedCount: ids.length,
+            updatedCount,
+            ...(hasCategory ? { category: cleanCategory } : {}),
+            ...(hasMinStock ? { minStock: cleanMinStock } : {}),
+          },
+        });
+      })();
+
+      try {
+        logAudit(
+          actor,
+          'PRODUCT_BULK_UPDATE_FIELDS',
+          'inventory',
+          `bulk_${updatedCount}`,
+          {
+            updatedCount,
+            ...(hasCategory ? { category: cleanCategory } : {}),
+            ...(hasMinStock ? { minStock: cleanMinStock } : {}),
+          },
+          req.ip
+        );
+      } catch {
+        /* ignore audit error */
+      }
+
+      if (updatedCount > 0) {
+        io.emit('products_updated', { refresh: true });
+      }
+      res.json({ success: true, updatedCount });
+    } catch (error) {
+      sendInternalError(res, error, 'POST /products/bulk-update-fields', {
+        includeSuccessFalse: true,
+      });
+    }
+  }
+);
+
 module.exports = { router };
