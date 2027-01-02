@@ -155,6 +155,11 @@ function parseServerLocalizedAmount(raw) {
   return num > -0.005 && num < 0.005 ? 0 : num;
 }
 
+function isCorruptImportUrlBarcode(code) {
+  if (!code || typeof code !== 'string') return false;
+  return /https?:\/\//i.test(code) || code.includes('\\000026') || code.includes('\u0016');
+}
+
 function parseImportedAdditionalBarcodes(raw, primaryBarcode = '') {
   const cleanPrimary = stripControlChars(primaryBarcode).trim();
   let parts = [];
@@ -169,7 +174,14 @@ function parseImportedAdditionalBarcodes(raw, primaryBarcode = '') {
   const result = [];
   for (const item of parts) {
     const cleaned = stripControlChars(item).trim();
-    if (!cleaned || cleaned === cleanPrimary || seen.has(cleaned)) continue;
+    if (
+      !cleaned ||
+      cleaned === cleanPrimary ||
+      seen.has(cleaned) ||
+      isCorruptImportUrlBarcode(cleaned)
+    ) {
+      continue;
+    }
     seen.add(cleaned);
     result.push(cleaned);
   }
@@ -464,7 +476,19 @@ function executeProductsImport(
         const p = prods[i] || {};
         const rowNum = p.row || i + 1;
         const cleanName = stripControlChars(p.name).trim();
-        const barcode = stripControlChars(p.barcode).trim();
+        const rawBarcode = stripControlChars(p.barcode).trim();
+        if (isCorruptImportUrlBarcode(rawBarcode)) {
+          skipped++;
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'INVALID_URL_BARCODE',
+            message: 'الباركود عبارة عن رابط URL تالف وتم تجاهله لحماية قاعدة البيانات',
+            name: cleanName,
+            barcode: rawBarcode,
+          });
+          continue;
+        }
+        const barcode = rawBarcode;
         const additionalBarcodes = parseImportedAdditionalBarcodes(p.additionalBarcodes, barcode);
         try {
           const category = stripControlChars(p.category || 'عام').trim() || 'عام';
@@ -1729,9 +1753,20 @@ function executeProductsPriceUpdate(
         const p = prods[i] || {};
         const rowNum = p.row || i + 1;
         const cleanName = stripControlChars(p.name).trim();
-        const barcode = stripControlChars(p.barcode).trim();
+        const rawBarcode = stripControlChars(p.barcode).trim();
+        if (isCorruptImportUrlBarcode(rawBarcode)) {
+          skipped++;
+          pushImportError(errors, errorDetails, {
+            row: rowNum,
+            code: 'INVALID_URL_BARCODE',
+            message: 'الباركود عبارة عن رابط URL تالف وتم تجاهله',
+            name: cleanName,
+            barcode: rawBarcode,
+          });
+          continue;
+        }
+        const barcode = rawBarcode;
         const additionalBarcodes = parseImportedAdditionalBarcodes(p.additionalBarcodes, barcode);
-
         try {
           if (!barcode || p.price === undefined || p.price === null || p.price === '') {
             skipped++;

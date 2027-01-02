@@ -541,4 +541,32 @@ describe('ProductList Component', () => {
       if (idx !== -1) mockProducts.splice(idx, 1);
     }
   });
+
+  it('[INV-UPGRADE-360] renders margin column, quick filter chips, and floating bulk action bar on selection', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    expect(screen.getByText('الهامش')).toBeDefined();
+    expect(screen.getByText('25%')).toBeDefined(); // (100-80)/80 = 25%
+    expect(screen.getByText('42%')).toBeDefined(); // (850-600)/600 = 41.7% -> 42%
+    expect(screen.getByText('متوفر (> 0)')).toBeDefined();
+    expect(screen.getByText('هامش صفري/خاسر')).toBeDefined();
+
+    // Select first product checkbox -> bulk bar appears
+    const selectCheckbox = screen.getByLabelText('تحديد حليب البقرة');
+    fireEvent.click(selectCheckbox);
+    expect(screen.getByTestId('bulk-action-bar')).toBeDefined();
+    expect(screen.getByText('تم تحديد 1 منتجاً')).toBeDefined();
+
+    // Compact columns toggle hides warehouse column then restores it
+    fireEvent.click(screen.getByText('عرض مدمج'));
+    expect(screen.queryByText('المستودع')).toBeNull();
+    fireEvent.click(screen.getByText('إظهار المستودع'));
+    expect(screen.getByText('المستودع')).toBeDefined();
+  });
 });

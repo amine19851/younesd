@@ -24,7 +24,20 @@ import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditPr
 import { SmartMergeModal } from './SmartMergeModal';
 import type { Product } from '../../../../shared/types';
 import { resolveVirtualTableSlice } from '../../../../shared/utils/virtualTableSlice';
+import { normalizeArabic } from '../../../../shared/utils/normalizeArabic';
 import { openPurchaseInvoiceForNegativeStock } from '../../utils/negativeStockPurchaseDraft';
+
+function buildClientDedupKey(name: string): string {
+  const preserved = String(name || '')
+    .replace(/(\d+)\s*\*\s*(\d+)/g, '$1x$2')
+    .replace(/(\d+)\s*\+\s*(\d+)/g, '$1plus$2');
+  const norm = normalizeArabic(preserved)
+    .replace(/[-_/.,()[\]{}:;'"\\|`~!@#$%^&*+=<>?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return '';
+  return norm.split(' ').filter(Boolean).sort().join(' ');
+}
 
 type IssueKey =
   | 'loss'
@@ -54,26 +67,56 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [mergingProductGroup, setMergingProductGroup] = useState<Product[] | null>(null);
+  const [dupFilterMode, setDupFilterMode] = useState<'all' | 'safe' | 'conflict'>('all');
+  const [bulkConsolidating, setBulkConsolidating] = useState(false);
+  const [duplicateSummary, setDuplicateSummary] = useState<{
+    safeGroupCount: number;
+    conflictGroupCount: number;
+    rowsToMerge: number;
+  } | null>(null);
   const [showAiAnalysis, setShowAiAnalysis] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiReport, setAiReport] = useState<string | null>(null);
   const drilldownScrollRef = useRef<HTMLDivElement>(null);
 
+  const duplicateGroupsMeta = useMemo(() => {
+    const groups = new Map<string, Product[]>();
+    const keyById = new Map<string | number, string>();
+    const isSafeKey = new Map<string, boolean>();
+    if (!data?.duplicateNames) return { groups, keyById, isSafeKey };
+    for (const p of data.duplicateNames) {
+      const key = buildClientDedupKey(p.name) || p.name;
+      const list = groups.get(key) ?? [];
+      list.push(p);
+      groups.set(key, list);
+      keyById.set(p.id, key);
+    }
+    for (const [k, list] of groups.entries()) {
+      const prices = new Set(
+        list.map(item =>
+          typeof item.sellPriceCents === 'number'
+            ? item.sellPriceCents
+            : Math.round((Number(item.sellPrice) || 0) * 100)
+        )
+      );
+      const onlyPrice = prices.values().next().value;
+      isSafeKey.set(k, list.length >= 2 && prices.size === 1 && Number(onlyPrice) > 0);
+    }
+    return { groups, keyById, isSafeKey };
+  }, [data]);
+
   const activeDrilldownItems: Product[] = useMemo(() => {
     if (!selectedIssue || !data || !(selectedIssue in data)) return [];
-    return data[selectedIssue as IssueKey] ?? [];
-  }, [selectedIssue, data]);
+    const base = data[selectedIssue as IssueKey] ?? [];
+    if (selectedIssue !== 'duplicateNames' || dupFilterMode === 'all') return base;
+    return base.filter(p => {
+      const k = duplicateGroupsMeta.keyById.get(p.id) ?? p.name;
+      const safe = Boolean(duplicateGroupsMeta.isSafeKey.get(k));
+      return dupFilterMode === 'safe' ? safe : !safe;
+    });
+  }, [selectedIssue, data, dupFilterMode, duplicateGroupsMeta]);
 
-  const duplicateGroupsByName = useMemo(() => {
-    const groups = new Map<string, Product[]>();
-    if (selectedIssue !== 'duplicateNames') return groups;
-    for (const p of activeDrilldownItems) {
-      const list = groups.get(p.name) ?? [];
-      list.push(p);
-      groups.set(p.name, list);
-    }
-    return groups;
-  }, [selectedIssue, activeDrilldownItems]);
+  const duplicateGroupsByName = duplicateGroupsMeta.groups;
 
   useEffect(() => {
     if (drilldownScrollRef.current) {
@@ -122,6 +165,23 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
         KEYS.map(k => [k, Array.isArray(envelope[k]) ? (envelope[k] as Product[]) : []])
       ) as DiagnosisData;
       setNegativeStockPolicyActive(Boolean(res?.negativeStockPolicyActive));
+      const dupSum =
+        res && typeof res.duplicateSummary === 'object' && res.duplicateSummary
+          ? (res.duplicateSummary as {
+              safeGroupCount?: number;
+              conflictGroupCount?: number;
+              rowsToMerge?: number;
+            })
+          : null;
+      setDuplicateSummary(
+        dupSum
+          ? {
+              safeGroupCount: Number(dupSum.safeGroupCount) || 0,
+              conflictGroupCount: Number(dupSum.conflictGroupCount) || 0,
+              rowsToMerge: Number(dupSum.rowsToMerge) || 0,
+            }
+          : null
+      );
       setData(safe);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -287,12 +347,51 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
     duplicateNames: 'أسماء مكررة',
   };
 
+  const handleBulkConsolidateSafe = async () => {
+    if (bulkConsolidating || typeof InventoryAPI.consolidateDuplicates !== 'function') return;
+    setBulkConsolidating(true);
+    try {
+      const preview = await InventoryAPI.consolidateDuplicates({
+        dryRun: true,
+        stockStrategy: 'keep_max',
+      });
+      if (!preview || preview.safeGroupCount <= 0) {
+        notify.info('لا توجد مجموعات آمنة متطابقة السعر للتوحيد حالياً.');
+        return;
+      }
+      const reversalAbs = Math.abs(Math.round(preview.valueReversalDzd || 0));
+      const confirmed = await notify.confirm(
+        `سيتم توحيد ${preview.safeGroupCount} مجموعة آمنة متطابقة السعر (دمج ${preview.rowsToMerge || 0} صفاً مكرراً) باستخدام استراتيجية الرصيد المنسوخ (keep_max).\n` +
+          `• وحدات وهمية ستُزال: ${preview.unitsRemoved}\n` +
+          `• أثر القيد العكسي في دفتر الأستاذ: -${reversalAbs.toLocaleString('en-US')} دج\n` +
+          `• مجموعات تعارض الأسعار المستثناة للمراجعة اليدوية: ${preview.conflictGroupCount}\n\nهل تريد المتابعة؟`
+      );
+      if (!confirmed) return;
+      const result = await InventoryAPI.consolidateDuplicates({
+        dryRun: false,
+        stockStrategy: 'keep_max',
+      });
+      if (result.success) {
+        notify.success(
+          `تم توحيد ${result.safeGroupCount} مجموعة (${result.mergedCount || 0} صفاً) وإزالة ${result.unitsRemoved} وحدة وهمية.`
+        );
+        await fetchDiagnosis();
+        await refreshLocalProducts();
+      }
+    } catch (err) {
+      logger.error('Bulk duplicate consolidation failed:', err);
+      notify.error(err instanceof Error ? err.message : 'تعذر تنفيذ التوحيد الذكي الجماعي');
+    } finally {
+      setBulkConsolidating(false);
+    }
+  };
+
   // -------------------------------------------------------------
   // Drill-down View Component
   // -------------------------------------------------------------
   const renderDrillDown = () => {
     if (!selectedIssue || !data || !(selectedIssue in data)) return null;
-    const items = data[selectedIssue as IssueKey] ?? [];
+    const items = activeDrilldownItems;
 
     return (
       <motion.div
@@ -359,7 +458,60 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
               إصلاح وتوليد الباركودات آلياً
             </button>
           )}
+          {selectedIssue === 'duplicateNames' && (
+            <button
+              type="button"
+              onClick={() => void handleBulkConsolidateSafe()}
+              disabled={bulkConsolidating}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm disabled:opacity-50"
+            >
+              {bulkConsolidating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Merge className="w-4 h-4" />
+              )}
+              توحيد ذكي جماعي للمجموعات الآمنة (keep_max)
+            </button>
+          )}
         </div>
+
+        {selectedIssue === 'duplicateNames' && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: `الكل (${data.duplicateNames.length})` },
+                  {
+                    id: 'safe',
+                    label: `آمنة متطابقة السعر (${duplicateSummary?.safeGroupCount ?? 0} مجموعة)`,
+                  },
+                  {
+                    id: 'conflict',
+                    label: `تعارض أسعار للمراجعة (${duplicateSummary?.conflictGroupCount ?? 0} مجموعة)`,
+                  },
+                ] as const
+              ).map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDupFilterMode(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    dupFilterMode === tab.id
+                      ? tab.id === 'conflict'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              يُمنع دمج مجموعات تعارض الأسعار آلياً
+            </span>
+          </div>
+        )}
 
         {selectedIssue === 'negativeStock' && negativeStockPolicyActive && (
           <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs text-amber-900 dark:text-amber-200 font-bold leading-relaxed">
@@ -476,9 +628,10 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = ({ onCloseModal }) =>
 
                         {selectedIssue === 'duplicateNames' && (
                           <button
-                            onClick={() =>
-                              setMergingProductGroup(duplicateGroupsByName.get(item.name) ?? [item])
-                            }
+                            onClick={() => {
+                              const k = duplicateGroupsMeta.keyById.get(item.id) ?? item.name;
+                              setMergingProductGroup(duplicateGroupsByName.get(k) ?? [item]);
+                            }}
                             className="p-2 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
                             title="دمج التكرارات"
                           >

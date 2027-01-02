@@ -18,6 +18,7 @@ interface MergeResponse {
 
 export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMergeModalProps) => {
   const [selectedPrimary, setSelectedPrimary] = useState<string | number>(products[0]?.id ?? '');
+  const [stockStrategy, setStockStrategy] = useState<'sum' | 'keep_max'>('sum');
   const [merging, setMerging] = useState(false);
 
   const handleMerge = async () => {
@@ -26,13 +27,20 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
       .filter((p: Product) => p.id !== selectedPrimary)
       .map((p: Product) => p.id);
 
+    const payload: Record<string, unknown> = {
+      targetProductId: selectedPrimary,
+      sourceProductIds: sourceIds,
+      masterId: selectedPrimary,
+      duplicateIds: sourceIds,
+    };
+    if (stockStrategy !== 'sum') {
+      payload.stockStrategy = stockStrategy;
+      payload.preferStandardBarcode = true;
+      payload.ignoreShortSerialBarcodes = true;
+    }
+
     try {
-      const res = (await InventoryAPI.merge({
-        targetProductId: selectedPrimary,
-        sourceProductIds: sourceIds,
-        masterId: selectedPrimary,
-        duplicateIds: sourceIds,
-      })) as MergeResponse;
+      const res = (await InventoryAPI.merge(payload)) as MergeResponse;
       if (res.success) {
         onMergeComplete();
       } else {
@@ -49,10 +57,23 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
 
   const primaryProduct = products.find((p: Product) => p.id === selectedPrimary);
   const sources = products.filter((p: Product) => p.id !== selectedPrimary);
+  const primaryTotalStock = primaryProduct
+    ? (primaryProduct.shopStock || 0) + (primaryProduct.warehouseStock || 0)
+    : 0;
   const totalStockTransfer = sources.reduce(
     (sum: number, p: Product) => sum + (p.shopStock || 0) + (p.warehouseStock || 0),
     0
   );
+  const sumBefore = primaryTotalStock + totalStockTransfer;
+  const keepMaxShop = products.some(p => (Number(p.shopStock) || 0) > 0)
+    ? Math.max(...products.map(p => Number(p.shopStock) || 0))
+    : Number(primaryProduct?.shopStock) || 0;
+  const keepMaxWh = products.some(p => (Number(p.warehouseStock) || 0) > 0)
+    ? Math.max(...products.map(p => Number(p.warehouseStock) || 0))
+    : Number(primaryProduct?.warehouseStock) || 0;
+  const keepMaxTotal = keepMaxShop + keepMaxWh;
+  const reversedUnits = Math.max(0, sumBefore - keepMaxTotal);
+  const estimatedReversalDzd = Math.round(reversedUnits * (Number(primaryProduct?.buyPrice) || 0));
 
   return (
     <Modal
@@ -136,13 +157,63 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
           ))}
         </div>
 
+        {/* Stock Strategy Toggle */}
+        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label
+            className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-2.5 ${
+              stockStrategy === 'sum'
+                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40'
+            }`}
+          >
+            <input
+              type="radio"
+              name="stockStrategy"
+              value="sum"
+              checked={stockStrategy === 'sum'}
+              onChange={() => setStockStrategy('sum')}
+              className="mt-1 accent-indigo-600"
+            />
+            <div>
+              <p className="text-sm font-black text-slate-800 dark:text-slate-100">جمع الأرصدة</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                عندما تمثّل كل بطاقة كمية منفصلة حقيقية
+              </p>
+            </div>
+          </label>
+          <label
+            className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-2.5 ${
+              stockStrategy === 'keep_max'
+                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40'
+            }`}
+          >
+            <input
+              type="radio"
+              name="stockStrategy"
+              value="keep_max"
+              checked={stockStrategy === 'keep_max'}
+              onChange={() => setStockStrategy('keep_max')}
+              className="mt-1 accent-emerald-600"
+            />
+            <div>
+              <p className="text-sm font-black text-slate-800 dark:text-slate-100">
+                رصيد منسوخ (keep_max)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                الاحتفاظ بأعلى رصيد وعكس التضخّم في دفتر الأستاذ
+              </p>
+            </div>
+          </label>
+        </div>
+
         {/* Merge Preview */}
         {sources.length > 0 && primaryProduct && (
-          <div className="mt-8 bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-5 border border-slate-200 dark:border-slate-700">
+          <div className="mt-6 bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-5 border border-slate-200 dark:border-slate-700">
             <h4 className="font-black text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2">
               <ArrowLeftRight className="w-5 h-5 text-indigo-500" /> نتيجة الدمج المتوقعة:
             </h4>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
                 <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
                   سيتم الاحتفاظ بالمنتج:
@@ -155,17 +226,27 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
                 <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
                   سيصبح مخزونه الإجمالي:
                 </p>
-                <p className="font-black text-emerald-600 dark:text-emerald-400 text-2xl mt-1 flex items-center gap-2">
-                  {(primaryProduct.shopStock || 0) + (primaryProduct.warehouseStock || 0)}
-                  <span className="text-slate-400 text-sm font-bold">
-                    + {totalStockTransfer} من المكررات
-                  </span>
-                  ={' '}
-                  {(primaryProduct.shopStock || 0) +
-                    (primaryProduct.warehouseStock || 0) +
-                    totalStockTransfer}{' '}
-                  حبة
-                </p>
+                {stockStrategy === 'keep_max' ? (
+                  <div className="mt-1">
+                    <p className="font-black text-emerald-600 dark:text-emerald-400 text-2xl">
+                      {keepMaxTotal} حبة
+                    </p>
+                    {reversedUnits > 0 && (
+                      <p className="text-xs font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+                        سيُعكس {reversedUnits} وحدة وهمية (~
+                        {estimatedReversalDzd.toLocaleString('en-US')} دج) بقيد GL متوازن
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="font-black text-emerald-600 dark:text-emerald-400 text-2xl mt-1 flex items-center gap-2">
+                    {primaryTotalStock}
+                    <span className="text-slate-400 text-sm font-bold">
+                      + {totalStockTransfer} من المكررات
+                    </span>
+                    = {sumBefore} حبة
+                  </p>
+                )}
               </div>
             </div>
           </div>

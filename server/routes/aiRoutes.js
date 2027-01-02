@@ -10,6 +10,7 @@ const { uploadsDir } = require('../config/paths');
 const ocrService = require('../services/ocrService');
 const aiAnalyticsService = require('../services/aiAnalyticsService');
 const aiCatalogService = require('../services/aiCatalogService');
+const { runLocalBulkAutoCategorize } = require('../services/localCatalogCategorizer');
 const { sendInternalError } = require('../utils/sendInternalError');
 const { logAudit } = require('../services/auditService');
 const {
@@ -575,6 +576,25 @@ router.post(
     res.json({ success: true, cancelling });
   }
 );
+
+// --- LOCAL OFFLINE INSTANT BULK AUTO CATEGORIZE (No API key / < 1s) ---
+router.post('/products/bulk-auto-categorize/local', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const dryRun = Boolean(req.body?.dryRun);
+    const outcome = runLocalBulkAutoCategorize({
+      db,
+      io,
+      actor: req.user?.username || req.user?.fullName || 'system',
+      ip: req.ip,
+      dryRun,
+    });
+    res.json(outcome);
+  } catch (err) {
+    return sendInternalError(res, err, 'POST /products/bulk-auto-categorize/local', {
+      includeSuccessFalse: true,
+    });
+  }
+});
 
 router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), async (req, res) => {
   const geminiApiKey = getGeminiApiKey();

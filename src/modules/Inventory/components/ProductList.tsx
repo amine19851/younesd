@@ -17,7 +17,12 @@ import {
   Camera,
   Tag,
   Loader2,
+  CheckSquare,
+  Columns2,
 } from 'lucide-react';
+import { ProductsAPI } from '../../../api/client';
+import { notify } from '../../../shared/notify';
+import { useStore } from '../../../store/useStore';
 import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
@@ -45,6 +50,27 @@ interface ProductListProps {
   statusFilter?: 'all' | 'low' | 'out' | 'negative' | null;
   onClearStatusFilter?: () => void;
   onPrintLabel?: (product: Product) => void;
+  onPrintLabels?: (products: Product[]) => void;
+}
+
+type QuickFilterKey = 'all' | 'in_stock' | 'bad_margin' | 'uncategorized' | 'bad_barcode';
+
+function isCorruptOrShortBarcode(code?: string | null): 'url' | 'short' | null {
+  const clean = String(code || '').trim();
+  if (!clean) return 'short';
+  if (/https?:\/\//i.test(clean) || clean.includes('\\000026') || clean.includes('\u0016')) {
+    return 'url';
+  }
+  if (/^\d{1,4}$/.test(clean)) return 'short';
+  return null;
+}
+
+function getProfitMarginInfo(p: Product): { profitDzd: number; marginPct: number | null } {
+  const buy = Number(p.buyPrice) || 0;
+  const sell = Number(p.sellPrice) || 0;
+  const profitDzd = sell - buy;
+  if (buy <= 0 || sell <= 0) return { profitDzd, marginPct: null };
+  return { profitDzd, marginPct: (profitDzd / buy) * 100 };
 }
 
 const NAME_COLLATOR = new Intl.Collator('ar');
@@ -68,12 +94,28 @@ export function ProductList({
   statusFilter,
   onClearStatusFilter,
   onPrintLabel,
+  onPrintLabels,
 }: ProductListProps) {
   const { products, saveCellEdit, handleUnpack } = useInventory();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');
+  const [quickFilter, setQuickFilter] = useState<QuickFilterKey>('all');
+  const [showWarehouseCols, setShowWarehouseCols] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('superpos:inventory-show-wh-cols');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
+  const [bulkCategory, setBulkCategory] = useState<string>(
+    PRODUCT_CATEGORY_NAMES[0] || 'مواد أساسية'
+  );
+  const [bulkMinStock, setBulkMinStock] = useState<string>('3');
+  const [isBulkBusy, setIsBulkBusy] = useState(false);
 
   // Inline Spreadsheet Editing State
   const [editingCell, setEditingCell] = useState<{ id: string | number; field: string } | null>(
@@ -149,6 +191,7 @@ export function ProductList({
     | 'sellPrice'
     | 'buyPrice'
     | 'wholesalePrice'
+    | 'margin'
     | 'shopStock'
     | 'warehouseStock'
     | 'totalStock'
@@ -158,7 +201,26 @@ export function ProductList({
   const [sortField, setSortField] = useState<ProductSortField | null>(null);
   const [sortOrder, setSortOrder] = useState<ProductSortOrder>('asc');
 
-  const categories = ['الكل', ...PRODUCT_CATEGORY_NAMES];
+  const categories = useMemo(() => {
+    const seen = new Set<string>(PRODUCT_CATEGORY_NAMES);
+    for (const p of products) {
+      const c = typeof p.category === 'string' ? p.category.trim() : '';
+      if (c && !seen.has(c)) seen.add(c);
+    }
+    return ['الكل', ...Array.from(seen)];
+  }, [products]);
+
+  const toggleWarehouseCols = () => {
+    setShowWarehouseCols(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('superpos:inventory-show-wh-cols', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   const handleSort = (field: ProductSortField) => {
     if (sortField === field) {
@@ -223,6 +285,21 @@ export function ProductList({
       }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) continue;
+      if (quickFilter === 'in_stock') {
+        const shop = Number(item.shopStock) || 0;
+        const wh = Number(item.warehouseStock) || 0;
+        if (isInactiveOrComposite || shop + wh <= 0) continue;
+      } else if (quickFilter === 'bad_margin') {
+        const buy = Number(item.buyPrice) || 0;
+        const sell = Number(item.sellPrice) || 0;
+        if (isInactiveOrComposite || !(buy > 0 && sell <= buy)) continue;
+      } else if (quickFilter === 'uncategorized') {
+        const cleanCat = typeof item.category === 'string' ? item.category.trim() : '';
+        if (isInactiveOrComposite || (cleanCat && !['أخرى', 'عام', 'غير مصنف'].includes(cleanCat)))
+          continue;
+      } else if (quickFilter === 'bad_barcode') {
+        if (isInactiveOrComposite || !isCorruptOrShortBarcode(item.barcode)) continue;
+      }
       if (q && !searchKey.includes(q)) continue;
 
       const score = q
@@ -267,6 +344,9 @@ export function ProductList({
           } else if (sortField === 'wholesalePrice') {
             valA = Number(a.wholesalePrice) || 0;
             valB = Number(b.wholesalePrice) || 0;
+          } else if (sortField === 'margin') {
+            valA = getProfitMarginInfo(a).marginPct ?? -999999;
+            valB = getProfitMarginInfo(b).marginPct ?? -999999;
           } else if (sortField === 'shopStock') {
             valA = Number(a.shopStock) || 0;
             valB = Number(b.shopStock) || 0;
@@ -288,7 +368,95 @@ export function ProductList({
     }
 
     return matched.map(m => m.item);
-  }, [searchIndexedProducts, search, filterCategory, sortField, sortOrder, statusFilter]);
+  }, [
+    searchIndexedProducts,
+    search,
+    filterCategory,
+    quickFilter,
+    sortField,
+    sortOrder,
+    statusFilter,
+  ]);
+
+  const quickCounts = useMemo(() => {
+    let inStock = 0;
+    let badMargin = 0;
+    let uncategorized = 0;
+    let badBarcode = 0;
+    for (const p of products) {
+      if (
+        p.status === 'deleted' ||
+        p.status === 'archived' ||
+        toProductMetadata(p.metadata).isComposite === true
+      ) {
+        continue;
+      }
+      if ((Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) > 0) inStock += 1;
+      const buy = Number(p.buyPrice) || 0;
+      const sell = Number(p.sellPrice) || 0;
+      if (buy > 0 && sell <= buy) badMargin += 1;
+      const cleanCat = typeof p.category === 'string' ? p.category.trim() : '';
+      if (!cleanCat || ['أخرى', 'عام', 'غير مصنف'].includes(cleanCat)) uncategorized += 1;
+      if (isCorruptOrShortBarcode(p.barcode)) badBarcode += 1;
+    }
+    return { inStock, badMargin, uncategorized, badBarcode };
+  }, [products]);
+
+  const selectedProducts = useMemo(
+    () => products.filter(p => selectedIds.has(p.id)),
+    [products, selectedIds]
+  );
+
+  const toggleSelectRow = (id: string | number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (filteredProducts.length > 0 && filteredProducts.every(p => selectedIds.has(p.id))) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredProducts.map(p => p.id)));
+    }
+  };
+
+  const refreshProductsAfterBulk = async () => {
+    const all = await ProductsAPI.getAll();
+    if (Array.isArray(all)) {
+      const { reconcileProducts } = await import('../../../db/reconcile');
+      const { parseProduct } = await import('../../../shared/utils/parseProduct');
+      const reconciled = await reconcileProducts(all);
+      const items =
+        reconciled.success && reconciled.items ? reconciled.items : all.map(parseProduct);
+      await useStore.getState().setProducts(items);
+    }
+  };
+
+  const applyBulkUpdate = async (updates: { category?: string; minStock?: number }) => {
+    if (selectedIds.size === 0 || isBulkBusy) return;
+    setIsBulkBusy(true);
+    try {
+      const res = await ProductsAPI.bulkUpdateFields({
+        productIds: Array.from(selectedIds),
+        updates,
+      });
+      if (res && res.success) {
+        notify.success(`تم تحديث ${res.updatedCount} منتجاً بنجاح`);
+        await refreshProductsAfterBulk();
+        setSelectedIds(new Set());
+      } else {
+        notify.error('تعذر تنفيذ التحديث الجماعي');
+      }
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'فشل التحديث الجماعي');
+    } finally {
+      setIsBulkBusy(false);
+    }
+  };
 
   const confirm = useConfirmDialog();
 
@@ -557,6 +725,18 @@ export function ProductList({
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={toggleWarehouseCols}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold transition-colors"
+            title={
+              showWarehouseCols ? 'إخفاء أعمدة المستودع لتوسيع الجدول' : 'إظهار أعمدة المستودع'
+            }
+          >
+            <Columns2 className="w-4 h-4" />
+            <span>{showWarehouseCols ? 'عرض مدمج' : 'إظهار المستودع'}</span>
+          </button>
+
+          <button
             onClick={() => exportProductsToCSV(filteredProducts, 'superpos_products.csv')}
             className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl text-xs font-bold transition-colors shadow-xs"
             title="تصدير القائمة الحالية إلى ملف Excel / CSV"
@@ -583,6 +763,129 @@ export function ProductList({
           </div>
         </div>
       </div>
+
+      {/* Quick Filter Chips */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'all', label: 'الكل', count: products.length },
+            { id: 'in_stock', label: 'متوفر (> 0)', count: quickCounts.inStock },
+            { id: 'bad_margin', label: 'هامش صفري/خاسر', count: quickCounts.badMargin },
+            { id: 'uncategorized', label: 'غير مصنّف', count: quickCounts.uncategorized },
+            { id: 'bad_barcode', label: 'باركود قصير/تالف', count: quickCounts.badBarcode },
+          ] as const
+        ).map(chip => {
+          const active = quickFilter === chip.id;
+          const isAlert = (chip.id === 'bad_margin' || chip.id === 'bad_barcode') && chip.count > 0;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => {
+                setQuickFilter(chip.id);
+                setCurrentPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                active
+                  ? chip.id === 'bad_margin'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : chip.id === 'bad_barcode'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-indigo-600 text-white border-indigo-600'
+                  : isAlert
+                    ? 'bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:bg-rose-100'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>{chip.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                  active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800'
+                }`}
+              >
+                {chip.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Floating Bulk Action Bar */}
+      {selectedIds.size > 0 && (
+        <div
+          data-testid="bulk-action-bar"
+          className="bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-center gap-2 text-sm font-black text-indigo-800 dark:text-indigo-200">
+            <CheckSquare className="w-4 h-4" />
+            <span>تم تحديد {selectedIds.size} منتجاً</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="text-xs font-bold text-slate-500 hover:text-slate-700 underline mr-2"
+            >
+              إلغاء التحديد
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={bulkCategory}
+              onChange={e => setBulkCategory(e.target.value)}
+              aria-label="تصنيف جماعي"
+              className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-200"
+            >
+              {PRODUCT_CATEGORY_NAMES.map(c => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={isBulkBusy}
+              onClick={() => void applyBulkUpdate({ category: bulkCategory })}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+            >
+              تطبيق التصنيف
+            </button>
+            <select
+              value={bulkMinStock}
+              onChange={e => setBulkMinStock(e.target.value)}
+              aria-label="حد النواقص الجماعي"
+              className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-200"
+            >
+              <option value="0">minStock: 0</option>
+              <option value="3">minStock: 3</option>
+              <option value="5">minStock: 5</option>
+              <option value="10">minStock: 10</option>
+            </select>
+            <button
+              type="button"
+              disabled={isBulkBusy}
+              onClick={() => void applyBulkUpdate({ minStock: Number(bulkMinStock) })}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+            >
+              ضبط حد النواقص
+            </button>
+            {onPrintLabels && (
+              <button
+                type="button"
+                onClick={() => onPrintLabels(selectedProducts)}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+              >
+                <Tag className="w-3.5 h-3.5" /> طباعة ملصقات ({selectedProducts.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => exportProductsToCSV(selectedProducts, 'superpos_selected.csv')}
+              className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" /> CSV
+            </button>
+          </div>
+        </div>
+      )}
 
       {statusFilter === 'low' && (
         <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
@@ -655,6 +958,18 @@ export function ProductList({
             <table className="w-full text-right whitespace-nowrap">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-800">
                 <tr>
+                  <th className="p-3 text-center w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="تحديد كل المنتجات المعروضة"
+                      checked={
+                        filteredProducts.length > 0 &&
+                        filteredProducts.every(p => selectedIds.has(p.id))
+                      }
+                      onChange={toggleSelectAllFiltered}
+                      className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+                    />
+                  </th>
                   <th
                     onClick={() => handleSort('name')}
                     className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
@@ -703,22 +1018,24 @@ export function ProductList({
                       )}
                     </div>
                   </th>
-                  <th
-                    onClick={() => handleSort('warehouseStock')}
-                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
-                    title="ترتيب حسب مخزون المستودع"
-                  >
-                    <div className="flex items-center justify-center gap-1.5">
-                      <span>المستودع</span>
-                      {sortField === 'warehouseStock' ? (
-                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
-                          {sortOrder === 'asc' ? '↑' : '↓'}
-                        </span>
-                      ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
-                      )}
-                    </div>
-                  </th>
+                  {showWarehouseCols && (
+                    <th
+                      onClick={() => handleSort('warehouseStock')}
+                      className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
+                      title="ترتيب حسب مخزون المستودع"
+                    >
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span>المستودع</span>
+                        {sortField === 'warehouseStock' ? (
+                          <span className="text-indigo-600 dark:text-indigo-400 font-bold">
+                            {sortOrder === 'asc' ? '↑' : '↓'}
+                          </span>
+                        ) : (
+                          <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
+                        )}
+                      </div>
+                    </th>
+                  )}
                   <th
                     onClick={() => handleSort('totalStock')}
                     className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
@@ -783,6 +1100,22 @@ export function ProductList({
                       )}
                     </div>
                   </th>
+                  <th
+                    onClick={() => handleSort('margin')}
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
+                    title="ترتيب حسب هامش الربح"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>الهامش</span>
+                      {sortField === 'margin' ? (
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
+                      )}
+                    </div>
+                  </th>
                   <th className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center">
                     إجراءات
                   </th>
@@ -792,7 +1125,7 @@ export function ProductList({
                 {tablePaddingTop > 0 && (
                   <tr aria-hidden="true">
                     <td
-                      colSpan={9}
+                      colSpan={showWarehouseCols ? 11 : 10}
                       style={{ height: `${tablePaddingTop}px`, padding: 0, border: 0 }}
                     />
                   </tr>
@@ -800,12 +1133,29 @@ export function ProductList({
                 {renderedTableIndices.map(rowIdx => {
                   const p = paginatedProducts[rowIdx];
                   if (!p) return null;
+                  const meta = toProductMetadata(p.metadata);
+                  const extraBarcodesCount = Array.isArray(meta.additionalBarcodes)
+                    ? meta.additionalBarcodes.length
+                    : 0;
+                  const barcodeIssue = isCorruptOrShortBarcode(p.barcode);
+                  const marginInfo = getProfitMarginInfo(p);
                   return (
                     <tr
                       key={p.id}
                       data-index={rowIdx}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group"
+                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group ${
+                        selectedIds.has(p.id) ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
+                      }`}
                     >
+                      <td className="p-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`تحديد ${p.name}`}
+                          checked={selectedIds.has(p.id)}
+                          onChange={() => toggleSelectRow(p.id)}
+                          className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+                        />
+                      </td>
                       <td className="p-4">
                         <div className="flex items-center gap-3">
                           {p.imageUrl && failedImages[String(p.id)] !== p.imageUrl ? (
@@ -847,10 +1197,47 @@ export function ProductList({
                         </div>
                       </td>
                       <td className="p-4 text-slate-600 dark:text-slate-300 font-mono text-sm">
-                        {p.barcode}
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={
+                              barcodeIssue
+                                ? 'text-amber-700 dark:text-amber-400 font-bold'
+                                : undefined
+                            }
+                            title={
+                              barcodeIssue === 'url'
+                                ? 'باركود رابط URL تالف'
+                                : barcodeIssue === 'short'
+                                  ? 'كود داخلي قصير (ليس EAN-13)'
+                                  : undefined
+                            }
+                          >
+                            {p.barcode || '—'}
+                          </span>
+                          {extraBarcodesCount > 0 && (
+                            <span
+                              className="px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold"
+                              title={`يحتوي على ${extraBarcodesCount} باركود إضافي مدمج`}
+                            >
+                              +{extraBarcodesCount}
+                            </span>
+                          )}
+                          {barcodeIssue === 'url' && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                              تالف
+                            </span>
+                          )}
+                          {barcodeIssue === 'short' && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                              قصير
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
-                      <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
+                      {showWarehouseCols && (
+                        <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
+                      )}
                       <td className="p-4 text-center font-bold">
                         {(() => {
                           const total =
@@ -880,6 +1267,25 @@ export function ProductList({
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
+                      <td className="p-4 text-center">
+                        {marginInfo.marginPct === null ? (
+                          <span className="text-xs text-slate-400">—</span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold font-mono ${
+                              marginInfo.marginPct <= 0
+                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700'
+                                : marginInfo.marginPct < 5
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                            dir="ltr"
+                            title={`صافي الربح للوحدة: ${Math.round(marginInfo.profitDzd)} دج`}
+                          >
+                            {marginInfo.marginPct.toFixed(0)}%
+                          </span>
+                        )}
+                      </td>
                       <td className="p-4 text-center">
                         <div className="flex items-center justify-center gap-1 opacity-80 hover:opacity-100 group-hover:opacity-100 transition-opacity">
                           <button
@@ -1000,7 +1406,7 @@ export function ProductList({
                 {tablePaddingBottom > 0 && (
                   <tr aria-hidden="true">
                     <td
-                      colSpan={9}
+                      colSpan={showWarehouseCols ? 11 : 10}
                       style={{ height: `${tablePaddingBottom}px`, padding: 0, border: 0 }}
                     />
                   </tr>

@@ -390,6 +390,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             }}
             onAddBatch={openAddBatch}
             onPrintLabel={p => openBarcodeLabels([p])}
+            onPrintLabels={list => openBarcodeLabels(list)}
           />
         )}
         {activeTab === 'operations' && <StockOperations initialProductId={operationsProductId} />}

@@ -1396,92 +1396,132 @@ export default function ImportCenterSettings() {
                   )}
                 </div>
               ) : (
-                <ImportPreviewSection
-                  activeTab={entityTab}
-                  productImportMode={activeTab === 'products' ? productImportMode : 'insert_only'}
-                  updateBuyPrice={updateBuyPrice}
-                  onUpdateBuyPriceChange={nextVal => {
-                    setUpdateBuyPrice(nextVal);
-                    setImportBatchId(createImportBatchId());
-                  }}
-                  evaluatedPreviewData={evaluatedPreviewData}
-                  validEvaluatedRows={validEvaluatedRows}
-                  invalidEvaluatedRows={invalidEvaluatedRows}
-                  previewWarnings={previewWarnings}
-                  datasetStats={evaluatedDataset.stats}
-                  roundTo5={roundTo5}
-                  onRoundTo5Change={nextVal => {
-                    setRoundTo5Override(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                    if (typeof saveSettings === 'function') {
-                      void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(
-                        () => {}
+                <>
+                  {activeTab === 'products' &&
+                    (() => {
+                      const validBarcodes = validEvaluatedRows
+                        .map(r => stripImportControlChars(r.barcode || '').trim())
+                        .filter(Boolean);
+                      const shortSerialCount = validBarcodes.filter(b =>
+                        /^\d{1,4}$/.test(b)
+                      ).length;
+                      const urlBarcodeCount = validBarcodes.filter(
+                        b => /https?:\/\//i.test(b) || b.includes('\\000026')
+                      ).length;
+                      const shortPct =
+                        validBarcodes.length > 0
+                          ? (shortSerialCount / validBarcodes.length) * 100
+                          : 0;
+                      if (shortPct < 20 && urlBarcodeCount === 0) return null;
+                      return (
+                        <div
+                          data-testid="import-barcode-hygiene-warning"
+                          className="mb-4 p-4 rounded-xl border-2 border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 text-xs font-bold space-y-1.5"
+                        >
+                          {shortPct >= 20 && (
+                            <p>
+                              ⚠️ تحذير خطير — عمود الباركود يحتوي على {shortSerialCount} كوداً
+                              تسلسلياً قصيراً (1–4 أرقام بنسبة {shortPct.toFixed(0)}%). تأكد أنك لم
+                              تربط عمود الباركود بعمود تسلسلي مثل SansNom1 حتى لا تنشئ آلاف المنتجات
+                              المكررة!
+                            </p>
+                          )}
+                          {urlBarcodeCount > 0 && (
+                            <p>
+                              ⚠️ تم اكتشاف {urlBarcodeCount} باركود عبارة عن رابط URL تالف — سيتم
+                              تجاهلها تلقائياً لحماية قاعدة البيانات.
+                            </p>
+                          )}
+                        </div>
                       );
+                    })()}
+                  <ImportPreviewSection
+                    activeTab={entityTab}
+                    productImportMode={activeTab === 'products' ? productImportMode : 'insert_only'}
+                    updateBuyPrice={updateBuyPrice}
+                    onUpdateBuyPriceChange={nextVal => {
+                      setUpdateBuyPrice(nextVal);
+                      setImportBatchId(createImportBatchId());
+                    }}
+                    evaluatedPreviewData={evaluatedPreviewData}
+                    validEvaluatedRows={validEvaluatedRows}
+                    invalidEvaluatedRows={invalidEvaluatedRows}
+                    previewWarnings={previewWarnings}
+                    datasetStats={evaluatedDataset.stats}
+                    roundTo5={roundTo5}
+                    onRoundTo5Change={nextVal => {
+                      setRoundTo5Override(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                      if (typeof saveSettings === 'function') {
+                        void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(
+                          () => {}
+                        );
+                      }
+                    }}
+                    mergeMultiBarcode={mergeMultiBarcode}
+                    onMergeMultiBarcodeChange={nextVal => {
+                      setMergeMultiBarcode(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                    }}
+                    zeroNegativeStock={zeroNegativeStock}
+                    onZeroNegativeStockChange={nextVal => {
+                      setZeroNegativeStock(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                    }}
+                    autoKiloForFractional={autoKiloForFractional}
+                    onAutoKiloForFractionalChange={nextVal => {
+                      setAutoKiloForFractional(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                    }}
+                    zeroSubDinarDebt={zeroSubDinarDebt}
+                    onZeroSubDinarDebtChange={nextVal => {
+                      setZeroSubDinarDebt(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                    }}
+                    excludePlaceholderCustomers={excludePlaceholderCustomers}
+                    onExcludePlaceholderCustomersChange={nextVal => {
+                      setExcludePlaceholderCustomers(nextVal);
+                      setImportBatchId(createImportBatchId());
+                      setCurrentPage(1);
+                    }}
+                    onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}
+                    onUpdatePreviewRow={handleUpdatePreviewRow}
+                    onGenerateBarcodeForRow={handleGenerateBarcodeForRow}
+                    statusFilter={statusFilter}
+                    onStatusFilterChange={nextFilter => {
+                      setStatusFilter(nextFilter);
+                      setCurrentPage(1);
+                    }}
+                    pageSize={pageSize}
+                    onPageSizeChange={nextSize => {
+                      setPageSize(nextSize);
+                      setCurrentPage(1);
+                    }}
+                    currentPage={currentPage}
+                    onPageChange={setCurrentPage}
+                    onDownloadPreviewErrors={() =>
+                      downloadErrorsCsv(
+                        invalidEvaluatedRows.map(r =>
+                          toImportReportErrorEntry(
+                            r,
+                            entityTab,
+                            'preview',
+                            'PREVIEW_VALIDATION_ERROR'
+                          )
+                        ),
+                        'preview'
+                      )
                     }
-                  }}
-                  mergeMultiBarcode={mergeMultiBarcode}
-                  onMergeMultiBarcodeChange={nextVal => {
-                    setMergeMultiBarcode(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                  }}
-                  zeroNegativeStock={zeroNegativeStock}
-                  onZeroNegativeStockChange={nextVal => {
-                    setZeroNegativeStock(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                  }}
-                  autoKiloForFractional={autoKiloForFractional}
-                  onAutoKiloForFractionalChange={nextVal => {
-                    setAutoKiloForFractional(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                  }}
-                  zeroSubDinarDebt={zeroSubDinarDebt}
-                  onZeroSubDinarDebtChange={nextVal => {
-                    setZeroSubDinarDebt(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                  }}
-                  excludePlaceholderCustomers={excludePlaceholderCustomers}
-                  onExcludePlaceholderCustomersChange={nextVal => {
-                    setExcludePlaceholderCustomers(nextVal);
-                    setImportBatchId(createImportBatchId());
-                    setCurrentPage(1);
-                  }}
-                  onDownloadNegativeStockCsv={handleDownloadNegativeStockCsv}
-                  onUpdatePreviewRow={handleUpdatePreviewRow}
-                  onGenerateBarcodeForRow={handleGenerateBarcodeForRow}
-                  statusFilter={statusFilter}
-                  onStatusFilterChange={nextFilter => {
-                    setStatusFilter(nextFilter);
-                    setCurrentPage(1);
-                  }}
-                  pageSize={pageSize}
-                  onPageSizeChange={nextSize => {
-                    setPageSize(nextSize);
-                    setCurrentPage(1);
-                  }}
-                  currentPage={currentPage}
-                  onPageChange={setCurrentPage}
-                  onDownloadPreviewErrors={() =>
-                    downloadErrorsCsv(
-                      invalidEvaluatedRows.map(r =>
-                        toImportReportErrorEntry(
-                          r,
-                          entityTab,
-                          'preview',
-                          'PREVIEW_VALIDATION_ERROR'
-                        )
-                      ),
-                      'preview'
-                    )
-                  }
-                  isAdmin={isAdmin}
-                  backupBeforeImport={backupBeforeImport}
-                  onBackupBeforeImportChange={setBackupBeforeImport}
-                />
+                    isAdmin={isAdmin}
+                    backupBeforeImport={backupBeforeImport}
+                    onBackupBeforeImportChange={setBackupBeforeImport}
+                  />
+                </>
               )}
 
               <div className="flex gap-3 justify-end pt-4">

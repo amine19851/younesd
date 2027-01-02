@@ -100,4 +100,34 @@ describe('SmartMergeModal (INV-360-W4)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     mergeSpy.mockRestore();
   });
+
+  it('sends keep_max strategy options when user selects mirrored stock mode', async () => {
+    const mergeSpy = vi.spyOn(InventoryAPI, 'merge').mockResolvedValue({ success: true });
+    const onMergeComplete = vi.fn();
+
+    render(
+      <SmartMergeModal
+        products={sampleProducts}
+        onClose={vi.fn()}
+        onMergeComplete={onMergeComplete}
+      />
+    );
+
+    fireEvent.click(screen.getByText(/keep_max/));
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الدمج' }));
+
+    await waitFor(() => {
+      expect(mergeSpy).toHaveBeenCalledWith({
+        targetProductId: 1,
+        sourceProductIds: [2],
+        masterId: 1,
+        duplicateIds: [2],
+        stockStrategy: 'keep_max',
+        preferStandardBarcode: true,
+        ignoreShortSerialBarcodes: true,
+      });
+      expect(onMergeComplete).toHaveBeenCalledTimes(1);
+    });
+    mergeSpy.mockRestore();
+  });
 });
